@@ -1898,6 +1898,11 @@ export default function App() {
               <strong>Save project</strong>
               <span>Im Browser speichern</span>
             </button>
+            <button onClick={exportJson}>
+              <Download size={20} />
+              <strong>Export project</strong>
+              <span>Mit eingebetteten Samples</span>
+            </button>
             <label>
               <Upload size={20} />
               <strong>Open project / patch</strong>
@@ -1912,21 +1917,18 @@ export default function App() {
                 }}
               />
             </label>
-            <button className="project-export-action" onClick={exportJson}>
-              <Download size={20} />
-              <strong>Export project</strong>
-              <span>Mit eingebetteten Samples</span>
-            </button>
-            <button onClick={() => newProject("presets")}>
-              <FilePlus2 size={20} />
-              <strong>New project</strong>
-              <span>Zwölf Tracks, zwölf presets</span>
-            </button>
-            <button onClick={() => newProject("empty")}>
-              <FilePlus2 size={20} />
-              <strong>New empty project</strong>
-              <span>Zwölf Tracks mit dem Subtractive-Init-Preset</span>
-            </button>
+            <div className="project-create-actions">
+              <button onClick={() => newProject("presets")}>
+                <FilePlus2 size={20} />
+                <strong>New project</strong>
+                <span>Zwölf Tracks, zwölf presets</span>
+              </button>
+              <button onClick={() => newProject("empty")}>
+                <FilePlus2 size={20} />
+                <strong>New empty project</strong>
+                <span>Zwölf Tracks mit dem Subtractive-Init-Preset</span>
+              </button>
+            </div>
           </div>
           <p className="info-note">
             Automatisches Speichern über IndexedDB. Browserdaten löschen oder

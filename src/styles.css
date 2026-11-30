@@ -2540,15 +2540,18 @@ h1 > i {
 }
 .project-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 23px;
 }
-.project-actions > .project-export-action {
+.project-create-actions {
   grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: inherit;
 }
-.project-actions > button,
-.project-actions > label {
+.project-actions > :is(button, label),
+.project-create-actions > button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
