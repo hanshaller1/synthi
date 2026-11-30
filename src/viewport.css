@@ -316,10 +316,6 @@ body,
 .studio-viewport .lfo-module .module-title {
   gap: 2px;
 }
-.studio-viewport .lfo-module .module-title h3 {
-  font-size: 11px;
-  gap: 4px;
-}
 .studio-viewport .lfo-module .small-button {
   font-size: 7px;
   padding: 4px;

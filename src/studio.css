@@ -324,9 +324,6 @@
 .studio-viewport .lfo-module {
   padding: 12px 10px;
 }
-.studio-viewport .lfo-module .module-title h3 {
-  font-size: 13px;
-}
 .studio-viewport .lfo-module .waveform {
   height: 65px;
   margin: 13px 0;
@@ -367,9 +364,10 @@
 }
 .studio-viewport .serial-fx .effect-module {
   gap: 8px;
-  padding: 12px;
+  padding: 6px 12px 12px;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  container-type: inline-size;
 }
 .studio-viewport .effects-grid.serial-fx {
   grid-template-rows: minmax(0, 1fr);
@@ -379,17 +377,14 @@
   flex-shrink: 0;
 }
 .fx-slot-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #a4b098;
-  font: 9px var(--mono);
+  gap: 4px;
 }
-.fx-slot-header > span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+.fx-slot-header h3 {
   margin-right: auto;
+}
+.fx-slot-header h3 svg,
+.fx-slot-header button {
+  flex-shrink: 0;
 }
 .fx-slot-header button {
   display: inline-flex;
@@ -398,14 +393,20 @@
   padding: 3px;
 }
 .fx-slot-header .fx-power {
-  font-size: 9px;
+  color: #a4b098;
+  font: 9px var(--mono);
   border: 1px solid #59664f;
   border-radius: 3px;
-  padding: 4px 5px;
+  padding: 3px 5px;
 }
-.fx-power.on {
+.fx-slot-header .fx-power.on {
   color: #d9cba6;
   background: #c9b17e18;
+}
+@container (max-width: 220px) {
+  .fx-slot-header .fx-power > span {
+    display: none;
+  }
 }
 .fx-bypassed .fx-art {
   opacity: 0.25;
@@ -808,7 +809,7 @@
     gap: 10px 6px;
   }
   .studio-viewport .serial-fx .effect-module {
-    padding: 10px;
+    padding: 6px 10px 10px;
     gap: 7px;
   }
   .fx-art {
@@ -1029,7 +1030,7 @@
   }
   .studio-viewport .serial-fx .effect-module {
     gap: 5px;
-    padding: 8px;
+    padding: 6px 8px 8px;
   }
   .studio-viewport .serial-fx .effect-module > .select-wrap select {
     font-size: 12px;
@@ -1059,9 +1060,6 @@
   .studio-viewport .modulation-layout .lfo-module {
     display: block;
     padding: 6px;
-  }
-  .studio-viewport .lfo-module .module-title h3 {
-    font-size: 10px;
   }
   .studio-viewport .lfo-module .small-button {
     font-size: 7px;

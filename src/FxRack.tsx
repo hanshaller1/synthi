@@ -483,10 +483,8 @@ function FxModule({
       className={`module effect-module ${enabled ? "" : "fx-bypassed"}`}
       data-slot={slot}
     >
-      <div className="fx-slot-header">
-        <span>
-          0{index + 1} <Sparkles size={12} />
-        </span>
+      <div className="module-title fx-slot-header">
+        <h3><Sparkles size={12} aria-hidden="true" />{titles[slot]}</h3>
         <button
           className={`fx-power ${enabled ? "on" : ""}`}
           aria-label={`${titles[slot]} Basis-Bypass`}
@@ -502,7 +500,7 @@ function FxModule({
           }}
         >
           <Power size={13} />
-          {enabled ? "BASE ON" : "BASE BYPASS"}
+          <span>{enabled ? "BASE ON" : "BASE BYPASS"}</span>
         </button>
         <button
           disabled={!index}
@@ -518,10 +516,6 @@ function FxModule({
         >
           <ArrowRight size={14} />
         </button>
-      </div>
-      <div className="module-title">
-        <h3>{titles[slot]}</h3>
-        <span className="module-index">SERIAL FX</span>
       </div>
       <Select
         label={`${titles[slot]} Basis-Variante`}

@@ -61,17 +61,13 @@ body, #root { overflow: hidden; }
 .studio-viewport .studio-panel .panel-header { gap: 4px 10px; padding: 0 12px; flex-wrap: wrap; height: auto; flex-basis: auto; min-height: 40px; flex-shrink: 0; }
 .studio-viewport .panel-header .section-heading { gap: 9px; flex: 1 1 auto; min-height: 38px; }
 .studio-viewport .panel-header .panel-engine { flex: 0 0 126px; }
-.studio-viewport .panel-header .tabs { flex-shrink: 0; gap: 2px; height: 32px; align-self: center; background: var(--surface-low); padding: 2px; border: 1px solid var(--panel-line); border-radius: 4px; }
-.studio-viewport .panel-header .tabs button { height: 26px; padding: 0 8px; font: 11px Inter, sans-serif; gap: 5px; border: 0; border-radius: 3px; white-space: nowrap; }
-.studio-viewport .panel-header .tabs button.active { background: #e5ac8615; color: var(--accent); box-shadow: inset 0 0 0 1px #9a7957; }
-.studio-viewport .panel-header .tabs small { font-size: 8px; }
-.instrument-tabs {
+.panel-tabs {
   display: flex;
   align-self: center;
   flex-shrink: 0;
   gap: 6px;
 }
-.instrument-tabs > button {
+.panel-tabs > button {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -82,9 +78,9 @@ body, #root { overflow: hidden; }
   font: 500 12px Inter, sans-serif;
   white-space: nowrap;
 }
-.instrument-tabs > button:hover { color: var(--text); }
-.instrument-tabs > button[aria-selected="true"] { color: var(--accent); }
-.instrument-tabs > button[aria-selected="true"]::after {
+.panel-tabs > button:hover { color: var(--text); }
+.panel-tabs > button[aria-selected="true"] { color: var(--accent); }
+.panel-tabs > button[aria-selected="true"]::after {
   position: absolute;
   left: 50%;
   bottom: 1px;
@@ -95,8 +91,8 @@ body, #root { overflow: hidden; }
   background: currentColor;
   content: "";
 }
-.instrument-tabs > button:focus-visible { outline-offset: -2px; }
-.instrument-tabs small { font: 9px var(--mono); opacity: .85; }
+.panel-tabs > button:focus-visible { outline-offset: -2px; }
+.panel-tabs small { font: 9px var(--mono); opacity: .85; }
 .studio-viewport .panel-header .button-pair { margin-left: auto; flex-shrink: 0; }
 .studio-viewport .panel-header .panel-preset { max-width: 180px; flex: 0 1 auto; font-size: 12px; }
 .studio-viewport .panel-header .voice-mode { gap: 5px; }
@@ -125,13 +121,12 @@ body, #root { overflow: hidden; }
 .studio-viewport .synth-grid .filter-module .filter-response { flex: 1 0 calc(56px + var(--envelope-original-height) * .2); min-height: calc(56px + var(--envelope-original-height) * .2); max-height: none; height: auto; }
 
 /* Modulation uses the same flush modules and dividers as Synthesis / Effects. */
-.studio-viewport .modulation-layout { display: grid; grid-template-columns: repeat(3, minmax(145px, 1fr)) minmax(355px, 1.8fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; background: var(--surface); overflow: hidden; }
+.studio-viewport .modulation-layout { display: grid; grid-template-columns: repeat(3, minmax(145px, 1fr)) minmax(355px, 1.8fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
 .studio-viewport .modulation-layout .lfo-grid { display: contents; }
-.studio-viewport .modulation-layout .module { display: flex; flex-direction: column; grid-column: auto; grid-row: auto; height: auto; min-height: 0; padding: 12px; border: 0 !important; border-radius: 0; background: var(--surface); overflow: auto; }
+.studio-viewport .modulation-layout .module { display: flex; flex-direction: column; grid-column: auto; grid-row: auto; height: auto; min-height: 0; padding: 6px 12px 12px; border: 0 !important; border-radius: 0; overflow: auto; }
 .studio-viewport .modulation-layout .lfo-module + .lfo-module,
 .studio-viewport .modulation-layout .matrix-module { border-left: 1px solid var(--panel-line) !important; }
-.studio-viewport .modulation-layout .module-title { min-height: 32px; height: 32px; flex: 0 0 32px; border-bottom: 1px solid var(--panel-line); padding-bottom: 8px; margin: 0 0 10px; }
-.studio-viewport .modulation-layout .module-title h3 { font-size: 13px; }
+.studio-viewport .instrument .modulation-layout .module > .module-title { margin-bottom: 10px; }
 .studio-viewport .modulation-layout .module-index { display: block; }
 .studio-viewport .modulation-layout .lfo-controls { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
 .studio-viewport .modulation-layout .lfo-controls select { font-size: 11px; padding: 7px 22px 7px 7px; }

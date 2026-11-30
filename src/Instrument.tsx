@@ -147,7 +147,7 @@ export default function Instrument(props: Props) {
                 </option>
               ))}
             </Select>
-        <div className="instrument-tabs" role="tablist" aria-label="Instrument-Bereich">
+        <div className="panel-tabs" role="tablist" aria-label="Instrument-Bereich">
           {[
             { id: "synth", label: "Synthesis" },
             { id: "modulation", label: "Modulation" },

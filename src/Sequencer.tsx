@@ -284,21 +284,22 @@ export default function Sequencer(p: Props) {
       <PanelHeader
         context={
           <>
-            <div className="tabs" role="tablist" aria-label="Sequencer-Editor">
+            <div className="panel-tabs" role="tablist" aria-label="Sequencer-Editor">
               {(["step", "piano"] as const).map((mode) => (
                 <button
                   key={mode}
+                  type="button"
                   role="tab"
                   aria-selected={editor === mode}
-                  className={editor === mode ? "active" : ""}
                   onClick={() => {
                     setEditor(mode);
                     p.setLockMode(false);
                   }}
                 >
-                  {mode === "step" ? "Step-Sequencer" : "Piano Roll"}{" "}
+                  {mode === "step" ? "Step-Sequencer" : "Piano Roll"}
                   <small>
-                    ({project.tracks.filter((t) => t.mode === mode).length})
+                    {project.tracks.filter((t) => t.mode === mode).length}
+                    <span className="sr-only"> Tracks</span>
                   </small>
                 </button>
               ))}

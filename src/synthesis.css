@@ -1,7 +1,15 @@
-/* The four synthesis sections share the available width equally. */
-.studio-viewport .instrument > .panel-header:has(+ .synth-grid) {
+.studio-viewport .instrument > .panel-header {
   border-bottom: 0;
 }
+.studio-viewport .instrument :is(.synth-grid, .modulation-layout, .serial-fx) .module > .module-title {
+  height: 22px;
+  min-height: 22px;
+  flex: 0 0 22px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+/* The four synthesis sections share the available width equally. */
 .studio-viewport .synth-grid {
   --source-display-height: 94px;
   --source-selector-height: 30px;
@@ -24,15 +32,7 @@
 .studio-viewport .synth-grid > .amp-module {
   display: block;
 }
-.studio-viewport .synth-grid > .module > .module-title {
-  height: 22px;
-  min-height: 22px;
-  flex: 0 0 22px;
-  margin: 0;
-  padding: 0;
-  border-bottom: 0;
-}
-.studio-viewport .synth-grid > .amp-module > .module-title {
+.studio-viewport .instrument .synth-grid > .amp-module > .module-title {
   margin-bottom: 8px;
 }
 .studio-viewport .synth-grid .knob {
@@ -225,7 +225,7 @@
   .studio-viewport .synth-grid > .module {
     padding: 6px 8px 10px;
   }
-  .studio-viewport .synth-grid .module-title h3 {
+  .studio-viewport .instrument :is(.synth-grid, .modulation-layout, .serial-fx) .module-title h3 {
     font-size: 12px;
   }
   .studio-viewport .synth-grid .knob {
