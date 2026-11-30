@@ -10,6 +10,7 @@ import { DYNAMIC_META } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
 import { ENGINE_KEYS, engineOwner, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
+import { KICK_DISCRETE, kickDuration } from "./kick-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -562,13 +563,13 @@ export class SynthEngine {
       (v) => v.time <= start && v.releaseAt > start,
     );
     const held = alive.filter((v) => v.track === track);
-    if (p.voiceMode === "mono" && duration === undefined) {
+    if (p.voiceMode === "mono" && duration === undefined && p.engine !== "kicks") {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
       );
       this.monoHeld[track].push({ note, velocity, patch });
     }
-    const legato = p.voiceMode === "mono" && p.legato && held.length > 0;
+    const legato = p.engine !== "kicks" && p.voiceMode === "mono" && p.legato && held.length > 0;
     const previousVoice = held.at(-1);
     if (legato && duration === undefined && previousVoice?.releaseAt === Infinity && previousVoice.basePatch === patch) {
       previousVoice.retune(note, start);
@@ -608,11 +609,12 @@ export class SynthEngine {
         old.released = true;
         this.queueCleanup(old);
       }
-    if (p.engine === "fm") {
-      const candidates = this.voices.filter((v) => v.patch.engine === "fm" && v.time <= start && v.end > start);
+    if (p.engine === "fm" || p.engine === "kicks") {
+      const candidates = this.voices.filter((v) => v.patch.engine === p.engine && v.time <= start && v.end > start);
       candidates.sort((a, b) => Number(!a.released) - Number(!b.released) || a.time - b.time);
       let layers = candidates.reduce((sum, v) => sum + Math.round(v.patch.unison), 0);
-      while (candidates.length >= 32 || layers + Math.round(p.unison) > 128) {
+      const layerLimit = p.engine === "kicks" ? 64 : 128;
+      while (candidates.length >= 32 || layers + Math.round(p.unison) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
         layers -= Math.round(victim.patch.unison);
         victim.release(start);
@@ -798,7 +800,7 @@ export class SynthEngine {
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
-    let oneShotDuration: number | undefined;
+    let oneShotDuration = p.engine === "kicks" ? kickDuration(p) : undefined;
     if (p.engine === "fm") {
       const fm = new FmSource(c, p);
       fmSource = fm;
@@ -891,7 +893,7 @@ export class SynthEngine {
         source.connect(layerSink); source.start(start); sources.push(source); engineSources.push(source);
         return source;
       };
-      if (enhanced && ["subtractive", "ring", "physical"].includes(p.engine)) makeEngine();
+      if (enhanced && ["subtractive", "ring", "physical", "kicks"].includes(p.engine)) makeEngine();
       if (p.engine === "subtractive" && !enhanced) {
         const add = (wave: Patch["wave"], second: boolean) => {
           const gain = second ? p.mix * .7 : 1 - p.mix * .5;
@@ -1258,10 +1260,11 @@ export class SynthEngine {
       (p.sub > 0.001 || routed("sub")) &&
       p.engine !== "granular" &&
       p.engine !== "sampler" &&
-      p.engine !== "physical"
+      p.engine !== "physical" &&
+      p.engine !== "kicks"
     )
       addOsc((["sine", "triangle", "sawtooth", "square"] as const)[Math.round(p.subWave)], frequency * 2 ** p.subOctave, p.sub, 0, "sub");
-    if (p.noise > 0.001 || routed("noise")) {
+    if (p.engine !== "kicks" && (p.noise > 0.001 || routed("noise"))) {
       const source = c.createBufferSource(),
         gain = c.createGain();
       source.buffer = this.noise;
@@ -1971,6 +1974,7 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   for (const key of Object.keys(migrated) as Param[])
     if (LOCK_PARAMS.includes(key) && !Object.hasOwn(DYNAMIC_META,key))
       p[key] = clamp(migrated[key]!, PARAMS[key][0], PARAMS[key][1]);
+  for (const key of KICK_DISCRETE) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
   const dynamic=Object.fromEntries(Object.entries(migrated).filter(([id])=>Object.hasOwn(DYNAMIC_META,id)));
   p=setParameters(p,dynamic);
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
@@ -2065,6 +2069,7 @@ export async function renderProject(
       finally {control.dispose();}
       clock.update(articulation,at,true);clock.event({type:"note",at,id,note:n.note,velocity:n.velocity,seed});
       let audibleGate=n.gate;
+      if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

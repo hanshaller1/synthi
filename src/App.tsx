@@ -6,6 +6,7 @@ import { normalizeTrackSampleLocks } from "./model";
 import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
 import { filterPatchEdits, needsAdvancedFilter } from "./filter-config";
 import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
+import { randomizeKickPatch } from "./kick-config";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
@@ -888,7 +889,7 @@ export default function App() {
   };
   const randomizePatch = () => {
     checkpoint();
-    changePatch({
+    changePatch(patch.engine === "kicks" ? randomizeKickPatch(patch) : {
       cutoff: 200 + Math.random() * 7000,
       resonance: Math.random() * 8,
       shape: Math.random(),
@@ -2186,7 +2187,7 @@ export default function App() {
             </section>
             <section>
               <h3>Filter & envelope</h3>
-              <p><b>Base-Width:</b> 6-dB-Hochpass und Tiefpass vor dem Main Filter, für alle acht Engines. Base = untere Grenze, Width = Bandbreite in Oktaven. Base und Width auf Open: neutral, auch bei eingeschaltetem Filter.</p>
+              <p><b>Base-Width:</b> 6-dB-Hochpass und Tiefpass vor dem Main Filter für alle Engines. Base setzt die untere Grenze, Width die Bandbreite in Oktaven. Base und Width auf Open sind auch bei eingeschaltetem Filter neutral.</p>
               <p><b>Main:</b> Classic behält die bisherige Abstimmung. Butterworth, Ladder, State Variable und Acid bieten neue Resonanzverläufe; Multimode ergänzt 36/48 dB und Morph LP ↔ BP ↔ HP. Ladder/Acid bieten unter Main Character optional 2×-Oversampling gegen Aliasing, mit zusätzlicher CPU-Last und 31 Samples Latenz; 1× bleibt Standard. Peak gain erlaubt Absenkung und Anhebung. Main Character enthält Keytrack, Resonance compensation, Mix und Drive Pre/Post.</p>
               <p><b>Comb:</b> Feedback oder Feedforward, ±-Polarität, Wet gain, Keytrack, Fine und Stereo spread. Feedback HP und Saturation bearbeiten nur den Feedback-Pfad. HD verwendet Lagrange-Interpolation; Legacy bewahrt alte Klänge. Wet gain verstärkt den gesamten Wet-Pfad, auch ohne Feedback; seine Umbenennung ändert keine gespeicherten Werte.</p>
               <p><b>ENV DEPTH:</b> ±6 Oktaven, separate Attack-/Decay-/Release-Kurven. Kurve 0 erhält den bisherigen Verlauf. Velocity → depth skaliert die Tiefe mit dem Anschlag. Keytrack 100 % verschiebt die Frequenz pro zwölf Halbtönen um eine Oktave, Referenz C4.</p>
@@ -2197,13 +2198,14 @@ export default function App() {
               <p>In Character lassen sich die Parametergruppen einzeln aufklappen. Subtractive: Hard Sync, zwei Pulsbreiten, Phase, Sub-Wellenform/Oktave und Noise Color. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
+              <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines unter Drums → Kick / Bass Drum. Original enthält die Machine-Regler, Advanced die zusätzlichen Klangparameter. Die Stimme klingt mit ihrer eigenen Decay-Hüllkurve aus. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
               <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
             <section>
               <h3>Make it yours</h3>
               <p>
-                Acht Engines: Subtractive, Wavetable, FM, Additive, Ring/AM,
-                Granular, Sampler und Physical. Die Sound Library enthält zusätzlich acht neue Presets je Syntheseform außer Sampler, insgesamt 56 Sounds. Alle bisherigen Presets bleiben verfügbar.
+                Neun Engines: Subtractive, Wavetable, FM, Additive, Ring/AM,
+                Granular, Sampler, Physical und LKTRN Kicks. Für jede Kick-Machine gibt es ein Factory-Preset.
               </p>
               <p>
                 Granular und Sampler enthalten eine interne Textur. Eigene 32

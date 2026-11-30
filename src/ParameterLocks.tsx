@@ -2,6 +2,7 @@ import { ModulationPatchScope } from "./modulation-ui";
 import { getParameter, PARAMETER_REGISTRY } from "./parameters";
 import { ENGINE_DISCRETE, sampleSliceSelection } from "./engine-config";
 import { FILTER_DISCRETE } from "./filter-config";
+import { isKickParameter } from "./kick-config";
 import { FM_KEYS, visibleFmTarget } from "./fm-config";
 import { useEffect, useRef, useState } from "react";
 import { LockKeyhole, X } from "lucide-react";
@@ -36,7 +37,8 @@ export function LockControls({ locks, patch, onSet, showHeading = true }: {
   locks: Partial<Numbers>; patch: Patch; onSet: (key: Param, value: number | null) => void; showHeading?: boolean;
 }) {
   const [addLock, setAddLock] = useState<Param>("cutoff");
-  const available = LOCK_PARAMS.filter(visibleFmTarget);
+  const available = LOCK_PARAMS.filter((key) => visibleFmTarget(key) && (patch.engine === "kicks" || !isKickParameter(key)));
+  const selectedLock = available.includes(addLock) ? addLock : "cutoff";
   const group = (key: Param) => PARAMETER_REGISTRY[key].group;
   return <ModulationPatchScope patch={patch} locks={locks}>
     {showHeading && <span className="lock-heading"><LockKeyhole size={13} /> PARAMETER LOCKS</span>}
@@ -51,10 +53,10 @@ export function LockControls({ locks, patch, onSet, showHeading = true }: {
       </div>;
     })}
     <div className="lock-add">
-      <Select label="Parameter-Lock hinzufügen" value={addLock} onChange={(v) => setAddLock(v as Param)}>
+      <Select label="Parameter-Lock hinzufügen" value={selectedLock} onChange={(v) => setAddLock(v as Param)}>
         {[...new Set(available.map(group))].map((g) => <optgroup key={g} label={g}>{available.filter((key) => group(key) === g).map((key) => <option key={key} value={key}>{PARAM_LABELS[key]}</option>)}</optgroup>)}
       </Select>
-      <button className="small-button" onClick={() => onSet(addLock, getParameter(patch,addLock))}>+ Lock</button>
+      <button className="small-button" onClick={() => onSet(selectedLock, getParameter(patch,selectedLock))}>+ Lock</button>
     </div>
   </ModulationPatchScope>;
 }

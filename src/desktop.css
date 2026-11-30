@@ -409,6 +409,8 @@ body, #root { overflow: hidden; }
 .slider-modulation :is(.modulation-range,.modulation-live-band,.modulation-point) { vector-effect: non-scaling-stroke; }
 .slider-modulation .modulation-point { stroke-width: 2; }
 .slider-poly-count { right: 0; bottom: 6px; }
+.select-wrap > .select-modulation { left: 7px; bottom: 0; width: calc(100% - 30px); height: 6px; }
+.select-poly-count { right: 5px; bottom: 2px; }
 .inline-range .parameter-slider { width: 30px; }
 .inline-range .slider-modulation { left: 3px; width: calc(100% - 6px); }
 .filter-envelope-title .parameter-slider { width: auto; min-width: 90px; }

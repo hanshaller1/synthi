@@ -1,0 +1,151 @@
+import type { Patch } from "./model";
+
+type KickUnit = "time" | "st" | "phase" | "ratio" | "percent";
+type KickControl = {
+  label: string;
+  range: readonly [number, number, number];
+  unit?: KickUnit;
+  options?: readonly string[];
+  trigger?: boolean;
+};
+const control = (
+  label: string, range: KickControl["range"],
+  settings: Omit<KickControl, "label" | "range"> = {},
+): KickControl => ({ label, range, ...settings });
+
+const machineNames = [
+  "BD MODERN", "BD HARD", "BD CLASSIC", "BD FM",
+  "BD PLASTIC", "BD SILKY", "BD SHARP", "BD ACOUSTIC",
+] as const;
+const waves = ["Sine", "Asymmetric sine", "Triangle", "Sinetooth", "Sawtooth", "Square"];
+const phaseWaves = [...waves.map((wave) => wave + " · Reset"), ...waves.map((wave) => wave + " · Free")];
+
+export const KICK_CONTROLS = {
+  kickMachine: control("Machine", [0, 7, 0], { options: machineNames }),
+  kickTune: control("TUNE", [-36, 36, 0], { unit: "st" }),
+  kickDecay: control("DEC", [.025, 2.4, .38], { unit: "time", trigger: true }),
+  kickOverdrive: control("OVER", [0, 1, .12]),
+  kickSweep: control("SWEP", [0, 1, .52]),
+  kickPunch: control("PNCH", [0, 1, .38]),
+  kickSquareMod: control("SMOD", [0, 1, .10]),
+  kickTriangleMod: control("TMOD", [0, 1, .16]),
+  kickModEnv: control("MENV", [0, 1, .42]),
+  kickSweepTime: control("STIM", [.002, .32, .032], { unit: "time" }),
+  kickSweepDepth: control("SDEP", [0, 72, 32], { unit: "st" }),
+  kickSnap: control("SNAP", [0, 1, .48]),
+  kickBasicWave: control("WAVE", [0, 2, 0], { options: waves.slice(0, 3) }),
+  kickHold: control("HOLD", [0, .28, .009], { unit: "time", trigger: true }),
+  kickTick: control("TICK", [0, 1, .20]),
+  kickTransient: control("TRAN", [-1, 1, .18]),
+  kickFmDecay: control("FM D", [.002, 1.2, .085], { unit: "time" }),
+  kickFmTune: control("FM T", [-36, 36, 7], { unit: "st" }),
+  kickFmSweepTime: control("FM S", [.002, .32, .035], { unit: "time" }),
+  kickFmAmount: control("FM A", [0, 1, .28]),
+  kickPlasticType: control("TYPE", [0, 1, 0], { options: ["FM", "FM + Ring"] }),
+  kickPlasticMod: control("MOD", [0, 1, .38]),
+  kickDust: control("DUST", [0, 1, .16]),
+  kickClick: control("CLIK", [0, 1, .20]),
+  kickPhaseWave: control("WAVE", [0, 11, 0], { options: phaseWaves }),
+  kickImpact: control("IMP", [0, 1, .44]),
+
+  kickModernSweepTime: control("Sweep Time", [-1, 1, 0]),
+  kickModernSweepDepth: control("Sweep Depth", [-48, 48, 0], { unit: "st" }),
+  kickModernFeedback: control("Mod Feedback", [0, .95, 0]),
+  kickModAttack: control("Mod Env Attack", [0, .12, 0], { unit: "time" }),
+  kickModDecay: control("Mod Env Decay", [-1, 1, 0]),
+  kickModDepth: control("Mod Env Depth", [-1, 1, 0]),
+  kickPhaseReset: control("Phase Reset", [0, 1, 1], { options: ["Free", "Reset"] }),
+  kickHardSweepDepth: control("Sweep Depth", [-48, 48, 0], { unit: "st" }),
+  kickSnapDecay: control("Snap Decay", [-1, 1, 0]),
+  kickTransientPitch: control("Transient Pitch", [-24, 24, 0], { unit: "st" }),
+  kickOscPhase: control("Oscillator Phase", [0, 1, 0], { unit: "phase", trigger: true }),
+  kickSweepCurve: control("Sweep Curve", [-1, 1, 0]),
+  kickTransientDecay: control("Transient Decay", [-1, 1, 0]),
+  kickTransientTone: control("Transient Tone", [-1, 1, 0]),
+  kickOscSaturation: control("Oscillator Saturation", [0, 1, 0]),
+  kickFmWave: control("FM Waveform", [0, 3, 0], { options: ["Sine", "Triangle", "Sawtooth", "Square"] }),
+  kickFmSweepDepth: control("FM Sweep Depth", [-36, 48, 0], { unit: "st" }),
+  kickFmFeedback: control("FM Feedback", [0, .95, 0]),
+  kickFmPhase: control("Phase Offset", [0, 1, 0], { unit: "phase", trigger: true }),
+  kickPlasticRingMix: control("FM / Ring Mix", [-1, 1, 0]),
+  kickModRatio: control("Modulator Ratio", [.25, 8, 1.5], { unit: "ratio" }),
+  kickTickDuration: control("Tick Duration", [-1, 1, 0]),
+  kickDustColor: control("Dust Color", [-1, 1, 0]),
+  kickDustDecay: control("Dust Decay", [-1, 1, 0]),
+  kickClickDuration: control("Click Duration", [-1, 1, 0]),
+  kickSaturationCharacter: control("Saturation Character", [-1, 1, 0]),
+  kickWaveSkew: control("Waveform Skew", [-.75, .75, 0]),
+  kickPhaseStart: control("Phase Start", [0, 1, 0], { unit: "phase", trigger: true }),
+  kickTickDecay: control("Tick Decay", [-1, 1, 0]),
+  kickImpactMix: control("Impact PCM / Noise Mix", [0, 1, .3]),
+  kickImpactDuration: control("Impact Duration", [-1, 1, 0]),
+  kickBodyResonance: control("Body Resonance", [-1, 1, 0]),
+} satisfies Record<string, KickControl>;
+
+export type KickParam = keyof typeof KICK_CONTROLS;
+export const isKickParameter = (id: string): id is KickParam => Object.hasOwn(KICK_CONTROLS, id);
+type MachineControl = Exclude<KickParam, "kickMachine">;
+type KickMachine = { name: string; original: readonly MachineControl[]; advanced: readonly MachineControl[] };
+const machine = (index: number, original: readonly MachineControl[], advanced: readonly MachineControl[]): KickMachine =>
+  ({ name: machineNames[index], original: ["kickTune", ...original, "kickOverdrive"], advanced });
+
+// Keep these IDs and their order stable for presets, locks and MIDI mappings.
+export const KICK_MACHINES = [
+  machine(0, ["kickSweep", "kickPunch", "kickDecay", "kickSquareMod", "kickTriangleMod", "kickModEnv"],
+    ["kickModernSweepTime", "kickModernSweepDepth", "kickModernFeedback", "kickModAttack", "kickModDecay", "kickModDepth", "kickPhaseReset"]),
+  machine(1, ["kickSweepTime", "kickSnap", "kickDecay", "kickBasicWave", "kickHold", "kickTick"],
+    ["kickHardSweepDepth", "kickSnapDecay", "kickTransientPitch", "kickOscPhase"]),
+  machine(2, ["kickSweepTime", "kickSweepDepth", "kickDecay", "kickBasicWave", "kickHold", "kickTransient"],
+    ["kickSweepCurve", "kickTransientDecay", "kickTransientTone", "kickOscSaturation"]),
+  machine(3, ["kickSweepTime", "kickFmDecay", "kickDecay", "kickFmTune", "kickFmSweepTime", "kickFmAmount"],
+    ["kickFmWave", "kickFmSweepDepth", "kickFmFeedback", "kickFmPhase"]),
+  machine(4, ["kickSweepTime", "kickSweepDepth", "kickDecay", "kickPlasticType", "kickPlasticMod", "kickTick"],
+    ["kickPlasticRingMix", "kickModRatio", "kickSweepCurve", "kickTickDuration"]),
+  machine(5, ["kickSweepTime", "kickSweepDepth", "kickDecay", "kickDust", "kickHold", "kickClick"],
+    ["kickDustColor", "kickDustDecay", "kickClickDuration", "kickSaturationCharacter"]),
+  machine(6, ["kickSweepTime", "kickSweepDepth", "kickDecay", "kickPhaseWave", "kickHold", "kickTick"],
+    ["kickWaveSkew", "kickPhaseStart", "kickTickDecay", "kickSweepCurve"]),
+  machine(7, ["kickSweepTime", "kickSweepDepth", "kickDecay", "kickHold", "kickImpact", "kickPhaseWave"],
+    ["kickImpactMix", "kickImpactDuration", "kickBodyResonance", "kickSweepCurve"]),
+] as const;
+
+const keys = Object.keys(KICK_CONTROLS) as KickParam[];
+export const KICK_PARAMS = Object.fromEntries(keys.map((key) => [key, KICK_CONTROLS[key].range])) as Record<KickParam, KickControl["range"]>;
+export const KICK_DISCRETE = keys.filter((key) => KICK_CONTROLS[key].options);
+export const KICK_TARGETS = Object.fromEntries(keys.map((key) => {
+  const { label, trigger, options } = KICK_CONTROLS[key];
+  const unique = KICK_MACHINES.filter(({ original, advanced }) =>
+    key !== "kickMachine" && (original.includes(key) || advanced.includes(key)));
+  const wave = key === "kickBasicWave" ? "WAVE (Hard / Classic)" : key === "kickPhaseWave" ? "WAVE (Sharp / Acoustic)" : label;
+  return [key, { label: unique.length === 1 ? unique[0].name + " · " + label : "Kicks · " + wave,
+    group: "LKTRN Kicks", trigger: trigger === true || options !== undefined }];
+})) as Record<KickParam, { label: string; group: string; trigger: boolean }>;
+
+export function kickDuration(patch: Patch) {
+  const machine = KICK_MACHINES[patch.kickMachine];
+  return patch.kickDecay + (machine.original.includes("kickHold") ? patch.kickHold : 0);
+}
+
+export function randomizeKickPatch(p: Patch): Partial<Patch> {
+  const { original, advanced } = KICK_MACHINES[p.kickMachine];
+  const result: Partial<Patch> = {};
+  for (const key of original) {
+    const { range: [min, max, initial], options } = KICK_CONTROLS[key];
+    if (options) result[key] = Math.floor(Math.random() * options.length);
+    else if (key === "kickTune") result[key] = Math.round(p[key] + (Math.random() * 8 - 4));
+    else if (KICK_CONTROLS[key].unit === "time") result[key] = Math.max(min, Math.min(max, initial * 2 ** (Math.random() * 3 - 1.5)));
+    else result[key] = initial + (min + Math.random() * (max - min) - initial) * .55;
+    result[key] = Math.min(max, Math.max(min, result[key]!));
+  }
+  for (const key of advanced) {
+    const { range: [min, max, initial], options } = KICK_CONTROLS[key];
+    if (options) result[key] = Math.random() < .18 ? Math.floor(Math.random() * options.length) : initial;
+    else result[key] = initial + (min + Math.random() * (max - min) - initial) * .28;
+  }
+  return result;
+}
+
+export const KICK_VOICE_DEFAULTS = {
+  cutoff: 18000, resonance: .707, drive: 0, noise: 0,
+  attack: .002, sustain: 1, release: .08, decay: .45,
+} satisfies Partial<Patch>;

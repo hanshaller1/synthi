@@ -117,6 +117,7 @@ export function Select({
   className = "",
   onLearn,
   parameterId,
+  showModulation = false,
 }: {
   label: string;
   value: string | number;
@@ -125,8 +126,12 @@ export function Select({
   className?: string;
   onLearn?: () => void;
   parameterId?: Param;
+  showModulation?: boolean;
 }) {
   const menu = useParameterMenu({ label, target: parameterId, learn: onLearn });
+  const meta = showModulation && parameterId ? PARAMETER_REGISTRY[parameterId] : undefined;
+  const format = (number: number) => meta?.options?.find((option) => option.value === Math.round(number))?.label ?? String(Math.round(number));
+  const title = `${label}${menu.hint ?? ""}`;
   return (
     <label className={`select-wrap ${className}`}>
       <span className="sr-only">{label}</span>
@@ -134,12 +139,14 @@ export function Select({
         aria-label={label}
         value={value}
         onChange={(e) => { onChange(e.target.value); e.currentTarget.blur(); }}
-        title={menu.hint ? `${label}${menu.hint}` : undefined}
+        title={menu.hint ? title : undefined}
         onContextMenu={menu.onContextMenu}
       >
         {children}
       </select>
       <ChevronDown size={12} />
+      {meta && typeof value === "number" && <ModulationOverlay
+        id={parameterId} base={value} scale={meta} kind="select" format={format} baseTitle={title} />}
     </label>
   );
 }

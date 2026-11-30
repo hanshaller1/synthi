@@ -3,7 +3,8 @@ import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
 import type { DynamicParam } from "./modulation-spec";
 import { DYNAMIC_META, DYNAMIC_PARAMS, DYNAMIC_TARGETS, normalizeModulationPatch } from "./parameter-spec";
 import { ENGINE_PARAMS, ENGINE_KEYS, ENGINE_TARGETS, ENGINE_DISCRETE, sampleSliceSelection, normalizeSampleLocks } from "./engine-config";
-import { makeSoundBank } from "./factory-presets";
+import { KICK_PARAMS, KICK_TARGETS } from "./kick-config";
+import { makeKickSoundBank, makeSoundBank } from "./factory-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
 import type { FmAlgorithm } from "./fm-config";
@@ -20,7 +21,8 @@ export type Engine =
   | "ring"
   | "granular"
   | "sampler"
-  | "physical";
+  | "physical"
+  | "kicks";
 export type Wave = "sawtooth" | "square" | "triangle" | "sine";
 export type FilterType =
   | "lowpass"
@@ -75,6 +77,7 @@ export const BASE_PARAMS = {
   ...FM_PARAMS,
   ...FILTER_PARAMS,
   ...ENGINE_PARAMS,
+  ...KICK_PARAMS,
   ...MODULATION_PARAMS,
   tune: [-24, 24, 0],
   unison: [1, 8, 1],
@@ -170,6 +173,7 @@ const TARGET_SPEC = {
   ...FM_TARGETS,
   ...FILTER_TARGETS,
   ...ENGINE_TARGETS,
+  ...KICK_TARGETS,
   distortion: destination("Saturation drive", "Track FX"), chorus: destination("Modulation FX mix", "Track FX"), delay: destination("Delay mix", "Track FX"), delayTime: destination("Delay time", "Track FX"), feedback: destination("Delay feedback", "Track FX"), reverb: destination("Reverb mix", "Track FX"), reverbSize: destination("Reverb decay", "Track FX"),
   ...Object.fromEntries(Object.keys(MODULATION_PARAMS).filter(key=>key.startsWith("modEnv")).map(key=>[key,destination(MODULATION_LABELS[key],"Modulation envelopes",true)])) as Record<keyof typeof MODULATION_PARAMS,ReturnType<typeof destination>>,
   pitch: destination("Pitch", "Global"),
@@ -617,6 +621,7 @@ export const ENGINES: {
   label: string;
   short: string;
   description: string;
+  category?: string;
 }[] = [
   {
     id: "subtractive",
@@ -671,6 +676,13 @@ export const ENGINES: {
     short: "PHYSICAL",
     description:
       "Karplus-Strong-Saitenmodell mit einstellbarer Dämpfung und Anregung.",
+  },
+  {
+    id: "kicks",
+    label: "LKTRN Kicks",
+    short: "KICKS",
+    description: "Acht Kick-Machines mit eigenem Pitch-Verlauf, Transienten und Overdrive.",
+    category: "Drums → Kick / Bass Drum",
   },
 ];
 export const NOTES = [
@@ -956,6 +968,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   makePatch({ name: "Clocked aurora", engine: "granular", grainSampleId: "grain-2-0", grainWindowShape: 1, grainAttack: .04, grainRelease: .08, grainSync: 1, grainSyncDivision: 1, grainQuantize: 4, grainPitch: 12, grainSize: .2, grainStereoMotion: .65, grainMotionRate: .12, grainDrift: .25, attack: .3, release: 1.8, cutoff: 9000, mods: [] }),
   makePatch({ name: "Stretched tape slice", engine: "sampler", sampleId: "sample-13-0", sampleRoot: 60, samplePlayback: 3, sampleLoop: true, sampleLoopCrossfade: .04, sampleStretchMode: 1, sampleStretch: 1.7, samplePingPong: 1, sampleSlices: 4, sampleSlice: 1, attack: .04, release: .6, cutoff: 9000, mods: [] }),
   makePatch({ name: "Coupled bow chamber", engine: "physical", excitation: "bow", bowPressure: .55, bowSpeed: .35, stringCoupling: .35, stringStiffness: .16, pickupPosition: .28, bodyFrequency: 360, bodyQ: 2.8, pickHardness: .35, damping: .998, attack: .1, sustain: .8, release: 1.1, cutoff: 7200, mods: [] }),
+  ...makeKickSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({
   name: "Init preset",

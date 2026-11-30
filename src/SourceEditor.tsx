@@ -1,4 +1,5 @@
 import EngineExtensions from "./EngineExtensions";
+import { KickControls, KickMachineSelect } from "./KickEditor";
 import { ENGINE_OPTIONS, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
@@ -111,6 +112,8 @@ export default function SourceEditor({
     number = (v: number) => v.toFixed(2);
   const isSample = p.engine === "sampler" || p.engine === "granular",
     dual = ["subtractive", "ring"].includes(p.engine);
+  const kickEditor = { patch: p, onParam, onCheckpoint, onLearn, knob };
+  const unison = Math.round(p.unison);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;
   const wave = (key: "wave" | "wave2", label: string) => (
@@ -127,6 +130,7 @@ export default function SourceEditor({
     </Select>
   );
   const basic: Record<Patch["engine"], ReactNode> = {
+    kicks: null,
     subtractive: (
       <>
         {knob("detune", "Detune", cents)}
@@ -179,6 +183,7 @@ export default function SourceEditor({
     ),
   };
   const extra: Record<Patch["engine"], ReactNode> = {
+    kicks: null,
     subtractive: (
       <>
         {knob("osc2Tune", "Osc 2 tune", semitone, false, 1)}
@@ -342,7 +347,10 @@ export default function SourceEditor({
           </h3>
           <span className="module-index">01</span>
         </div>
-        {p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
+        {p.engine === "kicks" ? <>
+          <KickMachineSelect {...kickEditor} />
+          <KickControls {...kickEditor} page="original" />
+        </> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
         <div className={`source-visuals ${dual ? "source-dual" : ""}`}>
           {dual ? (["wave", "wave2"] as const).map((key, i) => {
             const label = p.engine === "ring"
@@ -377,17 +385,17 @@ export default function SourceEditor({
         <div className="unison-section">
           <div className="synthesis-subheading">UNISON</div>
           <div className="unison-voices">
-            <Select label="Unison-Stimmen" parameterId="unison" value={p.unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+            <Select label="Unison-Stimmen" parameterId="unison" value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                 <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
               ))}
             </Select>
             <div className="unison-art" aria-hidden="true">
-              {Array.from({ length: Math.round(p.unison) }, (_, i) => (
+              {Array.from({ length: unison }, (_, i) => (
                 <i
                   key={i}
                   style={{
-                    left: `${50 + (p.unison === 1 ? 0 : (i / (p.unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
+                    left: `${50 + (unison === 1 ? 0 : (i / (unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
                     height: `${22 + Math.cos(i * 2) * 7}px`,
                   }}
                 />
@@ -405,6 +413,7 @@ export default function SourceEditor({
           <span className="module-index">02</span>
         </div>
         <div className="character-content">
+          {p.engine === "kicks" && <KickControls {...kickEditor} page="advanced" />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {p.engine === "ring" && (
             <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}

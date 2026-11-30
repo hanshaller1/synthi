@@ -78,13 +78,13 @@ function tooltip(state: ControlModulation, base: number, format: (v: number) => 
 /** Only this SVG layer is painted at frame rate. Native/base controls and their
  * handlers remain React-controlled; the audio code never calls React setters. */
 export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
-  id?:Param;base:number;scale:ControlScale;kind:"knob"|"slider";format:(v:number)=>string;baseTitle:string;
+  id?:Param;base:number;scale:ControlScale;kind:"knob"|"slider"|"select";format:(v:number)=>string;baseTitle:string;
 }){
   const context=useContext(Context),svg=useRef<SVGSVGElement>(null),badge=useRef<HTMLSpanElement>(null);
   const {min,max,log,power}=scale;
   useLayoutEffect(()=>{
     const root=svg.current;if(!root||!context||!id)return;
-    const store=context.store,host=kind==="knob"?root.parentElement:root.parentElement?.querySelector("input");
+    const store=context.store,host=kind==="knob"?root.parentElement:root.parentElement?.querySelector(kind==="select"?"select":"input");
     if(!host)return;
     const range=root.querySelector<SVGPathElement>(".modulation-range")!,band=root.querySelector<SVGPathElement>(".modulation-live-band")!;
     const dots=[...root.querySelectorAll<SVGElement>(".modulation-point")];
@@ -172,7 +172,7 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
   },[context,id,base,min,max,log,power,kind,format,baseTitle]);
   if(!id||!context)return null;
   return <>
-    <svg ref={svg} className={`modulation-overlay ${kind==="knob"?"knob-ring knob-modulation":"slider-modulation"}`} viewBox={kind==="knob"?"0 0 64 64":"0 0 100 14"} preserveAspectRatio={kind==="knob"?"xMidYMid meet":"none"} aria-hidden="true">
+    <svg ref={svg} className={`modulation-overlay ${kind==="knob"?"knob-ring knob-modulation":kind==="select"?"slider-modulation select-modulation":"slider-modulation"}`} viewBox={kind==="knob"?"0 0 64 64":"0 0 100 14"} preserveAspectRatio={kind==="knob"?"xMidYMid meet":"none"} aria-hidden="true">
       <path d={kind==="knob"?ARC:"M0 7H100"} className="modulation-range" pathLength="100"/>
       <path d={kind==="knob"?ARC:"M0 7H100"} className="modulation-live-band" pathLength="100"/>
       {Array.from({length:POINTS},(_,i)=>kind==="knob"?<circle key={i} className="modulation-point" r="2.2" style={{display:"none"}}/>:<line key={i} className="modulation-point" y1="3" y2="11" style={{display:"none"}}/>)}

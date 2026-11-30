@@ -1,4 +1,5 @@
 import type { Engine, Patch } from "./model";
+import { KICK_MACHINES, KICK_VOICE_DEFAULTS } from "./kick-config";
 
 type Recipe = Partial<Patch> & { name: string };
 type EightSounds = readonly [Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe];
@@ -7,7 +8,7 @@ const motion = { ...room, modulationMode: true };
 const echo = { ...room, delayMode: true };
 
 /** Hand-authored timbres. Separate recipes keep the original demo preset indices stable. */
-const recipes: Record<Exclude<Engine, "sampler">, EightSounds> = {
+const recipes: Record<Exclude<Engine, "sampler" | "kicks">, EightSounds> = {
   subtractive: [
     { name: "SUB · Rounded foundation", wave: "square", wave2: "triangle", mix: .22, pulseWidth: .42, sub: .3, cutoff: 720, filterAmount: 2.4, filterDecay: .22, filterSustain: 0, voiceMode: "mono", sustain: .3, release: .14 },
     { name: "SUB · Amber brass", wave: "sawtooth", wave2: "sawtooth", detune: 7, mix: .5, cutoff: 2100, filterAmount: 1.5, filterAttack: .07, filterDecay: .4, filterSustain: .4, attack: .04, sustain: .75, release: .32 },
@@ -80,6 +81,17 @@ const recipes: Record<Exclude<Engine, "sampler">, EightSounds> = {
   ],
 };
 
+const kickRecipes = [
+  { kickTune: -3, kickDecay: .36, kickSweep: .50, kickPunch: .43, kickSquareMod: .08, kickTriangleMod: .13, kickOverdrive: .16 },
+  { kickTune: -1, kickDecay: .32, kickSnap: .61, kickTick: .23, kickOverdrive: .3 },
+  { kickTune: 0, kickDecay: .53, kickSweepDepth: 25, kickSweepTime: .027, kickTransient: .14, kickOverdrive: .08 },
+  { kickTune: -2, kickDecay: .34, kickFmTune: 8, kickFmDecay: .064, kickFmAmount: .37, kickOverdrive: .18 },
+  { kickTune: 1, kickDecay: .28, kickSweepDepth: 29, kickPlasticType: 1, kickPlasticMod: .28, kickTick: .16 },
+  { kickTune: 0, kickDecay: .6, kickSweepDepth: 17, kickSweepTime: .021, kickClick: .18, kickDust: .18, kickOverdrive: .07 },
+  { kickTune: -1, kickDecay: .31, kickPhaseWave: 3, kickSweepDepth: 34, kickTick: .3, kickOverdrive: .17 },
+  { kickTune: 2, kickDecay: .4, kickSweepDepth: 16, kickSweepTime: .019, kickImpact: .54, kickOverdrive: .08 },
+] satisfies readonly Partial<Patch>[];
+
 export function makeSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
   return (Object.keys(recipes) as (keyof typeof recipes)[]).flatMap((engine) => recipes[engine].map((recipe) => make({
     engine, fmVersion: 2, sub: 0, noise: 0, mods: [], drive: .04,
@@ -87,4 +99,13 @@ export function makeSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] 
     attack: .008, decay: .45, sustain: .65, release: .6,
     ...recipe,
   })));
+}
+
+export function makeKickSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
+  return KICK_MACHINES.map(({ name }, kickMachine) => make({
+    name: "KICK · " + name, engine: "kicks", kickMachine,
+    sub: 0, level: .65, filterAmount: 0, mods: [],
+    ...KICK_VOICE_DEFAULTS,
+    ...kickRecipes[kickMachine],
+  }));
 }

@@ -55,6 +55,10 @@ const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[
 const targetNames = Object.fromEntries(
   Object.entries(MOD_TARGETS).map(([key, item]) => [key, item.label]),
 );
+const engineCategories = [...new Set(ENGINES.flatMap((engine) => engine.category ? [engine.category] : []))];
+const engineOption = (engine: typeof ENGINES[number]) => (
+  <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
+);
 const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
   resonance: { unit: "%", factor: 5 },
   pan: { unit: "%", factor: 100 },
@@ -75,6 +79,17 @@ const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = 
   tune: { unit: "st" },
   osc2Tune: { unit: "st" },
   grainPitch: { unit: "st" },
+  kickTune: { unit: "st" },
+  kickSweepDepth: { unit: "st" },
+  kickModernSweepDepth: { unit: "st" },
+  kickHardSweepDepth: { unit: "st" },
+  kickTransientPitch: { unit: "st" },
+  kickFmTune: { unit: "st" },
+  kickFmSweepDepth: { unit: "st" },
+  kickOscPhase: { unit: "°", factor: 360 },
+  kickFmPhase: { unit: "°", factor: 360 },
+  kickPhaseStart: { unit: "°", factor: 360 },
+  kickModRatio: { unit: "×" },
   sampleFine: { unit: "ct" },
   sampleSlice: { unit: "", offset: 1 },
   sampleStretch: { unit: "×" },
@@ -141,10 +156,11 @@ export default function Instrument(props: Props) {
               value={p.engine}
               onChange={(engine) => onPatch({ engine: engine as Patch["engine"] })}
             >
-              {ENGINES.map((engine) => (
-                <option key={engine.id} value={engine.id} title={engine.description}>
-                  {engine.label}
-                </option>
+              {ENGINES.filter((engine) => !engine.category).map(engineOption)}
+              {engineCategories.map((category) => (
+                <optgroup key={category} label={category}>
+                  {ENGINES.filter((engine) => engine.category === category).map(engineOption)}
+                </optgroup>
               ))}
             </Select>
         <div className="panel-tabs" role="tablist" aria-label="Instrument-Bereich">
