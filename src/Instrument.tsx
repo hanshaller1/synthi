@@ -7,7 +7,6 @@ import SourceEditor from "./SourceEditor";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
 import {
-  AudioLines,
   ChevronLeft,
   ChevronRight,
   Dices,
@@ -15,7 +14,6 @@ import {
   Radio,
   Save,
   SlidersHorizontal,
-  Sparkles,
   Waves,
 } from "lucide-react";
 import {
@@ -149,22 +147,23 @@ export default function Instrument(props: Props) {
                 </option>
               ))}
             </Select>
-        <div className="tabs" role="tablist" aria-label="Instrument-Bereich">
+        <div className="instrument-tabs" role="tablist" aria-label="Instrument-Bereich">
           {[
-            { id: "synth", label: "Synthesis", icon: AudioLines },
-            { id: "modulation", label: "Modulation", icon: SlidersHorizontal },
-            { id: "effects", label: "Effects", icon: Sparkles },
+            { id: "synth", label: "Synthesis" },
+            { id: "modulation", label: "Modulation" },
+            { id: "effects", label: "Effects" },
           ].map((t) => (
             <button
               key={t.id}
+              type="button"
               role="tab"
               aria-selected={tab === t.id}
-              className={tab === t.id ? "active" : ""}
               onClick={() => setTab(t.id)}
             >
-              <t.icon size={13} />
               {t.label}
-              {t.id === "modulation" && <small>{p.mods.length}</small>}
+              {t.id === "modulation" && p.mods.length > 0 && (
+                <small>{p.mods.length}<span className="sr-only"> Modulationsrouten</span></small>
+              )}
             </button>
           ))}
         </div>
