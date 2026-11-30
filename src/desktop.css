@@ -330,7 +330,12 @@ body, #root { overflow: hidden; }
 
 /* The expanded page scrolls as a whole; the former four-column rule must not
    constrain the new envelope row or the full-width 24-route matrix. */
-.studio-viewport .modulation-layout.expanded-modulation { display: flex; flex-direction: column; overflow: auto; }
+.studio-viewport .modulation-layout.expanded-modulation {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
 .studio-viewport .modulation-layout.expanded-modulation .lfo-grid,
 .studio-viewport .modulation-layout.expanded-modulation .mod-source-grid { display: grid; grid-template-columns: repeat(3,minmax(250px,1fr)); flex: 0 0 auto; gap: 0; }
 .studio-viewport .modulation-layout.expanded-modulation .module { overflow: visible; flex: 0 0 auto; }
