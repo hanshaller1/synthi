@@ -210,6 +210,9 @@ body, #root { overflow: hidden; }
 .studio-viewport .step-pages { gap: 5px; font: 9px var(--mono); }
 .studio-viewport .step-pages .icon-button { width: 25px; height: 25px; }
 .studio-viewport .sequence-track-label:disabled { opacity: .75; cursor: default; }
+.studio-viewport .sequence-track-label > span { color: var(--step-color); font-size: 10px; }
+.studio-viewport .sequencer .timeline-heading > span { font-size: 10px; }
+.sequencer-empty > .select-wrap { margin-top: 6px; max-width: 260px; }
 .piano-step-preview { position: relative; height: 100%; min-height: 30px; max-height: 64px; overflow: hidden; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); }
 .piano-step-preview > span { position: absolute; right: 6px; top: 3px; z-index: 2; font: 7px var(--mono); letter-spacing: 1px; color: var(--muted); opacity: .65; pointer-events: none; }
 .piano-step-preview > i { position: absolute; height: 3px; min-width: 2px; background: var(--step-color); border-radius: 1px; }
@@ -273,7 +276,7 @@ body, #root { overflow: hidden; }
 .filter-curve-0 { color: #a8b59a; stroke: #a8b59a; }
 .filter-curve-1 { color: #e5ac86; stroke: #e5ac86; }
 .filter-curve-2 { color: #8fbacb; stroke: #8fbacb; }
-.filter-response-legend { justify-content: center; gap: 14px; }
+.studio-viewport .filter-module .filter-response .filter-response-legend { justify-content: center; gap: 14px; font-size: 10px; }
 .filter-select-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .studio-viewport .filter-select-grid select { width: 100%; min-width: 0; padding: 6px 20px 6px 6px; font-size: 10px; }
 .filter-select-grid .select-wrap:only-child { grid-column: 1 / -1; }

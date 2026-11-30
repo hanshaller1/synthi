@@ -1698,7 +1698,14 @@ h1 > i {
   gap: 7px;
   text-align: left;
   min-width: 0;
-  padding: 0 1px;
+  padding: 3px 5px;
+  background: color-mix(in srgb, var(--step-color) 12%, var(--surface-low));
+  border-left: 2px solid color-mix(in srgb, var(--step-color) 60%, var(--surface-low));
+  border-radius: 3px;
+}
+.sequence-track.selected .sequence-track-label {
+  background: color-mix(in srgb, var(--step-color) 24%, var(--surface-low));
+  border-left-color: var(--step-color);
 }
 .sequence-track-label > i {
   height: 4px;
@@ -1731,6 +1738,11 @@ h1 > i {
 .step {
   position: relative;
   height: 31px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
   border: 1px solid #55624d;
   background: linear-gradient(145deg, #363935, #2f322e);
   border-radius: 3px;
@@ -1753,12 +1765,15 @@ h1 > i {
   letter-spacing: -0.2px;
 }
 .step.enabled {
-  background: color-mix(in srgb, var(--step-color) 18%, #353834);
-  border-color: color-mix(in srgb, var(--step-color) 65%, #41443f);
-  color: var(--step-color);
+  background: color-mix(in srgb, var(--step-color) 43%, #262b25);
+  border-color: color-mix(in srgb, var(--step-color) 72%, #41443f);
+  color: #f1f2e9;
   box-shadow:
     0 1px 2px #0002,
     inset 0 1px 0 #ffffff0a;
+}
+.step.enabled:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--step-color) 52%, #262b25);
 }
 .step.enabled > b {
   position: absolute;
@@ -1776,7 +1791,8 @@ h1 > i {
   outline-offset: 2px;
   z-index: 3;
 }
-.step.playhead {
+.step.playhead,
+.step.playhead:hover:not(:disabled) {
   background: #d4d8c6;
   color: #272a26;
   border-color: #e4e8d9;

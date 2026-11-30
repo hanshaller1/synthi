@@ -32,14 +32,14 @@ function LockValue({ label, value, min, max, integral, onChange }: {
     }} />;
 }
 
-export function LockControls({ locks, patch, onSet }: {
-  locks: Partial<Numbers>; patch: Patch; onSet: (key: Param, value: number | null) => void;
+export function LockControls({ locks, patch, onSet, showHeading = true }: {
+  locks: Partial<Numbers>; patch: Patch; onSet: (key: Param, value: number | null) => void; showHeading?: boolean;
 }) {
   const [addLock, setAddLock] = useState<Param>("cutoff");
   const available = LOCK_PARAMS.filter(visibleFmTarget);
   const group = (key: Param) => PARAMETER_REGISTRY[key].group;
   return <ModulationPatchScope patch={patch} locks={locks}>
-    <span className="lock-heading"><LockKeyhole size={13} /> PARAMETER LOCKS</span>
+    {showHeading && <span className="lock-heading"><LockKeyhole size={13} /> PARAMETER LOCKS</span>}
     {Object.entries(locks).map(([name, value]) => {
       const key = name as Param, min = PARAMS[key][0], max = key === "sampleSlice" ? sampleSliceSelection(locks.sampleSlices ?? patch.sampleSlices, 0).sampleSlices - 1 : PARAMS[key][1];
       const log = min > 0 && max / min >= 100 && !integral.has(key);

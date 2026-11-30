@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Undo2, Redo2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
-import { IconButton, Select } from "./components";
+import { Disclosure, IconButton, Select } from "./components";
 import { MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
 import type { ScaleConfig, Condition, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, newNoteId } from "./sequence";
@@ -24,16 +24,21 @@ type Props = {
 type Gesture = {
   kind: "draw" | "move" | "left" | "right" | "select" | "velocity" | "pan";
   x: number; y: number; base: PianoNote[]; ids: Set<string>; changed: boolean;
-  originals: PianoNote[]; pointer: number; scrollLeft?: number; scrollTop?: number; preview?: string;
+  originals: PianoNote[]; pointer: number; scrollLeft?: number; scrollTop?: number; preview?: string; velocityNote?: string;
 };
 const KEY = 58, TOP = 42;
+const MIN_ZOOM = 1, MAX_MANUAL_ZOOM = 240;
+const MIDI_PITCHES = Array.from({ length: 128 }, (_, i) => 127 - i);
 const black = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
 export default function PianoRoll(p: Props) {
   const [selected, setSelected] = useState(new Set<string>());
-  const [rowHeight, setRowHeight] = useState(20), [fold, setFold] = useState(false);
+  const [manualRowHeight, setManualRowHeight] = useState<number | null>(null);
+  const [fold, setFold] = useState(false);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [toolDialog, setToolDialog] = useState<"generate" | "transform" | "humanize" | null>(null);
   const closeTools = useCallback(() => setToolDialog(null), []);
-  const [snap, setSnap] = useState(0.25), [zoom, setZoom] = useState(48);
+  const [snap, setSnap] = useState(1);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [tool, setTool] = useState<"draw" | "select" | "erase" | "pan">("draw");
   const [defaultLength, setDefaultLength] = useState(1), [cursor, setCursor] = useState(0);
   const [draft, setDraft] = useState<PianoNote[] | null>(null);
@@ -50,12 +55,25 @@ export default function PianoRoll(p: Props) {
   const notes = draft ?? p.pattern.notes;
   const scale = p.pattern.scale;
   const rows = useMemo(() => {
+    if (!fold) return MIDI_PITCHES;
     const used = new Set(p.pattern.notes.map((n) => n.note));
     if (!used.size) used.add(scalePitch(60, scale));
-    return Array.from({ length: 128 }, (_, i) => 127 - i).filter((n) => !fold || used.has(n) || (scale.enabled && inScale(n, scale)));
+    const low = Math.floor(Math.min(...used) / 12) * 12;
+    const high = Math.floor(Math.max(...used) / 12) * 12 + 11;
+    return MIDI_PITCHES.filter((n) => used.has(n) || (scale.enabled && n >= low && n <= high && inScale(n, scale)));
   }, [fold, p.pattern.notes, scale]);
+  const fittedZoom = viewportSize.width ? Math.max(MIN_ZOOM, (viewportSize.width - KEY) / p.pattern.length) : 48;
+  const maxZoom = Math.max(MAX_MANUAL_ZOOM, fittedZoom, manualZoom ?? 0);
+  const zoom = manualZoom ?? fittedZoom;
+  const rowHeight = manualRowHeight ?? (fold ? clamp((viewportSize.height - TOP) / rows.length, 20, 48) : 20);
   const rowIndex = (note: number) => rows.indexOf(note);
-  const pitchAt = (y: number) => scalePitch(rows[clamp(Math.floor(y / rowHeight), 0, rows.length - 1)], scale);
+  const snapPitchToRows = (pitch: number) => {
+    const snapped = scalePitch(pitch, scale);
+    if (!fold || rows.includes(snapped)) return snapped;
+    const inRange = rows.filter((row) => inScale(row, scale));
+    return inRange.reduce((closest, row) => Math.abs(row - pitch) < Math.abs(closest - pitch) ? row : closest, inRange[0] ?? pitch);
+  };
+  const pitchAt = (y: number) => snapPitchToRows(rows[clamp(Math.floor(y / rowHeight), 0, rows.length - 1)]);
   const zoomAnchor = useRef<{ unit?: number; x?: number; row?: number; y?: number } | null>(null);
   const rulerDrag = useRef<{ x: number; y: number; zoom: number; unit: number; changed: boolean } | null>(null);
   const audition = (value: PianoNote[]) => { for (const n of value.slice(0, 8)) p.onAudition(n.note, n.velocity); };
@@ -63,8 +81,8 @@ export default function PianoRoll(p: Props) {
     const v = viewport.current; if (!v) return;
     const ax = x ?? (v.clientWidth - KEY) / 2, ay = y ?? (v.clientHeight - TOP) / 2;
     zoomAnchor.current = { unit: (v.scrollLeft + ax) / zoom, x: ax, row: (v.scrollTop + ay) / rowHeight, y: ay };
-    setZoom(clamp(next, 4, 240));
-    if (nextHeight !== undefined) setRowHeight(clamp(nextHeight, 10, 48));
+    if (nextHeight === undefined) setManualZoom(clamp(next, MIN_ZOOM, maxZoom));
+    else setManualRowHeight(clamp(nextHeight, 10, 48));
   };
   useLayoutEffect(() => {
     const v = viewport.current, anchor = zoomAnchor.current;
@@ -73,11 +91,22 @@ export default function PianoRoll(p: Props) {
     if (anchor.row !== undefined) v.scrollTop = anchor.row * rowHeight - anchor.y!;
     zoomAnchor.current = null;
   }, [zoom, rowHeight]);
+  useLayoutEffect(() => {
+    const v = viewport.current;
+    if (!v) return;
+    const measure = () => {
+      const width = v.clientWidth, height = v.clientHeight;
+      setViewportSize((previous) => previous.width === width && previous.height === height ? previous : { width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(v);
+    return () => observer.disconnect();
+  }, []);
   const fit = () => {
-    const v = viewport.current; if (!v) return;
-    zoomAnchor.current = { unit: 0, x: 0 };
-    const next = clamp((v.clientWidth - KEY - 18) / p.pattern.length, 4, 240);
-    setZoom(next); v.scrollLeft = 0;
+    zoomAnchor.current = null;
+    setManualZoom(null);
+    if (viewport.current) viewport.current.scrollLeft = 0;
   };
   useEffect(() => {
     const v = viewport.current; if (!v) return;
@@ -89,12 +118,16 @@ export default function PianoRoll(p: Props) {
     };
     v.addEventListener("wheel", wheel, { passive: false });
     return () => v.removeEventListener("wheel", wheel);
-  }, [zoom, rowHeight]);
+  }, [zoom, rowHeight, maxZoom]);
   const selection = notes.filter((n) => selected.has(n.id)), first = selection[0];
   const units = Math.max(p.pattern.length, Math.ceil(Math.max(0, ...notes.map((n) => n.start + Math.min(n.duration, MAX_STEPS - n.start)))));
   const width = units * zoom;
   const quantize = (value: number) => snap ? Math.round(value / snap) * snap : Math.round(value * 1000) / 1000;
   const minimum = snap || 0.01;
+  const snapStart = (position: number) => clamp(quantize(position), 0,
+    snap ? (Math.ceil(p.pattern.length / snap) - 1) * snap : p.pattern.length - .001);
+  const velocityNote = gesture.current?.velocityNote;
+  const liveVelocity = velocityNote ? notes.find((note) => note.id === velocityNote)?.velocity : undefined;
   const previewDraft = (value: PianoNote[] | null) => { draftRef.current = value; setDraft(value); };
   const commit = (value: PianoNote[]) => {
     if (value.length > 4096) { setMessage("Maximal 4096 Noten pro Pattern."); return; }
@@ -147,7 +180,7 @@ export default function PianoRoll(p: Props) {
   const backgroundDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".roll-note")) return;
     grid.current?.focus({ preventScroll: true });
-    const { x, y } = point(e), start = clamp(quantize(x / zoom), 0, p.pattern.length - 0.001);
+    const { x, y } = point(e), start = snapStart(x / zoom);
     setCursor(start);
     if (tool === "pan") { startGesture(e, "pan", new Set()); return; }
     if (tool === "erase") return;
@@ -210,13 +243,14 @@ export default function PianoRoll(p: Props) {
       delta = clamp(delta, -Math.min(...g.originals.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...g.originals.map((n) => n.start)));
       pitch = clamp(pitch, Math.max(...g.originals.map((n) => rowIndex(n.note))) - rows.length + 1, Math.min(...g.originals.map((n) => rowIndex(n.note))));
     }
-    if (g.kind === "left") delta = clamp(delta, Math.max(-Math.min(...g.originals.map((n) => n.start)), Math.max(...g.originals.map((n) => n.duration - 256))), Math.min(MAX_STEPS - .001 - Math.max(...g.originals.map((n) => n.start)), ...g.originals.map((n) => n.duration - minimum)));
-    if (g.kind === "right") delta = Math.max(delta, minimum - Math.min(...g.originals.map((n) => n.duration)));
+    const resizeMinimum = Math.min(minimum, ...g.originals.map((n) => n.duration));
+    if (g.kind === "left") delta = clamp(delta, Math.max(-Math.min(...g.originals.map((n) => n.start)), Math.max(...g.originals.map((n) => n.duration - 256))), Math.min(MAX_STEPS - .001 - Math.max(...g.originals.map((n) => n.start)), ...g.originals.map((n) => n.duration - resizeMinimum)));
+    if (g.kind === "right") delta = Math.max(delta, resizeMinimum - Math.min(...g.originals.map((n) => n.duration)));
     const value = g.base.map((n) => {
       if (!g.ids.has(n.id)) return n;
-      if (g.kind === "move") return { ...n, start: n.start + delta, note: pitch ? scalePitch(rows[rowIndex(n.note) - pitch], scale) : n.note };
+      if (g.kind === "move") return { ...n, start: n.start + delta, note: pitch ? snapPitchToRows(rows[rowIndex(n.note) - pitch]) : n.note };
       if (g.kind === "left") return { ...n, start: n.start + delta, duration: n.duration - delta };
-      if (g.kind === "right") return { ...n, duration: clamp(n.duration + delta, minimum, 256) };
+      if (g.kind === "right") return { ...n, duration: clamp(n.duration + delta, resizeMinimum, 256) };
       if (g.kind === "draw") return { ...n, duration: clamp(quantize(x / zoom - n.start), minimum, MAX_STEPS - n.start) };
       if (g.kind === "velocity") return { ...n, velocity: clamp(n.velocity - (e.clientY - g.y) / 100, 0.01, 1) };
       return n;
@@ -299,31 +333,40 @@ export default function PianoRoll(p: Props) {
         <IconButton label="Track stoppen und zur Startmarkierung zurücksetzen" disabled={p.playbackState === "stopped"} onClick={p.onStop}><Square size={13} fill="currentColor" /></IconButton>
         <IconButton label={range.loop ? "Loop an · Bereich wiederholen" : "Loop aus · Bereich einmal spielen"} active={range.loop} onClick={() => p.onPlayback({ ...range, loop: !range.loop })}><Repeat2 size={16} /></IconButton>
       </div>
-      <button className={`small-button ${scale.enabled ? "on" : ""}`} aria-pressed={scale.enabled} onClick={() => p.onScale({ ...scale, enabled: !scale.enabled })}>Scale</button>
-      <Select label="Skalen-Grundton" value={scale.root} onChange={(v) => p.onScale({ ...scale, root: +v })}>{["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"].map((n, i) => <option key={n} value={i}>{n}</option>)}</Select>
-      <Select label="Skala" value={scale.name} onChange={(v) => p.onScale({ ...scale, name: v as ScaleConfig["name"] })}>{Object.entries(SCALES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</Select>
-      <IconButton label="Fold · Nur verwendete Töne und aktive Skala anzeigen" active={fold} onClick={() => setFold(!fold)}><Filter size={15} /></IconButton>
-      <IconButton label="Generieren · Melodie, Euclid-Rhythmus, Arpeggio" onClick={() => setToolDialog("generate")}><Wand2 size={15} /></IconButton>
-      <IconButton label="Transformieren · Spiegeln, Legato, Strecken, Rotieren" onClick={() => setToolDialog("transform")}><FlipHorizontal2 size={15} /></IconButton>
-      <IconButton label="Humanize · Timing, Velocity und Länge variieren" onClick={() => setToolDialog("humanize")}><Shuffle size={15} /></IconButton>
-      <span className="roll-toolbar-divider" />
+      <div className="roll-toolbar-group roll-scale-controls" role="group" aria-label="Skala und Tonumfang">
+        <button className={`small-button ${scale.enabled ? "on" : ""}`} aria-pressed={scale.enabled} title="Aktiviert Skalenmarkierungen und rastet neue Noten auf Skalentöne ein" onClick={() => p.onScale({ ...scale, enabled: !scale.enabled })}>Scale</button>
+        <Select label="Skalen-Grundton" value={scale.root} onChange={(v) => p.onScale({ ...scale, root: +v })}>{["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"].map((n, i) => <option key={n} value={i}>{n}</option>)}</Select>
+        <Select label="Skala" value={scale.name} onChange={(v) => p.onScale({ ...scale, name: v as ScaleConfig["name"] })}>{Object.entries(SCALES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</Select>
+        <IconButton label="Fold · Verwendete Töne und Skala im Tonumfang anzeigen" active={fold} onClick={() => { setFold(!fold); setManualRowHeight(null); }}><Filter size={15} /></IconButton>
+      </div>
+      <div className="roll-toolbar-group" role="group" aria-label="Notenwerkzeuge">
+        <IconButton label="Generieren · Melodie, Euclid-Rhythmus, Arpeggio" onClick={() => setToolDialog("generate")}><Wand2 size={15} /></IconButton>
+        <IconButton label="Transformieren · Spiegeln, Legato, Strecken, Rotieren" onClick={() => setToolDialog("transform")}><FlipHorizontal2 size={15} /></IconButton>
+        <IconButton label="Humanize · Timing, Velocity und Länge variieren" onClick={() => setToolDialog("humanize")}><Shuffle size={15} /></IconButton>
+      </div>
       <div className="roll-tools" aria-label="Piano-Roll-Werkzeug">
         {([{ id: "draw", label: "Zeichnen", icon: Pencil }, { id: "select", label: "Auswahl", icon: MousePointer2 }, { id: "erase", label: "Radieren", icon: Eraser }, { id: "pan", label: "Hand · Ausschnitt verschieben", icon: Hand }] as const).map((t) => <IconButton key={t.id} label={t.label} active={tool === t.id} onClick={() => setTool(t.id)}><t.icon size={15} /></IconButton>)}
       </div>
-      <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? `1/${p.pattern.division / v}` : "Frei"}</option>)}</Select></label>
-      <label>Länge <input aria-label="Neue Notenlänge in Steps" type="number" min=".01" max="256" step={snap || .01} value={defaultLength} onChange={(e) => setDefaultLength(clamp(+e.target.value || .01, .01, 256))} /></label>
-      <button className="small-button" onClick={() => { const n = makeNote(clamp(cursor, 0, p.pattern.length - .001), scalePitch(first?.note ?? 60, scale), defaultLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
-      <IconButton label="Noten kopieren (Ctrl+C)" disabled={!selection.length} onClick={copy}><Copy size={14} /></IconButton>
-      <IconButton label="Noten am Cursor einfügen (Ctrl+V)" disabled={!p.clipboard.length} onClick={() => insert(p.clipboard, cursor)}><ClipboardPaste size={14} /></IconButton>
-      <IconButton label="Auswahl duplizieren (Ctrl/Cmd+D)" disabled={!selection.length} onClick={duplicate}><CopyPlus size={15} /></IconButton>
-      <IconButton label="Auswahl auf das Raster quantisieren" disabled={!selection.length || !snap} onClick={() => commit(notes.map((n) => selected.has(n.id) ? { ...n, start: clamp(quantize(n.start + n.micro), 0, (MAX_STEPS - .001)), duration: Math.max(minimum, quantize(n.duration)), micro: 0 } : n))}><Grid2X2 size={15} /></IconButton>
-      <IconButton label="Auswahl löschen" disabled={!selection.length} onClick={remove}><Trash2 size={14} /></IconButton>
-      <IconButton label="Rückgängig (Ctrl+Z)" disabled={!p.canUndo} onClick={p.onUndo}><Undo2 size={14} /></IconButton>
-      <IconButton label="Wiederholen (Ctrl+Shift+Z)" disabled={!p.canRedo} onClick={p.onRedo}><Redo2 size={14} /></IconButton>
-      <IconButton label="Horizontal herauszoomen" disabled={zoom <= 4} onClick={() => zoomAt(zoom / 1.25)}><Minus size={14} /></IconButton>
-      <IconButton label="Horizontal hineinzoomen" disabled={zoom >= 240} onClick={() => zoomAt(zoom * 1.25)}><Plus size={14} /></IconButton>
-      <button className="small-button" title="Pattern in Fenster einpassen (H)" onClick={fit}>Fit</button>
-      <IconButton label="Follow · Ansicht folgt bei Wiedergabe dem Abspielkopf" active={follow} onClick={() => setFollow(!follow)}><LocateFixed size={15} /></IconButton>
+      <div className="roll-toolbar-group roll-entry-controls" role="group" aria-label="Raster und neue Noten">
+        <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? `1/${p.pattern.division / v}` : "Frei"}</option>)}</Select></label>
+        <label title="Die zuletzt gezogene Länge gilt für die nächste Note.">Länge <input aria-label="Neue Notenlänge in Steps" type="number" min=".01" max="256" step={snap || .01} value={defaultLength} onChange={(e) => setDefaultLength(clamp(+e.target.value || .01, .01, 256))} /></label>
+        <button className="small-button" onClick={() => { const n = makeNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale), defaultLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
+      </div>
+      <div className="roll-toolbar-group" role="group" aria-label="Auswahl bearbeiten">
+        <IconButton label="Noten kopieren (Ctrl+C)" disabled={!selection.length} onClick={copy}><Copy size={14} /></IconButton>
+        <IconButton label="Noten am Cursor einfügen (Ctrl+V)" disabled={!p.clipboard.length} onClick={() => insert(p.clipboard, cursor)}><ClipboardPaste size={14} /></IconButton>
+        <IconButton label="Auswahl duplizieren (Ctrl/Cmd+D)" disabled={!selection.length} onClick={duplicate}><CopyPlus size={15} /></IconButton>
+        <IconButton label="Auswahl auf das Raster quantisieren" disabled={!selection.length || !snap} onClick={() => commit(notes.map((n) => selected.has(n.id) ? { ...n, start: clamp(quantize(n.start + n.micro), 0, (MAX_STEPS - .001)), duration: Math.max(minimum, quantize(n.duration)), micro: 0 } : n))}><Grid2X2 size={15} /></IconButton>
+        <IconButton label="Auswahl löschen" disabled={!selection.length} onClick={remove}><Trash2 size={14} /></IconButton>
+        <IconButton label="Rückgängig (Ctrl+Z)" disabled={!p.canUndo} onClick={p.onUndo}><Undo2 size={14} /></IconButton>
+        <IconButton label="Wiederholen (Ctrl+Shift+Z)" disabled={!p.canRedo} onClick={p.onRedo}><Redo2 size={14} /></IconButton>
+      </div>
+      <div className="roll-toolbar-group" role="group" aria-label="Zoom und Abspielkopf">
+        <IconButton label="Horizontal herauszoomen" disabled={zoom <= MIN_ZOOM} onClick={() => zoomAt(zoom / 1.25)}><Minus size={14} /></IconButton>
+        <IconButton label="Horizontal hineinzoomen" disabled={zoom >= maxZoom} onClick={() => zoomAt(zoom * 1.25)}><Plus size={14} /></IconButton>
+        <button className={`small-button ${manualZoom === null ? "on" : ""}`} aria-pressed={manualZoom === null} title="Pattern in Fenster einpassen (H)" onClick={fit}>Fit</button>
+        <IconButton label="Follow · Ansicht folgt bei Wiedergabe dem Abspielkopf" active={follow} onClick={() => setFollow(!follow)}><LocateFixed size={15} /></IconButton>
+      </div>
     </div>
     <div className="roll-viewport" ref={viewport} onScroll={() => { if (velocityViewport.current && viewport.current) velocityViewport.current.scrollLeft = viewport.current.scrollLeft; }}>
       <div className="roll-content" style={{ width: KEY + width, height: TOP + rows.length * rowHeight }}>
@@ -344,12 +387,12 @@ export default function PianoRoll(p: Props) {
             const g = rulerDrag.current, v = viewport.current; if (!g || !v) return;
             if (!g.changed && Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) < 3) return;
             g.changed = true;
-            const next = clamp(g.zoom * Math.exp((e.clientY - g.y) * .015), 4, 240);
+            const next = clamp(g.zoom * Math.exp((e.clientY - g.y) * .015), MIN_ZOOM, maxZoom);
             const x = e.clientX - v.getBoundingClientRect().left - KEY;
-            zoomAnchor.current = { unit: g.unit, x }; setZoom(next);
+            zoomAnchor.current = { unit: g.unit, x }; setManualZoom(next);
             v.scrollLeft = g.unit * next - x;
           }}
-          onPointerUp={() => { const g = rulerDrag.current; if (g && !g.changed) setCursor(clamp(quantize(g.unit), 0, p.pattern.length - .001)); rulerDrag.current = null; }}
+          onPointerUp={() => { const g = rulerDrag.current; if (g && !g.changed) setCursor(snapStart(g.unit)); rulerDrag.current = null; }}
           onPointerCancel={() => { rulerDrag.current = null; }} onLostPointerCapture={() => { rulerDrag.current = null; }}>
           <div className={`roll-range ${range.loop ? "looping" : ""}`} style={{ left: KEY + range.start * zoom, width: (range.end - range.start) * zoom }} />
           {(["start", "end"] as const).map((side) => <button key={side} className={`roll-marker ${side}`} role="slider" tabIndex={0}
@@ -399,36 +442,46 @@ export default function PianoRoll(p: Props) {
     </div>
     <div className="roll-velocity-viewport" ref={velocityViewport}>
       <div className="roll-velocity" style={{ width: KEY + width }} onPointerMove={(e) => {
-        const g = gesture.current; if (!g || g.kind !== "velocity") return;
+        const g = gesture.current; if (!g || g.kind !== "velocity" || g.pointer !== e.pointerId) return;
         g.changed = true;
         previewDraft(g.base.map((n) => g.ids.has(n.id) ? { ...n, velocity: clamp(n.velocity - (e.clientY - g.y) / 80, .01, 1) } : n));
       }} onPointerUp={() => finish()} onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)}>
-        <span className="velocity-label">VEL</span>
+        <span className="velocity-label">VEL
+          {liveVelocity !== undefined && <output aria-live="off">{Math.round(liveVelocity * 100)}%</output>}
+        </span>
         {notes.map((n) => <button key={n.id} className={`velocity-bar ${selected.has(n.id) ? "selected" : ""}`} aria-label={`Velocity ${noteName(n.note)} bei Step ${n.start + 1}`} title={`${Math.round(n.velocity * 100)}% · vertikal ziehen`}
           style={{ left: KEY + n.start * zoom, height: `${Math.max(8, n.velocity * 90)}%`, width: Math.max(5, Math.min(12, zoom * .2)) }}
-          onPointerDown={(e) => { const ids = selected.has(n.id) ? new Set(selected) : new Set([n.id]); setSelected(ids); startGesture(e, "velocity", ids); gesture.current!.y = e.clientY; }} />)}
+          onPointerDown={(e) => { const ids = selected.has(n.id) ? new Set(selected) : new Set([n.id]); setSelected(ids); startGesture(e, "velocity", ids); Object.assign(gesture.current!, { y: e.clientY, velocityNote: n.id }); }} />)}
       </div>
     </div>
-    <div className="roll-inspector" aria-label="Noten-Inspector und Parameter-Locks">
-      <strong>{selection.length ? `${selection.length} ${selection.length === 1 ? "Note" : "Noten"}` : "Keine Auswahl"}</strong>
-      {first && <>
-        <label>Note <Select label="Piano-Note" value={first.note} onChange={(v) => transpose(+v - first.note)}>{Array.from({ length: 128 }, (_, n) => <option key={n} value={n}>{noteName(n)}</option>)}</Select></label>
-        <label>Start <input aria-label="Notenstart in Steps (ab 1)" type="number" min="1" max={MAX_STEPS + .999} step={snap || .01} value={+(first.start + 1).toFixed(3)} onChange={(e) => {
-          const delta = clamp((+e.target.value || 1) - 1 - first.start, -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
-          const value = notes.map((n) => selected.has(n.id) ? { ...n, start: n.start + delta } : n);
-        audition(value.filter((n) => selected.has(n.id))); commit(value);
-        }} /></label>
-        <label>Länge <input aria-label="Notendauer in Steps" type="number" min=".01" max="256" step={snap || .01} value={+first.duration.toFixed(3)} onChange={(e) => editSelected({ duration: clamp(+e.target.value || .01, .01, 256) })} /></label>
-        <label>Velocity <input aria-label="Noten-Velocity" type="number" min="1" max="100" value={Math.round(first.velocity * 100)} onChange={(e) => editSelected({ velocity: clamp(+e.target.value / 100, .01, 1) })} /></label>
-        <label>Chance % <input aria-label="Noten-Wahrscheinlichkeit" type="number" min="0" max="100" value={Math.round(first.probability * 100)} onChange={(e) => editSelected({ probability: clamp(+e.target.value / 100, 0, 1), group: undefined })} /></label>
-        <label>Micro <input aria-label="Noten-Microtiming in Steps" type="number" min="-3.6" max="3.6" step=".01" value={+first.micro.toFixed(3)} onChange={(e) => editSelected({ micro: clamp(+e.target.value, -3.6, 3.6) })} /></label>
-        <label>Bedingung <Select label="Noten-Bedingung" value={first.condition} onChange={(v) => editSelected({ condition: v as Condition, group: undefined })}>{["always", "1:2", "2:2", "1:4", "fill", "!fill"].map((v) => <option key={v} value={v}>{v}</option>)}</Select></label>
-      </>}
-    {first && <LockControls locks={first.locks} patch={p.patch} onSet={(key, value) => commit(notes.map((n) => {
-      if (!selected.has(n.id)) return n;
-      const locks = { ...n.locks }; if (value === null) delete locks[key]; else locks[key] = value;
-      return { ...n, locks };
-    }))} />}
+    <div className="roll-inspector" aria-label="Noten-Inspector">
+      <div className="roll-note-fields" role="group" aria-label="Notendaten">
+        <strong>{selection.length ? `${selection.length} ${selection.length === 1 ? "Note" : "Noten"}` : "Keine Auswahl"}</strong>
+        {first && <>
+          <label>Note <Select label="Piano-Note" value={first.note} onChange={(v) => transpose(+v - first.note)}>{Array.from({ length: 128 }, (_, n) => <option key={n} value={n}>{noteName(n)}</option>)}</Select></label>
+          <label>Start <input aria-label="Notenstart in Steps (ab 1)" type="number" min="1" max={MAX_STEPS + .999} step={snap || .01} value={+(first.start + 1).toFixed(3)} onChange={(e) => {
+            const delta = clamp((+e.target.value || 1) - 1 - first.start, -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
+            const value = notes.map((n) => selected.has(n.id) ? { ...n, start: n.start + delta } : n);
+            audition(value.filter((n) => selected.has(n.id))); commit(value);
+          }} /></label>
+          <label>Länge <input aria-label="Notendauer in Steps" type="number" min=".01" max="256" step={snap || .01} value={+first.duration.toFixed(3)} onChange={(e) => editSelected({ duration: clamp(+e.target.value || .01, .01, 256) })} /></label>
+          <label>Velocity <input aria-label="Noten-Velocity" type="number" min="1" max="100" value={Math.round(first.velocity * 100)} onChange={(e) => editSelected({ velocity: clamp(+e.target.value / 100, .01, 1) })} /></label>
+          <label>Chance % <input aria-label="Noten-Wahrscheinlichkeit" type="number" min="0" max="100" value={Math.round(first.probability * 100)} onChange={(e) => editSelected({ probability: clamp(+e.target.value / 100, 0, 1), group: undefined })} /></label>
+          <label>Micro <input aria-label="Noten-Microtiming in Steps" type="number" min="-3.6" max="3.6" step=".01" value={+first.micro.toFixed(3)} onChange={(e) => editSelected({ micro: clamp(+e.target.value, -3.6, 3.6) })} /></label>
+          <label>Bedingung <Select label="Noten-Bedingung" value={first.condition} onChange={(v) => editSelected({ condition: v as Condition, group: undefined })}>{["always", "1:2", "2:2", "1:4", "fill", "!fill"].map((v) => <option key={v} value={v}>{v}</option>)}</Select></label>
+        </>}
+      </div>
+      {first && <Disclosure className="roll-locks" title={<>Parameter Locks <span>{Object.keys(first.locks).length}</span></>}>
+        <div className="roll-lock-controls">
+          <LockControls showHeading={false} locks={first.locks} patch={p.patch} onSet={(key, value) => commit(notes.map((n) => {
+            if (!selected.has(n.id)) return n;
+            const locks = { ...n.locks };
+            if (value === null) delete locks[key];
+            else locks[key] = value;
+            return { ...n, locks };
+          }))} />
+        </div>
+      </Disclosure>}
     </div>
     {(message || outOfRange > 0) && <div className="roll-status" role="status"><span>{message || `${outOfRange} Noten außerhalb der Loop-Länge bleiben gespeichert.`}</span>{message && <button aria-label="Hinweis schließen" onClick={() => setMessage("")}>×</button>}</div>}
     {toolDialog && <PianoTools pattern={p.pattern} selection={selected} page={toolDialog} onClose={closeTools} onApply={commit} />}

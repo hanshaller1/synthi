@@ -22,6 +22,10 @@
 }
 .studio-viewport .audio-button {
   height: 34px;
+  inline-size: 116px;
+  flex-shrink: 0;
+  justify-content: center;
+  white-space: nowrap;
   font-size: 10px;
 }
 .studio-viewport .topbar-utilities {
@@ -514,23 +518,8 @@
 .studio-viewport .sequence-track-label > b {
   font-size: 11px;
 }
-.studio-viewport .step > span {
-  font-size: 11px;
-}
-.studio-viewport .step .step-number {
-  position: absolute;
-  top: 3px;
-  left: 4px;
-  font: 7px var(--mono);
-  opacity: 0.55;
-}
-.studio-viewport .step .step-duration {
-  position: absolute;
-  bottom: 3px;
-  right: 4px;
-  font: 8px var(--mono);
-  opacity: 0.8;
-}
+.studio-viewport .step .step-note { font: 11px/1 var(--mono); }
+.studio-viewport .step .step-duration { font: 9px/1 var(--mono); opacity: .9; }
 .studio-viewport .sequence-grid {
   grid-template-rows: 24px repeat(8, minmax(0, 1fr));
 }

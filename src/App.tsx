@@ -1210,6 +1210,9 @@ export default function App() {
           </IconButton>
           <button
             className={`audio-button ${audioReady ? "enabled" : ""}`}
+            title={audioReady ? "Audio anhalten" : "Audio starten, um das Instrument zu hören"}
+            aria-label={audioReady ? "Audio anhalten" : "Audio starten"}
+            aria-pressed={audioReady}
             onClick={async () => {
               if (audioReady) {
                 stop();
@@ -2143,7 +2146,7 @@ export default function App() {
             </section>
             <section>
               <h3>Sequence & lock</h3>
-              <p>Leeren Step klicken: aktivieren. Belegten Step klicken: auswählen. Den bereits ausgewählten Step erneut klicken: deaktivieren.</p>
+              <p>Ein Klick schaltet den Step an oder aus. Shift-Klick oder Rechtsklick öffnet die Trig-Bearbeitung.</p>
               <p>
                 <kbd>Shift</kbd> + Klick oder Rechtsklick: Step und Parameter-Locks direkt bearbeiten. Lock-Werte mit dem Maus-Slider oder als Zahl einstellen.
               </p>

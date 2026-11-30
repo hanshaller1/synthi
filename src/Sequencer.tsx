@@ -294,9 +294,6 @@ export default function Sequencer(p: Props) {
                   onClick={() => {
                     setEditor(mode);
                     p.setLockMode(false);
-                    const first = project.tracks.find((t) => t.mode === mode);
-                    if (first && project.tracks[track].mode !== mode)
-                      p.selectTrack(first.id);
                   }}
                 >
                   {mode === "step" ? "Step-Sequencer" : "Piano Roll"}{" "}
@@ -317,9 +314,9 @@ export default function Sequencer(p: Props) {
         actions={
           <div className="sequencer-actions">
             <label>
-              Track {String(track + 1).padStart(2, "0")} · Editor
+              Track {String(track + 1).padStart(2, "0")} · Track Mode
               <Select
-                label={`Editortyp für Track ${track + 1}`}
+                label={`Track-Modus für Track ${track + 1}`}
                 value={project.tracks[track].mode}
                 onChange={(v) => p.onMode(track, v as EditorMode)}
               >
@@ -696,6 +693,12 @@ export default function Sequencer(p: Props) {
                                 continuation = index < first,
                                 s = pat.steps[index],
                                 hasLock = Object.keys(s.locks).length > 0;
+                              const selectStep = () => {
+                                if (ti !== track) p.selectTrack(ti);
+                                p.setStep(index);
+                              };
+                              const duration = stepLengthLabel(span, pat.division);
+                              const instructions = "Klick: Trig umschalten · Shift/Rechtsklick: Note & P-Locks";
                               return (
                                 <button
                                   key={index}
@@ -705,46 +708,26 @@ export default function Sequencer(p: Props) {
                                   className={`step ${s.on ? "enabled" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""}`}
                                   aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
                                   aria-pressed={s.on}
-                                  title={`${noteName(s.note)} · ${stepLengthLabel(span, pat.division)} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\nKlick: auswählen · Ausgewählten Step erneut klicken: löschen · Shift/Rechtsklick: Note & P-Locks`}
+                                  title={s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
                                   onClick={(e) => {
-                                    p.selectTrack(ti);
-                                    p.setStep(index);
+                                    selectStep();
                                     if (e.shiftKey) setEditorOpen(true);
-                                    else if (
-                                      index < pat.length &&
-                                      (!s.on ||
-                                        (ti === track &&
-                                          index === selectedStep))
-                                    )
-                                      p.onStep(ti, index, { on: !s.on });
+                                    else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
                                   }}
                                   onContextMenu={(e) => {
                                     e.preventDefault();
-                                    p.selectTrack(ti);
-                                    p.setStep(index);
+                                    selectStep();
                                     setEditorOpen(true);
                                   }}
                                 >
-                                  <span className="step-number">
-                                    {continuation ? "↤ " : ""}
-                                    {index + 1}
-                                  </span>
-                                  <span>{s.on ? noteName(s.note) : "·"}</span>
-                                  <span className="step-duration">
-                                    {stepLengthLabel(span, pat.division)}
-                                  </span>
-                                  {hasLock && <i className="step-lock" />}
-                                  {s.probability < 1 && s.on && (
-                                    <small>
-                                      {Math.round(s.probability * 100)}
-                                    </small>
-                                  )}
-                                  {s.retrig > 1 && s.on && (
-                                    <em>{"ı".repeat(s.retrig)}</em>
-                                  )}
-                                  <b
-                                    style={{ height: `${s.velocity * 100}%` }}
-                                  />
+                                  {s.on && <>
+                                    <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
+                                    <span className="step-duration">{duration}</span>
+                                    {hasLock && <i className="step-lock" />}
+                                    {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
+                                    {s.retrig > 1 && <em>{"ı".repeat(s.retrig)}</em>}
+                                    <b style={{ height: `${s.velocity * 100}%` }} />
+                                  </>}
                                 </button>
                               );
                             })}
@@ -826,10 +809,18 @@ export default function Sequencer(p: Props) {
       )}
       {!modeMatches && (
         <div className="sequencer-empty">
-          <strong>
-            Keine Tracks im {editor === "piano" ? "Piano-Roll" : "Step"}-Modus
-          </strong>
-          Wähle einen Track im Rack und ändere oben seinen Editortyp.
+          <strong>Track {track + 1} · {project.tracks[track].name} verwendet den Step-Sequencer.</strong>
+          <p>{visibleTracks.length
+            ? "Wähle einen Piano-Roll-Track oder ändere oben den Track Mode."
+            : "Stelle oben den Track Mode auf Piano Roll, um seine Patterns zu übernehmen."}</p>
+          {visibleTracks.length > 0 && (
+            <Select label="Piano-Roll-Track auswählen" value="" onChange={(value) => p.selectTrack(+value)}>
+              <option value="" disabled>Piano-Roll-Track auswählen</option>
+              {visibleTracks.map((t) => <option key={t.id} value={t.id}>
+                {String(t.id + 1).padStart(2, "0")} · {t.name}
+              </option>)}
+            </Select>
+          )}
         </div>
       )}
     </section>

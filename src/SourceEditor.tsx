@@ -313,6 +313,25 @@ export default function SourceEditor({
       ))}
     </Select>
   );
+  const unisonControls = <>
+      <div className="knob-grid unison-knobs">
+        {knob("unisonDetune", "Unison detune", cents)}
+        {knob("unisonWidth", "Unison width")}
+      </div>
+      {p.voiceMode === "mono" && (
+        <div className="mono-controls">
+          <button
+            className={`small-button ${p.legato ? "on" : ""}`}
+            onClick={() => onPatch({ legato: !p.legato })}
+          >LEGATO {p.legato ? "ON" : "OFF"}</button>
+          <label>
+            GLIDE
+            <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
+            <output>{formatTime(p.glide)}</output>
+          </label>
+        </div>
+      )}
+  </>;
   return (
     <>
       <section className="module oscillator-module source-module" data-engine={p.engine}>
@@ -375,25 +394,9 @@ export default function SourceEditor({
               ))}
             </div>
           </div>
-          <Disclosure title="Advanced · Unison">
-            <div className="knob-grid unison-knobs">
-              {knob("unisonDetune", "Unison detune", cents)}
-              {knob("unisonWidth", "Unison width")}
-            </div>
-            {p.voiceMode === "mono" && (
-              <div className="mono-controls">
-                <button
-                  className={`small-button ${p.legato ? "on" : ""}`}
-                  onClick={() => onPatch({ legato: !p.legato })}
-                >LEGATO {p.legato ? "ON" : "OFF"}</button>
-                <label>
-                  GLIDE
-                  <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
-                  <output>{formatTime(p.glide)}</output>
-                </label>
-              </div>
-            )}
-          </Disclosure>
+          {p.engine === "fm"
+            ? <Disclosure title="Advanced · Unison">{unisonControls}</Disclosure>
+            : unisonControls}
         </div>
       </section>
       <section className="module character-module" data-engine={p.engine}>
