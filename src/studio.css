@@ -81,11 +81,7 @@
   margin-bottom: 4px;
 }
 .studio-viewport .workspace-tabs > button {
-  font-size: 14px;
-  padding: 9px 18px;
-}
-.studio-viewport .workspace-tabs > button > span {
-  font-size: 8px;
+  font-size: 13px;
 }
 .studio-viewport .main-heading-actions .text-button {
   font-size: 12px;
@@ -250,10 +246,6 @@
   font-size: 10px;
 }
 .studio-viewport .source-detail-controls {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 6px;
-  align-content: start;
   padding-top: 9px;
 }
 .studio-viewport .source-detail-controls .knob-label {
@@ -415,7 +407,7 @@
 .fx-bypassed .fx-art {
   opacity: 0.25;
 }
-.fx-bypassed .fx-controls {
+.fx-bypassed :is(.fx-controls, .fx-options) {
   opacity: 0.55;
 }
 .studio-viewport .serial-fx .effect-module > .select-wrap select {
@@ -481,12 +473,7 @@
 .fx-time-status.is-limited {
   color: #edc18e;
 }
-.fx-controls {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 11px 5px;
-  margin-top: 4px;
-}
+.fx-controls { margin-top: 4px; }
 .studio-viewport .serial-fx .fx-controls .knob {
   width: 49px;
   height: 49px;
@@ -1066,10 +1053,6 @@
   .studio-viewport .serial-fx .effect-module > .select-wrap select {
     font-size: 12px;
     padding: 5px 20px 5px 6px;
-  }
-  .fx-controls {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px 3px;
   }
   .studio-viewport .serial-fx .fx-controls .knob {
     width: 34px;

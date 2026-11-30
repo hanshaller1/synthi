@@ -159,14 +159,14 @@ export default function ModulationEditor({
                 />
               </svg>
               <div className="mod-select-grid">
-                {(["shape", "mode", "sync", "polarity", ...((l.shape === "random" || l.shape === "smooth") && l.mode !== "free" && l.mode !== "hold" ? ["randomRepeat"] : [])] as LfoField[]).map(
+                {(["shape", "mode", "sync", "polarity", ...(l.sync ? ["division"] : []), ...((l.shape === "random" || l.shape === "smooth") && l.mode !== "free" && l.mode !== "hold" ? ["randomRepeat"] : [])] as LfoField[]).map(
                   (key) => control(lfoId(index, key), LFO_FIELDS[key].label),
                 )}
               </div>
-              <div className="mod-knob-grid">
+              <div className="knob-grid mod-knob-grid">
                 {(
                   [
-                    l.sync ? "division" : "rate",
+                    ...(l.sync ? [] : ["rate"]),
                     "depth",
                     "phase",
                     "delay",
@@ -208,12 +208,12 @@ export default function ModulationEditor({
                   release: v("ReleaseCurve"),
                 }}
               />
-              <div className="engine-adsr-controls">
+              <div className="knob-grid engine-adsr-controls">
                 {["Attack", "Decay", "Sustain", "Release"].map((suffix) =>
                   control((prefix + suffix) as Param, suffix),
                 )}
               </div>
-              <div className="mod-curve-grid">
+              <div className="knob-grid mod-curve-grid">
                 {["AttackCurve", "DecayCurve", "ReleaseCurve"].map((suffix) =>
                   control(
                     (prefix + suffix) as Param,
@@ -229,7 +229,7 @@ export default function ModulationEditor({
             <h3>Macros / Random</h3>
             <span className="module-index">TRACK</span>
           </div>
-          <div className="mod-knob-grid">
+          <div className="knob-grid mod-knob-grid">
             {[
               "macro1",
               "macro2",

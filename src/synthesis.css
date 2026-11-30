@@ -127,20 +127,10 @@
   flex-shrink: 0;
 }
 .studio-viewport .character-module .source-detail-controls {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
-  gap: 12px 6px;
-}
-.studio-viewport .character-module[data-engine="fm"] .source-detail-controls {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .studio-viewport .character-module .source-detail-controls .knob-label {
   font-size: 11px;
-}
-.studio-viewport .character-module .source-detail-controls .knob,
-.studio-viewport .character-module .unison-knobs .knob {
-  width: 46px;
-  height: 46px;
 }
 .studio-viewport .character-module .operator-three {
   min-height: 32px;
@@ -154,9 +144,6 @@
   flex-wrap: wrap;
 }
 .unison-section {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid #4a5245;
   flex-shrink: 0;
 }
 .synthesis-subheading {
@@ -165,18 +152,13 @@
   letter-spacing: .7px;
   margin-bottom: 8px;
 }
-.unison-settings {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 10px;
-  align-items: center;
-}
 .unison-voices {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
 }
+.unison-voices .select-wrap { flex: 1; }
 .studio-viewport .unison-voices .select-wrap,
 .studio-viewport .unison-voices select {
   width: 100%;
@@ -186,18 +168,16 @@
   font-size: 11px;
   padding: 5px 18px 5px 6px;
 }
-.studio-viewport .character-module .unison-art {
-  height: 42px;
+.studio-viewport .unison-section .unison-art {
+  flex: 0 1 40%;
+  height: 34px;
   overflow: hidden;
 }
-.studio-viewport .character-module .unison-art i {
-  bottom: 6px;
+.unison-section .unison-art i {
+  bottom: 3px;
   width: 2px;
 }
-.studio-viewport .character-module .unison-knobs {
-  padding: 0;
-}
-.studio-viewport .character-module .mono-controls {
+.unison-section .mono-controls {
   flex-wrap: wrap;
   margin-top: 8px;
 }
@@ -227,9 +207,6 @@
 .studio-viewport .synth-grid .amp-divider {
   display: block;
 }
-.studio-viewport .synth-grid .amp-module > .output-knobs {
-  display: flex;
-}
 
 @media (max-height: 780px) {
   .studio-viewport .synth-grid {
@@ -241,14 +218,6 @@
   }
   .studio-viewport .synth-grid .source-noise {
     flex-basis: 48px;
-  }
-  .studio-viewport .character-module .source-detail-controls {
-    gap: 8px 4px;
-  }
-  .studio-viewport .character-module .source-detail-controls .knob,
-  .studio-viewport .character-module .unison-knobs .knob {
-    width: 40px;
-    height: 40px;
   }
 }
 @media (max-width: 1150px) and (min-width: 851px) {
@@ -305,13 +274,7 @@
   .studio-viewport .synth-grid .source-noise {
     flex-basis: 36px;
   }
-  .studio-viewport .character-module .source-detail-controls .knob,
-  .studio-viewport .character-module .unison-knobs .knob {
-    width: 34px;
-    height: 34px;
-  }
-  .studio-viewport .character-module .source-detail-controls .knob-label,
-  .studio-viewport .character-module .unison-knobs .knob-label {
+  .studio-viewport .character-module .source-detail-controls .knob-label {
     font-size: 10px;
   }
   .studio-viewport .synth-grid > .module > .module-title {
@@ -319,8 +282,5 @@
     min-height: 27px;
     flex-basis: 27px;
     padding-bottom: 5px;
-  }
-  .unison-section {
-    padding-top: 6px;
   }
 }

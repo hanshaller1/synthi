@@ -1,13 +1,15 @@
 /* Shared shell: all three editors use the same header, palette and typography. */
-.studio-viewport .studio-panel {
+.studio-viewport .studio-main {
   --surface: #292c29;
   --surface-low: #242724;
   --surface-raised: #30332f;
   --panel-line: #454943;
+}
+.studio-viewport .studio-panel {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--panel-line);
-  border-radius: 6px;
+  border-radius: 0 6px 6px 6px;
   font-family: Inter, "Helvetica Neue", Arial, sans-serif;
   overflow: hidden;
 }
@@ -28,16 +30,6 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-.studio-viewport .panel-header h2 {
-  margin: 0;
-  font: 500 14px Inter, "Helvetica Neue", Arial, sans-serif;
-  color: var(--text);
-  white-space: nowrap;
-}
-.studio-viewport .panel-header .section-heading > svg {
-  color: #abb4a5;
-  flex-shrink: 0;
 }
 .studio-viewport .panel-header .tag {
   color: #abb4a5;
@@ -171,6 +163,7 @@
 /* Shared workspace controls leave the remaining height to the active editor. */
 .studio-viewport .main-heading {
   gap: 14px;
+  margin-bottom: 0;
 }
 .studio-viewport .main-heading > .workspace-tabs,
 .studio-viewport .main-heading-actions {
@@ -211,11 +204,10 @@
 }
 @media (max-width: 1300px) {
   .studio-viewport .main-heading > .workspace-tabs > button {
-    padding: 8px 12px;
+    padding-inline: 12px;
     font-size: 12px;
     gap: 6px;
   }
-  .studio-viewport .main-heading > .workspace-tabs > button > span,
   .heading-action > span,
   .browse-sounds > span,
   .browse-sounds > svg:last-child {

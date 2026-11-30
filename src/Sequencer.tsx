@@ -279,10 +279,9 @@ export default function Sequencer(p: Props) {
     </div>
   );
   return (
-    <section className="sequencer studio-panel">
+    <section className="sequencer studio-panel" id="workspace-panel-sequencer"
+      role="tabpanel" aria-labelledby="workspace-tab-sequencer">
       <PanelHeader
-        icon={<Layers3 size={16} />}
-        title="Sequencer"
         context={
           <>
             <div className="tabs" role="tablist" aria-label="Sequencer-Editor">

@@ -112,32 +112,44 @@ body,
 }
 .workspace-tabs {
   display: flex;
-  gap: 5px;
-  background: #161918;
-  border: 1px solid #363d38;
-  border-radius: 7px;
-  padding: 3px;
+  align-self: stretch;
+  align-items: flex-end;
+  gap: 4px;
 }
 .workspace-tabs > button {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 18px;
-  border-radius: 4px;
-  font-size: 12px;
-  color: #909a91;
-}
-.workspace-tabs > button.active {
-  color: #f0d1b7;
-  background: #373b33;
-  box-shadow:
-    0 1px 4px #0005,
-    inset 0 0 0 1px #c6b59730;
-}
-.workspace-tabs > button > span {
-  font: 7px var(--mono);
+  gap: 8px;
+  height: 31px;
+  padding: 0 17px;
+  border: 1px solid var(--panel-line);
+  border-radius: 7px 7px 0 0;
+  background: var(--surface-low);
   color: #a9b2a2;
-  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+.workspace-tabs > button:hover {
+  color: var(--text);
+}
+.workspace-tabs > button[aria-selected="true"] {
+  z-index: 1;
+  height: 36px;
+  border-bottom-color: var(--surface-raised);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+.workspace-tabs > button[aria-selected="true"]::after {
+  position: absolute;
+  right: 0;
+  bottom: -2px;
+  left: 0;
+  height: 2px;
+  background: var(--surface-raised);
+  content: "";
+}
+.workspace-tabs > button:focus-visible {
+  outline-offset: -4px;
 }
 .studio-viewport .instrument,
 .studio-viewport .sequencer {

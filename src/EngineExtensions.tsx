@@ -42,18 +42,21 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
     const options = ENGINE_OPTIONS[key];
     const label = key === "pickHardness" && p.excitation !== "pick" ? "Attack hardness" : ENGINE_LABELS[key];
     if (options) return <div key={key} className="engine-choice"><span>{label}</span><Select label={label} parameterId={key} value={p[key]} onLearn={() => onLearn(key)} onChange={(value) => { onCheckpoint(); onParam(key, +value); }}>{options.map((name, value) => <option key={value} value={value}>{name}</option>)}</Select></div>;
-    return <div key={key}>{knob(key, label, format(key), frequencyControls.has(key) || undefined, ENGINE_DISCRETE.includes(key) ? 1 : undefined)}</div>;
+    return knob(key, label, format(key), frequencyControls.has(key) || undefined, ENGINE_DISCRETE.includes(key) ? 1 : undefined);
   };
   return <div className="engine-extensions">
     {ENGINE_GROUPS[p.engine].map((group) => {
       const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE", envelope = pitch || depth;
       const keys = group.keys.filter((key) => !primaryControls.has(key));
+      const options = keys.filter((key) => ENGINE_OPTIONS[key]);
+      const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
       const title = group.title === "PICK / STRING" ? "ATTACK / STRING" : group.title === "BODY / BOW" ? "BODY" : group.title;
       return <section className="engine-section" key={group.title}>
         <h4 className="synthesis-subheading">{title}</h4>
         {envelope && <EnvelopeGraph kind="amp" env={pitch ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease } : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
-        <div className={envelope ? "engine-envelope-option" : "engine-control-grid"}>{(envelope ? keys.slice(0, 1) : keys).map(control)}</div>
-        {envelope && <div className="engine-adsr-controls">{keys.slice(1).map(control)}</div>}
+        {options.length > 0 && <div className="engine-options">{options.map(control)}</div>}
+        {pitch && <div className="knob-grid">{control(knobs[0])}</div>}
+        {knobs.length > 0 && <div className="knob-grid">{(pitch ? knobs.slice(1) : knobs).map(control)}</div>}
       </section>;
     })}
     <p className="engine-hint">{hints[p.engine]}</p>

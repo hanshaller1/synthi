@@ -60,10 +60,9 @@ export default function MasterFX({
     gains = p[eqKey];
   const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
   return (
-    <section className={`master-panel studio-panel ${p.enabled ? "" : "master-bypassed"}`}>
+    <section className={`master-panel studio-panel ${p.enabled ? "" : "master-bypassed"}`}
+      id="workspace-panel-master" role="tabpanel" aria-labelledby="workspace-tab-master">
       <PanelHeader
-        icon={<SlidersHorizontal size={16} />}
-        title="Master FX"
         context={<span className="tag">STEREO BUS</span>}
         actions={
         <button

@@ -344,17 +344,57 @@ export default function SourceEditor({
             </SourceSlot>
           )}
         </div>
-        <div className="knob-row source-basic">{basic[p.engine]}</div>
+        <div className="knob-grid source-basic">{basic[p.engine]}</div>
         </>}
         <label className="inline-range source-noise">
           NOISE
           <Slider aria-label="Noise level" parameterId="noise" value={p.noise} min={0} max={1} step={.01} onPointerDown={onCheckpoint} onLearn={()=>onLearn("noise")} onChange={v=>onParam("noise",v)}/>
           <output>{percent(p.noise)}</output>
         </label>
+        <div className="unison-section">
+          <div className="synthesis-subheading">UNISON</div>
+          <div className="unison-voices">
+            <Select label="Unison-Stimmen" parameterId="unison" value={p.unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
+              ))}
+            </Select>
+            <div className="unison-art" aria-hidden="true">
+              {Array.from({ length: Math.round(p.unison) }, (_, i) => (
+                <i
+                  key={i}
+                  style={{
+                    left: `${50 + (p.unison === 1 ? 0 : (i / (p.unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
+                    height: `${22 + Math.cos(i * 2) * 7}px`,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+          <Disclosure title="Advanced · Unison">
+            <div className="knob-grid unison-knobs">
+              {knob("unisonDetune", "Unison detune", cents)}
+              {knob("unisonWidth", "Unison width")}
+            </div>
+            {p.voiceMode === "mono" && (
+              <div className="mono-controls">
+                <button
+                  className={`small-button ${p.legato ? "on" : ""}`}
+                  onClick={() => onPatch({ legato: !p.legato })}
+                >LEGATO {p.legato ? "ON" : "OFF"}</button>
+                <label>
+                  GLIDE
+                  <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
+                  <output>{formatTime(p.glide)}</output>
+                </label>
+              </div>
+            )}
+          </Disclosure>
+        </div>
       </section>
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
-          <h3><SlidersHorizontal size={14} /> Character / Unison</h3>
+          <h3><SlidersHorizontal size={14} /> Character</h3>
           <span className="module-index">02</span>
         </div>
         <div className="character-content">
@@ -372,7 +412,7 @@ export default function SourceEditor({
                 {ENGINE_OPTIONS.bowMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
               </Select>
             )}
-            <div className="source-detail-controls">
+            <div className="knob-grid source-detail-controls">
               {knob("bodySize", "Body")}
               {p.excitation === "bow" && p.bowMode >= .5 && <>
                 {knob("bowPressure", "Bow pressure")}
@@ -409,51 +449,9 @@ export default function SourceEditor({
             </div>
           )}
           {extra[p.engine] && <Disclosure key={p.engine} title="Advanced · Character">
-            <div className="source-detail-controls">{extra[p.engine]}</div>
+            <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
             <EngineExtensions patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
           </Disclosure>}
-        </div>
-        <div className="unison-section">
-          <div className="synthesis-subheading">UNISON</div>
-          <div className="unison-settings">
-            <div className="unison-voices">
-              <Select label="Unison-Stimmen" parameterId="unison" value={p.unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
-                ))}
-              </Select>
-              <div className="unison-art" aria-hidden="true">
-                {Array.from({ length: Math.round(p.unison) }, (_, i) => (
-                  <i
-                    key={i}
-                    style={{
-                      left: `${50 + (p.unison === 1 ? 0 : (i / (p.unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
-                      height: `${22 + Math.cos(i * 2) * 7}px`,
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-          <Disclosure title="Advanced · Unison">
-            <div className="knob-row unison-knobs">
-              {knob("unisonDetune", "Unison detune", cents)}
-              {knob("unisonWidth", "Unison width")}
-            </div>
-            {p.voiceMode === "mono" && (
-            <div className="mono-controls">
-              <button
-                className={`small-button ${p.legato ? "on" : ""}`}
-                onClick={() => onPatch({ legato: !p.legato })}
-              >LEGATO {p.legato ? "ON" : "OFF"}</button>
-              <label>
-                GLIDE
-                <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
-                <output>{formatTime(p.glide)}</output>
-              </label>
-            </div>
-            )}
-          </Disclosure>
         </div>
       </section>
     </>

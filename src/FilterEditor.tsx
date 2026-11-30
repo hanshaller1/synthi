@@ -49,7 +49,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
       }}>{MULTIMODE_FILTERS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select>}
     </div>
     <FilterResponse patch={p} sampleRate={sampleRate} note={previewNote} velocity={previewVelocity} />
-    <div className="filter-knob-grid filter-primary-knobs">
+    <div className="knob-grid filter-knob-grid">
       {knob("cutoff", comb ? "Frequency" : "Cutoff", formatHz)}
       {comb ? knob("combFeedback", p.combMode >= .5 ? "Feedforward" : "Feedback")
         : peak ? knob("filterPeakGain", "Peak gain", db) : knob("resonance", "Resonance", (v) => percent(v / 20))}
@@ -68,7 +68,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
           {comb && discrete("combInterpolation", "Comb-Interpolation", ["Legacy · Linear", "HD · Lagrange"])}
           {discrete("drivePosition", "Drive-Position", ["Drive · Pre", "Drive · Post"])}
         </div>
-        <div className="filter-knob-grid">
+        <div className="knob-grid filter-knob-grid">
           {comb ? <>
             {knob("combDamping", "Damping", formatHz)}
             {knob("combMix", "Comb mix")}
@@ -95,7 +95,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
       </Disclosure>
       <Disclosure title={<>Base-Width <span>{p.baseWidthEnabled >= .5 ? "ON" : "BYPASS"}</span></>}>
         {discrete("baseWidthEnabled", "Base-Width", ["Bypass", "On"])}
-        <div className="filter-knob-grid">
+        <div className="knob-grid filter-knob-grid">
           {knob("baseWidthBase", "Base", (v) => v <= 10 ? "Open" : formatHz(v), true)}
           {knob("baseWidthWidth", "Width", (v) => v >= 12 ? "Open" : `${v.toFixed(2)} oct`)}
         </div>
@@ -104,11 +104,11 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
       <Disclosure title="Filter Envelope">
         <EnvelopeGraph kind="filter" env={{ attack: p.filterAttack, decay: p.filterDecay, sustain: p.filterSustain, release: p.filterRelease }}
           curves={{ attack: p.filterAttackCurve, decay: p.filterDecayCurve, release: p.filterReleaseCurve }} />
-        <div className="filter-knob-grid filter-adsr-grid">
+        <div className="knob-grid filter-knob-grid filter-adsr-grid">
           {(["filterAttack", "filterDecay", "filterSustain", "filterRelease"] as const).map((key, i) =>
             knob(key, ["Attack", "Decay", "Sustain", "Release"][i], i === 2 ? percent : formatTime, i !== 2))}
         </div>
-        <div className="filter-knob-grid">
+        <div className="knob-grid filter-knob-grid">
           {knob("filterAttackCurve", "Attack curve", signed)}
           {knob("filterDecayCurve", "Decay curve", signed)}
           {knob("filterReleaseCurve", "Release curve", signed)}

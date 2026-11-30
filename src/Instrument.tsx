@@ -39,7 +39,6 @@ import type {
 type Props = {
   patch: Patch;
   color: string;
-  track: number;
   tempo: number;
   sampleRate: number;
   tab: string;
@@ -117,7 +116,7 @@ export default function Instrument(props: Props) {
     />
   );
   const ampAdsr = (
-    <div className="knob-row envelope-knobs">
+    <div className="knob-grid envelope-knobs">
       {(["attack", "decay", "sustain", "release"] as const).map((key, i) =>
         knob(
           key,
@@ -131,14 +130,14 @@ export default function Instrument(props: Props) {
   return (
     <section
       className="instrument studio-panel"
+      id="workspace-panel-synthesizer"
+      role="tabpanel"
+      aria-labelledby="workspace-tab-synthesizer"
       style={{ "--track-color": props.color } as React.CSSProperties}
     >
       <PanelHeader
-        icon={<AudioLines size={16} />}
-        title="Synthesizer"
         context={
           <>
-            <span className="tag">T{props.track + 1} · {ENGINES.find((e) => e.id === p.engine)?.short}</span>
             <Select
               className="panel-engine"
               label="Syntheseform"
@@ -243,7 +242,7 @@ export default function Instrument(props: Props) {
               />
               {ampAdsr}
               <div className="amp-divider" />
-              <div className="knob-row output-knobs">
+              <div className="knob-grid output-knobs">
                 {knob("level", "Level")}
                 {knob("pan", "Pan", (v) =>
                   Math.abs(v) < 0.02
@@ -252,7 +251,7 @@ export default function Instrument(props: Props) {
                 )}
               </div>
               <Disclosure title="Advanced · Amplifier">
-                <div className="knob-row output-knobs">
+                <div className="knob-grid output-knobs">
                   {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
                 </div>
                 <div className="signal-flow">

@@ -59,21 +59,10 @@ export function TempoInput({ value, onChange }: { value: number; onChange: (valu
       }} />
   </label>;
 }
-export function PanelHeader({
-  icon, title, context, actions,
-}: {
-  icon: ReactNode;
-  title: string;
-  context?: ReactNode;
-  actions?: ReactNode;
-}) {
+export function PanelHeader({ context, actions }: { context: ReactNode; actions: ReactNode }) {
   return (
     <header className="panel-header">
-      <div className="section-heading">
-        {icon}
-        <h2>{title}</h2>
-        {context}
-      </div>
+      <div className="section-heading">{context}</div>
       <div className="panel-header-actions">{actions}</div>
     </header>
   );

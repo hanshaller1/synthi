@@ -27,13 +27,13 @@ export function FmOscillator({ patch: p, op, setOp, onParam, onCheckpoint, onLea
       <Select label={`OP ${op} Waveform`} parameterId={k.wave} onLearn={() => onLearn(k.wave)} value={p[k.wave]} onChange={(v) => { onCheckpoint(); onParam(k.wave, +v); }}>{FM_WAVES.map((name, i) => <option key={name} value={i}>{name}</option>)}</Select>
     </div>
     <Select label={`OP ${op} Frequenzmodus`} parameterId={k.mode} onLearn={() => onLearn(k.mode)} value={p[k.mode]} onChange={(v) => { onCheckpoint(); onParam(k.mode, +v); }}><option value="0">Ratio · folgt der Note</option><option value="1">Fixed Hz · feste Frequenz</option></Select>
-    <div className="fm-knob-grid">
+    <div className="knob-grid fm-knob-grid">
       {p[k.mode] >= .5 ? knob(k.hz, `OP ${op} Fixed Hz`, formatHz, true) : knob(k.ratio, `OP ${op} Ratio`, (v) => `${v.toFixed(3)}×`, true)}
       {knob(k.fine, `OP ${op} Fine`, (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} ct`)}
       {knob(k.level, `OP ${op} Level`, percent)}
       {knob(k.feedback, `OP ${op} Feedback`, percent)}
     </div>
-    {edges.length > 0 && <div className="fm-index-section"><span className="synthesis-subheading">MODULATIONSTIEFE</span><div className="fm-index-controls">
+    {edges.length > 0 && <div className="fm-index-section"><span className="synthesis-subheading">MODULATIONSTIEFE</span><div className="knob-grid fm-index-controls">
       {edges.map(([source, destination, key]) => knob(key, `OP ${source} → OP ${destination}`, (v) => v.toFixed(2)))}
     </div></div>}
   </div>;
@@ -78,10 +78,10 @@ export function FmCharacter({ patch: p, op, setOp, knob, onLearn, onAlgorithm }:
     <div className="fm-envelope-section">
       <OperatorTabs value={op} onChange={setOp} label="FM-Operator-Hüllkurve auswählen" />
       <OperatorEnvelope patch={p} op={op} />
-      <div className="fm-adsr-controls">
+      <div className="knob-grid fm-adsr-controls">
         {knob(k.attack, "Attack", formatTime)}{knob(k.decay, "Decay", formatTime, true)}{knob(k.sustain, "Sustain", percent)}{knob(k.release, "Release", formatTime, true)}
       </div>
-      <div className="fm-curve-controls">
+      <div className="knob-grid fm-curve-controls">
         {(["attackCurve", "decayCurve", "releaseCurve"] as const).map((key, i) => knob(k[key], ["Attack curve", "Decay curve", "Release curve"][i], (v) => Math.abs(v) < .01 ? "Linear" : `${v > 0 ? "+" : ""}${v.toFixed(1)}`))}
       </div>
     </div>

@@ -112,6 +112,13 @@ const KEYBOARD_KEYS = [
   "p",
   ";",
 ];
+const WORKSPACES = [
+  { id: "synthesizer", label: "Synthesizer", icon: AudioLines },
+  { id: "sequencer", label: "Sequencer", icon: Layers3 },
+  { id: "master", label: "Master FX", icon: SlidersHorizontal },
+] as const;
+type Workspace = (typeof WORKSPACES)[number]["id"];
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -120,7 +127,7 @@ export default function App() {
   const [project, setProject] = useState<Project>(makeProject),
     [track, setTrack] = useState(0),
     [tab, setTab] = useState("synth"),
-    [view, setView] = useState<"synthesizer" | "sequencer" | "master">(
+    [view, setView] = useState<Workspace>(
       "synthesizer",
     ),
     [selectedPosition, setSelectedStep] = useState(0),
@@ -1324,31 +1331,35 @@ export default function App() {
               className="workspace-tabs"
               role="tablist"
               aria-label="Arbeitsbereich"
+              onKeyDown={(event) => {
+                if (event.code === "Space") event.stopPropagation();
+                const current = WORKSPACES.findIndex(({ id }) => id === view);
+                const last = WORKSPACES.length - 1;
+                const index = event.key === "Home" ? 0 : event.key === "End" ? last
+                  : event.key === "ArrowLeft" ? (current + last) % WORKSPACES.length
+                  : event.key === "ArrowRight" ? (current + 1) % WORKSPACES.length : -1;
+                if (index < 0) return;
+                event.preventDefault();
+                const next = WORKSPACES[index].id;
+                setView(next);
+                event.currentTarget.querySelector<HTMLButtonElement>(`#workspace-tab-${next}`)?.focus();
+              }}
             >
-              <button
-                role="tab"
-                aria-selected={view === "synthesizer"}
-                className={view === "synthesizer" ? "active" : ""}
-                onClick={() => setView("synthesizer")}
-              >
-                <AudioLines size={15} /> Synthesizer
-              </button>
-              <button
-                role="tab"
-                aria-selected={view === "sequencer"}
-                className={view === "sequencer" ? "active" : ""}
-                onClick={() => setView("sequencer")}
-              >
-                <Layers3 size={15} /> Sequencer <span>8 TRACKS</span>
-              </button>
-              <button
-                role="tab"
-                aria-selected={view === "master"}
-                className={view === "master" ? "active" : ""}
-                onClick={() => setView("master")}
-              >
-                <SlidersHorizontal size={15} /> Master FX
-              </button>
+              {WORKSPACES.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  id={`workspace-tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === id}
+                  aria-controls={view === id ? `workspace-panel-${id}` : undefined}
+                  tabIndex={view === id ? 0 : -1}
+                  onClick={() => setView(id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
             </nav>
             <div className="swing-control">
               <Waves size={12} />
@@ -1413,7 +1424,6 @@ export default function App() {
             <Instrument
               patch={patch}
               color={current.color}
-              track={track}
               tempo={project.tempo}
               sampleRate={audioInfo.sampleRate || 48000}
               tab={tab}

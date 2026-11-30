@@ -401,7 +401,83 @@ function FxModule({
     values = fxValues(p, mode),
     enabled = p.fxEnabled[slot],
     prefix = `fx.${slot}.${mode}.`;
-  const label=(id:string)=>FX_OPTIONS[slot].find(o=>o.id===id)?.label??id;
+  const label = (id: string) => FX_OPTIONS[slot].find((o) => o.id === id)?.label ?? id;
+  const controls = FX_CONTROLS[mode].filter(({ key }) =>
+    values.sync >= 0.5 ? !["rate", "time", "rightTime"].includes(key) : !["division", "rightDivision"].includes(key),
+  );
+  const choices = controls.filter((c) => c.options);
+  const knobs = controls.filter((c) => !c.options);
+  const renderControl = (c: FxControl) => {
+    const id = (prefix + c.key) as Param,
+      value =
+        locks[id] ??
+        (c.param ? locks[c.param] : undefined) ??
+        getParameter(p, id);
+    const format =
+      c.key === "stereoPhase" || c.key === "phase"
+        ? (v: number) => `${Math.round(v)}°`
+        : c.key === "outputTrim" ||
+            (mode === "gated" && c.key === "threshold")
+          ? (v: number) => `${v.toFixed(1)} dB`
+          : formatFx(c);
+    return c.options ? (
+      <label className="fx-choice" key={id}>
+        <span>{c.label}</span>
+        <Select
+          label={`${mode} ${c.label}`}
+          parameterId={id}
+          value={value}
+          onLearn={() => onLearn(id)}
+          onChange={(v) => {
+            onCheckpoint();
+            onParam(id, +v);
+          }}
+        >
+          {c.options.map((o) => {
+            const unsupported =
+              slot === "delayMode" &&
+              ["division", "rightDivision"].includes(c.key) &&
+              !delayDivisionSupported(
+                mode,
+                values,
+                tempo,
+                c.key,
+                o.value,
+              );
+            return (
+              <option
+                key={o.value}
+                value={o.value}
+                disabled={unsupported}
+              >
+                {o.label}
+                {unsupported
+                  ? ` · Limit ${FX_DELAY_LIMIT_SECONDS}s`
+                  : ""}
+              </option>
+            );
+          })}
+        </Select>
+      </label>
+    ) : (
+      <Knob
+        key={id}
+        parameterId={id}
+        label={c.label}
+        value={value}
+        min={c.min}
+        max={c.max}
+        log={c.log}
+        step={c.unit === "bits" ? 1 : c.step}
+        defaultValue={PARAMETER_REGISTRY[id].default}
+        format={format}
+        locked={id in locks || (!!c.param && c.param in locks)}
+        onEdit={onCheckpoint}
+        onLearn={() => onLearn(id)}
+        onChange={(v) => onParam(id, v)}
+      />
+    );
+  };
   return (
     <section
       className={`module effect-module ${enabled ? "" : "fx-bypassed"}`}
@@ -465,92 +541,8 @@ function FxModule({
       </Select>
       <FxLivePreview patch={p} slot={slot} tempo={tempo}/>
       <small className="fx-base-controls">Basisparameter: {label(mode)}</small>
-      <div className="fx-controls">
-        {FX_CONTROLS[mode]
-          .filter(
-            (c) =>
-              !["division", "rightDivision"].includes(c.key) ||
-              values.sync >= 0.5,
-          )
-          .filter(
-            (c) =>
-              !(
-                values.sync >= 0.5 &&
-                ["rate", "time", "rightTime"].includes(c.key)
-              ),
-          )
-          .map((c) => {
-            const id = (prefix + c.key) as Param,
-              value =
-                locks[id] ??
-                (c.param ? locks[c.param] : undefined) ??
-                getParameter(p, id);
-            const format =
-              c.key === "stereoPhase" || c.key === "phase"
-                ? (v: number) => `${Math.round(v)}°`
-                : c.key === "outputTrim" ||
-                    (mode === "gated" && c.key === "threshold")
-                  ? (v: number) => `${v.toFixed(1)} dB`
-                  : formatFx(c);
-            return c.options ? (
-              <label className="fx-choice" key={id}>
-                <span>{c.label}</span>
-                <Select
-                  label={`${mode} ${c.label}`}
-                  parameterId={id}
-                  value={value}
-                  onLearn={() => onLearn(id)}
-                  onChange={(v) => {
-                    onCheckpoint();
-                    onParam(id, +v);
-                  }}
-                >
-                  {c.options.map((o) => {
-                    const unsupported =
-                      slot === "delayMode" &&
-                      ["division", "rightDivision"].includes(c.key) &&
-                      !delayDivisionSupported(
-                        mode,
-                        values,
-                        tempo,
-                        c.key,
-                        o.value,
-                      );
-                    return (
-                      <option
-                        key={o.value}
-                        value={o.value}
-                        disabled={unsupported}
-                      >
-                        {o.label}
-                        {unsupported
-                          ? ` · Limit ${FX_DELAY_LIMIT_SECONDS}s`
-                          : ""}
-                      </option>
-                    );
-                  })}
-                </Select>
-              </label>
-            ) : (
-              <Knob
-                key={id}
-                parameterId={id}
-                label={c.label}
-                value={value}
-                min={c.min}
-                max={c.max}
-                log={c.log}
-                step={c.unit === "bits" ? 1 : c.step}
-                defaultValue={PARAMETER_REGISTRY[id].default}
-                format={format}
-                locked={id in locks || (!!c.param && c.param in locks)}
-                onEdit={onCheckpoint}
-                onLearn={() => onLearn(id)}
-                onChange={(v) => onParam(id, v)}
-              />
-            );
-          })}
-      </div>
+      {choices.length > 0 && <div className="fx-options">{choices.map(renderControl)}</div>}
+      <div className="knob-grid fx-controls">{knobs.map(renderControl)}</div>
     </section>
   );
 }
