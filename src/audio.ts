@@ -126,7 +126,7 @@ function scheduleFilterAD(param: AudioParam, p: Patch, origin: number, now = ori
   segment(p.filterAttack, p.filterDecay, p.filterDecayCurve, hz ? levels.peak : 1, hz ? levels.sustain : p.filterSustain);
 }
 function scheduleFilterRelease(param: AudioParam, p: Patch, at: number, held: number, hz = true) {
-  holdParameter(param, at, held, hz);
+  holdParameter(param, at, held, hz, true);
   if (hz && p.filterReleaseCurve === 0) { param.setTargetAtTime(p.cutoff, at, Math.max(.005, p.filterRelease / 4)); return; }
   if (!hz && p.filterReleaseCurve === 0) { param.linearRampToValueAtTime(0, at + p.filterRelease); return; }
   for (let i = 1; i <= 64; i++) {
@@ -143,10 +143,15 @@ function holdParameter(
   time: number,
   fallback: number,
   exponential = false,
+  anchor = false,
 ) {
-  if (typeof param.cancelAndHoldAtTime === "function")
+  if (typeof param.cancelAndHoldAtTime === "function") {
     param.cancelAndHoldAtTime(time);
-  else {
+    // Without a later event, cancelAndHoldAtTime inserts no point at `time`.
+    // A following ramp would then start at the end of the attack/decay and
+    // already fade the held sustain. Anchor the known held value explicitly.
+    if (anchor) param.setValueAtTime(exponential ? Math.max(EPS, fallback) : fallback, time);
+  } else {
     param.cancelScheduledValues(time);
     if (exponential)
       param.exponentialRampToValueAtTime(Math.max(EPS, fallback), time);
@@ -731,7 +736,7 @@ export class SynthEngine {
           sustain: shared.sustain,
           release: shared.release,
         };
-        holdParameter(bus.paraAmp.gain, start, envelopeAt(sharedEnv, elapsed));
+        holdParameter(bus.paraAmp.gain, start, envelopeAt(sharedEnv, elapsed), false, true);
         if (start < origin + shared.attack)
           bus.paraAmp.gain.linearRampToValueAtTime(1, origin + shared.attack);
         if (start < origin + shared.attack + shared.decay)
@@ -739,7 +744,7 @@ export class SynthEngine {
             Math.max(EPS, shared.sustain),
             origin + shared.attack + shared.decay,
           );
-        holdParameter(bus.paraFilter.frequency, start, filterEnvelopeAt(shared, elapsed), true);
+        holdParameter(bus.paraFilter.frequency, start, filterEnvelopeAt(shared, elapsed), true, true);
         scheduleFilterAD(bus.paraFilter.frequency, shared, origin, start);
         if (duration === undefined)
           for (const old of held)
@@ -1639,7 +1644,7 @@ export class SynthEngine {
           v.releaseAt > releaseAt,
       );
       const releaseLength = isPara && others.length ? 0.025 : p.release;
-      holdParameter(amp.gain, releaseAt, Math.max(EPS, value));
+      holdParameter(amp.gain, releaseAt, Math.max(EPS, value), false, true);
       // The final paraphonic voice is released by the shared bus envelope.
       // Releasing both gains would square the envelope and shorten its decay.
       if (!isPara || others.length) amp.gain.exponentialRampToValueAtTime(EPS, releaseAt + releaseLength);
@@ -1683,6 +1688,8 @@ export class SynthEngine {
                 latest - bus.paraStart,
               ),
             ),
+            false,
+            true,
           );
           bus.paraAmp.gain.exponentialRampToValueAtTime(
             EPS,

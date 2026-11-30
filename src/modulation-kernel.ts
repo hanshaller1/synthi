@@ -61,7 +61,7 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
         if(this.clockOnly){this.clockValues[j*2]=this.freePhase[j]%1;this.clockValues[j*2+1]=Math.floor(this.freePhase[j]);this.clockValues[6]=Math.min(64,clockAge);}
       }
       for(let slot=0;slot<modulationFxSlots.length;slot++){const name=modulationFxSlots[slot],value=Math.round(this.eventValue(modulationFxModeIds[slot]));this.modeValues[name]=modulationFxModes[name][value];}
-      if(!this.clockOnly)for(let k=0;k<c.ids.length;k++){const id=c.ids[k],event=c.ranges[id]?.event,value=event?this.eventValue(id):this.value(id),base=c.values[id]??0,delta=value-base;const previous=this.last[id]??0,smoothed=event?delta:previous+(delta-previous)*Math.min(1,1/(sampleRate*.003));this.last[id]=smoothed;}
+      if(!this.clockOnly)for(let k=0;k<c.ids.length;k++){const id=c.ids[k],event=c.ranges[id]?.event,value=event?this.eventValue(id):this.value(id),base=c.values[id]??0,delta=value-base;const previous=this.last[id]??0,smoothed=event?delta:previous+(delta-previous)*(1-Math.pow(1-Math.min(1,1/(sampleRate*.003)),this.stepFrames||1));this.last[id]=smoothed;}
       this.age++;
   }
 

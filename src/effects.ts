@@ -107,6 +107,10 @@ class FxStage {
   private retired = new Set<() => void>();
   private timers = new Set<number>();
   private previous = new Map<AudioParam, number>();
+  private feed?: GainNode;
+  private feeding = false;
+  private idleTimer?: number;
+  private mixTarget = 0;
   constructor(
     private c: Context,
     readonly slot: FxSlot,
@@ -136,9 +140,36 @@ class FxStage {
       }
     };
     const mix = p.fxEnabled[this.slot] ? v.mix : 0;
+    this.mixTarget = mix;
     set(this.dry.gain, 1 - mix);
     set(this.wet.gain, mix);
     this.apply(v, set);
+    this.route(mix > 0, at);
+  }
+  /** A muted wet path still renders convolvers, delays and LFOs. Detach its
+   * input once the wet gain has faded, so bypassed effects cost no DSP. */
+  private route(active: boolean, at: number) {
+    const c = this.c, feed = this.feed;
+    if (!(c instanceof AudioContext) || !feed) return;
+    if (active) {
+      if (this.idleTimer !== undefined) {
+        window.clearTimeout(this.idleTimer);
+        this.timers.delete(this.idleTimer);
+        this.idleTimer = undefined;
+      }
+      if (!this.feeding) { this.input.connect(feed); this.feeding = true; }
+      return;
+    }
+    if (!this.feeding || this.idleTimer !== undefined) return;
+    const timer = window.setTimeout(() => {
+      this.timers.delete(timer);
+      if (this.idleTimer === timer) this.idleTimer = undefined;
+      if (this.feed !== feed || !this.feeding || this.mixTarget > 0) return;
+      try { this.input.disconnect(feed); } catch { /* Already detached. */ }
+      this.feeding = false;
+    }, Math.max(0, at - c.currentTime) * 1000 + 150);
+    this.idleTimer = timer;
+    this.timers.add(timer);
   }
   private build(mode: string, at: number) {
     const c = this.c,
@@ -162,6 +193,13 @@ class FxStage {
     const feed = gain(),
       gate = gain(0);
     this.input.connect(feed);
+    if (this.idleTimer !== undefined) {
+      window.clearTimeout(this.idleTimer);
+      this.timers.delete(this.idleTimer);
+      this.idleTimer = undefined;
+    }
+    this.feed = feed;
+    this.feeding = true;
     gate.connect(this.wet);
     const dispose = () => {
       for (const o of oscillators) {

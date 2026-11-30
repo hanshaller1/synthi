@@ -65,9 +65,11 @@ const createKernel=${createModulationKernel.toString()};
 const removeScheduledRoutes=${removeScheduledModulationRoutes.toString()};
 const modulationRangeIds=${JSON.stringify(rangeIds)};
 const Kernel=createKernel({lfoNoise,lfoValue,lfoFadeGain,modulationCurve,modulationEnvelope,ampEnvelope,routeCurve,modulationValue,Phase,modulationModes:${JSON.stringify(LFO_MODES)},modulationShapes:${JSON.stringify(LFO_SHAPES)},modulationFxModes:${JSON.stringify(FX_SLOT_MODES)}});
+const PHASE_MODULATION_HOP=16;
 class PhaseModulation extends AudioWorkletProcessor {
+  value(c,frame){const a=this.from[c]??0,b=this.to[c]??0;return a+(b-a)*Math.min(1,(frame-this.rampStart+1)/this.rampLength);}
   constructor(options){
-    super();this.k=new Kernel({...options.processorOptions,sampleRate});this.events=[];this.disposed=false;this.reporting=options.processorOptions.telemetry;this.internalReporting=options.processorOptions.internalTelemetry;this.samples=0;this.clock=new Float32Array(7);
+    super();this.k=new Kernel({...options.processorOptions,sampleRate});this.events=[];this.disposed=false;this.reporting=options.processorOptions.telemetry;this.internalReporting=options.processorOptions.internalTelemetry;this.samples=0;this.clock=new Float32Array(7);this.lastStep=-1;this.from=[];this.to=[];this.rampStart=0;this.rampLength=1;
     this.port.onmessage=({data})=>{
       if(data.type==='dispose'){this.disposed=true;this.port.close();return;}
       if(data.type==='telemetry'){this.reporting=data.enabled;this.samples=0;return;}
@@ -90,12 +92,19 @@ class PhaseModulation extends AudioWorkletProcessor {
       // unrouted clock only has to publish its sample-accurate shared phases.
       if(!refresh&&k.canSkip()){
         if(k.clockOnly&&k.started&&k.params.active>=.5)k.advanceFreeClocks(frame);
-      }else{
+      }else if(k.clockOnly||refresh||frame%PHASE_MODULATION_HOP===0){
+        // Voice controls run at a 16-sample control rate and are interpolated
+        // below. The shared track clock itself stays sample-accurate.
         if(shared?.length===7)for(let c=0;c<7;c++)this.clock[c]=shared[c][i];
+        k.stepFrames=this.lastStep<0?1:Math.max(1,frame-this.lastStep);this.lastStep=frame;
         k.step(frame,shared?.length===7?this.clock:undefined);
+        if(!k.clockOnly){
+          for(let c=0;c<outputs.length;c++){const id=k.c.ids[c];this.from[c]=this.to[c]===undefined?(k.last[id]??0):this.value(c,frame);this.to[c]=k.last[id]??0;}
+          this.rampStart=frame;this.rampLength=PHASE_MODULATION_HOP;
+        }
       }
       if(k.clockOnly)for(let c=0;c<7;c++)outputs[0][c][i]=k.clockValues[c];
-      else for(let c=0;c<outputs.length;c++)outputs[c][0][i]=k.last[k.c.ids[c]]??0;
+      else for(let c=0;c<outputs.length;c++)outputs[c][0][i]=this.value(c,frame);
     }
     this.samples+=count;
     // FX output retirement needs these small acknowledgements even with the UI
