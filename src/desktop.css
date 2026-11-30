@@ -4,7 +4,7 @@ html { overflow: auto; }
 body, #root { overflow: hidden; }
 .studio-viewport { min-width: 1280px; min-height: 600px; height: 100vh; }
 .studio-viewport .studio-main { padding-bottom: 12px; }
-.studio-viewport .rack-tracks { grid-template-rows: repeat(12, minmax(46px, 1fr)); gap: 5px; overflow-y: auto; scrollbar-width: thin; }
+.studio-viewport .rack-tracks { grid-template-rows: repeat(12, minmax(46px, 1fr)); gap: 5px; overflow-y: auto; }
 .studio-viewport .rack-track {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -95,7 +95,7 @@ body, #root { overflow: hidden; }
 /* Modulation uses the same flush modules and dividers as Synthesis / Effects. */
 .studio-viewport .modulation-layout { display: grid; grid-template-columns: repeat(3, minmax(145px, 1fr)) minmax(355px, 1.8fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; background: var(--surface); overflow: hidden; }
 .studio-viewport .modulation-layout .lfo-grid { display: contents; }
-.studio-viewport .modulation-layout .module { display: flex; flex-direction: column; grid-column: auto; grid-row: auto; height: auto; min-height: 0; padding: 12px; border: 0 !important; border-radius: 0; background: var(--surface); overflow: auto; scrollbar-width: thin; }
+.studio-viewport .modulation-layout .module { display: flex; flex-direction: column; grid-column: auto; grid-row: auto; height: auto; min-height: 0; padding: 12px; border: 0 !important; border-radius: 0; background: var(--surface); overflow: auto; }
 .studio-viewport .modulation-layout .lfo-module + .lfo-module,
 .studio-viewport .modulation-layout .matrix-module { border-left: 1px solid var(--panel-line) !important; }
 .studio-viewport .modulation-layout .module-title { min-height: 32px; height: 32px; flex: 0 0 32px; border-bottom: 1px solid var(--panel-line); padding-bottom: 8px; margin: 0 0 10px; }
@@ -114,7 +114,7 @@ body, #root { overflow: hidden; }
 
 /* Four columns retain the audio-chain order; Space stacks echo and reverb. */
 .studio-viewport .master-editor.master-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); padding: 0; gap: 0; overflow: hidden; }
-.studio-viewport .master-grid > .master-module { display: flex; flex-direction: column; gap: 12px; padding: 12px; height: auto; min-height: 0; min-width: 0; border: 0; border-radius: 0; background: var(--surface); overflow: auto; scrollbar-width: thin; }
+.studio-viewport .master-grid > .master-module { display: flex; flex-direction: column; gap: 12px; padding: 12px; height: auto; min-height: 0; min-width: 0; border: 0; border-radius: 0; background: var(--surface); overflow: auto; }
 .studio-viewport .master-grid > .master-module + .master-module { border-left: 1px solid var(--panel-line); }
 .studio-viewport .master-grid .module-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; flex-shrink: 0; border-bottom: 1px solid var(--panel-line); padding-bottom: 8px; margin: 0; }
 .studio-viewport .master-grid .module-title h3 { display: flex; align-items: center; gap: 6px; margin-right: auto; font-size: 13px; }
@@ -295,7 +295,6 @@ body, #root { overflow: hidden; }
 
 .filter-adsr-grid { padding: 3px 0 7px; }
 .studio-viewport .adsr-envelope-graph .adsr-envelope-axis { font-size: 7px; opacity: .75; }
-.studio-viewport .synth-grid > .filter-module > .module-title { margin-bottom: 0; }
 .studio-viewport .filter-module > .base-width-section { border-top: 0; padding-top: 0; }
 
 /* Extended engines follow the existing character module and shared knob size. */

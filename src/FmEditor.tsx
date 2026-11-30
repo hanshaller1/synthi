@@ -22,8 +22,9 @@ export function FmOscillator({ patch: p, op, setOp, onParam, onCheckpoint, onLea
   const role = [...(edges.length ? ["MODULATOR"] : []), ...((algorithm.out as readonly number[]).includes(op) ? ["OUT"] : [])].join(" · ");
   return <div className="fm-oscillator">
     <OperatorTabs value={op} onChange={setOp} label="FM-Oszillator auswählen" />
-    <div className="source-slot">
-      <div className="source-display"><span className="source-caption">OP {op} · {role || "NICHT VERBUNDEN"}</span><Waveform patch={{ ...p, engine: "subtractive", wave }} /></div>
+    <div className="source-display">
+      <span className="source-caption">OP {op} · {role || "NICHT VERBUNDEN"}</span>
+      <Waveform patch={{ ...p, engine: "subtractive", wave }} />
     </div>
     <div className="engine-options fm-oscillator-options">
       <Select label={`OP ${op} Waveform`} parameterId={k.wave} onLearn={() => onLearn(k.wave)} value={p[k.wave]} onChange={(v) => { onCheckpoint(); onParam(k.wave, +v); }}>{FM_WAVES.map((name, i) => <option key={name} value={i}>{name}</option>)}</Select>
@@ -76,7 +77,7 @@ export function FmCharacter({ patch: p, op, setOp, knob, onLearn, onAlgorithm }:
   return <div className="fm-character">
     <Select label="FM-Algorithmus" onLearn={() => onLearn("fmAlgorithm")} value={p.fmAlgorithm} onChange={(id) => onAlgorithm(id as Patch["fmAlgorithm"])}>{FM_ALGORITHMS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</Select>
     <Routing patch={p} />
-    <Disclosure title="Operator Envelope">
+    <Disclosure title="Operator Envelope" initiallyOpen>
     <div className="fm-envelope-section">
       <OperatorTabs value={op} onChange={setOp} label="FM-Operator-Hüllkurve auswählen" />
       <OperatorEnvelope patch={p} op={op} />

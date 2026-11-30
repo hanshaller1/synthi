@@ -16,7 +16,7 @@
 .roll-tools button.active { background:#414a3b; color:#edf1e6; }
 .roll-toolbar input, .roll-inspector input { color:var(--text); background:#171c18; border:1px solid #41483e; border-radius:3px; padding:5px; width:65px; font:11px var(--mono); }
 .roll-toolbar select, .roll-inspector select { font-size:11px; padding:6px 22px 6px 7px; }
-.roll-viewport { overflow:auto; flex:1 1 300px; min-height:180px; position:relative; scrollbar-color:#5e6757 #1c211c; overscroll-behavior:contain; }
+.roll-viewport { overflow:auto; flex:1 1 300px; min-height:180px; position:relative; overscroll-behavior:contain; }
 .roll-content { position:relative; background:#202720; }
 .roll-ruler { position:sticky; top:0; height:42px; z-index:6; background:#1c231c; border-bottom:1px solid #66705a; }
 .roll-ruler > button { position:absolute; top:16px; height:26px; text-align:left; padding:0 5px; border-left:1px solid #48503e; font:10px var(--mono); color:#9da58d; }
@@ -74,7 +74,7 @@
 .roll-ruler > button { overflow: hidden; white-space: nowrap; }
 .roll-row.in-scale { background: #b9c6a00b; }
 .roll-row.scale-root { background: #e5ac8614; border-bottom-color: #e5ac8645; }
-.roll-inspector { flex-wrap: nowrap; overflow-x: auto; min-height: 44px; padding: 6px 12px; gap: 8px; background: var(--surface-low); border: 0; border-top: 1px solid var(--panel-line); scrollbar-width: thin; }
+.roll-inspector { flex-wrap: nowrap; overflow-x: auto; min-height: 44px; padding: 6px 12px; gap: 8px; background: var(--surface-low); border: 0; border-top: 1px solid var(--panel-line); }
 .roll-inspector > * { flex-shrink: 0; white-space: nowrap; }
 .roll-inspector input { width: 56px; }
 .roll-inspector > label > button { color: var(--accent); font-size: 16px; padding: 0 4px; }

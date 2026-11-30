@@ -437,7 +437,7 @@ export default function SourceEditor({
               )}
             </div>
           )}
-          {characterGroupTitles[p.engine] && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]}>
+          {characterGroupTitles[p.engine] && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
           </Disclosure>}
           <EngineExtensions key={p.engine} patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />

@@ -366,7 +366,6 @@
   gap: 8px;
   padding: 12px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .studio-viewport .effects-grid.serial-fx {
   grid-template-rows: minmax(0, 1fr);

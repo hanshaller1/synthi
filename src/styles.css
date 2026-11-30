@@ -13,9 +13,14 @@
   --green: #aab4a3;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --track-color: var(--accent);
+  --scrollbar-track: #20241f;
+  --scrollbar-thumb: #74816e;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
 }
 body {
   margin: 0;
@@ -120,11 +125,12 @@ select {
   height: 5px;
   width: 6px;
 }
-::-webkit-scrollbar-track {
-  background: #212222;
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
 }
 ::-webkit-scrollbar-thumb {
-  background: #474847;
+  background: var(--scrollbar-thumb);
   border-radius: 5px;
 }
 .sr-only {
