@@ -65,6 +65,18 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
       this.age++;
   }
 
+  advanceFreeClocks(frame:number){
+    const now=frame/this.sr;
+    for(let j=0;j<3;j++){
+      const clock=this.freeIntegrators[j],phase=clock.sample(now,clock.rate);
+      this.freePhase[j]=phase;
+      this.clockValues[j*2]=phase%1;
+      this.clockValues[j*2+1]=Math.floor(phase);
+    }
+    this.clockValues[6]=Math.min(64,Math.max(0,now-this.clockOrigin));
+    this.age++;
+  }
+
   canSkip(){return this.c.routes.length===0&&this.c.ids.length===0;}
   snapshot(){return this.copy(this);}
   restore(state:any){Object.assign(this,this.copy(state));}

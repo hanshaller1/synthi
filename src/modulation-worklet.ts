@@ -75,11 +75,22 @@ class PhaseModulation extends AudioWorkletProcessor {
   process(inputs,outputs){
     if(this.disposed)return false;
     const count=outputs[0][0].length,k=this.k,shared=inputs[0];
+    const idleClock=k.clockOnly&&!this.reporting;
     for(let i=0;i<count;i++){
       const frame=currentFrame+i;
-      while(this.events.length&&this.events[0].frame<=frame)k.apply(this.events.shift(),frame/sampleRate);
-      if(shared?.length===7)for(let c=0;c<7;c++)this.clock[c]=shared[c][i];
-      k.step(frame,shared?.length===7?this.clock:undefined);
+      let refresh=i===0;
+      while(this.events.length&&this.events[0].frame<=frame){
+        k.apply(this.events.shift(),frame/sampleRate);
+        refresh=true;
+      }
+      // With no generator routes, rates are constant until the next event.
+      // Refresh the full state on events, but keep the shared phases sample-accurate.
+      if(idleClock&&!refresh&&!k.c.routes.length&&k.started&&k.params.active>=.5){
+        k.advanceFreeClocks(frame);
+      }else{
+        if(shared?.length===7)for(let c=0;c<7;c++)this.clock[c]=shared[c][i];
+        k.step(frame,shared?.length===7?this.clock:undefined);
+      }
       if(k.clockOnly)for(let c=0;c<7;c++)outputs[0][c][i]=k.clockValues[c];
       else for(let c=0;c<outputs.length;c++)outputs[c][0][i]=k.last[k.c.ids[c]]??0;
     }
