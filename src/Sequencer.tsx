@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  CopyPlus,
   Dices,
   Layers3,
   LockKeyhole,
@@ -67,6 +68,7 @@ type Props = {
   onTrack: (track: number, patch: { mute?: boolean; solo?: boolean }) => void;
   onPattern: (track: number, patch: Partial<Pattern>) => void;
   onSelectPattern: (index: number) => void;
+  onDuplicatePattern: () => void;
   onCopy: () => void;
   onPaste: (editor: EditorMode) => void;
   onClear: () => void;
@@ -385,6 +387,12 @@ export default function Sequencer(p: Props) {
                   A0{i + 1}
                 </button>
               ))}
+              <IconButton
+                label="Pattern aller Tracks duplizieren und den nächsten Slot überschreiben"
+                onClick={p.onDuplicatePattern}
+              >
+                <CopyPlus size={14} />
+              </IconButton>
             </div>
             {editor === "piano" && (
               <div

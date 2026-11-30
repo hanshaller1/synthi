@@ -18,7 +18,6 @@ import {
   ChevronDown,
   Circle,
   CircleHelp,
-  Copy,
   Download,
   FilePlus2,
   FolderOpen,
@@ -1399,14 +1398,6 @@ export default function App() {
                 </span>
               )}
               <button
-                className="heading-action"
-                onClick={duplicatePattern}
-                aria-label="Pattern duplizieren"
-                title="Pattern duplizieren"
-              >
-                <Copy size={14} /> <span>Duplicate pattern</span>
-              </button>
-              <button
                 onClick={() => setKeyboardVisible((v) => !v)}
                 className={`heading-action ${keyboardVisible ? "active" : ""}`}
                 aria-pressed={keyboardVisible}
@@ -1511,6 +1502,7 @@ export default function App() {
                 setLockMode(false);
                 updateProject((p) => ({ ...p, activePattern }));
               }}
+              onDuplicatePattern={duplicatePattern}
               onCopy={() => {
                 setClipboard(
                   project.tracks.map((t) =>

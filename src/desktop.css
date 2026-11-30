@@ -104,6 +104,12 @@ body, #root { overflow: hidden; }
 .sequencer-actions > label { display: flex; align-items: center; gap: 8px; margin-right: 6px; font: 9px var(--mono); color: var(--muted); }
 .sequencer-actions > label select { height: 28px; padding: 3px 23px 3px 6px; font-size: 11px; }
 .studio-viewport .pattern-toolbar { display: flex; gap: 10px; padding: 8px 12px; min-height: 48px; flex: 0 0 auto; }
+.studio-viewport .pattern-bank > .icon-button {
+  width: 28px;
+  height: 24px;
+  margin-inline-start: 4px;
+  padding: 0;
+}
 .studio-viewport .pattern-settings { margin-left: auto; gap: 8px; }
 .studio-viewport .pattern-settings { flex-wrap: wrap; row-gap: 6px; }
 .studio-viewport .pattern-settings .track-swing-amount { font-size: 9px; }
