@@ -66,7 +66,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
         {knob("filterReleaseCurve", "Release curve", signed)}
         {knob("filterVelocity", "Velocity → depth")}
       </div>
-      <p className="filter-hint">Negative Kurvenwerte beginnen schneller, positive langsamer. Velocity 0 setzt eine konstante Tiefe. Die Grafik zeigt die normierte Steuerhüllkurve.</p>
+      <p className="filter-hint">Env depth wirkt bei jedem Anschlag. Bei 0 bleibt der Cutoff von der Filterhüllkurve unbeeinflusst. Negative Kurvenwerte beginnen schneller, positive langsamer. Velocity 0 setzt eine konstante Tiefe.</p>
     </Disclosure>
     <Disclosure title="Main Character">
       <div className="synth-select-grid">

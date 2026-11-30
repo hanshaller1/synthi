@@ -18,6 +18,12 @@ export type ControlModulation={min:number;max:number;points:ModulationPoint[];ro
 const EMPTY:ModulationReadings={time:0,running:false,voices:[],filters:[],sampleRate:48000};
 export const canonicalParameter=(id:string)=>DYNAMIC_META[id as keyof typeof DYNAMIC_META]?.canonical??id;
 const sourceName=(source:string)=>(MOD_SOURCES as Record<string,ModSourceMeta>)[source]?.label??source;
+function affectsCutoff(patch: Patch, target: string) {
+  const key = canonicalParameter(target);
+  return key === "cutoff" || key === "filterAmount" || (patch.filterType === "comb"
+    ? key === "combKeytrack" || key === "combFine" || key === "combSpread"
+    : key === "filterKeytrack");
+}
 
 /** Display-only store. Frames notify imperative overlays, not the React tree.
  * No time-varying oscillator/envelope is recreated here. Values are never rebuilt
@@ -64,6 +70,9 @@ export class ModulationDisplayStore {
   }
   control(id:Param,base:number,displayPatch=this.patch):ControlModulation|null{
     const key=canonicalParameter(id) as Param,meta=PARAMETER_REGISTRY[id];if(!meta)return null;
+    // Keep the Cutoff overlay tied to the current matrix, even if a held
+    // voice still reports the filter's own envelope or keytracking.
+    if (key === "cutoff" && !displayPatch.mods.some((route) => route.amount && affectsCutoff(displayPatch, route.target))) return null;
     const cacheKey=`${id}:${base}`;let cache=this.frameCache.get(displayPatch);if(!cache){cache=new Map();this.frameCache.set(displayPatch,cache);}
     const cached=cache.get(cacheKey);if(cached)return cached;
     const own=DYNAMIC_META[id as keyof typeof DYNAMIC_META],reading=this.reading;
@@ -75,7 +84,7 @@ export class ModulationDisplayStore {
       if(key==="cutoff"&&(envelope||!liveFilters.length)&&(envelope?.depth??patch.filterAmount)!==0)routes.add(`Interne Filter-ADSR · Env Depth ${(envelope?.depth??patch.filterAmount).toFixed(2)} oct`);
       if(bounds.routed){min=Math.min(min,bounds.min);max=Math.max(max,bounds.max);routed=true;}
       patch.mods.forEach((route,index)=>{
-        if(!route.amount||canonicalParameter(route.target)!==key&&!(key==="cutoff"&&["filterAmount","filterKeytrack","combKeytrack","combFine","combSpread"].includes(route.target)))return;
+        if (!route.amount || (key === "cutoff" ? !affectsCutoff(patch, route.target) : canonicalParameter(route.target) !== key)) return;
         const variant=DYNAMIC_META[route.target as keyof typeof DYNAMIC_META]?.variant;
         routes.add(`Route ${index+1} · ${sourceName(route.source)} · ${route.amount>0?"+":""}${+(route.amount*100).toFixed(2)}%${route.curve&&route.curve!=="linear"?` · ${route.curve}`:""}${variant?` · ${variant}`:""}`);
       });
