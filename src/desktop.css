@@ -324,9 +324,9 @@ body, #root { overflow: hidden; }
 .filter-curve-1 { color: #e5ac86; stroke: #e5ac86; }
 .filter-curve-2 { color: #8fbacb; stroke: #8fbacb; }
 .studio-viewport .filter-module .filter-response .filter-response-legend { justify-content: center; gap: 14px; font-size: 10px; }
-.filter-select-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.studio-viewport .filter-select-grid select { width: 100%; min-width: 0; padding: 6px 20px 6px 6px; font-size: 10px; }
-.filter-select-grid .select-wrap:only-child { grid-column: 1 / -1; }
+.synth-select-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.studio-viewport .synth-select-grid select { width: 100%; min-width: 0; padding: 6px 20px 6px 6px; font-size: 10px; }
+.synth-select-grid > :only-child { grid-column: 1 / -1; }
 .filter-knob-grid { margin: 4px 0; }
 .studio-viewport .synth-grid .filter-knob-grid .knob-label { font-size: 10px; }
 .studio-viewport .synth-grid .filter-knob-grid output { font-size: 9px; }

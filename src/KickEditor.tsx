@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Disclosure, Select, formatTime, percent } from "./components";
+import { Select, formatTime, percent } from "./components";
 import { KICK_CONTROLS, KICK_MACHINES, KICK_PARAMS } from "./kick-config";
 import type { KickParam } from "./kick-config";
 import type { MidiTarget, Param, Patch } from "./model";
@@ -25,7 +25,9 @@ function KickSelect({ id, patch, onParam, onCheckpoint, onLearn }: Props & { id:
 }
 
 export function KickMachineSelect(props: Props) {
-  return <KickSelect {...props} id="kickMachine" />;
+  return <div className="synth-select-grid">
+    <KickSelect {...props} id="kickMachine" />
+  </div>;
 }
 
 const formatters = {
@@ -46,7 +48,7 @@ export function KickControls(props: Props & {
   const knobs = keys.filter((id) => !KICK_CONTROLS[id].options);
   const choices = keys.filter((id) => KICK_CONTROLS[id].options);
   return (
-    <Disclosure title={page === "original" ? "Original" : "Advanced"} className="engine-section" initiallyOpen={page === "original"}>
+    <>
       <div className="knob-grid">
         {knobs.map((id) => {
           const { label, unit } = KICK_CONTROLS[id];
@@ -54,12 +56,12 @@ export function KickControls(props: Props & {
           return knob(id, label, formatters[unit ?? "percent"], min > 0 && max / min >= 100);
         })}
       </div>
-      {choices.length > 0 && <div className="engine-options">
+      {choices.length > 0 && <div className="synth-select-grid">
         {choices.map((id) => <div className="engine-choice" key={id}>
           <span>{KICK_CONTROLS[id].label}</span>
           <KickSelect {...props} id={id} />
         </div>)}
       </div>}
-    </Disclosure>
+    </>
   );
 }

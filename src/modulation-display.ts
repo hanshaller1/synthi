@@ -83,6 +83,7 @@ export class ModulationDisplayStore {
     include(displayPatch,base);
     const add=(data:ModulationReading|undefined,patch:Patch,label:string,voice?:number,sampled=false,grain?:number)=>{
       if(!data||!reading.running||!sampled&&(reading.time-data.time>.3||data.time>reading.time+.02))return;
+      if (sampled && !this.range(displayPatch,id,base).routed) return;
       // FX aliases describe the active variant only. An inactive base-variant
       // control must not masquerade as that variant's audible DSP value.
       if(own?.slot&&own.variant&&data.variants?.[own.slot]!==undefined&&data.variants[own.slot]!==own.variant)return;

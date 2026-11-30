@@ -32,7 +32,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
   );
   return <section className="module filter-module" data-filter={p.filterType}>
     <div className="module-title"><h3><SlidersHorizontal size={14} /> Filter</h3><span className="module-index">03</span></div>
-    <div className="filter-select-grid">
+    <div className="synth-select-grid">
       <Select label="Main Filter-Typ" value={p.filterType} onChange={(v) => { onCheckpoint(); onPatch({ filterType: v as FilterType }); }}>
         <option value="lowpass">LP 12 dB</option>
         <option value="highpass">HP 12 dB</option>
@@ -69,7 +69,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
       <p className="filter-hint">Negative Kurvenwerte beginnen schneller, positive langsamer. Velocity 0 setzt eine konstante Tiefe. Die Grafik zeigt die normierte Steuerhüllkurve.</p>
     </Disclosure>
     <Disclosure title="Main Character">
-      <div className="filter-select-grid">
+      <div className="synth-select-grid">
         {comb ? discrete("combMode", "Comb-Betriebsart", ["Feedback", "Feedforward"]) : discrete("filterCharacter", "Filter-Charakteristik", FILTER_CHARACTERS)}
         {comb && <Select label="Comb-Polarität" value={p.combPolarity} onChange={(v) => {
           onCheckpoint();

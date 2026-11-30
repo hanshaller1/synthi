@@ -239,8 +239,12 @@ export default function App() {
   );
   const changePatch = useCallback(
     (partial: Partial<Patch>, which = trackRef.current) => {
-      const edits = enginePatchEdits(filterPatchEdits(partial), projectRef.current.tracks[which].patch);
-      if (engineRef.current && !engineRef.current.combAvailable && (needsAdvancedFilter({ ...projectRef.current.tracks[which].patch, ...edits }) || needsEngineWorklet({ ...projectRef.current.tracks[which].patch, ...edits }))) {
+      const previous = projectRef.current.tracks[which].patch;
+      const edits = enginePatchEdits(filterPatchEdits(partial), previous);
+      const removesRoutes = partial.mods && partial.mods.length < previous.mods.length &&
+        partial.mods.every((route) => previous.mods.includes(route)) && Object.keys(partial).length === 1;
+      const next = { ...previous, ...edits };
+      if (!removesRoutes && engineRef.current && !engineRef.current.combAvailable && (needsAdvancedFilter(next) || needsEngineWorklet(next))) {
         notify("Diese Klangfunktionen benötigen AudioWorklet über HTTPS oder localhost."); return;
       }
       updateProject((p) => ({
@@ -1007,7 +1011,9 @@ export default function App() {
   const newProject = (template: "presets" | "empty") => {
     checkpoint();
     stop();
-    setProject(makeProject(template));
+    const next = makeProject(template);
+    projectRef.current = next;
+    setProject(next);
     setModal(null);
     const message = template === "empty"
       ? "Leeres Projekt mit zwölf Subtractive-Tracks angelegt."
@@ -2198,7 +2204,7 @@ export default function App() {
               <p>In Character lassen sich die Parametergruppen einzeln aufklappen. Subtractive: Hard Sync, zwei Pulsbreiten, Phase, Sub-Wellenform/Oktave und Noise Color. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
-              <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines unter Drums → Kick / Bass Drum. Original enthält die Machine-Regler, Advanced die zusätzlichen Klangparameter. Die Stimme klingt mit ihrer eigenen Decay-Hüllkurve aus. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
+              <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Die Machine-Regler stehen direkt unter der Auswahl. Character enthält die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
               <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
             <section>

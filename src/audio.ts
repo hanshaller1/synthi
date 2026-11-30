@@ -6,7 +6,7 @@ import { controlFrame } from "./lfo-phase";
 import { effectiveSwing, triggerEventOrder } from "./swing";
 import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
-import { DYNAMIC_META } from "./parameter-spec";
+import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
 import { ENGINE_KEYS, engineOwner, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
@@ -27,14 +27,14 @@ import {
   midiHz,
   stepIndex,
 } from "./model";
-import { EffectRack } from "./effects";
+import { EffectRack, usesAdvancedEffects } from "./effects";
 import { FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
 import { VoiceFilter } from "./filters";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { PARAMS, MOD_TARGETS } from "./model";
-import type { Envelope, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
+import type { Envelope, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
 async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
@@ -55,6 +55,7 @@ type Voice = {
   updateLevel: (value: number, time: number) => void;
   updateFilter: (patch: Patch, previous: Patch | undefined, time: number) => void;
   updateFm: (patch: Patch, previous: Patch | undefined, time: number) => void;
+  updateRoutes: (routes: Modulation[], time: number) => void;
   filter: VoiceFilter;
   panner: StereoPannerNode;
   sources: Source[];
@@ -330,16 +331,17 @@ export class SynthEngine {
       b = this.buses[track.id],
       t = this.context.currentTime,
       previous = this.trackPatches[track.id];
+    const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const audible = !track.mute && (this.previewTrack !== null ? track.id === this.previewTrack : (!solo || track.solo));
     if (previous?.level !== p.level || this.audible[track.id] !== audible) {
       b.level.gain.cancelScheduledValues(t);
       b.level.gain.setTargetAtTime(audible ? 1 : 0, t, 0.02);
     }
     this.audible[track.id] = audible;
-    this.lfoClocks.get(track.id)?.update(p,t);this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
+    this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
     b.effectExpression("tempo",this.tempo,t);
-    b.updateEffects(p, previous, t);
+    b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
       b.paraFilter.update(p, previous, t);
     if (previous?.resonance !== p.resonance) {
@@ -373,8 +375,14 @@ export class SynthEngine {
       if(voice.patch.modVersion===2&&previous?.pan!==p.pan){voice.panner.pan.cancelScheduledValues(t);voice.panner.pan.setTargetAtTime(p.pan,t,.02);}
       if (voice.time <= t && voice.releaseAt > t) voice.updateFm(p, previous, t);
       if(voice.modulator||voice.control||voice.modulationPatch.mods.length){
+        if (voice.modulationPatch.mods !== p.mods) voice.updateRoutes(p.mods, t);
         const edits=Object.fromEntries(Object.keys(PARAMS).filter(id=>!PARAMETER_REGISTRY[id as Param].trigger&&(voice.releaseAt>t||PARAMETER_REGISTRY[id as Param].scope!=="voice"||id==="level"||id==="pan")&&getParameter(p,id)!==getParameter(previous??voice.basePatch,id)).map(id=>[id,getParameter(p,id)]));
-        const base=setParameters({...voice.patch,lfos:p.lfos,mods:p.mods},edits);if(voice.modulator)voice.modulator.update(base,t);else voice.control?.update(base,t);voice.patch=base;voice.modulationPatch={...base,mods:voice.modulator?base.mods:voice.modulationPatch.mods};voice.updateModulationMeter(t);
+        const base = setParameters({ ...voice.patch, lfos: p.lfos, mods: p.mods }, edits);
+        if (voice.modulator) voice.modulator.update(base, t);
+        else voice.control?.update(base, t);
+        voice.patch = base;
+        voice.modulationPatch = base;
+        voice.updateModulationMeter(t);
       }
       if(voice.modulator)voice.modulator.expression("tempo",this.tempo,t);else voice.control?.expression("tempo",this.tempo,t);
       voice.patch.lfos = p.lfos;
@@ -459,7 +467,7 @@ export class SynthEngine {
       throw new Error("Diese Synthese benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
     if (!this.combAvailable && project.tracks.some((t) => requiresModulationWorklet(t.patch)))
       throw new Error("Laufende Spektral- und Drive-Modulation benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
-    if(!this.combAvailable&&project.tracks.some(t=>t.patch.fxVersion===2))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
+    if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){
       if(!this.clockSink){this.clockSink=this.context.createGain();this.clockSink.gain.value=0;this.clockSink.channelCount=1;this.clockSink.channelCountMode="explicit";this.clockSink.channelInterpretation="discrete";this.clockSink.connect(this.mixInput);}
       for(const t of project.tracks){
@@ -556,6 +564,8 @@ export class SynthEngine {
     if (!this.combAvailable && (p.engine === "fm" || needsEngineWorklet(p))) throw new Error("Diese Synthese benötigt AudioWorklet über HTTPS oder localhost.");
     if (!this.combAvailable && requiresModulationWorklet(p))
       throw new Error("Diese Modulationsziele benötigen AudioWorklet über HTTPS oder localhost.");
+    if (!this.combAvailable && usesAdvancedEffects(p))
+      throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     // Background tabs may delay cleanup timers beyond the next note.
     for (const voice of [...this.voices])
       if (voice.end <= c.currentTime) this.cleanupVoice(voice);
@@ -1346,6 +1356,7 @@ export class SynthEngine {
       return control;
     };
     let modulator: Modulator | undefined;
+    const nativeRoutes: { key: string; gain: AudioParam; scale: number; amount: number }[] = [];
     if ((p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length && this.combAvailable) {
       const ids = [...new Set(p.mods.filter(r=>(targets[r.target]?.params.length||futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger).map(r=>r.target))];
       if (ids.length) modulator = new Modulator(c,p,ids,start,note,velocity,false,attackSeed,this.lfoClocks.get(track),false,control);
@@ -1365,8 +1376,9 @@ export class SynthEngine {
       const control = bindings[mod.target] && Object.hasOwn(PARAMS, mod.target)
         ? boundedControl(mod.target as Param) : undefined;
       const gain = c.createGain();
-      const scale = mod.amount * (control ? 1 : target.scale);
-      gain.gain.value = scale;
+      const scale = control ? 1 : target.scale;
+      gain.gain.value = mod.amount * scale;
+      nativeRoutes.push({ key: modulationRouteKey(mod), gain: gain.gain, scale, amount: mod.amount });
       nodes.push(gain);
       {
         const source = c.createConstantSource();
@@ -1410,6 +1422,26 @@ export class SynthEngine {
     const sampledModulation:ModulationReading={values:Object.fromEntries(triggerIds.map(id=>[id,getParameter(p,id)])),bases:Object.fromEntries(triggerIds.map(id=>[id,getParameter(patch,id)])),sources:{},time:start};
     const voice: Voice = { effectId, modulator, control,
       filterEnvelope:envelopePatch,modulationPatch:p,sampledModulation,grainReadings,
+      updateRoutes: (routes, at) => {
+        // The granular scheduler reads the original voice closure while it
+        // plans new grains. Already rendered grains finish their own windows.
+        if (p.engine === "granular") p.mods = routes;
+        if (!nativeRoutes.length) return;
+        const amounts = new Map<string, number[]>();
+        for (const route of routes) {
+          const key = modulationRouteKey(route);
+          const list = amounts.get(key) ?? [];
+          list.push(route.amount);
+          amounts.set(key, list);
+        }
+        for (const route of nativeRoutes) {
+          const amount = amounts.get(route.key)?.shift() ?? 0;
+          if (amount === route.amount) continue;
+          route.amount = amount;
+          route.gain.cancelScheduledValues(at);
+          route.gain.setTargetAtTime(amount * route.scale, at, .004);
+        }
+      },
       nativeReading:()=>nativeMeter?.reading,
       updateModulationMeter:at=>nativeMeter?.update(meterConfig(),at),
       setModulationReporting:enabled=>{

@@ -15,7 +15,7 @@ export class WorkletRack {
   }
   setReporting(enabled:boolean){this.reporting=enabled;this.mod?.setReporting(enabled);for(const stage of Object.values(this.stages))stage.setReporting(enabled);}
   private ids(p:Patch){return [...new Set(p.mods.filter(r=>PARAMETER_REGISTRY[r.target as keyof typeof PARAMETER_REGISTRY]?.scope==="fx").map(r=>DYNAMIC_META[r.target as keyof typeof DYNAMIC_META]?.canonical??r.target))];}
-  update(p:Patch,at:number,tempo=this.tempo,step=false){
+  update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[]){
     this.tempo=tempo;
     if(this.order.join()!==p.fxOrder.join()){
       if(this.order.length)this.input.disconnect(this.stages[this.order[0]].input);
@@ -31,7 +31,7 @@ export class WorkletRack {
       const added=this.mod.extend(ids);
       if(added)for(const id of added)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
       else if(this.context instanceof AudioContext&&this.retry===undefined)this.retry=window.setTimeout(()=>{this.retry=undefined;if(this.previous)this.update(this.previous,this.context.currentTime);},60);
-      this.mod.update(p,at,step);
+      this.mod.update(p,at,step,removedRoutes);
     }
     this.mod.expression("tempo",tempo,at);this.previous=p;
   }

@@ -55,10 +55,6 @@ const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[
 const targetNames = Object.fromEntries(
   Object.entries(MOD_TARGETS).map(([key, item]) => [key, item.label]),
 );
-const engineCategories = [...new Set(ENGINES.flatMap((engine) => engine.category ? [engine.category] : []))];
-const engineOption = (engine: typeof ENGINES[number]) => (
-  <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
-);
 const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
   resonance: { unit: "%", factor: 5 },
   pan: { unit: "%", factor: 100 },
@@ -156,11 +152,8 @@ export default function Instrument(props: Props) {
               value={p.engine}
               onChange={(engine) => onPatch({ engine: engine as Patch["engine"] })}
             >
-              {ENGINES.filter((engine) => !engine.category).map(engineOption)}
-              {engineCategories.map((category) => (
-                <optgroup key={category} label={category}>
-                  {ENGINES.filter((engine) => engine.category === category).map(engineOption)}
-                </optgroup>
+              {ENGINES.map((engine) => (
+                <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
               ))}
             </Select>
         <div className="panel-tabs" role="tablist" aria-label="Instrument-Bereich">

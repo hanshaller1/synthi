@@ -22,6 +22,12 @@ export const DYNAMIC_META=dynamic as Record<DynamicParam,ParameterMeta>;
 export const DYNAMIC_PARAMS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,[v.min,v.max,v.default] as const])) as Record<DynamicParam,readonly [number,number,number]>;
 export const DYNAMIC_TARGETS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,{label:v.label,group:v.group,trigger:v.trigger}])) as Record<DynamicParam,{label:string;group:string;trigger:boolean}>;
 export const isDynamicParameter=(id:string): id is DynamicParam => Object.hasOwn(dynamic,id);
+export const modulationRouteKey = ({ source, target }: Modulation) => source + ":" + target;
+export function removedModulationRoutes(previous: Modulation[], next: Modulation[]) {
+  const active = new Set(next.filter((route) => route.amount !== 0).map(modulationRouteKey));
+  return [...new Set(previous.filter((route) => route.amount !== 0).map(modulationRouteKey))]
+    .filter((key) => !active.has(key));
+}
 export function getParameter(p:Patch,id:string):number {
   const meta=dynamic[id];
   if(!meta)return (p as unknown as Record<string,number>)[id]??0;

@@ -96,6 +96,9 @@
   width: 100%;
   margin: 0;
 }
+.studio-viewport .source-module[data-engine="kicks"] > :is(.knob-grid, .synth-select-grid) {
+  flex-shrink: 0;
+}
 .studio-viewport .synth-grid .source-noise {
   display: flex;
   align-items: center;

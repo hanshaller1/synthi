@@ -1,8 +1,9 @@
 import type { Modulator } from "./modulation-worklet";
 import { WorkletRack } from "./worklet-rack";
 import { fxValues } from "./fx-spec";
+import { PARAMETER_REGISTRY } from "./parameters";
 import { clamp } from "./model";
-import type { FxSlot, Patch } from "./model";
+import type { FxSlot, Param, Patch } from "./model";
 type Context = AudioContext | OfflineAudioContext;
 type Values = Record<string, number>;
 export function transfer(x: number, mode: string, v: Values) {
@@ -460,7 +461,14 @@ class LegacyEffectRack {
   }
 }
 
-/** Existing sounds retain the native path until advanced controls are used. */
+/** Keep a fully bypassed rack on the dry native path until FX are needed. */
+export function usesAdvancedEffects(patch: Patch) {
+  return patch.fxVersion === 2 && (
+    Object.values(patch.fxEnabled).some(Boolean) ||
+    patch.mods.some((route) => route.amount !== 0 && PARAMETER_REGISTRY[route.target as Param]?.scope === "fx")
+  );
+}
+
 export class EffectRack {
   private reporting=false;
   setModulationReporting(enabled:boolean){this.reporting=enabled;this.worklet?.setReporting(enabled);}
@@ -473,10 +481,11 @@ export class EffectRack {
     feedInput.connect(this.legacyFeed);this.legacyOut.connect(output);this.advancedOut.connect(output);this.legacy=new LegacyEffectRack(context,this.legacyFeed,this.legacyOut);
   }
   prepareEffects(p:Patch,tempo:number){this.ready=true;this.tempo=tempo;this.updateEffects(p,undefined,this.context.currentTime);}
-  private select(p:Patch,at:number){
-    const advanced=this.ready&&p.fxVersion===2;
+  private select(p:Patch,at:number,force=false,scheduled=false){
+    // Keep an active rack in place as queued locks bypass or enable stages.
+    const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
     if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock);this.worklet.setReporting(this.reporting);}
-    if(advanced!==this.advanced){
+    if(force||advanced!==this.advanced){
       this.advanced=advanced;
       this.legacyOut.gain.setTargetAtTime(advanced?0:1,at,.008);
       this.legacyFeed.gain.setTargetAtTime(advanced?0:1,at,.008);
@@ -484,16 +493,17 @@ export class EffectRack {
     }
     return advanced;
   }
-  updateEffects(p:Patch,previous:Patch|undefined,at:number){
+  updateEffects(p:Patch,previous:Patch|undefined,at:number,removedRoutes?:readonly string[]){
     this.patch=p;
-    if(this.select(p,at))this.worklet!.update(p,at,this.tempo);
-    else this.legacy.updateEffects(p,previous,at);
+    const advanced = this.select(p,at);
+    if (advanced || (this.worklet && removedRoutes?.length)) this.worklet!.update(p,at,this.tempo,false,removedRoutes);
+    if (!advanced) this.legacy.updateEffects(p,previous,at);
   }
   scheduleEffects(p:Patch,time:number){
-    if(this.select(p,time))this.worklet!.update(p,time,this.tempo,true);
+    if(this.select(p,time,false,true))this.worklet!.update(p,time,this.tempo,true);
     else this.legacy.scheduleEffects(p,time);
   }
-  effectNote(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){if(this.select(p,at))this.worklet!.note(id,note,velocity,p,at,seed);}
+  effectNote(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){if(this.select(p,at,false,true))this.worklet!.note(id,note,velocity,p,at,seed);}
   effectRelease(id:number,at:number){this.worklet?.release(id,at);}
   effectRetune(id:number,note:number,at:number){this.worklet?.retune(id,note,at);}
   effectLfoTrigger(at:number,seed?:number){this.worklet?.triggerLfo(at,seed);}
@@ -502,7 +512,7 @@ export class EffectRack {
   effectPanic(at:number){
     this.worklet?.panic(at,this.patch);
     for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain])gain.cancelScheduledValues(at);
-    if(this.patch){this.advanced=this.ready&&this.patch.fxVersion===2;this.legacyOut.gain.setTargetAtTime(this.advanced?0:1,at,.008);this.legacyFeed.gain.setTargetAtTime(this.advanced?0:1,at,.008);this.advancedOut.gain.setTargetAtTime(this.advanced?1:0,at,.008);}
+    if(this.patch)this.select(this.patch,at,true);
   }
   get effectReading(){return this.advanced?this.worklet?.reading:undefined;}
   disposeEffects(){this.worklet?.dispose();this.legacy.disposeEffects();this.feedInput.disconnect(this.legacyFeed);this.legacyFeed.disconnect();this.legacyOut.disconnect();this.advancedOut.disconnect();}

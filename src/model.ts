@@ -621,7 +621,6 @@ export const ENGINES: {
   label: string;
   short: string;
   description: string;
-  category?: string;
 }[] = [
   {
     id: "subtractive",
@@ -682,7 +681,6 @@ export const ENGINES: {
     label: "LKTRN Kicks",
     short: "KICKS",
     description: "Acht Kick-Machines mit eigenem Pitch-Verlauf, Transienten und Overdrive.",
-    category: "Drums → Kick / Bass Drum",
   },
 ];
 export const NOTES = [

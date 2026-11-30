@@ -11,6 +11,22 @@ type Kernel = {
 export type ControlSnapshot={sources:Record<string,number>;phases:number[];origin:number};
 export type ControlEvent={type:string;at:number;frame?:number;[key:string]:any};
 
+// Sequencer lookahead can already have queued configs with the old matrix.
+// Remove only the affected routes, retaining per-step values and note events.
+export function removeScheduledModulationRoutes(events: ControlEvent[], at: number, removed: readonly string[]) {
+  if (!removed.length) return;
+  const keys = new Set(removed);
+  for (const event of events) {
+    if (event.type !== "config" || event.at < at) continue;
+    const config = event.config;
+    const routes = config.routes.filter((route: { key: string }) => !keys.has(route.key));
+    if (routes.length === config.routes.length) continue;
+    event.config = { ...config, routes,
+      sourceFlags: Object.fromEntries(routes.map((route: { source: string }) => [route.source, true])),
+    };
+  }
+}
+
 /** Lazy CPU execution of the actual control DSP. Inserts invalidate predicted
  * future state; checkpoints and a bounded phase cache support grain lookahead. */
 export class ControlTimeline {
@@ -34,6 +50,7 @@ export class ControlTimeline {
   replaceInitial(make:()=>Kernel){this.make=make;this.invalidate(this.birth);}
   event(event:ControlEvent){
     const e={...event,frame:controlFrame(event.at,this.sampleRate)};
+    if (event.removedRoutes) removeScheduledModulationRoutes(this.events, e.at, event.removedRoutes);
     this.events.push(e);this.events.sort((a,b)=>a.at-b.at);
     this.invalidate(e.frame);
     if(this.events.length>256)this.compact(true);

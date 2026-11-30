@@ -1,12 +1,12 @@
 import { lfoValue, lfoNoise, lfoFadeGain } from "./lfo";
 import { ampEnvelope, modulationCurve, modulationEnvelope } from "./modulation-math";
 import { routeCurve, modulationValue, PARAMETER_REGISTRY, getParameter } from "./parameters";
-import { generatorOrder, DYNAMIC_META } from "./parameter-spec";
+import { generatorOrder, DYNAMIC_META, modulationRouteKey } from "./parameter-spec";
 import { LFO_FIELDS, LFO_MODES, LFO_SHAPES, MOD_SOURCES } from "./modulation-spec";
 import type { ModSourceMeta } from "./modulation-spec";
 import { FX_SLOT_MODES } from "./fx-spec";
 import { createModulationKernel } from "./modulation-kernel";
-import { ControlTimeline } from "./control-timeline";
+import { ControlTimeline, removeScheduledModulationRoutes } from "./control-timeline";
 import type { ControlEvent } from "./control-timeline";
 import { LfoPhase, controlFrame } from "./lfo-phase";
 import type { Patch } from "./model";
@@ -18,7 +18,7 @@ const generatorIds=Object.keys(PARAMETER_REGISTRY).filter(id=>PARAMETER_REGISTRY
 const rangeIds=[...new Set(Object.values(MOD_SOURCES).flatMap(raw=>{const m:ModSourceMeta=raw;return [m.depth,m.polarity,m.parameter].filter((id):id is string=>!!id);}))];
 const envelopeIds=["attack","decay","sustain","release","filterAttack","filterDecay","filterSustain","filterRelease","filterAttackCurve","filterDecayCurve","filterReleaseCurve"];
 export function modulationConfig(p:Patch,ids:readonly string[]){
-  const allRoutes=p.mods.filter(r=>r.amount!==0).map(r=>{const m=DYNAMIC_META[r.target as keyof typeof DYNAMIC_META];return {...r,target:m?.canonical??r.target,condition:m?.canonical?{slot:m.slot,variant:m.variant}:undefined};});
+  const allRoutes=p.mods.filter(r=>r.amount!==0).map(r=>{const m=DYNAMIC_META[r.target as keyof typeof DYNAMIC_META];return {...r,key:modulationRouteKey(r),target:m?.canonical??r.target,condition:m?.canonical?{slot:m.slot,variant:m.variant}:undefined};});
   // Only expose destinations belonging to this processor. Keep the generator
   // graph running so changing routes never freezes/restarts a free-running LFO.
   const needed=new Set<string>(ids);
@@ -44,7 +44,9 @@ export class ControlPlanner {
   }
   initial(p:Patch){this.options={...this.options,config:modulationConfig(p,[])};this.timeline.replaceInitial(()=>new ControlKernel(this.options));}
   event(event:ControlEvent){this.timeline.event(event);}
-  update(p:Patch,at:number,trigger=false){this.event({type:'config',config:modulationConfig(p,[]),at,trigger});}
+  update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
+    this.event({type:'config',config:modulationConfig(p,[]),at,trigger,removedRoutes});
+  }
   expression(key:string,value:number,at:number){this.event({type:'expression',key,value,at});}
   snapshot(time:number){return this.timeline.at(time);}
   dispose(){this.timeline.dispose();}
@@ -60,6 +62,7 @@ const routeCurve=${routeCurve.toString()};
 const modulationValue=${modulationValue.toString()};
 const Phase=${LfoPhase.toString()};
 const createKernel=${createModulationKernel.toString()};
+const removeScheduledRoutes=${removeScheduledModulationRoutes.toString()};
 const modulationRangeIds=${JSON.stringify(rangeIds)};
 const Kernel=createKernel({lfoNoise,lfoValue,lfoFadeGain,modulationCurve,modulationEnvelope,ampEnvelope,routeCurve,modulationValue,Phase,modulationModes:${JSON.stringify(LFO_MODES)},modulationShapes:${JSON.stringify(LFO_SHAPES)},modulationFxModes:${JSON.stringify(FX_SLOT_MODES)}});
 class PhaseModulation extends AudioWorkletProcessor {
@@ -69,6 +72,7 @@ class PhaseModulation extends AudioWorkletProcessor {
       if(data.type==='dispose'){this.disposed=true;this.port.close();return;}
       if(data.type==='telemetry'){this.reporting=data.enabled;this.samples=0;return;}
       if(data.type==='panic')this.events=this.events.filter(e=>e.at<data.at||!(['note','release','lfoTrigger','clockReset'].includes(e.type)||e.trigger));
+      if(data.removedRoutes)removeScheduledRoutes(this.events,data.at,data.removedRoutes);
       this.events.push(data);this.events.sort((a,b)=>a.at-b.at);
     };
   }
@@ -140,7 +144,10 @@ export class Modulator {
   }
   private send(event:ControlEvent){const frame=controlFrame(event.at,this.context.sampleRate);this.node.port.postMessage({...event,frame});this.control?.event(event);}
   expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at=this.context.currentTime){this.send({type:"expression",key,value,at});}
-  update(p:Patch,at:number,trigger=false){this.node.port.postMessage({type:"config",config:modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger});this.control?.update(p,at,trigger);}
+  update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
+    this.node.port.postMessage({type:"config",config:modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
+    this.control?.update(p,at,trigger,removedRoutes);
+  }
   note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}
   release(at:number,id?:number){this.send({type:"release",id,at});}
   retune(note:number,at:number,id?:number){this.send({type:"retune",note,at,id});}
