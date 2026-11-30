@@ -66,6 +66,7 @@ type Voice = {
   retune: (note: number, time: number) => void;
   triggerLfo: (time:number,seed?:number)=>void;
   released: boolean;
+  stolen?: boolean;
   releaseAt: number;
   end: number;
   pitch: AudioParam[];
@@ -214,6 +215,9 @@ export class SynthEngine {
   private sampleCache = new Map<string, AudioBuffer>();
   private sampleLoads = new Map<string, Promise<AudioBuffer>>();
   private trackPatches: (Patch | undefined)[] = [];
+  private trackTempos: (number | undefined)[] = [];
+  private project?: Project;
+  private preparation?: { project: Project; promise: Promise<void> };
   private filtersReady = false;
   combAvailable = false;
   private disposed = false;
@@ -312,6 +316,7 @@ export class SynthEngine {
     return this.buses[track]?.meter?.channels;
   }
   update(project: Project) {
+    this.project = project;
     this.tempo = project.tempo;
     this.masterProcessor.update(project.masterFx);
     this.master.gain.setTargetAtTime(
@@ -333,14 +338,17 @@ export class SynthEngine {
       previous = this.trackPatches[track.id];
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const audible = !track.mute && (this.previewTrack !== null ? track.id === this.previewTrack : (!solo || track.solo));
+    const tempoChanged = this.trackTempos[track.id] !== this.tempo;
+    if (previous === p && this.audible[track.id] === audible && !tempoChanged) return;
     if (previous?.level !== p.level || this.audible[track.id] !== audible) {
       b.level.gain.cancelScheduledValues(t);
       b.level.gain.setTargetAtTime(audible ? 1 : 0, t, 0.02);
     }
     this.audible[track.id] = audible;
-    this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
+    this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
+    if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
-    b.effectExpression("tempo",this.tempo,t);
+    if (tempoChanged) b.effectExpression("tempo",this.tempo,t);
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
       b.paraFilter.update(p, previous, t);
@@ -388,6 +396,7 @@ export class SynthEngine {
       voice.patch.lfos = p.lfos;
     }
     this.trackPatches[track.id] = p;
+    this.trackTempos[track.id] = this.tempo;
   }
   scheduleTrack(track: number, patch: Patch, when: number) {
     this.scheduleLfoParameters(track,patch,when);
@@ -443,7 +452,19 @@ export class SynthEngine {
     this.sampleLoads.set(data, load);
     return load;
   }
-  async prepare(project: Project) {
+  prepare(project: Project): Promise<void> {
+    if (this.preparation?.project === project) return this.preparation.promise;
+    const promise = this.prepareProject(project);
+    this.preparation = { project, promise };
+    const clear = () => {
+      if (this.preparation?.promise === promise) this.preparation = undefined;
+    };
+    void promise.then(() => {
+      if (!this.combAvailable && this.context.audioWorklet) clear();
+    }, clear);
+    return promise;
+  }
+  private async prepareProject(project: Project) {
     let workletError: unknown;
     try {
       await prepareFilterWorklet(this.context);
@@ -472,17 +493,18 @@ export class SynthEngine {
       if(!this.clockSink){this.clockSink=this.context.createGain();this.clockSink.gain.value=0;this.clockSink.channelCount=1;this.clockSink.channelCountMode="explicit";this.clockSink.channelInterpretation="discrete";this.clockSink.connect(this.mixInput);}
       for(const t of project.tracks){
         if(!this.lfoClocks.has(t.id)){
-          const clock=new Modulator(this.context,t.patch,[],0,60,0,true,t.id+1,undefined,true);
-          clock.node.connect(this.clockSink);clock.setReporting(this.observedModulationTrack===t.id);clock.expression("tempo",project.tempo);this.lfoClocks.set(t.id,clock);
+          const patch = this.trackPatches[t.id] ?? t.patch;
+          const clock=new Modulator(this.context,patch,[],0,60,0,true,t.id+1,undefined,true);
+          clock.node.connect(this.clockSink);clock.setReporting(this.observedModulationTrack===t.id);clock.expression("tempo",this.tempo);this.lfoClocks.set(t.id,clock);
           this.buses[t.id].setLfoClock(clock);
+          this.buses[t.id].prepareEffects(patch, this.tempo);
+          this.buses[t.id].paraFilter.setReporting(this.observedModulationTrack===t.id,this.clockSink);
         }
-        this.buses[t.id].prepareEffects(t.patch,project.tempo);
-        this.buses[t.id].paraFilter.setReporting(this.observedModulationTrack===t.id,this.clockSink);
       }
     }
     if (!this.filtersReady) {
       this.filtersReady = true;
-      this.update(project);
+      this.restore(this.project ?? project);
     }
     for (const { patch } of project.tracks)
       if (
@@ -499,6 +521,9 @@ export class SynthEngine {
     );
   }
   private cleanupVoice(voice: Voice) {
+    const index = this.voices.indexOf(voice);
+    if (index < 0) return;
+    this.voices.splice(index, 1);
     if (voice.cleanupTimer !== undefined) {
       window.clearTimeout(voice.cleanupTimer);
       this.cleanupTimers.delete(voice.cleanupTimer);
@@ -520,7 +545,6 @@ export class SynthEngine {
         node.port.postMessage("dispose");
       node.disconnect();
     }
-    this.voices = this.voices.filter((v) => v !== voice);
   }
   private queueCleanup(voice: Voice) {
     if (!(this.context instanceof AudioContext) || this.disposed) return;
@@ -569,10 +593,8 @@ export class SynthEngine {
     // Background tabs may delay cleanup timers beyond the next note.
     for (const voice of [...this.voices])
       if (voice.end <= c.currentTime) this.cleanupVoice(voice);
-    const alive = this.voices.filter(
-      (v) => v.time <= start && v.releaseAt > start,
-    );
-    const held = alive.filter((v) => v.track === track);
+    const sounding = this.voices.filter((v) => v.time <= start && v.end > start && !v.stolen);
+    const held = sounding.filter((v) => v.track === track && v.releaseAt > start);
     if (p.voiceMode === "mono" && duration === undefined && p.engine !== "kicks") {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
@@ -611,6 +633,7 @@ export class SynthEngine {
             /* already stopped */
           }
         old.end = start + 0.035;
+        old.stolen = true;
         for (const gate of old.gates) {
           gate.cancelScheduledValues(start);
           gate.setValueAtTime(0, old.end);
@@ -619,26 +642,35 @@ export class SynthEngine {
         old.released = true;
         this.queueCleanup(old);
       }
+    const stealVoice = (victim: Voice) => {
+      victim.release(start);
+      victim.stolen = true;
+      holdParameter(victim.amp.gain, start, Math.max(EPS, victim.amp.gain.value));
+      victim.amp.gain.setTargetAtTime(EPS, start, .002);
+      victim.end = start + .015;
+      for (const source of victim.sources) {
+        try { source.stop(victim.end); } catch { /* Already finished. */ }
+      }
+      for (const gate of victim.gates) {
+        gate.cancelScheduledValues(start);
+        gate.setValueAtTime(0, victim.end);
+      }
+      this.queueCleanup(victim);
+    };
+    sounding.sort((a, b) => Number(a.releaseAt > start) - Number(b.releaseAt > start) || a.time - b.time);
     if (p.engine === "fm" || p.engine === "kicks") {
-      const candidates = this.voices.filter((v) => v.patch.engine === p.engine && v.time <= start && v.end > start);
-      candidates.sort((a, b) => Number(!a.released) - Number(!b.released) || a.time - b.time);
+      const candidates = sounding.filter((v) => v.patch.engine === p.engine && !v.stolen);
       let layers = candidates.reduce((sum, v) => sum + Math.round(v.patch.unison), 0);
       const layerLimit = p.engine === "kicks" ? 64 : 128;
       while (candidates.length >= 32 || layers + Math.round(p.unison) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
         layers -= Math.round(victim.patch.unison);
-        victim.release(start);
-        holdParameter(victim.amp.gain, start, Math.max(EPS, victim.amp.gain.value));
-        victim.amp.gain.setTargetAtTime(EPS, start, .002);
-        victim.end = start + .015;
-        for (const source of victim.sources) try { source.stop(victim.end); } catch { /* Already finished. */ }
-        for (const gate of victim.gates) { gate.cancelScheduledValues(start); gate.setValueAtTime(0, victim.end); }
-        this.queueCleanup(victim);
+        stealVoice(victim);
       }
     }
-    if (alive.length >= 32) {
-      const oldest = alive.find((v) => !v.released) || alive[0];
-      oldest.release(start);
+    const remaining = sounding.filter((v) => !v.stolen);
+    if (remaining.length >= 32) {
+      for (const victim of remaining.slice(0, remaining.length - 31)) stealVoice(victim);
     }
     filter.schedule(p, start);
     filter.Q.value = p.resonance;
