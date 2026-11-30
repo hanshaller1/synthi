@@ -957,31 +957,29 @@ const PROGRAMMED_PRESETS: Patch[] = [
   makePatch({ name: "Stretched tape slice", engine: "sampler", sampleId: "sample-13-0", sampleRoot: 60, samplePlayback: 3, sampleLoop: true, sampleLoopCrossfade: .04, sampleStretchMode: 1, sampleStretch: 1.7, samplePingPong: 1, sampleSlices: 4, sampleSlice: 1, attack: .04, release: .6, cutoff: 9000, mods: [] }),
   makePatch({ name: "Coupled bow chamber", engine: "physical", excitation: "bow", bowPressure: .55, bowSpeed: .35, stringCoupling: .35, stringStiffness: .16, pickupPosition: .28, bodyFrequency: 360, bodyQ: 2.8, pickHardness: .35, damping: .998, attack: .1, sustain: .8, release: 1.1, cutoff: 7200, mods: [] }),
 ];
-export const PRESETS: Patch[] = [
-  makePatch({
-    name: "Init preset",
-    engine: "subtractive",
-    engineVersion: 1,
-    wave: "sawtooth",
-    mix: 0,
-    detune: 0,
-    sub: 0,
-    noise: 0,
-    cutoff: BASE_PARAMS.cutoff[1],
-    resonance: 0,
-    filterAmount: 0,
-    drive: 0,
-    sustain: 1,
-    release: 0.12,
-    chorus: 0,
-    delay: 0,
-    reverb: 0,
-    mods: [],
-  }),
-  ...PROGRAMMED_PRESETS,
-];
+const INIT_PRESET = makePatch({
+  name: "Init preset",
+  engine: "subtractive",
+  engineVersion: 1,
+  wave: "sawtooth",
+  mix: 0,
+  detune: 0,
+  sub: 0,
+  noise: 0,
+  cutoff: BASE_PARAMS.cutoff[1],
+  resonance: 0,
+  filterAmount: 0,
+  drive: 0,
+  sustain: 1,
+  release: 0.12,
+  chorus: 0,
+  delay: 0,
+  reverb: 0,
+  mods: [],
+});
+export const PRESETS: Patch[] = [INIT_PRESET, ...PROGRAMMED_PRESETS];
 
-export function makeProject(): Project {
+export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Project {
   const patches = [
     PROGRAMMED_PRESETS[0],
     PROGRAMMED_PRESETS[9],
@@ -997,69 +995,61 @@ export function makeProject(): Project {
     PROGRAMMED_PRESETS[11],
   ];
   const tracks = patches.map(
-    (patch, i): Track => ({
-      id: i,
-      name: [
-        "Velvet circuit",
-        "Voltage kick",
-        "Air / closed hat",
-        "Glass mathematics",
-        PROGRAMMED_PRESETS[1].name,
-        PROGRAMMED_PRESETS[2].name,
-        PROGRAMMED_PRESETS[4].name,
-        PROGRAMMED_PRESETS[5].name,
-        PROGRAMMED_PRESETS[6].name,
-        PROGRAMMED_PRESETS[7].name,
-        PROGRAMMED_PRESETS[8].name,
-        PROGRAMMED_PRESETS[11].name,
-      ][i],
-      color: [
-        "#e5ac86",
-        "#aabf9b",
-        "#b0a3cf",
-        "#8cb8bd",
-        "#d4c18a",
-        "#d58d9a",
-        "#89afd9",
-        "#b9c782",
-        "#bb9fd5",
-        "#83c4b0",
-        "#d6a26f",
-        "#99a1e0",
-      ][i],
-      patch: clone(patch),
-      mute: false,
-      solo: false,
-      mode: "step",
-      patterns: Array.from({ length: 8 }, makePattern),
-    }),
-  );
-  [
-    [0, 3, 6, 8, 10, 14],
-    [0, 4, 8, 12],
-    [2, 6, 10, 14],
-    [0, 7, 12],
-  ].forEach((steps, t) =>
-    steps.forEach((s, i) => {
-      tracks[t].patterns[0].steps[s] = {
-        ...makeStep(),
-        on: true,
-        note:
-          t === 0
-            ? [48, 55, 58, 60, 55, 51][i]
-            : t === 1
-              ? 36
-              : t === 2
-                ? 72
-                : [72, 79, 75][i],
-        velocity: t === 2 ? 0.55 : 0.8,
-        gate: t === 3 ? 1.5 : 0.6,
+    (patch, i): Track => {
+      const preset = template === "empty" ? INIT_PRESET : patch;
+      return {
+        id: i,
+        name: preset.name,
+        color: [
+          "#e5ac86",
+          "#aabf9b",
+          "#b0a3cf",
+          "#8cb8bd",
+          "#d4c18a",
+          "#d58d9a",
+          "#89afd9",
+          "#b9c782",
+          "#bb9fd5",
+          "#83c4b0",
+          "#d6a26f",
+          "#99a1e0",
+        ][i],
+        patch: clone(preset),
+        mute: false,
+        solo: false,
+        mode: "step",
+        patterns: Array.from({ length: 8 }, makePattern),
       };
-    }),
+    },
   );
+  if (template === "demo") {
+    [
+      [0, 3, 6, 8, 10, 14],
+      [0, 4, 8, 12],
+      [2, 6, 10, 14],
+      [0, 7, 12],
+    ].forEach((steps, t) =>
+      steps.forEach((s, i) => {
+        tracks[t].patterns[0].steps[s] = {
+          ...makeStep(),
+          on: true,
+          note:
+            t === 0
+              ? [48, 55, 58, 60, 55, 51][i]
+              : t === 1
+                ? 36
+                : t === 2
+                  ? 72
+                  : [72, 79, 75][i],
+          velocity: t === 2 ? 0.55 : 0.8,
+          gate: t === 3 ? 1.5 : 0.6,
+        };
+      }),
+    );
+  }
   return {
     version: 2,
-    name: "Midnight circuit",
+    name: template === "demo" ? "Midnight circuit" : "Untitled idea",
     tempo: 118,
     swing: 0.12,
     swingResolution: 16,

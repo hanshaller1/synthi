@@ -2544,6 +2544,9 @@ h1 > i {
   gap: 12px;
   margin-top: 23px;
 }
+.project-actions > .project-export-action {
+  grid-column: 1 / -1;
+}
 .project-actions > button,
 .project-actions > label {
   display: flex;

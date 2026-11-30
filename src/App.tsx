@@ -73,7 +73,6 @@ import {
   clamp,
   clone,
   encodeWav,
-  makePattern,
   makeProject,
   makeStep,
   stepAtPosition,
@@ -1005,6 +1004,16 @@ export default function App() {
       setRendering(false);
     }
   };
+  const newProject = (template: "presets" | "empty") => {
+    checkpoint();
+    stop();
+    setProject(makeProject(template));
+    setModal(null);
+    const message = template === "empty"
+      ? "Leeres Projekt mit zwölf Subtractive-Tracks angelegt."
+      : "Projekt mit zwölf Presets angelegt.";
+    notify(`${message} Vorheriges Projekt ist per Undo wiederherstellbar.`);
+  };
   const duplicatePattern = () => {
     const target = (project.activePattern + 1) % 8;
     checkpoint();
@@ -1903,30 +1912,20 @@ export default function App() {
                 }}
               />
             </label>
-            <button onClick={exportJson}>
+            <button className="project-export-action" onClick={exportJson}>
               <Download size={20} />
               <strong>Export project</strong>
               <span>Mit eingebetteten Samples</span>
             </button>
-            <button
-              onClick={() => {
-                checkpoint();
-                stop();
-                const next = makeProject();
-                next.name = "Untitled idea";
-                next.tracks.forEach(
-                  (t) => (t.patterns = Array.from({ length: 8 }, makePattern)),
-                );
-                setProject(next);
-                setModal(null);
-                notify(
-                  "Leeres Projekt angelegt. Vorheriges Projekt ist per Undo wiederherstellbar.",
-                );
-              }}
-            >
+            <button onClick={() => newProject("presets")}>
               <FilePlus2 size={20} />
               <strong>New project</strong>
-              <span>Zwölf Tracks, ein leeres Blatt</span>
+              <span>Zwölf Tracks, zwölf presets</span>
+            </button>
+            <button onClick={() => newProject("empty")}>
+              <FilePlus2 size={20} />
+              <strong>New empty project</strong>
+              <span>Zwölf Tracks mit dem Subtractive-Init-Preset</span>
             </button>
           </div>
           <p className="info-note">
