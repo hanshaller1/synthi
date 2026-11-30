@@ -77,12 +77,11 @@
   font-size: 9px;
 }
 .studio-viewport .studio-main {
-  padding: 10px 18px 0;
+  padding: 4px 18px 0;
 }
 .studio-viewport .main-heading {
-  flex-basis: 46px;
-  min-height: 46px;
-  margin-bottom: 4px;
+  flex-basis: 36px;
+  min-height: 36px;
 }
 .studio-viewport .workspace-tabs > button {
   font-size: 13px;
@@ -779,9 +778,6 @@
     flex-basis: 62px;
     height: 62px;
   }
-  .studio-viewport .studio-main {
-    padding-top: 7px;
-  }
   .studio-viewport .instrument-header {
     flex-basis: 52px;
     height: 52px;
@@ -933,10 +929,6 @@
   .studio-viewport .topbar {
     height: 52px;
     flex-basis: 52px;
-  }
-  .studio-viewport .main-heading {
-    flex-basis: 40px;
-    min-height: 40px;
   }
   .studio-viewport .instrument-header {
     flex-basis: 44px;

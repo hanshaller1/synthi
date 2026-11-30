@@ -58,8 +58,8 @@ body, #root { overflow: hidden; }
 .studio-viewport .keyboard-compact .keyboard-controls .eyebrow { display: none; }
 
 /* One header vocabulary for all editors. */
-.studio-viewport .studio-panel .panel-header { gap: 10px; padding: 0 12px; flex-wrap: wrap; height: auto; flex-basis: auto; min-height: 48px; flex-shrink: 0; }
-.studio-viewport .panel-header .section-heading { gap: 9px; flex: 1 1 auto; min-height: 46px; }
+.studio-viewport .studio-panel .panel-header { gap: 4px 10px; padding: 0 12px; flex-wrap: wrap; height: auto; flex-basis: auto; min-height: 40px; flex-shrink: 0; }
+.studio-viewport .panel-header .section-heading { gap: 9px; flex: 1 1 auto; min-height: 38px; }
 .studio-viewport .panel-header .panel-engine { flex: 0 0 126px; }
 .studio-viewport .panel-header .tabs { flex-shrink: 0; gap: 2px; height: 32px; align-self: center; background: var(--surface-low); padding: 2px; border: 1px solid var(--panel-line); border-radius: 4px; }
 .studio-viewport .panel-header .tabs button { height: 26px; padding: 0 8px; font: 11px Inter, sans-serif; gap: 5px; border: 0; border-radius: 3px; white-space: nowrap; }
@@ -70,7 +70,7 @@ body, #root { overflow: hidden; }
 .studio-viewport .panel-header .voice-mode { gap: 5px; }
 .studio-viewport .panel-header .voice-mode > span { display: none; }
 .studio-viewport .panel-header .voice-mode select { font-size: 11px; height: 28px; padding: 3px 23px 3px 7px; }
-.studio-viewport .panel-header-actions { margin-left: auto; min-height: 44px; }
+.studio-viewport .panel-header-actions { margin-left: auto; min-height: 38px; }
 .studio-viewport .panel-header .patch-actions, .studio-viewport .panel-header .sequencer-actions { gap: 5px; }
 .studio-viewport .panel-header .icon-button { width: 28px; height: 28px; flex-shrink: 0; }
 .sequencer-actions > label { display: flex; align-items: center; gap: 8px; margin-right: 6px; font: 9px var(--mono); color: var(--muted); }
