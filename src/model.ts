@@ -789,7 +789,7 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
   return normalizeModulationPatch(Object.assign(patch, sampleSliceSelection(patch.sampleSlices, patch.sampleSlice)));
 }
 const makeLegacyPatch = (recipe: Partial<Patch> = {}) => makePatch({ ...recipe, engineVersion: 1, modVersion: 1, fxVersion: 1, ringBiasMode: 0, bowMode: 0 });
-export const PRESETS: Patch[] = [
+const PROGRAMMED_PRESETS: Patch[] = [
   makeLegacyPatch(),
   makeLegacyPatch({
     name: "Deep architecture",
@@ -957,20 +957,44 @@ export const PRESETS: Patch[] = [
   makePatch({ name: "Stretched tape slice", engine: "sampler", sampleId: "sample-13-0", sampleRoot: 60, samplePlayback: 3, sampleLoop: true, sampleLoopCrossfade: .04, sampleStretchMode: 1, sampleStretch: 1.7, samplePingPong: 1, sampleSlices: 4, sampleSlice: 1, attack: .04, release: .6, cutoff: 9000, mods: [] }),
   makePatch({ name: "Coupled bow chamber", engine: "physical", excitation: "bow", bowPressure: .55, bowSpeed: .35, stringCoupling: .35, stringStiffness: .16, pickupPosition: .28, bodyFrequency: 360, bodyQ: 2.8, pickHardness: .35, damping: .998, attack: .1, sustain: .8, release: 1.1, cutoff: 7200, mods: [] }),
 ];
+export const PRESETS: Patch[] = [
+  makePatch({
+    name: "Init preset",
+    engine: "subtractive",
+    engineVersion: 1,
+    wave: "sawtooth",
+    mix: 0,
+    detune: 0,
+    sub: 0,
+    noise: 0,
+    cutoff: BASE_PARAMS.cutoff[1],
+    resonance: 0,
+    filterAmount: 0,
+    drive: 0,
+    sustain: 1,
+    release: 0.12,
+    chorus: 0,
+    delay: 0,
+    reverb: 0,
+    mods: [],
+  }),
+  ...PROGRAMMED_PRESETS,
+];
+
 export function makeProject(): Project {
   const patches = [
-    PRESETS[0],
-    PRESETS[9],
-    PRESETS[10],
-    PRESETS[3],
-    PRESETS[1],
-    PRESETS[2],
-    PRESETS[4],
-    PRESETS[5],
-    PRESETS[6],
-    PRESETS[7],
-    PRESETS[8],
-    PRESETS[11],
+    PROGRAMMED_PRESETS[0],
+    PROGRAMMED_PRESETS[9],
+    PROGRAMMED_PRESETS[10],
+    PROGRAMMED_PRESETS[3],
+    PROGRAMMED_PRESETS[1],
+    PROGRAMMED_PRESETS[2],
+    PROGRAMMED_PRESETS[4],
+    PROGRAMMED_PRESETS[5],
+    PROGRAMMED_PRESETS[6],
+    PROGRAMMED_PRESETS[7],
+    PROGRAMMED_PRESETS[8],
+    PROGRAMMED_PRESETS[11],
   ];
   const tracks = patches.map(
     (patch, i): Track => ({
@@ -980,14 +1004,14 @@ export function makeProject(): Project {
         "Voltage kick",
         "Air / closed hat",
         "Glass mathematics",
-        PRESETS[1].name,
-        PRESETS[2].name,
-        PRESETS[4].name,
-        PRESETS[5].name,
-        PRESETS[6].name,
-        PRESETS[7].name,
-        PRESETS[8].name,
-        PRESETS[11].name,
+        PROGRAMMED_PRESETS[1].name,
+        PROGRAMMED_PRESETS[2].name,
+        PROGRAMMED_PRESETS[4].name,
+        PROGRAMMED_PRESETS[5].name,
+        PROGRAMMED_PRESETS[6].name,
+        PROGRAMMED_PRESETS[7].name,
+        PROGRAMMED_PRESETS[8].name,
+        PROGRAMMED_PRESETS[11].name,
       ][i],
       color: [
         "#e5ac86",

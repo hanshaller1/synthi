@@ -299,10 +299,6 @@ body,
   width: clamp(38px, 6.5vh, 60px);
   height: clamp(38px, 6.5vh, 60px);
 }
-.studio-viewport .signal-flow {
-  margin-top: 12px;
-  font-size: 6px;
-}
 .studio-viewport .modulation-strip {
   flex: 0 0 28px;
   min-height: 28px;
@@ -635,9 +631,6 @@ body,
   .studio-viewport .amp-divider {
     margin: 8px 0 6px;
   }
-  .studio-viewport .signal-flow {
-    margin-top: 9px;
-  }
   .studio-viewport .effect-module {
     gap: 7px;
   }
@@ -833,9 +826,6 @@ body,
   .studio-viewport .output-knobs .knob {
     width: 35px;
     height: 35px;
-  }
-  .studio-viewport .signal-flow {
-    margin-top: 7px;
   }
   .studio-viewport .effect-visual {
     max-height: 55px;

@@ -96,8 +96,13 @@ export function IconButton({
     </button>
   );
 }
-export function Disclosure({ title, className = "", children }: { title: ReactNode; className?: string; children: ReactNode }) {
-  return <details className={`disclosure ${className}`}>
+export function Disclosure({ title, className = "", initiallyOpen, children }: {
+  title: ReactNode;
+  className?: string;
+  initiallyOpen?: boolean;
+  children: ReactNode;
+}) {
+  return <details className={`disclosure ${className}`} open={initiallyOpen}>
     <summary onKeyDown={(event) => {
       if (event.key === " " || event.key === "Enter") event.stopPropagation();
     }}>{title}</summary>

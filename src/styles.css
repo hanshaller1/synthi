@@ -1242,33 +1242,6 @@ h1 > i {
 .output-knobs .knob-cap {
   inset: 10px;
 }
-.signal-flow {
-  margin: 17px 0 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  color: #8a957e;
-  font: 5px var(--mono);
-  letter-spacing: 0.6px;
-}
-.signal-flow > i {
-  height: 1px;
-  width: 12px;
-  background: #5b6652;
-  position: relative;
-}
-.signal-flow > i:after {
-  content: "";
-  height: 3px;
-  width: 3px;
-  position: absolute;
-  right: 0;
-  top: -1px;
-  border-right: 1px solid #7f8c73;
-  border-top: 1px solid #7f8c73;
-  transform: rotate(45deg);
-}
 .modulation-strip {
   min-height: 35px;
   width: 100%;
@@ -3418,9 +3391,6 @@ kbd {
   .filter-envelope-title output {
     font-size: 8px;
     width: 24px;
-  }
-  .signal-flow {
-    font-size: 6px;
   }
   .modulation-strip {
     font-size: 8px;

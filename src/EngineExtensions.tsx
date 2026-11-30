@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { EnvelopeGraph, Select, formatHz, formatTime, percent } from "./components";
+import { Disclosure, EnvelopeGraph, Select, formatHz, formatTime, percent } from "./components";
 import { ENGINE_DISCRETE, ENGINE_GROUPS, ENGINE_LABELS, ENGINE_OPTIONS } from "./engine-config";
 import type { EngineParam } from "./engine-config";
 import type { MidiTarget, Param, Patch } from "./model";
@@ -13,14 +13,13 @@ type Props = {
 };
 const primaryControls = new Set<EngineParam>(["ringModMode", "ringModHz", "bowMode", "bowPressure", "bowSpeed"]);
 const frequencyControls = new Set<EngineParam>(["bodyFrequency", "ringSidebandCutoff", "grainMotionRate"]);
-const hints: Partial<Record<Patch["engine"], string>> = {
+const hints: Record<Exclude<Patch["engine"], "fm" | "physical">, string> = {
   subtractive: "Hard Sync setzt OSC 2 bei jedem Zyklus von OSC 1 zurück. Sync Amount erhöht die Slave-Frequenz. Pulse Width wirkt auf Square.",
   wavetable: "Table Spread verteilt die Positionen über Unison-Stimmen. Warp Amount steht oberhalb. Phase und Warp-Modus gelten ab dem nächsten Anschlag.",
   additive: "Acht Harmonic-Bänder steuern jeweils vier der 32 Partials. Spectral Decay ist die Abklingzeit der höchsten Obertöne; 0 schaltet es aus.",
   ring: "Ratio folgt der Note; Fixed Hz bleibt unabhängig von der gespielten Note. DC Bias verschiebt das Modulatorsignal. Hüllkurven gelten ab dem nächsten Anschlag.",
   granular: "Sync ersetzt Density durch das Taktraster. Freeze wiederholt die aktuelle Cloud mit ihren Positionen, Tonhöhen und Panorama-Werten. Änderungen greifen innerhalb des 150-ms-Planungsfensters.",
   sampler: "One-shot spielt den gewählten Slice unabhängig vom Loslassen zu Ende. Gate folgt der Taste; Loop wiederholt den Loop-Bereich. Duration wirkt im Time-Stretch-Modus unabhängig von der Tonhöhe. Starke Dehnungen können körnig klingen.",
-  physical: "Body Frequency und Q auf Auto behalten das Verhalten von Body. Continuous Bow regt die Saite während der gehaltenen Note an. String Coupling koppelt drei Saiten.",
 };
 function format(key: EngineParam): (value: number) => string {
   if (/Attack|Release|Decay|Duration|Crossfade/.test(key) && key !== "ringPitchDepth") return (v) => v === 0 ? "Off" : formatTime(v);
@@ -44,21 +43,48 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
     if (options) return <div key={key} className="engine-choice"><span>{label}</span><Select label={label} parameterId={key} value={p[key]} onLearn={() => onLearn(key)} onChange={(value) => { onCheckpoint(); onParam(key, +value); }}>{options.map((name, value) => <option key={value} value={value}>{name}</option>)}</Select></div>;
     return knob(key, label, format(key), frequencyControls.has(key) || undefined, ENGINE_DISCRETE.includes(key) ? 1 : undefined);
   };
-  return <div className="engine-extensions">
-    {ENGINE_GROUPS[p.engine].map((group) => {
-      const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE", envelope = pitch || depth;
+  if (p.engine === "physical") {
+    const [strings, body] = ENGINE_GROUPS.physical;
+    return <>
+      <Disclosure title="Body / String" className="engine-section" initiallyOpen>
+        <div className="knob-grid">
+          {knob("bodySize", "Body")}
+          {knob("pluckPosition", p.excitation === "pick" ? "Pick position" : "Attack position")}
+          {knob("dispersion", "Dispersion")}
+          {strings.keys.map(control)}
+        </div>
+      </Disclosure>
+      <Disclosure title="Body Resonance" className="engine-section">
+        <div className="knob-grid">{body.keys.filter((key) => !primaryControls.has(key)).map(control)}</div>
+        <p className="engine-hint">Auf Auto leiten sich Body Frequency und Q aus dem Body-Regler ab.</p>
+      </Disclosure>
+      {p.excitation === "bow" && <Disclosure title="Bow" className="engine-section" initiallyOpen>
+        {control("bowMode")}
+        {p.bowMode >= .5 && <div className="knob-grid">
+          {control("bowPressure")}
+          {control("bowSpeed")}
+        </div>}
+      </Disclosure>}
+    </>;
+  }
+  const groups = ENGINE_GROUPS[p.engine];
+  const hint = hints[p.engine];
+  return <>
+    {groups.map((group, index) => {
+      const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE";
       const keys = group.keys.filter((key) => !primaryControls.has(key));
       const options = keys.filter((key) => ENGINE_OPTIONS[key]);
       const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
-      const title = group.title === "PICK / STRING" ? "ATTACK / STRING" : group.title === "BODY / BOW" ? "BODY" : group.title;
-      return <section className="engine-section" key={group.title}>
-        <h4 className="synthesis-subheading">{title}</h4>
-        {envelope && <EnvelopeGraph kind="amp" env={pitch ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease } : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
+      const adsr = pitch ? knobs.slice(1) : knobs;
+      return <Disclosure title={group.title} className="engine-section" key={group.title}>
+        {(pitch || depth) && <EnvelopeGraph kind="amp" env={pitch
+          ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease }
+          : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
         {options.length > 0 && <div className="engine-options">{options.map(control)}</div>}
         {pitch && <div className="knob-grid">{control(knobs[0])}</div>}
-        {knobs.length > 0 && <div className="knob-grid">{(pitch ? knobs.slice(1) : knobs).map(control)}</div>}
-      </section>;
+        {adsr.length > 0 && <div className="knob-grid">{adsr.map(control)}</div>}
+        {index === groups.length - 1 && <p className="engine-hint">{hint}</p>}
+      </Disclosure>;
     })}
-    <p className="engine-hint">{hints[p.engine]}</p>
-  </div>;
+  </>;
 }

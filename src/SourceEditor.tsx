@@ -86,6 +86,15 @@ function SamplePreview({ id }: { id: string }) {
     </svg>
   );
 }
+const characterGroupTitles: Partial<Record<Patch["engine"], string>> = {
+  subtractive: "Oscillator Character",
+  wavetable: "Warp / Formant",
+  additive: "Spectrum",
+  ring: "Carrier / Modulator Mix",
+  granular: "Grain Scatter",
+  sampler: "Sample Range / Pitch",
+};
+
 export default function SourceEditor({
   patch: p,
   onPatch,
@@ -228,12 +237,7 @@ export default function SourceEditor({
         )}
       </>
     ),
-    physical: (
-      <>
-        {knob("pluckPosition", p.excitation === "pick" ? "Pick position" : "Attack position")}
-        {knob("dispersion", "Dispersion")}
-      </>
-    ),
+    physical: null,
   };
   const additiveSpectrum = ADDITIVE_SPECTRA.find((spectrum) =>
     ADDITIVE_KEYS.every((key) => Math.abs(p[key] - spectrum[key]) < 0.00001),
@@ -405,21 +409,6 @@ export default function SourceEditor({
               {ENGINE_OPTIONS.ringModMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
             </Select>
           )}
-          {p.engine === "physical" && <>
-            {p.excitation === "bow" && (
-              <Select label="Bow mode" parameterId="bowMode" value={p.bowMode} onLearn={() => onLearn("bowMode")}
-                onChange={(v) => { onCheckpoint(); onParam("bowMode", +v); }}>
-                {ENGINE_OPTIONS.bowMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
-              </Select>
-            )}
-            <div className="knob-grid source-detail-controls">
-              {knob("bodySize", "Body")}
-              {p.excitation === "bow" && p.bowMode >= .5 && <>
-                {knob("bowPressure", "Bow pressure")}
-                {knob("bowSpeed", "Bow speed")}
-              </>}
-            </div>
-          </>}
           {isSample && (
             <div className="source-sample-tools">
               <label className="small-button upload">
@@ -448,10 +437,10 @@ export default function SourceEditor({
               )}
             </div>
           )}
-          {extra[p.engine] && <Disclosure key={p.engine} title="Advanced · Character">
+          {characterGroupTitles[p.engine] && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]}>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
-            <EngineExtensions patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
           </Disclosure>}
+          <EngineExtensions key={p.engine} patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
         </div>
       </section>
     </>

@@ -19,7 +19,6 @@ import {
   Waves,
 } from "lucide-react";
 import {
-  Disclosure,
   EnvelopeGraph,
   IconButton,
   Knob,
@@ -249,15 +248,8 @@ export default function Instrument(props: Props) {
                     ? "Center"
                     : `${Math.round(Math.abs(v) * 100)} ${v < 0 ? "L" : "R"}`,
                 )}
+                {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
               </div>
-              <Disclosure title="Advanced · Amplifier">
-                <div className="knob-grid output-knobs">
-                  {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
-                </div>
-                <div className="signal-flow">
-                  <span>VOICE</span><i /><span>FILTER</span><i /><span>AMP</span><i /><span>FX</span>
-                </div>
-              </Disclosure>
             </section>
           </div>
           <button
