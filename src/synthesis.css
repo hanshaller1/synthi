@@ -1,4 +1,7 @@
 /* The four synthesis sections share the available width equally. */
+.studio-viewport .instrument > .panel-header:has(+ .synth-grid) {
+  border-bottom: 0;
+}
 .studio-viewport .synth-grid {
   --source-display-height: 94px;
   --source-selector-height: 30px;
@@ -10,7 +13,7 @@
 .studio-viewport .synth-grid > .module {
   grid-column: auto;
   min-height: 0;
-  padding: 12px;
+  padding: 6px 12px 12px;
   border-top: 0;
   overflow-y: auto;
 }
@@ -219,7 +222,7 @@
 }
 @media (max-width: 1150px) and (min-width: 851px) {
   .studio-viewport .synth-grid > .module {
-    padding: 10px 8px;
+    padding: 6px 8px 10px;
   }
   .studio-viewport .synth-grid .module-title h3 {
     font-size: 12px;
