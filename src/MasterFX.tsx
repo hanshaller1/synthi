@@ -27,12 +27,14 @@ export default function MasterFX({
     label: string,
   ) => (
     <button
+      type="button"
       className={`master-toggle ${p[key] ? "on" : ""}`}
+      aria-label={label}
       aria-pressed={p[key]}
       onClick={() => change({ [key]: !p[key] })}
     >
-      <Power size={14} />
-      {label} {p[key] ? "ON" : "BYPASS"}
+      <Power size={14} aria-hidden="true" />
+      {p[key] ? "ON" : "BYPASS"}
     </button>
   );
   const knob = (
@@ -77,9 +79,9 @@ export default function MasterFX({
       />
       <div className="master-editor master-grid">
         <section className="module master-module master-heat">
-            <div className="module-title master-section-title">
-              <h3><Flame size={14} /> Heat / Drive</h3>
-              {toggle("driveEnabled", "DRIVE")}
+            <div className="module-title">
+              <h3><Flame size={12} aria-hidden="true" /> Heat / Drive</h3>
+              {toggle("driveEnabled", "Heat / Drive")}
             </div>
             <p className="master-description">
               Acht eigene Drive-Kennlinien, inspiriert vom Konzept des Analog
@@ -127,9 +129,11 @@ export default function MasterFX({
             </div>
         </section>
         <section className="module master-module master-eq">
-            <div className="module-title master-section-title">
-              <h3><SlidersHorizontal size={14} /> Equalizer</h3>
-              {toggle("eqEnabled", "EQ")}
+            <div className="module-title">
+              <h3><SlidersHorizontal size={12} aria-hidden="true" /> Equalizer</h3>
+              {toggle("eqEnabled", "Equalizer")}
+            </div>
+            <div className="master-eq-controls">
               <div className="eq-band-switch">
                 {([2, 3, 8] as const).map((n) => (
                   <button
@@ -217,9 +221,9 @@ export default function MasterFX({
             </div>
         </section>
         <section className="module master-module master-dynamics">
-            <div className="module-title master-section-title">
-              <h3><AudioLines size={14} /> Dynamics / Stereo</h3>
-              {toggle("compressorEnabled", "COMP")}
+            <div className="module-title">
+              <h3><AudioLines size={12} aria-hidden="true" /> Dynamics / Stereo</h3>
+              {toggle("compressorEnabled", "Compressor")}
             </div>
             <p className="master-description">
               Stereo-Kompression vor dem Ausgangslimiter. Breite 0 %: Mono · 100
@@ -257,11 +261,13 @@ export default function MasterFX({
             </div>
         </section>
         <section className="module master-module master-space">
-          <div className="module-title master-section-title"><h3><Waves size={14} /> Space</h3><span className="module-index">04</span></div>
+          <div className="module-title">
+            <h3><Waves size={12} aria-hidden="true" /> Space</h3>
+          </div>
             <section>
               <div className="master-section-title">
                 <h3>Ping-pong echo</h3>
-                {toggle("delayEnabled", "DELAY")}
+                {toggle("delayEnabled", "Ping-pong echo")}
               </div>
               <svg
                 className="space-echo-art"
@@ -286,7 +292,7 @@ export default function MasterFX({
             <section>
               <div className="master-section-title">
                 <h3>Wide hall</h3>
-                {toggle("reverbEnabled", "REVERB")}
+                {toggle("reverbEnabled", "Wide hall")}
               </div>
               <svg
                 className="space-hall-art"

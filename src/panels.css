@@ -25,6 +25,17 @@
   background: var(--surface-raised);
   border-bottom: 1px solid var(--panel-line);
 }
+.studio-viewport :is(.synth-grid, .modulation-layout, .serial-fx, .master-grid) .module {
+  background: var(--surface);
+}
+.studio-viewport :is(.synth-grid, .modulation-layout, .serial-fx, .master-grid) .module > .module-title {
+  height: 22px;
+  min-height: 22px;
+  flex: 0 0 22px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
 .studio-viewport .panel-header .section-heading {
   display: flex;
   align-items: center;
@@ -110,7 +121,7 @@
   color: var(--muted);
   font-family: var(--mono);
 }
-.studio-viewport .studio-panel .master-editor svg {
+.studio-viewport .studio-panel .master-editor svg:not(h3 > svg) {
   color: #c6b58c;
 }
 .studio-viewport .studio-panel .heat-graph,
@@ -201,6 +212,11 @@
 .studio-viewport .main-heading-actions .lock-context {
   font: 7px var(--mono);
   white-space: nowrap;
+}
+@media (max-width: 1150px) and (min-width: 851px) {
+  .studio-viewport :is(.synth-grid, .modulation-layout, .serial-fx, .master-grid) .module > .module-title h3 {
+    font-size: 12px;
+  }
 }
 @media (max-width: 1300px) {
   .studio-viewport .main-heading > .workspace-tabs > button {
