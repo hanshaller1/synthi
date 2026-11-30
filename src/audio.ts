@@ -84,6 +84,7 @@ type Voice = {
   release: (time: number) => void;
 };
 type Bus = EffectRack & {
+  meter?: { splitter: ChannelSplitterNode; channels: [AnalyserNode, AnalyserNode] };
   input: GainNode;
   paraFilter: VoiceFilter;
   paraAmp: GainNode;
@@ -282,8 +283,20 @@ export class SynthEngine {
     paraFilter.connect(paraAmp).connect(input);
     paraAmp.gain.value = 0;
     level.connect(pan).connect(this.mixInput);
+    let meter: Bus["meter"];
+    if (!("startRendering" in c)) {
+      const splitter = c.createChannelSplitter(2);
+      const channels: [AnalyserNode, AnalyserNode] = [c.createAnalyser(), c.createAnalyser()];
+      pan.connect(splitter);
+      channels.forEach((channel, index) => {
+        channel.fftSize = 256;
+        splitter.connect(channel, index);
+      });
+      meter = { splitter, channels };
+    }
     return Object.assign(new EffectRack(c, input, level), {
       input,
+      meter,
       paraFilter,
       paraAmp,
       level,
@@ -292,6 +305,9 @@ export class SynthEngine {
       paraPatch: null as Patch | null,
       paraVelocity:1,
     });
+  }
+  trackMeter(track: number) {
+    return this.buses[track]?.meter?.channels;
   }
   update(project: Project) {
     this.tempo = project.tempo;
@@ -1768,6 +1784,8 @@ export class SynthEngine {
       b.input.disconnect();
       b.level.disconnect();
       b.pan.disconnect();
+      b.meter?.splitter.disconnect();
+      b.meter?.channels.forEach((channel) => channel.disconnect());
     }
     this.masterProcessor.dispose();
     for(const clock of this.lfoClocks.values())clock.dispose();this.lfoClocks.clear();this.clockSink?.disconnect();

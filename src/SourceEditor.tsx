@@ -1,11 +1,11 @@
 import EngineExtensions from "./EngineExtensions";
-import { isSampleLoop } from "./engine-config";
+import { ENGINE_OPTIONS, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Upload } from "lucide-react";
-import { Select, Slider, Waveform, formatTime, percent } from "./components";
+import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
 import { ENGINES } from "./model";
 import type { MidiTarget, Param, Patch, Wave } from "./model";
 import {
@@ -142,7 +142,7 @@ export default function SourceEditor({
     ),
     ring: (
       <>
-        {p.ringModMode < .5 ? knob("fmRatio", "Mod ratio", (v) => `${v.toFixed(2)}×`) : knob("ringModHz", "Modulator Hz", (v) => `${v.toFixed(1)} Hz`, true)}
+        {p.ringModMode < .5 ? knob("fmRatio", "Mod ratio", (v) => `${v.toFixed(2)}×`) : knob("ringModHz", "Modulator Hz", formatHz)}
         {knob("shape", "AM / Ring")}
         {knob("ringDepth", "Depth")}
       </>
@@ -163,7 +163,7 @@ export default function SourceEditor({
     ),
     physical: (
       <>
-        {knob("damping", "Damping", (v) => `${(v * 100).toFixed(1)}%`)}
+        {knob("damping", "Damping")}
         {knob("brightness", "Excitation")}
         {knob("stringDecay", "Decay", formatTime, true)}
       </>
@@ -230,8 +230,7 @@ export default function SourceEditor({
     ),
     physical: (
       <>
-        {knob("pluckPosition", "Pick position")}
-        {knob("bodySize", "Body")}
+        {knob("pluckPosition", p.excitation === "pick" ? "Pick position" : "Attack position")}
         {knob("dispersion", "Dispersion")}
       </>
     ),
@@ -283,11 +282,14 @@ export default function SourceEditor({
     <Select
       label="Saitenanregung"
       value={p.excitation}
-      onChange={(value) => onPatch({ excitation: value as Patch["excitation"], ...(value === "bow" ? { bowMode: 1, engineVersion: 2 } : {}) })}
+      onChange={(value) => {
+        onCheckpoint();
+        onPatch({ excitation: value as Patch["excitation"], ...(value === "bow" ? { engineVersion: 2 } : {}) });
+      }}
     >
       <option value="noise">Noise · Pluck</option>
       <option value="pick">Pick · Position comb</option>
-      <option value="bow">Bow · Continuous friction</option>
+      <option value="bow">Bow · Friction</option>
     </Select>
   ) : (
     <Select
@@ -357,7 +359,27 @@ export default function SourceEditor({
         </div>
         <div className="character-content">
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
-          <div className="source-detail-controls">{extra[p.engine]}</div>
+          {p.engine === "ring" && (
+            <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}
+              onChange={(v) => { onCheckpoint(); onParam("ringModMode", +v); }}>
+              {ENGINE_OPTIONS.ringModMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </Select>
+          )}
+          {p.engine === "physical" && <>
+            {p.excitation === "bow" && (
+              <Select label="Bow mode" parameterId="bowMode" value={p.bowMode} onLearn={() => onLearn("bowMode")}
+                onChange={(v) => { onCheckpoint(); onParam("bowMode", +v); }}>
+                {ENGINE_OPTIONS.bowMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
+              </Select>
+            )}
+            <div className="source-detail-controls">
+              {knob("bodySize", "Body")}
+              {p.excitation === "bow" && p.bowMode >= .5 && <>
+                {knob("bowPressure", "Bow pressure")}
+                {knob("bowSpeed", "Bow speed")}
+              </>}
+            </div>
+          </>}
           {isSample && (
             <div className="source-sample-tools">
               <label className="small-button upload">
@@ -386,13 +408,16 @@ export default function SourceEditor({
               )}
             </div>
           )}
-          <EngineExtensions patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
+          {extra[p.engine] && <Disclosure key={p.engine} title="Advanced · Character">
+            <div className="source-detail-controls">{extra[p.engine]}</div>
+            <EngineExtensions patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
+          </Disclosure>}
         </div>
         <div className="unison-section">
           <div className="synthesis-subheading">UNISON</div>
           <div className="unison-settings">
             <div className="unison-voices">
-              <Select label="Unison-Stimmen" value={p.unison} onChange={(v) => onParam("unison", +v)}>
+              <Select label="Unison-Stimmen" parameterId="unison" value={p.unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                   <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
                 ))}
@@ -409,12 +434,13 @@ export default function SourceEditor({
                 ))}
               </div>
             </div>
+          </div>
+          <Disclosure title="Advanced · Unison">
             <div className="knob-row unison-knobs">
               {knob("unisonDetune", "Unison detune", cents)}
               {knob("unisonWidth", "Unison width")}
             </div>
-          </div>
-          {p.voiceMode === "mono" && (
+            {p.voiceMode === "mono" && (
             <div className="mono-controls">
               <button
                 className={`small-button ${p.legato ? "on" : ""}`}
@@ -426,7 +452,8 @@ export default function SourceEditor({
                 <output>{formatTime(p.glide)}</output>
               </label>
             </div>
-          )}
+            )}
+          </Disclosure>
         </div>
       </section>
     </>

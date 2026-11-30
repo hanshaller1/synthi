@@ -1,6 +1,7 @@
 import { PARAMETER_REGISTRY } from "./parameters";
 import { parameterPosition, parameterAt } from "./parameter-scale";
 import { ModulationOverlay } from "./modulation-ui";
+import { useParameterMenu } from "./parameter-menu";
 import type { Param } from "./model";
 import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
@@ -106,6 +107,14 @@ export function IconButton({
     </button>
   );
 }
+export function Disclosure({ title, className = "", children }: { title: ReactNode; className?: string; children: ReactNode }) {
+  return <details className={`disclosure ${className}`}>
+    <summary onKeyDown={(event) => {
+      if (event.key === " " || event.key === "Enter") event.stopPropagation();
+    }}>{title}</summary>
+    <div className="disclosure-content">{children}</div>
+  </details>;
+}
 export function Select({
   label,
   value,
@@ -113,6 +122,7 @@ export function Select({
   children,
   className = "",
   onLearn,
+  parameterId,
 }: {
   label: string;
   value: string | number;
@@ -120,7 +130,9 @@ export function Select({
   children: ReactNode;
   className?: string;
   onLearn?: () => void;
+  parameterId?: Param;
 }) {
+  const menu = useParameterMenu({ label, target: parameterId, learn: onLearn });
   return (
     <label className={`select-wrap ${className}`}>
       <span className="sr-only">{label}</span>
@@ -128,8 +140,8 @@ export function Select({
         aria-label={label}
         value={value}
         onChange={(e) => { onChange(e.target.value); e.currentTarget.blur(); }}
-        title={onLearn ? `${label} · Rechtsklick: MIDI Learn` : undefined}
-        onContextMenu={onLearn ? (e) => { e.preventDefault(); onLearn(); } : undefined}
+        title={menu.hint ? `${label}${menu.hint}` : undefined}
+        onContextMenu={menu.onContextMenu}
       >
         {children}
       </select>
@@ -151,17 +163,19 @@ export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,po
 }){
   const meta=checkParameterBinding(parameterId,modulation);
   const min=givenMin??meta?.min??0,max=givenMax??meta?.max??1,log=givenLog??(meta?.scale==="log");
-  const scale={min,max,log,power},nonlinear=log&&min>0||power!==1;
+  const scale={min,max,log,power},nonlinear=log&&min>=0||power!==1;
   const label=input["aria-label"]??meta?.label??"Parameter";
-  const title=input.title??`${label}: ${format(value)}${onLearn?" · Rechtsklick: MIDI Learn":""}`;
+  const menu=useParameterMenu({label,target:parameterId,learn:onLearn});
+  const title=input.title??`${label}: ${format(value)}${menu.hint}`;
   return <span className={`parameter-slider ${className}`} data-parameter-id={parameterId}>
     <input {...input} type="range" min={nonlinear?0:min} max={nonlinear?1:max} step={nonlinear ? .001 : step>0 ? step : "any"} value={nonlinear?parameterPosition(value,scale):value}
       aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={format(value)} title={title}
-      onContextMenu={onLearn?e=>{e.preventDefault();onLearn();}:input.onContextMenu}
+      onContextMenu={menu.onContextMenu ?? input.onContextMenu}
       onChange={e=>{let next=nonlinear?parameterAt(+e.target.value,scale):+e.target.value;if(step)next=Math.round(next/step)*step;onChange(clamp(next,min,max));}}/>
     <ModulationOverlay id={parameterId} base={value} scale={scale} kind="slider" format={format} baseTitle={title}/>
   </span>;
 }
+type KnobUnits = { unit: string; factor?: number; offset?: number };
 export function Knob({
   label,
   value,
@@ -169,6 +183,7 @@ export function Knob({
   max:givenMax,
   onChange,
   format = percent,
+  units,
   log:givenLog,
   power = 1,
   step,
@@ -187,6 +202,7 @@ export function Knob({
   max?: number;
   onChange: (v: number) => void;
   format?: (v: number) => string;
+  units?: KnobUnits;
   log?: boolean;
   power?: number;
   step?: number;
@@ -198,20 +214,53 @@ export function Knob({
   onEdit?: () => void;
 }) {
   const meta=checkParameterBinding(parameterId,modulation);
-  const min=givenMin??meta?.min??0,max=givenMax??meta?.max??1,log=givenLog??(meta?.scale==="log"),defaultValue=givenDefault??meta?.default;
+  const min=givenMin??meta?.min??0,max=givenMax??meta?.max??1,log=givenLog??(format===formatHz||meta?.scale==="log"),defaultValue=givenDefault??meta?.default;
   const scale={min,max,log,power};
-  const drag = useRef<{ y: number; x: number; value: number } | null>(null);
+  const drag = useRef<{ y: number; x: number; value: number; moved: boolean } | null>(null);
+  const dial = useRef<HTMLDivElement>(null);
+  const cancel = useRef(false);
+  const [text, setText] = useState<string | null>(null);
+  const { unit, factor = 1, offset = 0 } = units ?? (
+    format === percent ? { unit: "%", factor: 100 } :
+    format === formatHz ? { unit: "Hz" } :
+    format === formatTime ? { unit: "s" } : { unit: "" }
+  );
   const normalized=parameterPosition(value,scale);
-  const toValue=(n:number)=>parameterAt(n,scale);
-  const change = (n: number) => {
-    let v = toValue(clamp(n, 0, 1));
-    if (step) v = Math.round(v / step) * step;
-    onChange(clamp(v, min, max));
+  const normalize = (v: number) => clamp(step ? Math.round(v / step) * step : v, min, max);
+  const change = (n: number) => onChange(normalize(parameterAt(n,scale)));
+  const beginEntry = () => {
+    if (text !== null) return;
+    cancel.current = false;
+    setText(String(Number((value * factor + offset).toPrecision(10))));
   };
-  const angle = -135 + clamp(normalized, 0, 1) * 270;
+  const commitEntry = () => {
+    setText(null);
+    if (cancel.current || !text?.trim()) return;
+    const match = /^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?)\s*([a-z%°×]*)$/i.exec(text.trim());
+    if (!match) return;
+    const suffix = match[2].toLowerCase();
+    let amount = Number(match[1].replace(",", "."));
+    if (unit === "Hz" && suffix === "khz") amount *= 1000;
+    else if (unit === "s" && suffix === "ms") amount /= 1000;
+    else if (suffix && suffix !== unit.toLowerCase()) return;
+    if (!Number.isFinite(amount)) return;
+    const next = normalize((amount - offset) / factor);
+    if (Math.abs(next - value) < 1e-9) return;
+    onEdit?.();
+    onChange(next);
+  };
+  const reset = () => {
+    if (value === (defaultValue ?? min)) return;
+    onEdit?.();
+    onChange(defaultValue ?? min);
+  };
+  const menu = useParameterMenu({ label, target: parameterId, learn: onLearn, reset });
+  const title = `${label}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Wert eingeben${menu.hint}`;
+  const angle = -135 + normalized * 270;
   return (
-    <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId}>
+    <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId} onDoubleClick={beginEntry}>
       <div
+        ref={dial}
         className="knob"
         role="slider"
         aria-label={label}
@@ -220,22 +269,24 @@ export function Knob({
         aria-valuenow={Number(value.toFixed(4))}
         aria-valuetext={format(value)}
         tabIndex={0}
-        title={`${label}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Reset${onLearn ? " · Rechtsklick: MIDI Learn" : ""}`}
+        title={title}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
-          e.preventDefault(); onEdit?.();
+          e.preventDefault();
+          e.currentTarget.focus({ preventScroll: true });
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { y: e.clientY, x: e.clientX, value: normalized };
+          drag.current = { y: e.clientY, x: e.clientX, value: normalized, moved: false };
         }}
         onPointerMove={(e) => {
-          if (drag.current)
-            change(
-              drag.current.value +
-                (drag.current.y -
-                  e.clientY +
-                  (e.clientX - drag.current.x) * 0.5) /
-                  (e.shiftKey ? 1800 : 180),
-            );
+          const start = drag.current;
+          if (!start) return;
+          const deltaY = start.y - e.clientY, deltaX = e.clientX - start.x;
+          if (!start.moved) {
+            if (Math.hypot(deltaX, deltaY) < 2) return;
+            start.moved = true;
+            onEdit?.();
+          }
+          change(start.value + (deltaY + deltaX * .5) / (e.shiftKey ? 1800 : 180));
         }}
         onPointerUp={() => {
           drag.current = null;
@@ -243,14 +294,14 @@ export function Knob({
         onPointerCancel={() => {
           drag.current = null;
         }}
-        onDoubleClick={() => { onEdit?.(); onChange(defaultValue ?? min); }}
-        onContextMenu={(e) => {
-          if (onLearn) {
-            e.preventDefault();
-            onLearn();
-          }
-        }}
+        onLostPointerCapture={() => { drag.current = null; }}
+        onContextMenu={menu.onContextMenu}
         onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "F2") {
+            e.preventDefault();
+            beginEntry();
+            return;
+          }
           if (
             [
               "ArrowUp",
@@ -286,7 +337,7 @@ export function Knob({
           />
 
         </svg>
-        <ModulationOverlay id={parameterId} base={value} scale={scale} kind="knob" format={format} baseTitle={`${label}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Reset${onLearn?" · Rechtsklick: MIDI Learn":""}`}/>
+        <ModulationOverlay id={parameterId} base={value} scale={scale} kind="knob" format={format} baseTitle={title}/>
         <span className="knob-cap">
           <i style={{ transform: `rotate(${angle}deg)` }} />
         </span>
@@ -297,7 +348,26 @@ export function Knob({
         {label}
         {locked && <i className="lock-dot" />}
       </span>
-      <output>{format(value)}</output>
+      <div className="knob-value">
+        {text === null ? <output>{format(value)}</output> : <span className="knob-entry">
+          <input
+            aria-label={unit ? `${label} (${unit})` : label}
+            inputMode="decimal"
+            value={text}
+            ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commitEntry}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" && e.key !== "Enter") return;
+              e.preventDefault();
+              e.stopPropagation();
+              cancel.current = e.key === "Escape";
+              dial.current?.focus({ preventScroll: true });
+            }}
+          />
+          {unit && <span aria-hidden="true">{unit}</span>}
+        </span>}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import { ModulationProvider } from "./modulation-ui";
+import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
+import InstrumentRack from "./InstrumentRack";
 import { parameterEdits, PARAMETER_REGISTRY } from "./parameters";
 import { normalizeTrackSampleLocks } from "./model";
 import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
@@ -8,7 +10,6 @@ import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -1078,6 +1079,12 @@ export default function App() {
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
+    <ParameterMenuProvider track={track} mods={patch.mods} onRoute={(target, source, amount) => {
+      const mods = appendModulation(projectRef.current.tracks[track].patch.mods, target, source, amount);
+      if (!mods) return;
+      checkpoint();
+      changePatch({ mods }, track);
+    }}>
     <div className="app-shell studio-viewport">
       {migration && <Modal title={`Track ${migration.track + 1} in Step-Sequencer migrieren?`} subtitle="Vorschau für alle acht Patterns dieses Tracks" onClose={closeMigration}>
         <div className="migration-details">
@@ -1272,41 +1279,11 @@ export default function App() {
             <span className="eyebrow">INSTRUMENT RACK</span>
             <span>{String(TRACK_COUNT).padStart(2, "0")}</span>
           </div>
-          <div className="rack-tracks">
-            {project.tracks.map((t, i) => (
-              <button
-                key={t.id}
-                className={`rack-track ${track === i ? "selected" : ""} ${t.mute ? "is-muted" : ""}`}
-                onClick={() => selectTrack(i)}
-                style={{ "--track-color": t.color } as CSSProperties}
-              >
-                <div className="rack-track-top">
-                  <span className="rack-number">{String(i + 1).padStart(2, "0")}</span>
-                  <span>
-                    {ENGINES.find((e) => e.id === t.patch.engine)?.short}
-                  </span>
-                  <i
-                    className={
-                      playing &&
-                      (t.mode === "piano" ? t.patterns[project.activePattern].notes.some((n) => n.start <= playheads[i] && n.start + n.duration > playheads[i]) : t.patterns[project.activePattern].steps[playheads[i]]?.on) &&
-                      !t.mute
-                        ? "lit"
-                        : ""
-                    }
-                  />
-                </div>
-                <strong>{t.name}</strong>
-                <Waveform patch={t.patch} compact />
-                <div className="rack-track-bottom">
-                  <span>
-                    {t.mode === "piano" ? "PIANO" : "STEP"} <b>·</b>{" "}
-                    {t.mute ? "MUTED" : t.solo ? "SOLO" : "ACTIVE"}
-                  </span>
-                  <ArrowRight size={12} />
-                </div>
-              </button>
-            ))}
-          </div>
+          <InstrumentRack tracks={project.tracks} selected={track} engine={audioReady ? engineRef.current : undefined}
+            onSelect={selectTrack} onSwitch={(index, key) => {
+              checkpoint();
+              changeTrack(index, { [key]: !projectRef.current.tracks[index][key] });
+            }} />
           <div className="sidebar-bottom">
             <div className="master-heading">
               <span className="eyebrow">MASTER OUTPUT</span>
@@ -2147,12 +2124,12 @@ export default function App() {
               <p>
                 <kbd>Shift</kbd> + Regler ziehen: fein einstellen
               </p>
-              <p>Doppelklick auf Regler: Standardwert</p>
+              <p>Doppelklick oder Enter auf einen Drehregler öffnet die numerische Eingabe.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>
               <p>Auswahlfelder geben nach einer Auswahl den Fokus frei, damit das Computer-Keyboard wieder spielt.</p>
-              <p>Rechtsklick auf Regler: MIDI Learn</p>
+              <p>Rechtsklick auf einen Track-Parameter öffnet Modulationszuweisung und MIDI Learn. Bei Drehreglern steht dort auch der Standardwert.</p>
             </section>
             <section>
               <h3>Sequence & lock</h3>
@@ -2214,7 +2191,7 @@ export default function App() {
               <p>Character / Unison enthält die neuen Einstellungen im gemeinsamen Moduldesign. Subtractive: Hard Sync, zwei Pulsbreiten, Phase, Sub-Wellenform/Oktave und Noise Color. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
-              <p>Rechtsklick startet MIDI Learn. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
+              <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
             <section>
               <h3>Make it yours</h3>
@@ -2261,6 +2238,7 @@ export default function App() {
         </Modal>
       )}
     </div>
+    </ParameterMenuProvider>
     </ModulationProvider>
   );
 }

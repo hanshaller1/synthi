@@ -449,6 +449,7 @@ function FxModule({
       </div>
       <Select
         label={`${titles[slot]} Basis-Variante`}
+        parameterId={`fx.${slot}.mode`}
         value={FX_OPTIONS[slot].findIndex((o) => o.id === mode)}
         onLearn={() => onLearn(`fx.${slot}.mode`)}
         onChange={(v) => {
@@ -496,6 +497,7 @@ function FxModule({
                 <span>{c.label}</span>
                 <Select
                   label={`${mode} ${c.label}`}
+                  parameterId={id}
                   value={value}
                   onLearn={() => onLearn(id)}
                   onChange={(v) => {

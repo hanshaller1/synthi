@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import ModulationEditor from "./ModulationEditor";
 import { MOD_SOURCES } from "./modulation-spec";
 import { getParameter, setParameters } from "./parameters";
@@ -18,6 +19,7 @@ import {
   Waves,
 } from "lucide-react";
 import {
+  Disclosure,
   EnvelopeGraph,
   IconButton,
   Knob,
@@ -57,13 +59,43 @@ const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[
 const targetNames = Object.fromEntries(
   Object.entries(MOD_TARGETS).map(([key, item]) => [key, item.label]),
 );
+const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
+  resonance: { unit: "%", factor: 5 },
+  pan: { unit: "%", factor: 100 },
+  filterAmount: { unit: "oct" },
+  baseWidthWidth: { unit: "oct" },
+  baseWidthBase: { unit: "Hz" },
+  combHighpass: { unit: "Hz" },
+  bodyFrequency: { unit: "Hz" },
+  ringSidebandCutoff: { unit: "Hz" },
+  grainMotionRate: { unit: "Hz" },
+  ringOffset: { unit: "Hz" },
+  filterPeakGain: { unit: "dB" },
+  combGain: { unit: "dB" },
+  combFine: { unit: "ct" },
+  combSpread: { unit: "ct" },
+  detune: { unit: "ct" },
+  unisonDetune: { unit: "ct" },
+  tune: { unit: "st" },
+  osc2Tune: { unit: "st" },
+  grainPitch: { unit: "st" },
+  sampleFine: { unit: "ct" },
+  sampleSlice: { unit: "", offset: 1 },
+  sampleStretch: { unit: "×" },
+  fmRatio: { unit: "×" },
+  ringPitchDepth: { unit: "st" },
+  subOctave: { unit: "oct" },
+  osc1Phase: { unit: "°", factor: 360 },
+  osc2Phase: { unit: "°", factor: 360 },
+  ringModPhase: { unit: "°", factor: 360 },
+};
 export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
   const knob = (
     key: Param,
     label: string,
     format = percent,
-    log = false,
+    log?: boolean,
     step?: number,
   ) => (
     <Knob
@@ -77,20 +109,18 @@ export default function Instrument(props: Props) {
       defaultValue={PARAMS[key][2]}
       onChange={(v) => onParam(key, v)}
       format={format}
+      units={knobUnits[key]}
       log={log}
       step={step}
       locked={key in props.locks}
       onLearn={() => props.onLearn(key)}
     />
   );
-  const adsr = (filter: boolean) => (
+  const ampAdsr = (
     <div className="knob-row envelope-knobs">
-      {(filter
-        ? ["filterAttack", "filterDecay", "filterSustain", "filterRelease"]
-        : ["attack", "decay", "sustain", "release"]
-      ).map((key, i) =>
+      {(["attack", "decay", "sustain", "release"] as const).map((key, i) =>
         knob(
-          key as Param,
+          key,
           ["Attack", "Decay", "Sustain", "Release"][i],
           i === 2 ? percent : formatTime,
           i !== 2,
@@ -211,7 +241,7 @@ export default function Instrument(props: Props) {
                   release: props.locks.release ?? p.release,
                 }}
               />
-              {adsr(false)}
+              {ampAdsr}
               <div className="amp-divider" />
               <div className="knob-row output-knobs">
                 {knob("level", "Level")}
@@ -220,23 +250,15 @@ export default function Instrument(props: Props) {
                     ? "Center"
                     : `${Math.round(Math.abs(v) * 100)} ${v < 0 ? "L" : "R"}`,
                 )}
-                {knob(
-                  "tune",
-                  "Transpose",
-                  (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`,
-                  false,
-                  1,
-                )}
               </div>
-              <div className="signal-flow">
-                <span>VOICE</span>
-                <i />
-                <span>FILTER</span>
-                <i />
-                <span>AMP</span>
-                <i />
-                <span>FX</span>
-              </div>
+              <Disclosure title="Advanced · Amplifier">
+                <div className="knob-row output-knobs">
+                  {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
+                </div>
+                <div className="signal-flow">
+                  <span>VOICE</span><i /><span>FILTER</span><i /><span>AMP</span><i /><span>FX</span>
+                </div>
+              </Disclosure>
             </section>
           </div>
           <button

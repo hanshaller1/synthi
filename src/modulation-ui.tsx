@@ -63,9 +63,17 @@ const VOICE_COLORS=["#b5c49e","#9dc7c6","#d5b38e","#b1adda","#c9a9b9","#a5c2d7"]
 function displayPoints(points:ModulationPoint[]){
   return points.length<=POINTS?points:Array.from({length:POINTS},(_,i)=>points[Math.floor(i*(points.length-1)/(POINTS-1))]);
 }
-function tooltip(state:ControlModulation,base:number,format:(v:number)=>string){
-  const points=displayPoints(state.points).map(p=>`${p.label}: ${format(p.value)} (Basis ${format(p.base)})`);
-  return `Basis: ${format(base)}\nTheoretischer Modulationsbereich: ${format(state.min)} … ${format(state.max)}\n${state.routes.join("\n")}\n${points.length?`DSP-/Audio-Werte${state.voices?` · ${state.voices} ${state.voices===1?"Stimme":"Stimmen"}`:""}${state.grains?` · ${state.grains} klingende Grains`:""}:\n${points.join("\n")}${state.points.length>32?`\nWeitere ${state.points.length-32} Werte; Live-Spanne umfasst alle Werte`:""}`:"Kein aktueller DSP-Wert · Bereichsvorschau"}`;
+function tooltip(state: ControlModulation, base: number, format: (v: number) => string) {
+  const values = state.points.map((point) => point.value);
+  const low = Math.min(...values), high = Math.max(...values);
+  const live = !values.length ? "Kein Live-Wert" : low === high ? `Live ${format(low)}` : `Live ${format(low)} – ${format(high)}`;
+  const shown = state.routes.slice(0, 4).map((route) => route.replace(/^Route \d+ · /, ""));
+  if (shown.length < state.routes.length) shown.push(`+${state.routes.length - shown.length} weitere Routen`);
+  return [
+    `Basis ${format(base)}  ·  ${live}`,
+    `Spanne ${format(state.min)} – ${format(state.max)}`,
+    ...shown,
+  ].join("\n");
 }
 /** Only this SVG layer is painted at frame rate. Native/base controls and their
  * handlers remain React-controlled; the audio code never calls React setters. */
@@ -85,11 +93,46 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
     const arc=(node:SVGPathElement,low:number,high:number)=>{
       set(node,"stroke-dasharray",`${Math.max(0,high-low)*100} 100`);set(node,"stroke-dashoffset",String(-low*100));
     };
-    const describe=()=>{const state=store.control(id,base,context.patch);host.title=state?.routed?`${baseTitle}\n${tooltip(state,base,format)}`:baseTitle;};
+    let tip: HTMLDivElement | undefined;
+    const hide = () => {
+      if (!tip) return;
+      tip.remove();
+      tip = undefined;
+      host.title = baseTitle;
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+    const place = () => {
+      if (!tip) return;
+      const rect = host.getBoundingClientRect();
+      const left = rect.left + (rect.width - tip.offsetWidth) / 2;
+      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, left))}px`;
+      const below = rect.bottom + 8;
+      tip.style.top = `${below + tip.offsetHeight <= innerHeight - 8 ? below : Math.max(8, rect.top - tip.offsetHeight - 8)}px`;
+    };
+    const describe = (state = store.control(id,base,context.patch)) => {
+      if (!state?.routed || !host.matches(":hover, :focus-visible") ||
+          host.parentElement?.querySelector(".knob-entry") || document.querySelector(".parameter-menu")) {
+        hide();
+        return;
+      }
+      if (!tip) {
+        tip = document.createElement("div");
+        tip.className = "modulation-tooltip";
+        tip.setAttribute("aria-hidden", "true");
+        document.body.append(tip);
+        host.removeAttribute("title");
+        window.addEventListener("scroll", place, true);
+        window.addEventListener("resize", place);
+      }
+      const content = tooltip(state,base,format);
+      if (tip.textContent !== content) { tip.textContent = content; place(); }
+    };
+    const onHover = () => describe();
     const paint=()=>{
       const state=store.control(id,base,context.patch),active=!!state?.routed&&(state.max-state.min>1e-10||state.points.some(p=>Math.abs(p.value-base)>1e-10));
       root.classList.toggle("is-active",active);
-      if(!active||!state){if(badge.current)badge.current.hidden=true;host.title=baseTitle;return;}
+      if(!active||!state){if(badge.current)badge.current.hidden=true;describe(state);return;}
       const low=position(state.min),high=position(state.max);arc(range,low,high);
       const all=state.points,points=displayPoints(all);
       const positions=points.map(p=>position(p.value)),allPositions=all.map(p=>position(p.value));
@@ -101,20 +144,31 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
         if(kind==="knob"){
           const angle=(-135+value*270)*Math.PI/180;
           set(dot,"cx",String(32+29*Math.sin(angle)));set(dot,"cy",String(32-29*Math.cos(angle)));
-          set(dot,"r",points.length>1?"1.7":"2.2");
+          set(dot,"r",points.length>1?"1.9":"2.7");
         }else{set(dot,"x1",String(value*100));set(dot,"x2",String(value*100));}
         set(dot,"data-sampled",String(p.sampled));set(dot,"stroke",VOICE_COLORS[(p.voice??0)%VOICE_COLORS.length]);
       }
       if(badge.current){badge.current.hidden=state.voices<2&&!state.grains;badge.current.textContent=state.grains?`×${state.grains}G`:`×${state.voices}`;}
-      if(host.matches(":hover")||document.activeElement===host)describe();
+      if(tip||host.matches(":hover, :focus-visible"))describe(state);
     };
-    host.addEventListener("pointerenter",describe);host.addEventListener("focus",describe);
+    host.addEventListener("pointerenter", onHover);
+    host.addEventListener("pointerleave", onHover);
+    host.addEventListener("focus", onHover);
+    host.addEventListener("blur", hide);
+    host.addEventListener("contextmenu", hide);
     paint();let unsubscribe=store.subscribe(paint);
     const unobserve=observeOverlay(root,visible=>{
       unsubscribe();unsubscribe=visible?store.subscribe(paint):()=>{};
-      if(visible)paint();
+      if(visible)paint();else hide();
     });
-    return()=>{unobserve();unsubscribe();host.removeEventListener("pointerenter",describe);host.removeEventListener("focus",describe);};
+    return () => {
+      unobserve(); unsubscribe(); hide();
+      host.removeEventListener("pointerenter", onHover);
+      host.removeEventListener("pointerleave", onHover);
+      host.removeEventListener("focus", onHover);
+      host.removeEventListener("blur", hide);
+      host.removeEventListener("contextmenu", hide);
+    };
   },[context,id,base,min,max,log,power,kind,format,baseTitle]);
   if(!id||!context)return null;
   return <>

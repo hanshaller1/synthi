@@ -1,18 +1,25 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "dist");
 let html = await readFile(resolve(dist, "index.html"), "utf8");
 
+function resolveAsset(url) {
+  const path = resolve(dist, url.replace(/^\//, ""));
+  const local = relative(dist, path);
+  if (!local || local === ".." || local.startsWith(".." + sep) || isAbsolute(local))
+    throw new Error(`Asset outside dist/: ${url}`);
+  return path;
+}
+
 // Only bundle local output produced by Vite; do not fetch or embed remote code.
 const scripts = [
   ...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g),
 ];
 for (const [tag, src] of scripts) {
-  const path = resolve(dist, src.replace(/^\//, ""));
-  if (!path.startsWith(dist + "/")) throw new Error("Script outside dist/.");
+  const path = resolveAsset(src);
   const code = (await readFile(path, "utf8")).replace(
     /<\/script/gi,
     "<\\/script",
@@ -28,9 +35,7 @@ const styles = [
   ),
 ];
 for (const [tag, href] of styles) {
-  const path = resolve(dist, href.replace(/^\//, ""));
-  if (!path.startsWith(dist + "/"))
-    throw new Error("Stylesheet outside dist/.");
+  const path = resolveAsset(href);
   const css = (await readFile(path, "utf8")).replace(/<\/style/gi, "<\\/style");
   html = html.replace(tag, () => `<style>${css}</style>`);
 }

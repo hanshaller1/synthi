@@ -19,6 +19,7 @@ import {
 } from "./modulation-spec";
 import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
+import { appendModulation } from "./parameter-menu";
 import { visibleFmTarget } from "./fm-config";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
@@ -51,6 +52,7 @@ export default function ModulationEditor({
           <span>{name}</span>
           <Select
             label={name}
+            parameterId={id}
             value={value}
             onLearn={() => onLearn(id)}
             onChange={(v) => {
@@ -367,18 +369,10 @@ export default function ModulationEditor({
           <button
             className="add-route"
             onClick={() => {
+              const mods = appendModulation(p.mods, "cutoff" as ModTarget, "lfo1" as ModSource, 0);
+              if (!mods) return;
               onCheckpoint();
-              onPatch({
-                mods: [
-                  ...p.mods,
-                  {
-                    source: "lfo1" as ModSource,
-                    target: "cutoff" as ModTarget,
-                    amount: 0,
-                    curve: "linear",
-                  },
-                ],
-              });
+              onPatch({ mods });
             }}
           >
             + Modulation route

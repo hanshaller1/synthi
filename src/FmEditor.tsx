@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { ReactNode } from "react";
-import { Select, Waveform, formatHz, formatTime, percent } from "./components";
+import { Disclosure, Select, Waveform, formatHz, formatTime, percent } from "./components";
 import { FM_ALGORITHMS, FM_OPERATORS, FM_OP_KEYS, FM_WAVES, fmCurve } from "./fm-config";
 import type { FmOperator } from "./fm-config";
 import type { MidiTarget, Param, Patch } from "./model";
@@ -24,9 +24,9 @@ export function FmOscillator({ patch: p, op, setOp, onParam, onCheckpoint, onLea
     <OperatorTabs value={op} onChange={setOp} label="FM-Oszillator auswählen" />
     <div className="source-slot">
       <div className="source-display"><span className="source-caption">OP {op} · {role || "NICHT VERBUNDEN"}</span><Waveform patch={{ ...p, engine: "subtractive", wave }} /></div>
-      <Select label={`OP ${op} Waveform`} onLearn={() => onLearn(k.wave)} value={p[k.wave]} onChange={(v) => { onCheckpoint(); onParam(k.wave, +v); }}>{FM_WAVES.map((name, i) => <option key={name} value={i}>{name}</option>)}</Select>
+      <Select label={`OP ${op} Waveform`} parameterId={k.wave} onLearn={() => onLearn(k.wave)} value={p[k.wave]} onChange={(v) => { onCheckpoint(); onParam(k.wave, +v); }}>{FM_WAVES.map((name, i) => <option key={name} value={i}>{name}</option>)}</Select>
     </div>
-    <Select label={`OP ${op} Frequenzmodus`} onLearn={() => onLearn(k.mode)} value={p[k.mode]} onChange={(v) => { onCheckpoint(); onParam(k.mode, +v); }}><option value="0">Ratio · folgt der Note</option><option value="1">Fixed Hz · feste Frequenz</option></Select>
+    <Select label={`OP ${op} Frequenzmodus`} parameterId={k.mode} onLearn={() => onLearn(k.mode)} value={p[k.mode]} onChange={(v) => { onCheckpoint(); onParam(k.mode, +v); }}><option value="0">Ratio · folgt der Note</option><option value="1">Fixed Hz · feste Frequenz</option></Select>
     <div className="fm-knob-grid">
       {p[k.mode] >= .5 ? knob(k.hz, `OP ${op} Fixed Hz`, formatHz, true) : knob(k.ratio, `OP ${op} Ratio`, (v) => `${v.toFixed(3)}×`, true)}
       {knob(k.fine, `OP ${op} Fine`, (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} ct`)}
@@ -74,8 +74,8 @@ export function FmCharacter({ patch: p, op, setOp, knob, onLearn, onAlgorithm }:
   return <div className="fm-character">
     <Select label="FM-Algorithmus" onLearn={() => onLearn("fmAlgorithm")} value={p.fmAlgorithm} onChange={(id) => onAlgorithm(id as Patch["fmAlgorithm"])}>{FM_ALGORITHMS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</Select>
     <Routing patch={p} />
+    <Disclosure title="Advanced · Operator Envelope">
     <div className="fm-envelope-section">
-      <span className="synthesis-subheading">OPERATOR ENVELOPE</span>
       <OperatorTabs value={op} onChange={setOp} label="FM-Operator-Hüllkurve auswählen" />
       <OperatorEnvelope patch={p} op={op} />
       <div className="fm-adsr-controls">
@@ -86,5 +86,6 @@ export function FmCharacter({ patch: p, op, setOp, knob, onLearn, onAlgorithm }:
       </div>
     </div>
     <p className="fm-articulation-note">Routing, Waveform, Frequenzmodus und ADSR gelten ab dem nächsten Anschlag.</p>
+    </Disclosure>
   </div>;
 }
