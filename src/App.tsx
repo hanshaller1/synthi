@@ -806,7 +806,7 @@ export default function App() {
       const el = e.target as HTMLElement;
       if (
         el.closest(
-          'input,select,textarea,[role="slider"],[role="dialog"],[contenteditable="true"]',
+          'input:not([type="range"]),select,textarea,[role="dialog"],[contenteditable="true"]',
         ) ||
         modalRef.current ||
         migrationRef.current ||
@@ -817,6 +817,9 @@ export default function App() {
       )
         return;
       const key = e.key.toLowerCase();
+      const noteIndex = KEYBOARD_KEYS.indexOf(key);
+      // The focused slider keeps its own keys while the computer piano can play.
+      if (noteIndex < 0 && el.closest('input[type="range"],[role="slider"]')) return;
       if (el.closest("[data-piano-roll]") && e.code !== "Space" && e.key !== "Escape") return;
       if (e.code === "Space") {
         e.preventDefault();
@@ -838,10 +841,9 @@ export default function App() {
         setOctave((n) => Math.min(4, n + 1));
         return;
       }
-      const i = KEYBOARD_KEYS.indexOf(key);
-      if (i >= 0) {
+      if (noteIndex >= 0) {
         e.preventDefault();
-        const note = octaveRef.current * 12 + i,
+        const note = octaveRef.current * 12 + noteIndex,
           which = trackRef.current;
         keyboardHeld.current.set(key, { note, track: which });
         void noteOnRef.current(note, 0.8, which);
