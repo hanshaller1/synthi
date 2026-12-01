@@ -9,6 +9,8 @@ import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
 import { randomizeKickPatch } from "./kick-config";
 import { randomizeSnarePatch } from "./snare-config";
 import { randomizeHatPatch } from "./hat-config";
+import { isElektronEngine, patchSamplePayloads, randomizeElektronPatch, twinImportedIndex } from "./elektron-config";
+import type { TwinSlot } from "./elektron-config";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
@@ -937,7 +939,8 @@ export default function App() {
   const randomizePatch = () => {
     checkpoint();
     changePatch(patch.engine === "kicks" ? randomizeKickPatch(patch)
-      : patch.engine === "snare" ? randomizeSnarePatch(patch) : patch.engine === "hats" ? randomizeHatPatch(patch) : {
+      : patch.engine === "snare" ? randomizeSnarePatch(patch) : patch.engine === "hats" ? randomizeHatPatch(patch)
+      : isElektronEngine(patch.engine) ? randomizeElektronPatch(patch) : {
       cutoff: 200 + Math.random() * 7000,
       resonance: Math.random() * 8,
       shape: Math.random(),
@@ -954,7 +957,7 @@ export default function App() {
       "Sound variiert. Mit Undo lässt sich der vorherige Klang wiederherstellen.",
     );
   };
-  const uploadSample = async (file: File) => {
+  const uploadSample = async (file: File, slot?: TwinSlot) => {
     const which = track;
     if (file.size > 15 * 1024 * 1024) {
       notify("Bitte ein Sample unter 15 MB verwenden.");
@@ -969,7 +972,9 @@ export default function App() {
         return;
       }
       checkpoint();
-      changePatch({ sample: data, sampleName: file.name }, which);
+      changePatch(slot === 1 ? { twinSample1: data, twinSampleName1: file.name, twSample1: twinImportedIndex }
+        : slot === 2 ? { twinSample2: data, twinSampleName2: file.name, twSample2: twinImportedIndex }
+        : { sample: data, sampleName: file.name }, which);
       notify(`Sample geladen: ${file.name} · ${buffer.duration.toFixed(1)} s`);
     } catch (e) {
       notify(`Sample: ${errorMessage(e)}`);
@@ -1011,8 +1016,8 @@ export default function App() {
     notify("Projekt inklusive Samples exportiert.");
   };
   const importFile = async (file: File) => {
-    if (file.size > 40 * 1024 * 1024) {
-      notify("Die Projektdatei ist zu groß (maximal 40 MB).");
+    if (file.size > 64 * 1024 * 1024) {
+      notify("Die Projektdatei ist zu groß (maximal 64 MB).");
       return;
     }
     try {
@@ -1027,8 +1032,8 @@ export default function App() {
         notify("Projekt importiert.");
       } else {
         const imported = sanitizePatch(raw);
-        if (engineRef.current && imported.sample)
-          await engineRef.current.loadSample(imported.sample);
+        const engine = engineRef.current;
+        if (engine) await Promise.all(patchSamplePayloads(imported).map((data) => engine.loadSample(data)));
         loadPreset(imported);
         setModal(null);
       }
@@ -1511,7 +1516,7 @@ export default function App() {
               onSave={openSavePreset}
               onRandom={randomizePatch}
               onPreset={cyclePreset}
-              onSample={(file) => void uploadSample(file)}
+              onSample={(file, slot) => void uploadSample(file, slot)}
             />
           )}
           {view === "master" && (
@@ -2278,8 +2283,8 @@ export default function App() {
             <section>
               <h3>Make it yours</h3>
               <p>
-                Elf Engines: Subtractive, Wavetable, FM, Additive, Ring/AM,
-                Granular, Sampler, Physical, LKTRN Kicks, LKTRN Snare und LKTRN Hats.
+                LKTRN Tonal enthält acht Syntakt-Machines. LKTRN Utility enthält Twinshot mit zwei unabhängigen Sample-Slots, Noise Gen und Impulse.
+                DN II Swarmer, Wavetone, FM Drum und FM Tone sind eigenständige Synthesetypen.
               </p>
               <p>
                 Granular und Sampler enthalten eine interne Textur. Eigene 32

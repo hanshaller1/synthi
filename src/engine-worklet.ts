@@ -4,6 +4,8 @@ import { PARAMS } from "./model";
 import { kickProcessorOptions } from "./kick-worklet";
 import { snareProcessorOptions } from "./snare-worklet";
 import { hatProcessorOptions } from "./hat-worklet";
+import { elektronProcessorOptions } from "./elektron-worklet";
+import { isElektronEngine } from "./elektron-config";
 import type { Param, Patch } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -157,18 +159,47 @@ registerProcessor('phase-engine-voice',PhaseEngineVoice);
 // A context-local LRU shares PCM between notes/unison layers. Removing a cache
 // entry does not invalidate voices that already hold the corresponding PCM.
 const sampleBanks = new WeakMap<Context, { buffers: Map<AudioBuffer, { id: string; bytes: number }>; bytes: number; serial: number }>();
+const twinBanks = new WeakMap<Context, { buffers: Map<AudioBuffer, { id: string; bytes: number }>; bytes: number; serial: number }>();
+export type TwinWorkletSample = { buffer: AudioBuffer; rootHz: number; reverse: boolean };
+type ElektronPlayback = {
+  tempo: number;
+  twin?: readonly (TwinWorkletSample | undefined)[];
+  previous?: { age: number; release: number };
+};
 export class EngineSource extends EventTarget {
   readonly node: AudioWorkletNode;
   readonly frequency: AudioParam;
   readonly detune: AudioParam;
   readonly keys: readonly Param[];
-  constructor(private context: Context, p: Patch, sample?: AudioBuffer, velocity = 1) {
+  constructor(private context: Context, p: Patch, sample?: AudioBuffer, velocity = 1, playback?: ElektronPlayback) {
     super();
     const drum = p.engine === "kicks" ? kickProcessorOptions(p) : p.engine === "snare" ? snareProcessorOptions(p)
       : p.engine === "hats" ? hatProcessorOptions(p) : undefined;
-    this.keys = drum?.keys ?? (sample ? SAMPLE_DSP_KEYS : ENGINE_DSP_KEYS);
+    const elektron = isElektronEngine(p.engine) ? elektronProcessorOptions(p) : undefined;
+    this.keys = elektron?.keys ?? drum?.keys ?? (sample ? SAMPLE_DSP_KEYS : ENGINE_DSP_KEYS);
     const options: Record<string, unknown> = { engine: p.engine, wave: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave), wave2: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave2), excitation: p.excitation, seed: Math.floor(Math.random() * 0x7fffffff), sampleLoop: p.sampleLoop, velocity };
     const evicted: string[] = [];
+    const retiredTwin: string[] = [];
+    if (playback?.twin) {
+      const bank = twinBanks.get(context) ?? { buffers: new Map(), bytes: 0, serial: 0 };
+      twinBanks.set(context, bank);
+      options.twin = playback.twin.map((slot) => {
+        if (!slot) return null;
+        const { buffer, rootHz, reverse } = slot;
+        const existing = bank.buffers.get(buffer);
+        const bytes = Math.min(2, buffer.numberOfChannels) * buffer.length * 4;
+        const entry = existing ?? { id: "twin-" + (++bank.serial), bytes };
+        bank.buffers.delete(buffer);
+        bank.buffers.set(buffer, entry);
+        if (!existing) bank.bytes += bytes;
+        return { key: entry.id, rootHz, reverse, rate: buffer.sampleRate,
+          channels: existing ? undefined : Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, ch) => buffer.getChannelData(ch)) };
+      });
+      while (bank.bytes > 64 * 1024 * 1024 && bank.buffers.size > playback.twin.length) {
+        const [buffer, entry] = bank.buffers.entries().next().value!;
+        bank.buffers.delete(buffer); bank.bytes -= entry.bytes; retiredTwin.push(entry.id);
+      }
+    }
     if (sample) {
       const bank = sampleBanks.get(context) ?? { buffers: new Map(), bytes: 0, serial: 0 }; sampleBanks.set(context, bank);
       let entry = bank.buffers.get(sample);
@@ -182,20 +213,24 @@ export class EngineSource extends EventTarget {
       } else { bank.buffers.delete(sample); bank.buffers.set(sample, entry); }
       options.sampleKey = entry.id; options.sampleRate = sample.sampleRate;
     }
-    const processor = p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice"
+    const processor = elektron ? "phase-elektron-" + elektron.machine : p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice"
       : p.engine === "hats" ? "phase-hat-voice-" + p.hatMachine : sample ? "phase-sample-player" : "phase-engine-voice";
-    const stereo = sample || (p.engine === "snare" && p.snareMachine === 9);
+    const stereo = elektron?.stereo || sample || (p.engine === "snare" && p.snareMachine === 9);
     this.node = new AudioWorkletNode(context, processor, {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [stereo ? 2 : 1],
-      processorOptions: drum ? { ...drum, seed: options.seed } : options,
+      processorOptions: elektron ? { ...elektron, seed: options.seed, twin: options.twin,
+        velocity, previous: playback?.previous } : drum ? { ...drum, seed: options.seed } : options,
     });
     for (const id of evicted) this.node.port.postMessage({ drop: id });
+    for (const id of retiredTwin) this.node.port.postMessage({ dropTwin: id });
     this.frequency = this.param("frequency"); this.detune = this.param("pitch");
     for (const key of this.keys) this.param(key).value = getParameter(p,key);
     this.param("transpose").value = p.tune;
+    if (elektron) this.param("tempo").value = playback?.tempo ?? 120;
     this.node.port.onmessage = ({ data }) => { if (data === "ended") this.dispatchEvent(new Event("ended")); };
   }
   param(key: string) { return this.node.parameters.get(key)!; }
+  setTempo(tempo: number, at: number) { this.node.parameters.get("tempo")?.setValueAtTime(tempo, at); }
   connect(destination: AudioNode) { return this.node.connect(destination); }
   start(time: number) { this.param("active").setValueAtTime(1, time); this.param("gate").setValueAtTime(1, time); }
   release(time: number) { this.param("gate").cancelScheduledValues(time); this.param("gate").setValueAtTime(0, time); }

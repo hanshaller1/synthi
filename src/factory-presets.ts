@@ -3,6 +3,7 @@ import { KICK_MACHINES, KICK_VOICE_DEFAULTS } from "./kick-config";
 import { SNARE_MACHINES, SNARE_VOICE_DEFAULTS } from "./snare-config";
 import { HAT_MACHINES } from "./hat-config";
 import type { DrumEngine } from "./engine-config";
+import type { ElektronEngine } from "./elektron-config";
 
 type Recipe = Partial<Patch> & { name: string };
 type EightSounds = readonly [Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe];
@@ -11,7 +12,7 @@ const motion = { ...room, modulationMode: true };
 const echo = { ...room, delayMode: true };
 
 /** Hand-authored timbres. Separate recipes keep the original demo preset indices stable. */
-const recipes: Record<Exclude<Engine, "sampler" | DrumEngine>, EightSounds> = {
+const recipes: Record<Exclude<Engine, "sampler" | DrumEngine | ElektronEngine>, EightSounds> = {
   subtractive: [
     { name: "SUB · Rounded foundation", wave: "square", wave2: "triangle", mix: .22, pulseWidth: .42, sub: .3, cutoff: 720, filterAmount: 2.4, filterDecay: .22, filterSustain: 0, voiceMode: "mono", sustain: .3, release: .14 },
     { name: "SUB · Amber brass", wave: "sawtooth", wave2: "sawtooth", detune: 7, mix: .5, cutoff: 2100, filterAmount: 1.5, filterAttack: .07, filterDecay: .4, filterSustain: .4, attack: .04, sustain: .75, release: .32 },

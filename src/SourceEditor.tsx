@@ -1,5 +1,8 @@
 import EngineExtensions from "./EngineExtensions";
 import { DrumControls, DrumMachineSelect } from "./DrumEditor";
+import { ElektronAdvanced, ElektronOriginal } from "./ElektronEditor";
+import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
+import type { TwinSlot } from "./elektron-config";
 import { ENGINE_OPTIONS, isDrumEngine, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
@@ -23,7 +26,7 @@ type Props = {
   onCheckpoint: () => void;
   onLearn: (key: MidiTarget) => void;
   onParam: (p: Param, v: number) => void;
-  onSample: (f: File) => void;
+  onSample: (f: File, slot?: TwinSlot) => void;
   knob: (
     key: Param,
     label: string,
@@ -113,7 +116,9 @@ export default function SourceEditor({
   const isSample = p.engine === "sampler" || p.engine === "granular",
     dual = ["subtractive", "ring"].includes(p.engine);
   const drums = isDrumEngine(p.engine);
+  const elektron = isElektronEngine(p.engine);
   const drumEditor = { patch: p, onParam, onCheckpoint, onLearn, knob };
+  const elektronEditor = { ...drumEditor, onSample };
   const unison = Math.round(p.unison);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;
@@ -130,7 +135,7 @@ export default function SourceEditor({
       ))}
     </Select>
   );
-  const basic: Record<Patch["engine"], ReactNode> = {
+  const basic: Partial<Record<Patch["engine"], ReactNode>> = {
     kicks: null,
     snare: null,
     hats: null,
@@ -185,7 +190,7 @@ export default function SourceEditor({
       </>
     ),
   };
-  const extra: Record<Patch["engine"], ReactNode> = {
+  const extra: Partial<Record<Patch["engine"], ReactNode>> = {
     kicks: null,
     snare: null,
     hats: null,
@@ -352,7 +357,7 @@ export default function SourceEditor({
           </h3>
           <span className="module-index">01</span>
         </div>
-        {drums ? <>
+        {elektron ? <ElektronOriginal {...elektronEditor} /> : drums ? <>
           <DrumMachineSelect {...drumEditor} />
           <DrumControls {...drumEditor} page="original" />
         </> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
@@ -382,6 +387,7 @@ export default function SourceEditor({
         </div>
         <div className="knob-grid source-basic">{basic[p.engine]}</div>
         </>}
+        {hasElektronVoiceExtras(p) && <>
         <label className="inline-range source-noise">
           NOISE
           <Slider aria-label="Noise level" parameterId="noise" value={p.noise} min={0} max={1} step={.01} onPointerDown={onCheckpoint} onLearn={()=>onLearn("noise")} onChange={v=>onParam("noise",v)}/>
@@ -390,7 +396,7 @@ export default function SourceEditor({
         <div className="unison-section">
           <div className="synthesis-subheading">UNISON</div>
           <div className="unison-voices">
-            <Select label="Unison-Stimmen" parameterId="unison" value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+            <Select label="Unison-Stimmen" parameterId="unison" showModulation={elektron} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                 <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
               ))}
@@ -411,6 +417,7 @@ export default function SourceEditor({
             ? <Disclosure title="Advanced · Unison">{unisonControls}</Disclosure>
             : unisonControls}
         </div>
+        </>}
       </section>
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
@@ -419,6 +426,7 @@ export default function SourceEditor({
         </div>
         <div className="character-content">
           {drums && <DrumControls {...drumEditor} page="advanced" />}
+          {elektron && <ElektronAdvanced {...elektronEditor} />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {p.engine === "ring" && (
             <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}

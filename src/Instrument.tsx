@@ -4,6 +4,8 @@ import { MOD_SOURCES } from "./modulation-spec";
 import { getParameter, setParameters } from "./parameters";
 import { sampleSliceSelection } from "./engine-config";
 import SourceEditor from "./SourceEditor";
+import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
+import type { TwinSlot } from "./elektron-config";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
 import {
@@ -49,7 +51,7 @@ type Props = {
   onSave: () => void;
   onRandom: () => void;
   onPreset: (offset: number) => void;
-  onSample: (file: File) => void;
+  onSample: (file: File, slot?: TwinSlot) => void;
 };
 const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[id,m.label])) as Record<ModSource,string>;
 const targetNames = Object.fromEntries(
@@ -119,6 +121,10 @@ const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = 
   osc2Phase: { unit: "°", factor: 360 },
   ringModPhase: { unit: "°", factor: 360 },
 };
+const elektronKnobUnits: Partial<Record<NonNullable<(typeof ELEKTRON_CONTROLS)[keyof typeof ELEKTRON_CONTROLS]["unit"]>, DomKnobUnit>> = {
+  st: { unit: "st" }, cents: { unit: "ct" }, ratio: { unit: "×" }, phase: { unit: "°", factor: 360 }, bits: { unit: "bit" },
+};
+type DomKnobUnit = NonNullable<ComponentProps<typeof Knob>["units"]>;
 export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
   const knob = (
@@ -139,7 +145,8 @@ export default function Instrument(props: Props) {
       defaultValue={PARAMS[key][2]}
       onChange={(v) => onParam(key, v)}
       format={format}
-      units={knobUnits[key]}
+      units={knobUnits[key] ?? (isElektronParameter(key) && ELEKTRON_CONTROLS[key].unit
+        ? elektronKnobUnits[ELEKTRON_CONTROLS[key].unit!] : undefined)}
       log={log}
       step={step}
       locked={key in props.locks}

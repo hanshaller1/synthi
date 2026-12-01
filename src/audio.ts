@@ -14,6 +14,7 @@ import { DRUM_DISCRETE, ENGINE_KEYS, engineOwner, isDrumEngine, needsEngineWorkl
 import { kickDuration } from "./kick-config";
 import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
+import { ELEKTRON_DISCRETE, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -526,6 +527,12 @@ export class SynthEngine {
   }
   update(project: Project) {
     this.project = project;
+    if (this.tempo !== project.tempo) {
+      for (const voice of this.voices) if (voice.patch.engine === "tonal" && voice.patch.tonalMachine === 4) {
+        for (const source of voice.sources) if (source instanceof EngineSource)
+          source.setTempo(project.tempo, this.context.currentTime);
+      }
+    }
     this.tempo = project.tempo;
     this.masterProcessor.update(project.masterFx);
     this.master.gain.setTargetAtTime(
@@ -726,11 +733,8 @@ export class SynthEngine {
         this.builtin(
           patch.engine === "granular" ? patch.grainSampleId : patch.sampleId,
         );
-    await Promise.all(
-      project.tracks
-        .filter((t) => t.patch.sample)
-        .map((t) => this.loadSample(t.patch.sample!)),
-    );
+    await Promise.all([...new Set(project.tracks.flatMap(({ patch }) => patchSamplePayloads(patch)))]
+      .map((data) => this.loadSample(data)));
   }
   /** The priority voice of a paraphonic track modulates the shared filter:
    * the latest started voice that is still held, otherwise the latest one
@@ -829,13 +833,16 @@ export class SynthEngine {
     const sounding = this.voices.filter((v) => v.time <= start && v.end > start && !v.stolen);
     const held = sounding.filter((v) => v.track === track && v.releaseAt > start);
     const drums = isDrumEngine(p.engine);
-    if (p.voiceMode === "mono" && duration === undefined && !drums) {
+    const elektron = isElektronEngine(p.engine);
+    const voiceExtras = hasElektronVoiceExtras(p);
+    const oneShotEngine = p.engine === "dnDrum" || p.engine === "utility";
+    if (p.voiceMode === "mono" && duration === undefined && !drums && !oneShotEngine) {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
       );
       this.monoHeld[track].push({ note, velocity, patch });
     }
-    const legato = !drums && p.voiceMode === "mono" && p.legato && held.length > 0;
+    const legato = !drums && !oneShotEngine && p.engine !== "dnTone" && p.voiceMode === "mono" && p.legato && held.length > 0;
     const previousVoice = held.at(-1);
     if (legato && duration === undefined && previousVoice?.releaseAt === Infinity && previousVoice.basePatch === patch) {
       previousVoice.retune(note, start);
@@ -899,14 +906,15 @@ export class SynthEngine {
       if (releasedA !== releasedB) return releasedA ? -1 : 1;
       return releasedA ? a.releaseAt - b.releaseAt || a.time - b.time : a.time - b.time;
     });
-    if (p.engine === "fm" || drums) {
+    if (p.engine === "fm" || drums || elektron) {
       const candidates = sounding.filter((v) => !v.stolen &&
-        (drums ? isDrumEngine(v.patch.engine) : v.patch.engine === p.engine));
-      let layers = candidates.reduce((sum, v) => sum + Math.round(v.patch.unison), 0);
-      const layerLimit = drums ? 64 : 128;
-      while (candidates.length >= MAX_VOICES || layers + Math.round(p.unison) > layerLimit) {
+        (drums ? isDrumEngine(v.patch.engine) : elektron ? isElektronEngine(v.patch.engine) : v.patch.engine === p.engine));
+      const layerCount = (patch: Patch) => hasElektronVoiceExtras(patch) ? Math.round(patch.unison) : 1;
+      let layers = candidates.reduce((sum, v) => sum + layerCount(v.patch), 0);
+      const layerLimit = elektron ? 48 : drums ? 64 : 128;
+      while (candidates.length >= MAX_VOICES || layers + layerCount(p) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
-        layers -= Math.round(victim.patch.unison);
+        layers -= layerCount(victim.patch);
         stealVoice(victim);
       }
     }
@@ -1105,13 +1113,27 @@ export class SynthEngine {
       osc.start(start);
       return osc;
     };
-    const layers = Math.round(p.unison);
+    const layers = voiceExtras ? Math.round(p.unison) : 1;
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
     let oneShotDuration = p.engine === "kicks" ? kickDuration(p)
       : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
-      : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext) : undefined;
+      : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext)
+      : elektron ? elektronOneShot(p, c instanceof AudioContext) : undefined;
+    const twin = p.engine === "utility" && p.utilityMachine === 0 ? ([1, 2] as const).map((slot) => {
+      const choice = slot === 1 ? p.twSample1 : p.twSample2;
+      const selected = twinSelection(choice);
+      const data = twinPayload(p, slot);
+      const buffer = selected.id ? this.builtin(selected.id) : data ? this.sampleCache.get(data) : undefined;
+      return buffer ? { buffer, reverse: choice % 2 === 1, rootHz: midiHz(selected.root) } : undefined;
+    }) : undefined;
+    const previousTone = p.engine === "dnTone" ? sounding.filter((v) => v.track === track && v.patch.engine === "dnTone")
+      .reduce<Voice | undefined>((latest, candidate) => !latest || candidate.time > latest.time ? candidate : latest, undefined) : undefined;
+    const elektronPlayback = elektron ? { tempo: this.tempo, twin, previous: previousTone ? {
+      age: start - previousTone.time,
+      release: previousTone.releaseAt <= start ? previousTone.releaseAt - previousTone.time : -1,
+    } : undefined } : undefined;
     if (p.engine === "fm") {
       const fm = new FmSource(c, p);
       fmSource = fm;
@@ -1192,7 +1214,7 @@ export class SynthEngine {
         return osc;
       };
       const makeEngine = (sample?: AudioBuffer) => {
-        const source = new EngineSource(c, p, sample, velocity);
+        const source = new EngineSource(c, p, sample, velocity, elektronPlayback);
         source.frequency.value = frequency;
         applyLayerPitch(source.detune);
         // Ratio references glide; fixed-Hz modulators retain their independent pitch.
@@ -1206,7 +1228,7 @@ export class SynthEngine {
         source.connect(layerSink); source.start(start); sources.push(source); engineSources.push(source);
         return source;
       };
-      if (enhanced && (drums || ["subtractive", "ring", "physical"].includes(p.engine))) makeEngine();
+      if (enhanced && (drums || elektron || ["subtractive", "ring", "physical"].includes(p.engine))) makeEngine();
       if (p.engine === "subtractive" && !enhanced) {
         const add = (wave: Patch["wave"], second: boolean) => {
           const gain = second ? p.mix * .7 : 1 - p.mix * .5;
@@ -1573,10 +1595,10 @@ export class SynthEngine {
       p.engine !== "granular" &&
       p.engine !== "sampler" &&
       p.engine !== "physical" &&
-      !drums
+      !drums && !elektron
     )
       addOsc((["sine", "triangle", "sawtooth", "square"] as const)[Math.round(p.subWave)], frequency * 2 ** p.subOctave, p.sub, 0, "sub");
-    if (!drums && (p.noise > 0.001 || routed("noise"))) {
+    if (!drums && voiceExtras && (p.noise > 0.001 || routed("noise"))) {
       const source = c.createBufferSource(),
         gain = c.createGain();
       source.buffer = this.noise;
@@ -2095,7 +2117,7 @@ export class SynthEngine {
     };
     this.voices.push(voice);voice.setModulationReporting(this.observedModulationTrack===track);
     if (busGates.length) this.renderParaOwnership(track, start);
-    if ((p.engine === "snare" || p.engine === "hats") && c instanceof AudioContext) {
+    if ((p.engine === "snare" || p.engine === "hats" || elektron) && c instanceof AudioContext) {
       let activeLayers = engineSources.length;
       for (const source of engineSources) source.addEventListener("ended", () => {
         if (--activeLayers === 0 && !voice.stolen && this.voices.includes(voice)) voice.release(c.currentTime);
@@ -2422,7 +2444,7 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   for (const key of Object.keys(migrated) as Param[])
     if (LOCK_PARAMS.includes(key) && !Object.hasOwn(DYNAMIC_META,key))
       p[key] = clamp(migrated[key]!, PARAMS[key][0], PARAMS[key][1]);
-  for (const key of DRUM_DISCRETE) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
+  for (const key of [...DRUM_DISCRETE, ...ELEKTRON_DISCRETE]) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
   const dynamic=Object.fromEntries(Object.entries(migrated).filter(([id])=>Object.hasOwn(DYNAMIC_META,id)));
   p=setParameters(p,dynamic);
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
@@ -2466,7 +2488,7 @@ export async function renderProject(
   fill = false,
 ): Promise<AudioBuffer> {
   const samples = new Map<string,AudioBuffer>();
-  const imported = [...new Set(project.tracks.map((t)=>t.patch.sample).filter((data): data is string => Boolean(data)))];
+  const imported = [...new Set(project.tracks.flatMap(({patch})=>patchSamplePayloads(patch)))];
   if(imported.length){
     const decoder=new OfflineAudioContext(1,1,44100);
     await Promise.all(imported.map(async(data)=>samples.set(data,await decodeSample(decoder,data))));
@@ -2520,6 +2542,7 @@ export async function renderProject(
       if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
       if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
       if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
+      if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation) ?? audibleGate;
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

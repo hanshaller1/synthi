@@ -22,6 +22,7 @@ import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
 import { visibleFmTarget } from "./fm-config";
 import { visibleDrumTarget } from "./engine-config";
+import { visibleElektronTarget } from "./elektron-config";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
 type Props = {
@@ -314,7 +315,7 @@ export default function ModulationEditor({
                     {Object.entries(MOD_TARGETS)
                       .filter(
                         ([id, m]) => m.group === group && visibleFmTarget(id) &&
-                        (id === r.target || visibleDrumTarget(id, patch, locks)),
+                        (id === r.target || visibleDrumTarget(id, patch, locks) && visibleElektronTarget(id, patch, locks)),
                       )
                       .map(([id, m]) => (
                         <option

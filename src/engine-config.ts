@@ -5,6 +5,8 @@ import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter } from "./snare-config
 import type { SnareParam } from "./snare-config";
 import { HAT_DISCRETE, HAT_MACHINES, isHatParameter } from "./hat-config";
 import type { HatParam } from "./hat-config";
+import { ELEKTRON_DISCRETE, isElektronEngine } from "./elektron-config";
+import type { ElektronEngine, ElektronParam } from "./elektron-config";
 
 export const ENGINE_PARAMS = {
   syncAmount: [0, 1, 0], pulseWidth2: [.05, .95, .5],
@@ -31,7 +33,7 @@ export const ENGINE_PARAMS = {
 export type EngineParam = keyof typeof ENGINE_PARAMS;
 export const ENGINE_KEYS = Object.keys(ENGINE_PARAMS) as EngineParam[];
 export const DRUM_DISCRETE = [...KICK_DISCRETE, ...SNARE_DISCRETE, ...HAT_DISCRETE];
-export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam | HatParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...DRUM_DISCRETE];
+export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam | HatParam | ElektronParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...DRUM_DISCRETE, ...ELEKTRON_DISCRETE];
 export const ENGINE_OPTIONS: Partial<Record<EngineParam, readonly string[]>> = {
   subWave: ["Sine", "Triangle", "Saw", "Square"], oscPhaseReset: ["Free phase", "Phase reset"],
   wtWarpMode: ["Bend", "Fold", "Sync", "Mirror"], wtPhaseReset: ["Free phase", "Phase reset"], wtRandomPhase: ["Fixed phase", "Random phase"],
@@ -50,7 +52,7 @@ export const ENGINE_LABELS: Record<EngineParam, string> = {
   sampleLoopCrossfade: "Loop crossfade", samplePlayback: "Playback mode", sampleSlices: "Slices", sampleSlice: "Slice", sampleVelocityStart: "Velocity → start", sampleStretchMode: "Time stretch mode", sampleStretch: "Duration", samplePingPong: "Loop direction",
   pickHardness: "Pick hardness", pickupPosition: "Pickup position", excitationDuration: "Excitation length", bodyFrequency: "Body frequency", bodyQ: "Body Q", stringStiffness: "String stiffness", bowMode: "Bow mode", bowPressure: "Bow pressure", bowSpeed: "Bow speed", stringCoupling: "String coupling",
 };
-type ExtendedEngine = Exclude<Engine, "fm" | DrumEngine>;
+type ExtendedEngine = Exclude<Engine, "fm" | DrumEngine | ElektronEngine>;
 export const ENGINE_GROUPS: Record<ExtendedEngine, readonly { title: string; keys: readonly EngineParam[] }[]> = {
   subtractive: [{ title: "SYNC / PULSE", keys: ["syncAmount", "pulseWidth2"] }, { title: "PHASE / SUB / NOISE", keys: ["osc1Phase", "osc2Phase", "oscPhaseReset", "subWave", "subOctave", "noiseColor"] }],
   wavetable: [{ title: "WARP / SPECTRUM", keys: ["wtWarpMode", "wtSpread", "wtMorphSkew", "wtBlur"] }, { title: "PHASE", keys: ["wtPhase", "wtPhaseReset", "wtRandomPhase"] }],
@@ -112,7 +114,7 @@ export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numb
 }
 
 export function needsEngineWorklet(p: Patch) {
-  if (isDrumEngine(p.engine)) return true;
+  if (isDrumEngine(p.engine) || isElektronEngine(p.engine)) return true;
   if (p.engine === "fm" || p.engine === "granular") return false;
   return p.engineVersion === 2 || p.engine === "physical" && p.excitation === "bow" && p.bowMode >= .5 || ENGINE_KEYS.some((key) => owner(key) === p.engine && !["ringBiasMode", "bowMode"].includes(key) && p[key] !== (key === "pulseWidth2" ? p.pulseWidth : ENGINE_PARAMS[key][2])) || p.mods.some((m) => ENGINE_KEYS.includes(m.target as EngineParam) && owner(m.target as EngineParam) === p.engine && m.amount !== 0);
 }

@@ -6,6 +6,7 @@ import { ENGINE_PARAMS, ENGINE_KEYS, ENGINE_TARGETS, ENGINE_DISCRETE, sampleSlic
 import { KICK_PARAMS, KICK_TARGETS } from "./kick-config";
 import { SNARE_PARAMS, SNARE_TARGETS } from "./snare-config";
 import { HAT_PARAMS, HAT_TARGETS } from "./hat-config";
+import { ELEKTRON_PARAMS, ELEKTRON_TARGETS, makeElektronSoundBank } from "./elektron-config";
 import { makeHatSoundBank, makeKickSoundBank, makeSnareSoundBank, makeSoundBank } from "./factory-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
@@ -26,7 +27,13 @@ export type Engine =
   | "physical"
   | "kicks"
   | "snare"
-  | "hats";
+  | "hats"
+  | "tonal"
+  | "utility"
+  | "dnSwarmer"
+  | "dnWavetone"
+  | "dnDrum"
+  | "dnTone";
 export type Wave = "sawtooth" | "square" | "triangle" | "sine";
 export type FilterType =
   | "lowpass"
@@ -84,6 +91,7 @@ export const BASE_PARAMS = {
   ...KICK_PARAMS,
   ...SNARE_PARAMS,
   ...HAT_PARAMS,
+  ...ELEKTRON_PARAMS,
   ...MODULATION_PARAMS,
   tune: [-24, 24, 0],
   unison: [1, 8, 1],
@@ -182,6 +190,7 @@ const TARGET_SPEC = {
   ...KICK_TARGETS,
   ...SNARE_TARGETS,
   ...HAT_TARGETS,
+  ...ELEKTRON_TARGETS,
   distortion: destination("Saturation drive", "Track FX"), chorus: destination("Modulation FX mix", "Track FX"), delay: destination("Delay mix", "Track FX"), delayTime: destination("Delay time", "Track FX"), feedback: destination("Delay feedback", "Track FX"), reverb: destination("Reverb mix", "Track FX"), reverbSize: destination("Reverb decay", "Track FX"),
   ...Object.fromEntries(Object.keys(MODULATION_PARAMS).filter(key=>key.startsWith("modEnv")).map(key=>[key,destination(MODULATION_LABELS[key],"Modulation envelopes",true)])) as Record<keyof typeof MODULATION_PARAMS,ReturnType<typeof destination>>,
   pitch: destination("Pitch", "Global"),
@@ -406,6 +415,10 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     sample: string | null;
     sampleName: string;
     sampleLoop: boolean;
+    twinSample1: string | null;
+    twinSample2: string | null;
+    twinSampleName1: string;
+    twinSampleName2: string;
   };
 export type Condition = "always" | "1:2" | "2:2" | "1:4" | "fill" | "!fill";
 export type Step = {
@@ -702,6 +715,12 @@ export const ENGINES: {
     short: "HATS",
     description: "Dreizehn Machines für Hi-Hats, Cymbals, Ride, Cowbells und metallische Percussion.",
   },
+  { id: "tonal", label: "LKTRN Tonal", short: "TONAL", description: "Acht tonale Syntakt-Machines für FM, VCOs, Chiptune, Akkorde und Materialmodelle." },
+  { id: "utility", label: "LKTRN Utility", short: "UTILITY", description: "Zwei Sample-Slots, ein Noise-Generator und ein Impulsgenerator." },
+  { id: "dnSwarmer", label: "DN II Swarmer", short: "SWARM", description: "Hauptoszillator und sechs paarweise animierte Swarm-Stimmen." },
+  { id: "dnWavetone", label: "DN II Wavetone", short: "WAVETONE", description: "Zwei morphbare Oszillatoren mit Phase Distortion und Machine-Noise." },
+  { id: "dnDrum", label: "DN II FM Drum", short: "FM DRUM", description: "Drei FM-Operatoren mit separatem Body-, Noise- und Transientenpfad." },
+  { id: "dnTone", label: "DN II FM Tone", short: "FM TONE", description: "Vier FM-Operatoren, acht Algorithmen und ein X/Y-Crossfade." },
 ];
 export const NOTES = [
   "C",
@@ -811,6 +830,10 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     sample: null,
     sampleName: "Built-in texture",
     sampleLoop: true,
+    twinSample1: null,
+    twinSample2: null,
+    twinSampleName1: "",
+    twinSampleName2: "",
     ...overrides,
   };
   if (overrides.fmVersion !== 2 && !FM_KEYS.some((key) => key in overrides) && LEGACY_FM_KEYS.some((key) => key in overrides)) migrateFmPatch(patch);
@@ -989,6 +1012,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   ...makeKickSoundBank(makePatch),
   ...makeSnareSoundBank(makePatch),
   ...makeHatSoundBank(makePatch),
+  ...makeElektronSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({
   name: "Init preset",
@@ -1217,6 +1241,14 @@ export function sanitizePatch(value: unknown): Patch {
       ? value.sampleName.slice(0, 100)
       : p.sampleName;
   p.sampleLoop = value.sampleLoop !== false;
+  for (const key of ["twinSample1", "twinSample2"] as const) {
+    const data = value[key];
+    if (typeof data === "string" && data.startsWith("data:audio/") && data.length < 30_000_000) p[key] = data;
+  }
+  for (const key of ["twinSampleName1", "twinSampleName2"] as const) {
+    const name = value[key];
+    if (typeof name === "string") p[key] = name.slice(0, 100);
+  }
   if (Array.isArray(value.lfos))
     p.lfos = p.lfos.map((l, i) => {
       const x = value.lfos as unknown[];
