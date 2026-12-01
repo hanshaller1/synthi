@@ -28,8 +28,46 @@ type Gesture = {
 };
 const KEY = 58, TOP = 42;
 const MIN_ZOOM = 1, MAX_MANUAL_ZOOM = 240;
+const MIN_NOTE_LENGTH = .01;
 const MIDI_PITCHES = Array.from({ length: 128 }, (_, i) => 127 - i);
 const black = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
+
+function StepValueInput({ label, value, min, max, onCommit }: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  const display = String(Math.round(value * 1000) / 1000).replace(".", ",");
+  return <input
+    type="text"
+    inputMode="decimal"
+    aria-label={label}
+    value={draft ?? display}
+    onChange={(e) => setDraft(e.target.value)}
+    onBlur={() => {
+      const text = cancelled.current ? "" : draft?.trim() ?? "";
+      cancelled.current = false;
+      setDraft(null);
+      if (text === display || !/^[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$/.test(text)) return;
+      const parsed = Number(text.replace(",", "."));
+      if (!Number.isFinite(parsed)) return;
+      const next = clamp(parsed, min, max);
+      if (next !== value) onCommit(next);
+    }}
+    onKeyDown={(e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelled.current = e.key === "Escape";
+      e.currentTarget.blur();
+    }}
+  />;
+}
+
 export default function PianoRoll(p: Props) {
   const [selectedIds, setSelected] = useState(new Set<string>());
   const [manualRowHeight, setManualRowHeight] = useState<number | null>(null);
@@ -118,8 +156,8 @@ export default function PianoRoll(p: Props) {
   const selected = new Set(selection.map((n) => n.id));
   const units = Math.max(p.pattern.length, Math.ceil(Math.max(0, ...visibleNotes.map((n) => n.start + Math.min(n.duration, MAX_STEPS - n.start)))));
   const width = units * zoom;
-  const quantize = (value: number) => snap ? Math.round(value / snap) * snap : Math.round(value * 1000) / 1000;
-  const minimum = snap || 0.01;
+  const quantize = (value: number, gridSize = snap) => gridSize ? Math.round(value / gridSize) * gridSize : Math.round(value * 1000) / 1000;
+  const minimum = snap || MIN_NOTE_LENGTH;
   const snapStart = (position: number) => clamp(quantize(position), 0,
     snap ? (Math.ceil(p.pattern.length / snap) - 1) * snap : p.pattern.length - .001);
   const velocityNote = gesture.current?.velocityNote;
@@ -132,6 +170,13 @@ export default function PianoRoll(p: Props) {
   const editSelected = (partial: Partial<PianoNote>) => {
     const value = notes.map((n) => selected.has(n.id) ? { ...n, ...partial } : n);
     if (partial.note !== undefined || partial.start !== undefined) audition(value.filter((n) => selected.has(n.id)));
+    commit(value);
+  };
+  const moveSelectedStart = (offset: number) => {
+    const delta = clamp(offset, -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
+    if (!delta) return;
+    const value = notes.map((n) => selected.has(n.id) ? { ...n, start: n.start + delta } : n);
+    audition(value.filter((n) => selected.has(n.id)));
     commit(value);
   };
   const remove = () => { commit(notes.filter((n) => !selected.has(n.id))); setSelected(new Set()); };
@@ -234,12 +279,13 @@ export default function PianoRoll(p: Props) {
     const dx = x - g.x, dy = y - g.y;
     if (Math.abs(dx) + Math.abs(dy) < 3 && !g.changed) return;
     g.changed = true;
-    let delta = quantize(dx / zoom), pitch = Math.round(-dy / rowHeight);
+    const freeResize = e.altKey && (g.kind === "left" || g.kind === "right");
+    let delta = quantize(dx / zoom, freeResize ? 0 : snap), pitch = Math.round(-dy / rowHeight);
     if (g.kind === "move") {
       delta = clamp(delta, -Math.min(...g.originals.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...g.originals.map((n) => n.start)));
       pitch = clamp(pitch, Math.max(...g.originals.map((n) => rowIndex(n.note))) - rows.length + 1, Math.min(...g.originals.map((n) => rowIndex(n.note))));
     }
-    const resizeMinimum = Math.min(minimum, ...g.originals.map((n) => n.duration));
+    const resizeMinimum = Math.min(freeResize ? MIN_NOTE_LENGTH : minimum, ...g.originals.map((n) => n.duration));
     if (g.kind === "left") delta = clamp(delta, Math.max(-Math.min(...g.originals.map((n) => n.start)), Math.max(...g.originals.map((n) => n.duration - 256))), Math.min(MAX_STEPS - .001 - Math.max(...g.originals.map((n) => n.start)), ...g.originals.map((n) => n.duration - resizeMinimum)));
     if (g.kind === "right") delta = Math.max(delta, resizeMinimum - Math.min(...g.originals.map((n) => n.duration)));
     const value = g.base.map((n) => {
@@ -287,11 +333,7 @@ export default function PianoRoll(p: Props) {
     } else if (["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
       e.preventDefault(); e.stopPropagation();
       if (key === "arrowup" || key === "arrowdown") transpose((key === "arrowup" ? 1 : -1) * (e.shiftKey ? 12 : 1));
-      else if (selection.length) {
-        const delta = clamp((key === "arrowright" ? 1 : -1) * (snap || .01), -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
-        const value = notes.map((n) => selected.has(n.id) ? { ...n, start: n.start + delta } : n);
-        audition(value.filter((n) => selected.has(n.id))); commit(value);
-      }
+      else if (selection.length) moveSelectedStart((key === "arrowright" ? 1 : -1) * minimum);
     } else if (["+", "=", "-", "h"].includes(key)) {
       e.preventDefault(); e.stopPropagation();
       if (key === "h") fit(); else zoomAt(zoom * (key === "-" ? .8 : 1.25));
@@ -346,7 +388,9 @@ export default function PianoRoll(p: Props) {
       </div>
       <div className="roll-toolbar-group roll-entry-controls" role="group" aria-label="Raster und neue Noten">
         <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? `1/${p.pattern.division / v}` : "Frei"}</option>)}</Select></label>
-        <label title="Die zuletzt gezogene Länge gilt für die nächste Note.">Länge <input aria-label="Neue Notenlänge in Steps" type="number" min=".01" max="256" step={snap || .01} value={defaultLength} onChange={(e) => setDefaultLength(clamp(+e.target.value || .01, .01, 256))} /></label>
+        <label title="Länge der nächsten Note in Steps. Enter übernimmt die Eingabe.">
+          Länge <StepValueInput label="Neue Notenlänge in Steps" min={MIN_NOTE_LENGTH} max={256} value={defaultLength} onCommit={setDefaultLength} />
+        </label>
         <button className="small-button" onClick={() => { const n = makeNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale), defaultLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
       </div>
       <div className="roll-toolbar-group" role="group" aria-label="Auswahl bearbeiten">
@@ -428,9 +472,9 @@ export default function PianoRoll(p: Props) {
             style={{ left: n.start * zoom, top: rowIndex(n.note) * rowHeight + 1, width: Math.max(5, Math.min(n.duration, units - n.start) * zoom), height: rowHeight - 2, opacity: .5 + n.velocity * .5 }}
             onPointerDown={(e) => noteDown(e, n)} onDoubleClick={() => commit(notes.filter((x) => x.id !== n.id))}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}`}>
-            <span className="roll-resize left" onPointerDown={(e) => noteDown(e, n, "left")} />
+            <span className="roll-resize left" title="Notenanfang ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "left")} />
             <span className="roll-note-name">{noteName(n.note)}{Object.keys(n.locks).length ? " •" : ""}</span>
-            <span className="roll-resize right" onPointerDown={(e) => noteDown(e, n, "right")} />
+            <span className="roll-resize right" title="Notenende ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "right")} />
           </div>)}
           {box && <div className="roll-marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         </div>
@@ -456,12 +500,12 @@ export default function PianoRoll(p: Props) {
         <strong>{selection.length ? `${selection.length} ${selection.length === 1 ? "Note" : "Noten"}` : "Keine Auswahl"}</strong>
         {first && <>
           <label>Note <Select label="Piano-Note" value={first.note} onChange={(v) => transpose(+v - first.note)}>{Array.from({ length: 128 }, (_, n) => <option key={n} value={n}>{noteName(n)}</option>)}</Select></label>
-          <label>Start <input aria-label="Notenstart in Steps (ab 1)" type="number" min="1" max={MAX_STEPS + .999} step={snap || .01} value={+(first.start + 1).toFixed(3)} onChange={(e) => {
-            const delta = clamp((+e.target.value || 1) - 1 - first.start, -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
-            const value = notes.map((n) => selected.has(n.id) ? { ...n, start: n.start + delta } : n);
-            audition(value.filter((n) => selected.has(n.id))); commit(value);
-          }} /></label>
-          <label>Länge <input aria-label="Notendauer in Steps" type="number" min=".01" max="256" step={snap || .01} value={+first.duration.toFixed(3)} onChange={(e) => editSelected({ duration: clamp(+e.target.value || .01, .01, 256) })} /></label>
+          <label>
+            Start <StepValueInput key={first.id} label="Notenstart in Steps (ab 1)" min={1} max={MAX_STEPS + .999} value={first.start + 1} onCommit={(value) => moveSelectedStart(value - 1 - first.start)} />
+          </label>
+          <label>
+            Länge <StepValueInput key={first.id} label="Notendauer in Steps" min={MIN_NOTE_LENGTH} max={256} value={first.duration} onCommit={(duration) => editSelected({ duration })} />
+          </label>
           <label>Velocity <input aria-label="Noten-Velocity" type="number" min="1" max="100" value={Math.round(first.velocity * 100)} onChange={(e) => editSelected({ velocity: clamp(+e.target.value / 100, .01, 1) })} /></label>
           <label>Chance % <input aria-label="Noten-Wahrscheinlichkeit" type="number" min="0" max="100" value={Math.round(first.probability * 100)} onChange={(e) => editSelected({ probability: clamp(+e.target.value / 100, 0, 1), group: undefined })} /></label>
           <label>Micro <input aria-label="Noten-Microtiming in Steps" type="number" min="-3.6" max="3.6" step=".01" value={+first.micro.toFixed(3)} onChange={(e) => editSelected({ micro: clamp(+e.target.value, -3.6, 3.6) })} /></label>
