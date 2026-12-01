@@ -13,21 +13,49 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
   constructor(options){
     super();this.slot=options.processorOptions.slot;this.structure='';this.valueSets={};this.arrays={};this.parameterNames={};
     for(const mode of phaseFxModes[this.slot]){this.valueSets[mode]={};this.arrays[mode]=[];this.parameterNames[mode]=phaseFxControls[mode].map(key=>'fx.'+this.slot+'.'+mode+'.'+key);}
-    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;
+    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;this.quiet=0;
     this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}else if(data.type==='telemetry'){this.reporting=data.enabled;this.telemetry=0;}};
   }
   read(mode,i){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode];for(let k=0;k<keys.length;k++){const key=keys[k],a=arrays[k],target=a[a.length===1?0:i];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*Math.min(1,1/(sampleRate*.004));}return v;}
   reset(model,mode,v){model.reset(mode,Math.round(v.stages??4));model.voices=Math.round(v.voices??2);model.springCount=Math.round(v.springCount??2);model.oversampling=v.oversampling??0;}
+  // Block-rate equivalent of read(): exact for targets constant within the block.
+  readBlock(mode,count){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode],a=1-Math.pow(1-Math.min(1,1/(sampleRate*.004)),count);for(let k=0;k<keys.length;k++){const key=keys[k],values=arrays[k],target=values[values.length-1];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*a;}return v;}
+  report(count,p){
+    this.telemetry+=count;
+    if(this.reporting&&this.telemetry>=sampleRate/15){this.telemetry%=sampleRate/15;this.port.postMessage({mode:this.model.mode,previousMode:this.previous?.mode,transition:this.previous?Math.min(1,this.fade/(sampleRate*.032)):1,values:{...this.valueSets[this.model.mode],stages:this.model.stages,voices:this.model.voices,springCount:this.model.springCount,oversampling:this.model.oversampling},phase:this.model.phase,age:this.model.age,gate:this.model.gate,time:(currentFrame+count-1)/sampleRate,bypass:p.bypass[0],tempo:p.tempo[p.tempo.length-1],sampleRate});}
+  }
   process(inputs,outputs,p){
     if(this.disposed)return false;
-    const output=outputs[0],input=inputs[0]??[],requested=phaseFxModes[this.slot][Math.round(p.algorithm[0])];
+    const output=outputs[0],input=inputs[0]??[],count=output[0].length,requested=phaseFxModes[this.slot][Math.round(p.algorithm[0])];
     for(const mode of phaseFxModes[this.slot])for(let k=0;k<this.parameterNames[mode].length;k++)this.arrays[mode][k]=p[this.parameterNames[mode][k]];
     const desired=this.read(requested,0),structure=requested+':'+(desired.stages??0)+':'+(desired.springCount??0)+':'+(desired.voices??0)+':'+(desired.oversampling??0);
     if(!this.structure){this.structure=structure;this.reset(this.model,requested,desired);}
     if(structure!==this.structure&&!this.previous){
       this.oldValues={...this.valueSets[this.model.mode]};this.previous=this.model;this.model=this.idle;this.reset(this.model,requested,desired);this.fade=0;this.structure=structure;
     }
-    for(let i=0;i<output[0].length;i++){
+    let silent=true;
+    for(let ch=0;ch<input.length&&silent;ch++){const data=input[ch];for(let i=0;i<count;i++)if(data[i]!==0){silent=false;break;}}
+    const bypass=p.bypass[0]>=.5,tempo=p.tempo[p.tempo.length-1],smoothing=Math.pow(1-Math.min(1,1/(sampleRate*.004)),count);
+    if(!this.previous&&bypass&&this.mix<.000001){
+      // Fully bypassed: pass the block through. Same state updates as the
+      // per-sample bypass branch, at block rate.
+      const mode=this.model.mode,v=this.readBlock(mode,count);this.mix*=smoothing;
+      if(!this.idling){this.reset(this.model,mode,v);this.idling=true;}
+      this.model.age+=count/sampleRate;if(this.slot==='modulationMode')this.model.phase=(this.model.phase+(v.sync>=.5?tempo/60/v.division:v.rate)*count/sampleRate)%1;
+      for(let ch=0;ch<2;ch++){const source=input[ch]??input[0];if(source)output[ch].set(source);else output[ch].fill(0);}
+      this.wasBypassed=true;this.quiet=0;this.report(count,p);return true;
+    }
+    const mode=this.model.mode;
+    if(!this.previous&&!bypass&&silent&&this.quiet>=this.model.reach(this.valueSets[mode],tempo)+256){
+      // Silent input and a decayed model: output and state stay silent, so
+      // only the clocks advance. The next non-silent block resumes exactly.
+      const v=this.readBlock(mode,count),target=fxClamp(v.mix,0,1);this.mix=target+(this.mix-target)*smoothing;
+      if(this.wasBypassed&&mode==='vibrato'){this.model.age=0;this.model.phase=0;}
+      this.wasBypassed=false;this.idling=false;this.model.idle(count,v,tempo);this.quiet+=count;
+      output[0].fill(0);output[1].fill(0);this.report(count,p);return true;
+    }
+    this.model.probe=0;let peak=0;
+    for(let i=0;i<count;i++){
       const mode=this.model.mode,v=this.read(mode,i),left=input[0]?.[i]??0,right=input[1]?.[i]??left,tempo=p.tempo[p.tempo.length===1?0:i],bypass=p.bypass[0]>=.5;
       const target=bypass?0:fxClamp(v.mix,0,1);this.mix+=(target-this.mix)*Math.min(1,1/(sampleRate*.004));
       if(bypass&&this.mix<.000001){
@@ -38,13 +66,15 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
       this.idling=false;
       if(this.wasBypassed&&!bypass&&mode==='vibrato'){this.model.age=0;this.model.phase=0;}this.wasBypassed=bypass;
       const a=this.model.process(left,right,v,tempo);let wetL=a[0],wetR=a[1],dryL=this.model.dry[0],dryR=this.model.dry[1];
-      if(this.previous){const old=this.previous.process(left,right,this.oldValues,tempo),t=Math.min(1,this.fade/(sampleRate*.032));wetL=old[0]*(1-t)+wetL*t;wetR=old[1]*(1-t)+wetR*t;dryL=this.previous.dry[0]*(1-t)+dryL*t;dryR=this.previous.dry[1]*(1-t)+dryR*t;this.fade++;if(t>=1){this.idle=this.previous;this.previous=null;}}
+      const m=Math.max(Math.abs(wetL),Math.abs(wetR));if(m>peak)peak=m;
+      if(this.previous){const old=this.previous.process(left,right,this.oldValues,tempo),t=Math.min(1,this.fade/(sampleRate*.032));wetL=old[0]*(1-t)+wetL*t;wetR=old[1]*(1-t)+wetR*t;dryL=this.previous.dry[0]*(1-t)+dryL*t;dryR=this.previous.dry[1]*(1-t)+dryR*t;this.fade++;if(t>=1){this.idle=this.previous;this.previous=null;}peak=Infinity;}
       const align=Math.min(1,this.mix/Math.max(.00001,v.mix));dryL=left+(dryL-left)*align;dryR=right+(dryR-right)*align;
       output[0][i]=dryL*(1-this.mix)+(Number.isFinite(wetL)?fxClamp(wetL,-8,8):0)*this.mix;
       output[1][i]=dryR*(1-this.mix)+(Number.isFinite(wetR)?fxClamp(wetR,-8,8):0)*this.mix;
     }
-    this.telemetry+=output[0].length;
-    if(this.reporting&&this.telemetry>=sampleRate/30){this.telemetry%=sampleRate/30;this.port.postMessage({mode:this.model.mode,previousMode:this.previous?.mode,transition:this.previous?Math.min(1,this.fade/(sampleRate*.032)):1,values:{...this.valueSets[this.model.mode],stages:this.model.stages,voices:this.model.voices,springCount:this.model.springCount,oversampling:this.model.oversampling},phase:this.model.phase,age:this.model.age,gate:this.model.gate,time:(currentFrame+output[0].length-1)/sampleRate,bypass:p.bypass[0],tempo:p.tempo[p.tempo.length-1],sampleRate});}
+    // Quiet time of input and model (-120 dB), for the idle path above.
+    if(silent&&Math.max(peak,this.model.probe)<.000001)this.quiet+=count;else this.quiet=0;
+    this.report(count,p);
     return true;
   }
 }

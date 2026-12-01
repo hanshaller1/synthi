@@ -113,6 +113,12 @@ export class ControlTimeline {
     if(data?.valid[offset]){for(let i=0;i<7;i++)out[i]=data.values[offset*7+i];return;}
     this.advance(Math.max(this.birth,frame));out.set(this.kernel.clockValues);
   }
+  /** Kernel state at `frame` and the events after it: everything needed to
+   * start a processor that continues exactly like this timeline. */
+  resume(frame:number){
+    this.advance(Math.max(this.birth,frame));
+    return {state:this.kernel.snapshot(),events:this.events.filter(e=>e.frame!>this.frame).map(e=>({...e}))};
+  }
   at(time:number):ControlSnapshot{
     if(this.disposed)return {sources:{},phases:[0,0,0],origin:0};
     this.advance(Math.max(this.birth,controlFrame(time,this.sampleRate)));

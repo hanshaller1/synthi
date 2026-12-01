@@ -47,7 +47,7 @@ class PhaseAdvancedFilter extends AudioWorkletProcessor {
       this.core.position=(this.core.position+1)&this.core.mask;
     }
     this.frames+=output[0].length;
-    if(this.reporting&&this.frames>=sampleRate/30){this.frames%=sampleRate/30;
+    if(this.reporting&&this.frames>=sampleRate/15){this.frames%=sampleRate/15;
       this.port.postMessage({time:(currentFrame+output[0].length-1)/sampleRate,frequencies:this.settings.type==='comb'?this.core.combHz.slice():[this.core.lastHz],kind:'advanced',mix:this.settings.filterMix,note:this.settings.note});
     }
     return true;

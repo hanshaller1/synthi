@@ -79,7 +79,7 @@ class PhaseCombFilter extends AudioWorkletProcessor {
       this.position = (this.position + 1) & this.mask;
     }
     this.frames+=output[0].length;
-    if(this.reporting&&this.frames>=sampleRate/30){this.frames%=sampleRate/30;
+    if(this.reporting&&this.frames>=sampleRate/15){this.frames%=sampleRate/15;
       this.port.postMessage({time:(currentFrame+output[0].length-1)/sampleRate,frequencies:[lastHz],kind:'comb',mix:mix[mix.length===1?0:mix.length-1]});
     }
     return true;

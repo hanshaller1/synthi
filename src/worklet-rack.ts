@@ -1,49 +1,184 @@
 import type { FxSlot, Patch } from "./model";
-import { FX_CONTROLS, FX_SLOT_MODES } from "./fx-spec";
+import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
+import { IdleWatch } from "./fx-share";
+import type { FxSharing, SharedEngine } from "./fx-share";
 import { DYNAMIC_META } from "./parameter-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
 import { Modulator } from "./modulation-worklet";
 import { WorkletFxStage } from "./fx-worklet";
 type Context=AudioContext|OfflineAudioContext;
+type Values=Record<string,number>;
+const SHAREABLE_SLOTS=["delayMode","reverbMode"] as const;
+type ShareableSlot=(typeof SHAREABLE_SLOTS)[number];
+/** Worklet reverbs and delays whose output is linear in their input, so one
+ * instance can process the sum of several tracks: no gate, spring drive,
+ * tape/dub saturation or input-envelope ducking. Keyed by every setting. */
+function sharedWorkletKey(slot:ShareableSlot,mode:string,v:Values,tempo:number){
+  if(slot==="reverbMode"&&!["room","hall","plate"].includes(mode))return undefined;
+  if(slot==="delayMode"&&!(mode==="pingpong"||mode==="multitap"||mode==="digital"&&!((v.ducking??0)>0)))return undefined;
+  const settings=FX_CONTROLS[mode].filter(c=>c.key!=="mix").map(c=>v[c.key]??c.default);
+  return `worklet|${slot}|${mode}|${slot==="delayMode"&&v.sync>=.5?tempo:""}|${settings.join("|")}`;
+}
+/** Release time of a shared worklet instance after its last input. */
+function sharedWorkletTail(slot:ShareableSlot,mode:string,v:Values,tempo:number){
+  if(slot==="reverbMode")return (v.decay??2.6)+(v.predelay??0)+.3;
+  // Mirrors the delay times of the worklet's delay().
+  const time=v.sync>=.5?tempo/60*Math.max(1/24,v.division):v.time;
+  const right=mode==="pingpong"?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(mode==="digital"?Math.abs(v.stereoOffset??0):0);
+  const feedback=Math.min(.92,Math.max(0,v.feedback??0)),repeats=feedback>0?Math.ceil(Math.log(.001)/Math.log(feedback)):1;
+  return Math.min(120,Math.max(time,right)*Math.max(1,repeats)+(mode==="multitap"?time*Math.max(1,v.spacing??1)*2:0)+.3);
+}
+/** One shared worklet reverb/delay with fixed settings (wet only). */
+class SharedWorkletFx implements SharedEngine {
+  users=0;lastUse=0;tail:number;readonly input:AudioWorkletNode;private stage:WorkletFxStage;
+  constructor(context:Context,public key:string,readonly slot:ShareableSlot,readonly mode:string,v:Values,tempo:number,output:AudioNode){
+    this.stage=new WorkletFxStage(context,slot);this.input=this.stage.input;this.stage.output.connect(output);
+    // Fixed settings take effect immediately.
+    this.set(v,tempo,(param,value)=>{param.value=value;});this.tail=sharedWorkletTail(slot,mode,v,tempo);
+  }
+  set(v:Values,tempo:number,set:(param:AudioParam,value:number)=>void){
+    const param=(id:string)=>this.stage.input.parameters.get(id)!;
+    set(param("algorithm"),(FX_SLOT_MODES[this.slot] as readonly string[]).indexOf(this.mode));set(param("bypass"),0);set(param("tempo"),tempo);
+    for(const c of FX_CONTROLS[this.mode])set(param(`fx.${this.slot}.${this.mode}.${c.key}`),c.key==="mix"?1:v[c.key]??c.default);
+    this.tail=sharedWorkletTail(this.slot,this.mode,v,tempo);
+  }
+  dispose(){this.stage.dispose();}
+}
+type SendLink={engine:SharedEngine;send:GainNode;watch:IdleWatch;value:number};
+/** The send of one rack slot into shared instances (see SharedFxPool). */
+class SlotSend {
+  private links=new Map<SharedEngine,SendLink>();private current?:SendLink;private mute?:GainNode;
+  constructor(private context:Context,private tap:AudioNode,private sharing:FxSharing){}
+  get shared(){return [...this.links.values()].some(link=>link.value>0);}
+  update(target:{key:string;mode:string;create:()=>SharedEngine;retune:(engine:SharedEngine)=>void}|undefined,mix:number,at:number){
+    const active=target&&this.link(target);
+    for(const link of this.links.values()){
+      const value=link===active?mix:0;
+      if(value!==link.value){link.send.gain.setTargetAtTime(value,at,.004);link.value=value;link.watch.activity.record(at,value>0,false);}
+      link.watch.plan();
+    }
+  }
+  private link(target:{key:string;mode:string;create:()=>SharedEngine;retune:(engine:SharedEngine)=>void}){
+    for(const link of this.links.values())if(link.engine.key===target.key)return (this.current=link);
+    const current=this.current,pool=this.sharing.pool;
+    // A privately used instance follows edits, so dragging a knob does not
+    // leave a trail of instances with their tails behind.
+    if(current&&this.links.has(current.engine)&&current.engine.users===1&&current.engine.mode===target.mode&&!pool.has(target.key)){
+      pool.rekey(current.engine,target.key);target.retune(current.engine);return current;
+    }
+    if(!this.mute){
+      // Follows the bus mute/solo gain, like a post-fader send.
+      this.mute=this.context.createGain();this.mute.gain.value=0;this.sharing.level.connect(this.mute.gain);this.tap.connect(this.mute);
+    }
+    const engine=pool.acquire(target.key,target.create),send=this.context.createGain();
+    send.gain.value=0;this.mute.connect(send).connect(engine.input);
+    const link:SendLink={engine,send,value:0,watch:new IdleWatch(this.context,()=>.2,()=>this.unlink(link))};
+    this.links.set(engine,link);return (this.current=link);
+  }
+  private unlink(link:SendLink){
+    if(!this.links.delete(link.engine))return;
+    link.watch.cancel();if(this.current===link)this.current=undefined;link.send.disconnect();
+    this.sharing.pool.release(link.engine,link.watch.activity.last?.at??this.context.currentTime);
+  }
+  dispose(){for(const link of [...this.links.values()])this.unlink(link);this.mute?.disconnect();}
+}
 export class WorkletRack {
   private stages:Record<FxSlot,WorkletFxStage>;private order:FxSlot[]=[];
   private reporting=false;
   private mod?:Modulator;private sink:GainNode;private previous?:Patch;private tempo=118;private retry?:number;
-  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator){
+  // Reverb and delay have explicit input/output nodes around their stage, so
+  // they can run as sends into shared instances (see updateSends).
+  // pre -> gate -> stage -> post, and pre -> dry -> post. As a send, the gate
+  // closes and the dry path carries (1 - mix); the stage keeps its own mix,
+  // so the tail that it already holds rings out.
+  private pre:Partial<Record<FxSlot,GainNode>>={};private post:Partial<Record<FxSlot,GainNode>>={};
+  private gates:Partial<Record<FxSlot,GainNode>>={};private dries:Partial<Record<FxSlot,GainNode>>={};
+  private sends:Partial<Record<FxSlot,SlotSend>>={};private levels=new Map<AudioParam,number>();
+  private sendPolicy:Partial<Record<FxSlot,boolean>>={};
+  setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;}
+  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing){
     this.stages=Object.fromEntries(Object.keys(FX_SLOT_MODES).map(slot=>[slot,new WorkletFxStage(context,slot as FxSlot)])) as Record<FxSlot,WorkletFxStage>;
     this.sink=context.createGain();this.sink.gain.value=0;this.sink.connect(output);
+    if(sharing)for(const slot of SHAREABLE_SLOTS){
+      const pre=context.createGain(),gate=context.createGain(),dry=context.createGain(),post=context.createGain();
+      dry.gain.value=0;pre.connect(gate).connect(this.stages[slot].input);this.stages[slot].output.connect(post);pre.connect(dry).connect(post);
+      this.pre[slot]=pre;this.gates[slot]=gate;this.dries[slot]=dry;this.post[slot]=post;this.sends[slot]=new SlotSend(context,pre,sharing);
+    }
+  }
+  private head(slot:FxSlot):AudioNode{return this.pre[slot]??this.stages[slot].input;}
+  private tail(slot:FxSlot):AudioNode{return this.post[slot]??this.stages[slot].output;}
+  /** Reverb/delay as the last switched-on stage of a centred rack without FX
+   * modulation runs as a send into a shared instance, if the track's locks
+   * allow it (see EffectRack.setSendPolicy). Equivalent to the insert. */
+  private updateSends(p:Patch,at:number,tempo:number){
+    const sharing=this.sharing;if(!sharing)return;
+    const routed=this.ids(p).length>0,centred=p.modVersion===2||p.pan===0;
+    const last=[...this.order].reverse().find(slot=>p.fxEnabled[slot]);
+    // A closed path lands on exactly 0 (setTargetAtTime only approaches it),
+    // so the stage behind it sees silence and can idle.
+    // The first setting has nothing to crossfade from and applies at once.
+    const level=(param:AudioParam,value:number)=>{
+      const previous=this.levels.get(param);if(previous===value)return;
+      if(previous===undefined)param.setValueAtTime(value,at);
+      else{param.setTargetAtTime(value,at,.004);if(value===0)param.setValueAtTime(0,at+.04);}
+      this.levels.set(param,value);
+    };
+    for(const slot of SHAREABLE_SLOTS){
+      const mode=p[slot],v=fxValues(p,mode),mix=p.fxEnabled[slot]?v.mix:0;
+      const key=!routed&&centred&&slot===last&&this.sendPolicy[slot]&&p.fxEnabled[slot]?sharedWorkletKey(slot,mode,v,tempo):undefined;
+      level(this.gates[slot]!.gain,key===undefined?1:0);
+      level(this.dries[slot]!.gain,key===undefined?0:1-mix);
+      this.sends[slot]!.update(key===undefined?undefined:{key,mode,
+        create:()=>new SharedWorkletFx(this.context,key,slot,mode,v,tempo,sharing.pool.output),
+        retune:engine=>(engine as SharedWorkletFx).set(v,tempo,(param,value)=>param.setValueAtTime(value,at))},mix,at);
+    }
   }
   setReporting(enabled:boolean){this.reporting=enabled;this.mod?.setReporting(enabled);for(const stage of Object.values(this.stages))stage.setReporting(enabled);}
   private ids(p:Patch){return [...new Set(p.mods.filter(r=>PARAMETER_REGISTRY[r.target as keyof typeof PARAMETER_REGISTRY]?.scope==="fx").map(r=>DYNAMIC_META[r.target as keyof typeof DYNAMIC_META]?.canonical??r.target))];}
   update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[]){
     this.tempo=tempo;
     if(this.order.join()!==p.fxOrder.join()){
-      if(this.order.length)this.input.disconnect(this.stages[this.order[0]].input);
-      for(const stage of Object.values(this.stages))stage.output.disconnect();this.order=[...p.fxOrder];
-      this.input.connect(this.stages[this.order[0]].input);this.order.forEach((slot,i)=>this.stages[slot].output.connect(i===3?this.output:this.stages[this.order[i+1]].input));
+      if(this.order.length)this.input.disconnect(this.head(this.order[0]));
+      for(const slot of Object.keys(this.stages) as FxSlot[])this.tail(slot).disconnect();this.order=[...p.fxOrder];
+      this.input.connect(this.head(this.order[0]));this.order.forEach((slot,i)=>this.tail(slot).connect(i===3?this.output:this.head(this.order[i+1])));
     }
     for(const stage of Object.values(this.stages))stage.update(p,at,tempo);
+    this.updateSends(p,at,tempo);
     const ids=this.ids(p);
     if(!this.mod){
-      this.mod=new Modulator(this.context,p,ids,at,60,0,true,1,this.clock);this.mod.node.connect(this.sink,0);this.mod.setReporting(this.reporting);
-      for(const id of ids)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
+      // Without FX routes there is nothing to modulate: no control worklet and
+      // no track clock are needed until the first route appears.
+      if(ids.length){
+        this.mod=new Modulator(this.context,p,ids,at,60,0,true,1,this.clock);this.mod.node.connect(this.sink,0);this.mod.setReporting(this.reporting);
+        for(const id of ids)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
+        this.mod.expression("tempo",tempo,at);for(const [key,value] of Object.entries(this.expressions))this.mod.expression(key as "wheel",value,at);
+        // A route added while notes sound: the control kernel still needs them.
+        for(const [noteId,n] of this.notes)if(n.release===undefined||n.release>at){this.mod.note(noteId,n.note,n.velocity,n.at,n.seed);if(n.release!==undefined)this.mod.release(n.release,noteId);}
+      }
     }else{
       const added=this.mod.extend(ids);
       if(added)for(const id of added)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
       else if(this.context instanceof AudioContext&&this.retry===undefined)this.retry=window.setTimeout(()=>{this.retry=undefined;if(this.previous)this.update(this.previous,this.context.currentTime);},60);
       this.mod.update(p,at,step,removedRoutes);
     }
-    this.mod.expression("tempo",tempo,at);this.previous=p;
+    this.mod?.expression("tempo",tempo,at);this.previous=p;
   }
-  note(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){this.update(p,at,this.tempo,true);this.mod?.note(id,note,velocity,at,seed);}
-  release(id:number,at:number){this.mod?.release(at,id);}
-  retune(id:number,note:number,at:number){this.mod?.retune(note,at,id);}
+  /** Recent notes, so that a control worklet created later knows them. */
+  private notes=new Map<number,{note:number;velocity:number;at:number;seed?:number;release?:number}>();
+  note(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){
+    for(const [key,n] of this.notes)if(n.release!==undefined&&n.release<at-30)this.notes.delete(key);
+    this.notes.set(id,{note,velocity,at,seed});
+    this.update(p,at,this.tempo,true);this.mod?.note(id,note,velocity,at,seed);
+  }
+  release(id:number,at:number){const n=this.notes.get(id);if(n)n.release=at;this.mod?.release(at,id);}
+  retune(id:number,note:number,at:number){const n=this.notes.get(id);if(n)n.note=note;this.mod?.retune(note,at,id);}
   triggerLfo(at:number,seed?:number){this.mod?.triggerLfo(at,seed);}
   pressure(value:number,at:number,note?:number){this.mod?.pressure(value,at,note);}
-  expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key==="tempo"&&this.previous)this.update(this.previous,at,value);this.mod?.expression(key,value,at);}
-  panic(at:number,base?:Patch){this.mod?.panic(at);for(const stage of Object.values(this.stages))stage.cancel(at);if(base)this.update(base,at,this.tempo,true);}
+  private expressions:Partial<Record<"wheel"|"pressure"|"bend",number>>={};
+  expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key!=="tempo")this.expressions[key]=value;if(key==="tempo"&&this.previous)this.update(this.previous,at,value);this.mod?.expression(key,value,at);}
+  panic(at:number,base?:Patch){for(const n of this.notes.values())if(n.release===undefined||n.release>at)n.release=at;this.mod?.panic(at);for(const stage of Object.values(this.stages))stage.cancel(at);if(base)this.update(base,at,this.tempo,true);}
   get reading(){
-    const reading=this.mod?.reading;if(!reading)return undefined;
+    const reading=this.mod?.reading??{values:{},sources:{},time:0};
     const values={...reading.values},variants={...reading.variants},confirmed:string[]=[];let time=reading.time;
     for(const [slot,stage] of Object.entries(this.stages)){
       const actual=stage.reading;if(!actual||this.context.currentTime-actual.time>.3)continue;variants[slot]=actual.mode;time=Math.max(time,actual.time);
@@ -56,5 +191,5 @@ export class WorkletRack {
     }
     return {...reading,values,variants,time,confirmed};
   }
-  dispose(){if(this.retry!==undefined)window.clearTimeout(this.retry);this.mod?.dispose();this.sink.disconnect();if(this.order.length)this.input.disconnect(this.stages[this.order[0]].input);for(const stage of Object.values(this.stages))stage.dispose();}
+  dispose(){if(this.retry!==undefined)window.clearTimeout(this.retry);this.mod?.dispose();this.sink.disconnect();if(this.order.length)this.input.disconnect(this.head(this.order[0]));for(const stage of Object.values(this.stages))stage.dispose();for(const send of Object.values(this.sends))send.dispose();for(const node of [...Object.values(this.pre),...Object.values(this.gates),...Object.values(this.dries),...Object.values(this.post)])node.disconnect();}
 }

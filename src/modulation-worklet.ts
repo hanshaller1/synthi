@@ -1,7 +1,7 @@
 import { lfoValue, lfoNoise, lfoFadeGain } from "./lfo";
 import { ampEnvelope, modulationCurve, modulationEnvelope } from "./modulation-math";
 import { routeCurve, modulationValue, PARAMETER_REGISTRY, getParameter } from "./parameters";
-import { generatorOrder, DYNAMIC_META, modulationRouteKey } from "./parameter-spec";
+import { generatorOrder, routedGenerators, DYNAMIC_META, modulationRouteKey } from "./parameter-spec";
 import { LFO_FIELDS, LFO_MODES, LFO_SHAPES, MOD_SOURCES } from "./modulation-spec";
 import type { ModSourceMeta } from "./modulation-spec";
 import { FX_SLOT_MODES } from "./fx-spec";
@@ -31,7 +31,11 @@ export function modulationConfig(p:Patch,ids:readonly string[]){
   const special:typeof ranges={pitch:{min:-1200,max:1200,scale:"linear",event:false},amplitude:{min:0,max:2,scale:"linear",event:false},pan:{min:-1,max:1,scale:"linear",event:false}};
   if(p.modVersion===1)Object.assign(special,{cutoff:{min:20,max:20000,scale:"linear",amountScale:Math.min(6000,p.cutoff*2)},amplitude:{min:0,max:2,scale:"linear",amountScale:.66}});
   const sourceFlags=Object.fromEntries(routes.map(r=>[r.source,true]));
-  return {values,ranges:{...ranges,...special},routes,ids,sourceFlags,order:generatorOrder(p.mods),lfos:p.lfos,modes:{saturationMode:p.saturationMode,modulationMode:p.modulationMode,delayMode:p.delayMode,reverbMode:p.reverbMode},fields:Object.keys(LFO_FIELDS).filter(key=>!(LFO_FIELDS[key as keyof typeof LFO_FIELDS] as {event?:boolean}).event)};
+  // Only routed generators and, if FX variants are modulated, the FX modes are
+  // evaluated per step. The track clock still integrates all free phases.
+  const generators=Object.fromEntries([...routedGenerators(p.mods)].map(id=>[id,true]));
+  const fxModesRouted=allRoutes.some(r=>/^fx\.[^.]+\.mode$/.test(r.target));
+  return {values,ranges:{...ranges,...special},routes,ids,sourceFlags,generators,fxModesRouted,order:generatorOrder(p.mods),lfos:p.lfos,modes:{saturationMode:p.saturationMode,modulationMode:p.modulationMode,delayMode:p.delayMode,reverbMode:p.reverbMode},fields:Object.keys(LFO_FIELDS).filter(key=>!(LFO_FIELDS[key as keyof typeof LFO_FIELDS] as {event?:boolean}).event)};
 }
 
 export const ControlKernel=createModulationKernel({lfoValue,lfoNoise,lfoFadeGain,ampEnvelope,modulationCurve,modulationEnvelope,routeCurve,modulationValue,modulationModes:LFO_MODES,modulationShapes:LFO_SHAPES,modulationFxModes:FX_SLOT_MODES,Phase:LfoPhase});
@@ -69,19 +73,40 @@ const PHASE_MODULATION_HOP=16;
 class PhaseModulation extends AudioWorkletProcessor {
   value(c,frame){const a=this.from[c]??0,b=this.to[c]??0;return a+(b-a)*Math.min(1,(frame-this.rampStart+1)/this.rampLength);}
   constructor(options){
-    super();this.k=new Kernel({...options.processorOptions,sampleRate});this.events=[];this.disposed=false;this.reporting=options.processorOptions.telemetry;this.internalReporting=options.processorOptions.internalTelemetry;this.samples=0;this.clock=new Float32Array(7);this.lastStep=-1;this.from=[];this.to=[];this.rampStart=0;this.rampLength=1;
+    super();this.k=new Kernel({...options.processorOptions,sampleRate});if(options.processorOptions.state)this.k.restore(options.processorOptions.state);this.events=[];this.disposed=false;this.reporting=options.processorOptions.telemetry;this.internalReporting=options.processorOptions.internalTelemetry;this.samples=0;this.clock=new Float32Array(7);this.lastStep=-1;this.from=[];this.to=[];this.rampStart=0;this.rampLength=1;
     this.port.onmessage=({data})=>{
       if(data.type==='dispose'){this.disposed=true;this.port.close();return;}
-      if(data.type==='telemetry'){this.reporting=data.enabled;this.samples=0;return;}
+      if(data.type==='telemetry'){this.reporting=data.enabled;this.k.reporting=data.enabled;this.samples=0;return;}
       if(data.type==='panic')this.events=this.events.filter(e=>e.at<data.at||!(['note','release','lfoTrigger','clockReset'].includes(e.type)||e.trigger));
       if(data.removedRoutes)removeScheduledRoutes(this.events,data.at,data.removedRoutes);
       this.events.push(data);this.events.sort((a,b)=>a.at-b.at);
     };
   }
+  // Writes the current ramps of all outputs for block samples [from, to).
+  flush(outputs,from,to){
+    if(to<=from)return;
+    for(let c=0;c<outputs.length;c++){
+      const out=outputs[c][0],a=this.from[c]??0,b=this.to[c]??0;
+      if(a===b||currentFrame+from-this.rampStart+1>=this.rampLength){out.fill(a===b?a:b,from,to);continue;}
+      for(let i=from;i<to;i++)out[i]=this.value(c,currentFrame+i);
+    }
+  }
+  // The next block sample at which a voice kernel can change: an event, the
+  // control-rate grid or the telemetry timestamp. Other samples only repeat
+  // the current ramp, which flush() writes. The clock stays sample-accurate.
+  nextSample(i,count){
+    const k=this.k;if(k.clockOnly)return i+1;
+    let next=count;
+    if(this.events.length){const event=this.events[0].frame-currentFrame;if(event<next)next=event;}
+    if(!k.canSkip()){const grid=(Math.floor((currentFrame+i)/PHASE_MODULATION_HOP)+1)*PHASE_MODULATION_HOP-currentFrame;if(grid<next)next=grid;}
+    if(this.reporting&&i<count-1&&count-1<next)next=count-1;
+    return Math.max(i+1,next);
+  }
   process(inputs,outputs){
     if(this.disposed)return false;
     const count=outputs[0][0].length,k=this.k,shared=inputs[0];
-    for(let i=0;i<count;i++){
+    let written=0;
+    for(let i=0;i<count;i=this.nextSample(i,count)){
       const frame=currentFrame+i;
       let refresh=i===0||(this.reporting&&i===count-1);
       while(this.events.length&&this.events[0].frame<=frame){
@@ -99,17 +124,19 @@ class PhaseModulation extends AudioWorkletProcessor {
         k.stepFrames=this.lastStep<0?1:Math.max(1,frame-this.lastStep);this.lastStep=frame;
         k.step(frame,shared?.length===7?this.clock:undefined);
         if(!k.clockOnly){
+          // Outputs up to here follow the previous ramp; a new one starts now.
+          this.flush(outputs,written,i);written=i;
           for(let c=0;c<outputs.length;c++){const id=k.c.ids[c];this.from[c]=this.to[c]===undefined?(k.last[id]??0):this.value(c,frame);this.to[c]=k.last[id]??0;}
           this.rampStart=frame;this.rampLength=PHASE_MODULATION_HOP;
         }
       }
       if(k.clockOnly)for(let c=0;c<7;c++)outputs[0][c][i]=k.clockValues[c];
-      else for(let c=0;c<outputs.length;c++)outputs[c][0][i]=this.value(c,frame);
     }
+    if(!k.clockOnly)this.flush(outputs,written,count);
     this.samples+=count;
     // FX output retirement needs these small acknowledgements even with the UI
     // closed. Graph updates must never depend on display telemetry being enabled.
-    if((this.reporting||this.internalReporting)&&this.samples>=sampleRate/30){this.samples%=sampleRate/30;
+    if((this.reporting||this.internalReporting)&&this.samples>=sampleRate/15){this.samples%=sampleRate/15;
       if(!this.reporting){this.port.postMessage({type:'deltas',deltas:k.last});return true;}
       const ids=[...new Set([...k.c.ids,...k.c.routes.map(r=>r.target)])];
       this.port.postMessage({values:Object.fromEntries(ids.map(id=>[id,k.c.ids.includes(id)?(k.c.values[id]??0)+(k.last[id]??0):k.c.ranges[id]?.event?k.eventValue(id):k.value(id)])),bases:Object.fromEntries([...new Set([...ids,...modulationRangeIds])].map(id=>[id,k.c.values[id]??0])),sources:k.sources,variants:k.modeValues,deltas:k.last,time:(currentFrame+count-1)/sampleRate,phases:k.freePhase});
@@ -120,22 +147,65 @@ class PhaseModulation extends AudioWorkletProcessor {
 registerProcessor('phase-modulation',PhaseModulation);
 `;
 export class Modulator {
-  private clockSource?:AudioNode;
+  private clockNode?:AudioNode;
+  private clock?:Modulator;
   private reporting=false;
   private latestDeltas:Record<string,number>={};
   readonly control?:ControlPlanner;
   readonly trackSeed:number;
-  readonly node:AudioWorkletNode;reading:ModulationReading={values:{},sources:{},time:0};
+  reading:ModulationReading={values:{},sources:{},time:0};
   ids:string[];private destinations=new Map<string,(AudioParam|AudioNode)[]>();
-  constructor(private context:Context,p:Patch,ids:readonly string[],start:number,note=60,velocity=0,track=false,seed=1,clock?:Modulator,clockOnly=false,control?:ControlPlanner){
+  private nodeRef?:AudioWorkletNode;
+  private options:AudioWorkletNodeOptions;
+  // Track clocks only run an AudioWorklet while something consumes it.
+  private users=0;private idleTimer?:number;private sink?:AudioNode;
+  constructor(private context:Context,p:Patch,ids:readonly string[],start:number,note=60,velocity=0,track=false,seed=1,clock?:Modulator,private clockOnly=false,control?:ControlPlanner){
     this.ids=[...ids];this.trackSeed=clock?.trackSeed??(clockOnly?seed:1);
     this.control=control??(clockOnly?new ControlPlanner(context,p,start,note,velocity,seed,undefined,this.trackSeed,true,true):undefined);
     const outputs=clockOnly?1:track?32:Math.max(1,ids.length);
-    this.node=new AudioWorkletNode(context,"phase-modulation",{numberOfInputs:clock?1:0,channelCount:7,channelCountMode:"explicit",channelInterpretation:"discrete",numberOfOutputs:outputs,outputChannelCount:Array(outputs).fill(clockOnly?7:1),processorOptions:{config:modulationConfig(p,ids),start,note,velocity,track,seed,trackSeed:this.trackSeed,clockOnly,telemetry:false,internalTelemetry:context instanceof AudioContext&&track&&!clockOnly}});
-    this.clockSource=clock?.node;clock?.node.connect(this.node);
-    this.node.port.onmessage=({data})=>{if(data.deltas)this.latestDeltas=data.deltas;if(this.reporting&&!data.type)this.reading=data;};
+    this.options={numberOfInputs:clock?1:0,channelCount:7,channelCountMode:"explicit",channelInterpretation:"discrete",numberOfOutputs:outputs,outputChannelCount:Array(outputs).fill(clockOnly?7:1),processorOptions:{config:modulationConfig(p,ids),start,note,velocity,track,seed,trackSeed:this.trackSeed,clockOnly,telemetry:false,internalTelemetry:context instanceof AudioContext&&track&&!clockOnly}};
+    if(!clockOnly)this.createNode();
+    if(clock){this.clock=clock;this.clockNode=clock.acquire();this.clockNode.connect(this.node);}
   }
-  setReporting(enabled:boolean){if(this.reporting===enabled)return;this.reporting=enabled;this.reading={values:{},sources:{},time:0};this.node.port.postMessage({type:"telemetry",enabled});}
+  /** The processor. A track clock creates it on demand, see acquire(). */
+  get node(){if(!this.nodeRef)throw new Error("The modulation clock is not running.");return this.nodeRef;}
+  private createNode(resume?:{state:unknown;events:ControlEvent[]}){
+    const node=new AudioWorkletNode(this.context,"phase-modulation",{...this.options,processorOptions:{...this.options.processorOptions,state:resume?.state}});
+    node.port.onmessage=({data})=>{if(data.deltas)this.latestDeltas=data.deltas;if(this.reporting&&!data.type)this.reading=data;};
+    for(const event of resume?.events??[])node.port.postMessage(event);
+    if(this.reporting)node.port.postMessage({type:"telemetry",enabled:true});
+    if(this.sink)node.connect(this.sink);
+    this.nodeRef=node;
+  }
+  /** Keeps a track clock's processor pulled even without consumers. */
+  setSink(sink:AudioNode){this.sink=sink;this.nodeRef?.connect(sink);}
+  /** Starts (or keeps) the clock processor. It resumes from the CPU timeline,
+   * which receives every clock event, so its phases are identical. */
+  acquire(){
+    if(this.idleTimer!==undefined){window.clearTimeout(this.idleTimer);this.idleTimer=undefined;}
+    this.users++;
+    if(!this.nodeRef)this.createNode(this.control!.timeline.resume(controlFrame(this.context.currentTime,this.context.sampleRate)));
+    return this.nodeRef!;
+  }
+  /** Offline graphs are built before rendering and keep their clock. */
+  releaseNode(){
+    this.users=Math.max(0,this.users-1);
+    if(this.users>0||!this.nodeRef||!(this.context instanceof AudioContext)||this.idleTimer!==undefined)return;
+    this.idleTimer=window.setTimeout(()=>{this.idleTimer=undefined;if(this.users===0)this.dropNode();},1000);
+  }
+  private dropNode(){
+    const node=this.nodeRef;if(!node)return;this.nodeRef=undefined;
+    node.port.postMessage({type:"dispose"});node.port.onmessage=null;node.disconnect();this.reading={values:{},sources:{},time:0};
+  }
+  /** Whether a clock processor is running (diagnostics/benchmarks). */
+  get running(){return this.nodeRef!==undefined;}
+  setReporting(enabled:boolean){
+    if(this.reporting===enabled)return;this.reporting=enabled;this.reading={values:{},sources:{},time:0};
+    // The open modulation display is a consumer of the track clock.
+    if(this.clockOnly&&enabled)this.acquire();
+    this.nodeRef?.port.postMessage({type:"telemetry",enabled});
+    if(this.clockOnly&&!enabled)this.releaseNode();
+  }
   connect(id:string,destination:AudioParam|AudioNode){const index=this.ids.indexOf(id);if(index>=0){this.node.connect(destination as AudioParam,index);const list=this.destinations.get(id)??[];list.push(destination);this.destinations.set(id,list);}}
   extend(wanted:readonly string[]){
     const needed=wanted.filter(id=>!this.ids.includes(id)).length;
@@ -150,10 +220,10 @@ export class Modulator {
     }
     return added;
   }
-  private send(event:ControlEvent){const frame=controlFrame(event.at,this.context.sampleRate);this.node.port.postMessage({...event,frame});this.control?.event(event);}
+  private send(event:ControlEvent){const frame=controlFrame(event.at,this.context.sampleRate);this.nodeRef?.port.postMessage({...event,frame});this.control?.event(event);}
   expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at=this.context.currentTime){this.send({type:"expression",key,value,at});}
   update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
-    this.node.port.postMessage({type:"config",config:modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
+    this.nodeRef?.port.postMessage({type:"config",config:modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
     this.control?.update(p,at,trigger,removedRoutes);
   }
   note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}
@@ -162,6 +232,11 @@ export class Modulator {
   pressure(value:number,at:number,note?:number){this.send({type:"pressure",value,at,note});}
   triggerLfo(at:number,seed?:number){this.send({type:"lfoTrigger",at,seed});}
   resetClock(at:number){this.send({type:"clockReset",at});}
-  panic(at:number){this.node.port.postMessage({type:"panic",at,frame:controlFrame(at,this.context.sampleRate)});this.control?.timeline.panic(at);}
-  dispose(){this.node.port.postMessage({type:"dispose"});this.node.port.onmessage=null;this.clockSource?.disconnect(this.node);this.node.disconnect();this.control?.dispose();}
+  panic(at:number){this.nodeRef?.port.postMessage({type:"panic",at,frame:controlFrame(at,this.context.sampleRate)});this.control?.timeline.panic(at);}
+  dispose(){
+    if(this.idleTimer!==undefined){window.clearTimeout(this.idleTimer);this.idleTimer=undefined;}
+    if(this.nodeRef&&this.clockNode)try{this.clockNode.disconnect(this.nodeRef);}catch{/* The clock may already be stopped. */}
+    this.clock?.releaseNode();this.clock=undefined;this.clockNode=undefined;
+    this.dropNode();this.control?.dispose();
+  }
 }

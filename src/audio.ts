@@ -3,6 +3,7 @@ import type { ModulationReadings, FilterModulationReading, GrainModulationReadin
 import type { ModulationReading } from "./modulation-worklet";
 import { Modulator, ControlPlanner } from "./modulation-worklet";
 import { controlFrame } from "./lfo-phase";
+import { lfoValue } from "./lfo";
 import { effectiveSwing, triggerEventOrder } from "./swing";
 import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
@@ -27,14 +28,14 @@ import {
   midiHz,
   stepIndex,
 } from "./model";
-import { EffectRack, usesAdvancedEffects } from "./effects";
-import { FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
+import { EffectRack, SharedFxPool, usesAdvancedEffects } from "./effects";
+import { FX_CONTROLS, FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
 import { VoiceFilter } from "./filters";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { PARAMS, MOD_TARGETS } from "./model";
-import type { Envelope, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
+import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
 async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
@@ -84,6 +85,12 @@ type Voice = {
   effectId: number;
   grainTimers: number[];
   cleanupTimer?: number;
+  /** Follows live patch edits on the native modulation path, see noteOn. */
+  updateNative?: (patch: Patch, time: number) => void;
+  /** Released with the voice (shared native LFO taps). */
+  disposers: (() => void)[];
+  /** Paraphonic voices: gates of the modulation sent to the shared bus filter. */
+  busGates: GainNode[];
   release: (time: number) => void;
 };
 type Bus = EffectRack & {
@@ -92,6 +99,8 @@ type Bus = EffectRack & {
   paraFilter: VoiceFilter;
   paraAmp: GainNode;
   level: GainNode;
+  /** Mute/solo gain of the bus. It also gates the bus's shared FX sends. */
+  levelControl: ConstantSourceNode;
   pan: StereoPannerNode;
   paraStart: number;
   paraPatch: Patch | null;
@@ -99,6 +108,32 @@ type Bus = EffectRack & {
 };
 const EPS = 0.00001;
 const NOISE_GAIN = 0.1;
+/** The FX slot a lock belongs to ("fx.<slot>.…" or a common FX parameter). */
+const FX_LOCK_SLOTS = new Map<string, FxSlot>(Object.entries(FX_SLOT_MODES).flatMap(([slot, modes]) =>
+  modes.flatMap((mode) => FX_CONTROLS[mode].flatMap((c) => c.param ? [[c.param, slot as FxSlot] as const] : []))));
+const sendPolicies = new WeakMap<Track["patterns"], Map<number, Partial<Record<FxSlot, boolean>>>>();
+/** Which of a track's reverb/delay may run as a shared send: a locked step
+ * must never turn the insert into a send, so no lock may change the effect,
+ * the switching of any effect or (matrix v1) the bus panning. */
+function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
+  const version = track.patch.modVersion, byVersion = sendPolicies.get(track.patterns) ?? new Map();
+  sendPolicies.set(track.patterns, byVersion);
+  const cached = byVersion.get(version);
+  if (cached) return cached;
+  const policy: Partial<Record<FxSlot, boolean>> = { delayMode: true, reverbMode: true };
+  for (const pattern of track.patterns)
+    for (const locks of [...pattern.steps.map((step) => step.locks), ...pattern.notes.map((note) => note.locks)])
+      for (const key of Object.keys(locks ?? {})) {
+        if (key === "pan" && version !== 2 || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
+        const slot = key.startsWith("fx.") ? key.split(".")[1] as FxSlot : FX_LOCK_SLOTS.get(key);
+        if (slot) policy[slot] = false;
+      }
+  byVersion.set(version, policy);
+  return policy;
+}
+/** Voice limits, including voices in their release phase. */
+export const MAX_TRACK_VOICES = 8;
+export const MAX_VOICES = 24;
 
 function envelopeAt(e: Envelope, elapsed: number) {
   if (elapsed < e.attack) return Math.max(EPS, elapsed / e.attack);
@@ -171,7 +206,87 @@ function scheduleEnvelope(
     start + e.attack + e.decay,
   );
 }
+/** LFOs that native nodes reproduce: FREE LFOs read the track clock's phase
+ * through a WaveShaper with the waveform, TRIG LFOs are oscillators started
+ * at the note. Only continuous shapes (sine, triangle) qualify: the control
+ * kernel smooths every modulation by 3 ms against clicks, which matters for
+ * jumps only; an IIRFilterNode would cost milliseconds per note to create.
+ * Delays, fades, slew, one-shot and hold modes, discontinuous or random
+ * shapes and tempo-synced TRIG LFOs keep the control worklet. */
+function nativeLfo(l: Lfo, clock: boolean) {
+  if (l.delay || l.fade || l.fadeOut || l.slew || l.skew || (l.shape !== "sine" && l.shape !== "triangle")) return false;
+  if (l.mode === "free") return clock;
+  return l.mode === "trig" && !l.sync && !l.polarity;
+}
+const NATIVE_SOURCES = new Set<string>(["lfo1", "lfo2", "lfo3", "velocity", "keytrack", "modwheel", "filterEnv"]);
+/** Matrix-v1 destinations that the control kernel clamps but the native path
+ * does not (registry parameters use a clamping control in both paths).
+ * Panning needs no entry: the StereoPannerNode clamps identically. */
+const CLAMPED_TARGETS: Record<string, (p: Patch) => { base: number; min: number; max: number; scale: number }> = {
+  cutoff: (p) => ({ base: p.cutoff, min: 20, max: 20000, scale: Math.min(6000, p.cutoff * 2) }),
+  amplitude: () => ({ base: 1, min: 0, max: 2, scale: 0.66 }),
+  pitch: () => ({ base: 0, min: -1200, max: 1200, scale: 1200 }),
+};
+/** Whether a voice can run its version-1 matrix on native nodes, i.e. with
+ * exactly the result of the control worklet. LFO routes additionally require
+ * that the clamped destinations can never reach their limits. */
+function nativeMatrix(p: Patch, clock: boolean, velocity: number) {
+  if (p.modVersion !== 1) return false;
+  const routes = p.mods.filter((r) => Math.abs(r.amount) >= 0.0001);
+  if (!routes.some((r) => /^lfo[1-3]$/.test(r.source))) return true;
+  if (p.engine === "granular") return false;
+  const reach: Record<string, number> = {};
+  for (const r of routes) {
+    if (!NATIVE_SOURCES.has(r.source) || (r.curve && r.curve !== "linear") || /^lfo\.|^random|^modEnv|^macro/.test(r.target)) return false;
+    const lfo = /^lfo([1-3])$/.exec(r.source);
+    if (lfo && !nativeLfo(p.lfos[+lfo[1] - 1], clock)) return false;
+    const peak = lfo ? Math.abs(p.lfos[+lfo[1] - 1].depth) : r.source === "velocity" ? velocity : r.source === "keytrack" ? 67 / 36 : 1;
+    reach[r.target] = (reach[r.target] ?? 0) + Math.abs(r.amount) * peak;
+  }
+  for (const [target, amount] of Object.entries(reach)) {
+    const range = CLAMPED_TARGETS[target]?.(p);
+    if (range && (range.base - amount * range.scale < range.min || range.base + amount * range.scale > range.max)) return false;
+  }
+  return true;
+}
+/** Waveform of a FREE LFO over the clock's phase fraction (WaveShaper input
+ * 0…1; negative inputs do not occur). 4096 points per cycle. */
+function lfoCurve(l: Lfo) {
+  const size = 8193, curve = new Float32Array(size), offset = ((l.phase ?? 0) % 360) / 360;
+  for (let i = 0; i < size; i++) {
+    const v = (i * 2) / (size - 1) - 1;
+    const bipolar = lfoValue(l.shape, (v < 0 ? v + 1 : v) + offset, 1, l.pulseWidth ?? 0.5, l.skew ?? 0, 0);
+    curve[i] = l.polarity ? (bipolar + 1) / 2 : bipolar;
+  }
+  return curve;
+}
+const lfoCurveKey = (l: Lfo) => [l.shape, l.pulseWidth ?? 0.5, l.skew ?? 0, (l.phase ?? 0) % 360, l.polarity ?? 0].join("|");
+/** Oscillator wave of a TRIG LFO, starting at `phase` (cycles). */
+function lfoWave(c: Context, shape: Lfo["shape"], phase: number) {
+  const harmonics = shape === "sine" ? 1 : 2047, real = new Float32Array(harmonics + 1), imag = new Float32Array(harmonics + 1);
+  if (shape === "sine") {
+    real[1] = Math.sin(2 * Math.PI * phase);
+    imag[1] = Math.cos(2 * Math.PI * phase);
+  } else
+    // 1 - 4|x - 1/2| = -(8/pi^2) * sum over odd n of cos(2 pi n x) / n^2.
+    for (let n = 1; n <= harmonics; n += 2) {
+      const k = 8 / (Math.PI * Math.PI * n * n);
+      real[n] = -k * Math.cos(2 * Math.PI * n * phase);
+      imag[n] = k * Math.sin(2 * Math.PI * n * phase);
+    }
+  return c.createPeriodicWave(real, imag, { disableNormalization: true });
+}
+/** Drive curves are immutable and reused: a WaveShaper copies its curve. */
+const distortionCurves = new Map<number, Float32Array<ArrayBuffer>>();
 function distortionCurve(amount: number): Float32Array<ArrayBuffer> {
+  const cached = distortionCurves.get(amount);
+  if (cached) return cached;
+  const curve = makeDistortionCurve(amount);
+  distortionCurves.set(amount, curve);
+  if (distortionCurves.size > 64) distortionCurves.delete(distortionCurves.keys().next().value!);
+  return curve;
+}
+function makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(2048),
     k = amount * 70;
   for (let i = 0; i < curve.length; i++) {
@@ -212,6 +327,7 @@ export class SynthEngine {
   private limiter: DynamicsCompressorNode;
   private mixInput: GainNode;
   private masterProcessor: MasterProcessor;
+  private sharedFx: SharedFxPool;
   private builtins = new Map<string, AudioBuffer>();
   private reversed = new WeakMap<AudioBuffer, AudioBuffer>();
   readonly buses: Bus[] = [];
@@ -282,13 +398,18 @@ export class SynthEngine {
     );
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    this.sharedFx = new SharedFxPool(context, this.mixInput);
     for (let i = 0; i < TRACK_COUNT; i++) this.buses.push(this.createBus());
   }
   private createBus(): Bus {
     const c = this.context,
       input = c.createGain(),
       level = c.createGain(),
+      levelControl = c.createConstantSource(),
       pan = c.createStereoPanner();
+    level.gain.value = 0;
+    levelControl.connect(level.gain);
+    levelControl.start();
     const paraFilter = new VoiceFilter(c),
       paraAmp = c.createGain();
     paraFilter.connect(paraAmp).connect(input);
@@ -298,19 +419,21 @@ export class SynthEngine {
     if (!("startRendering" in c)) {
       const splitter = c.createChannelSplitter(2);
       const channels: [AnalyserNode, AnalyserNode] = [c.createAnalyser(), c.createAnalyser()];
-      pan.connect(splitter);
+      // Connected only while a visible display reads the meters, see acquireMeters().
+      if (this.meterUsers > 0) pan.connect(splitter);
       channels.forEach((channel, index) => {
         channel.fftSize = 256;
         splitter.connect(channel, index);
       });
       meter = { splitter, channels };
     }
-    return Object.assign(new EffectRack(c, input, level), {
+    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: levelControl }), {
       input,
       meter,
       paraFilter,
       paraAmp,
       level,
+      levelControl,
       pan,
       paraStart: 0,
       paraPatch: null as Patch | null,
@@ -319,6 +442,85 @@ export class SynthEngine {
   }
   trackMeter(track: number) {
     return this.buses[track]?.meter?.channels;
+  }
+  /** FREE LFO waveforms per track, read from the shared clock's phase. */
+  private lfoTaps = new Map<string, { shaper: WaveShaperNode; users: number }>();
+  private clockTaps = new Map<number, { clock: AudioWorkletNode; splitter: ChannelSplitterNode; users: number }>();
+  private freeLfoTap(track: number, index: number, lfo: Lfo) {
+    const c = this.context, key = `${track}|${index}|${lfoCurveKey(lfo)}`;
+    let tap = this.lfoTaps.get(key);
+    if (!tap) {
+      let split = this.clockTaps.get(track);
+      if (!split) {
+        const clock = this.lfoClocks.get(track)!.acquire(), splitter = c.createChannelSplitter(7);
+        clock.connect(splitter);
+        split = { clock, splitter, users: 0 };
+        this.clockTaps.set(track, split);
+      }
+      split.users++;
+      const shaper = c.createWaveShaper();
+      shaper.curve = lfoCurve(lfo);
+      split.splitter.connect(shaper, index * 2);
+      tap = { shaper, users: 0 };
+      this.lfoTaps.set(key, tap);
+    }
+    tap.users++;
+    const used = tap;
+    let released = false;
+    return {
+      output: used.shaper as AudioNode,
+      release: () => {
+        if (released || --used.users > 0) { released = true; return; }
+        released = true;
+        this.lfoTaps.delete(key);
+        used.shaper.disconnect();
+        const split = this.clockTaps.get(track);
+        if (!split) return;
+        try { split.splitter.disconnect(used.shaper); } catch { /* Already detached. */ }
+        if (--split.users > 0) return;
+        this.clockTaps.delete(track);
+        try { split.clock.disconnect(split.splitter); } catch { /* Clock already stopped. */ }
+        split.splitter.disconnect();
+        this.lfoClocks.get(track)?.releaseNode();
+      },
+    };
+  }
+  private lfoWaves = new Map<string, PeriodicWave>();
+  /** Immutable oscillator waves, shared by all voices with the same setting
+   * instead of being rebuilt on every note. */
+  private waves = new Map<string, PeriodicWave>();
+  private periodicWave(key: string, spectrum: () => { real: Float32Array<ArrayBuffer>; imag: Float32Array<ArrayBuffer> }) {
+    let wave = this.waves.get(key);
+    if (!wave) {
+      const { real, imag } = spectrum();
+      wave = this.context.createPeriodicWave(real, imag);
+      this.waves.set(key, wave);
+      if (this.waves.size > 64) this.waves.delete(this.waves.keys().next().value!);
+    }
+    return wave;
+  }
+  private cachedLfoWave(shape: Lfo["shape"]) {
+    let wave = this.lfoWaves.get(shape);
+    if (!wave) this.lfoWaves.set(shape, (wave = lfoWave(this.context, shape, 0)));
+    return wave;
+  }
+  private meterUsers = 0;
+  /** Track meter analysers only run while a display uses them. Returns the
+   * matching release function. */
+  acquireMeters() {
+    if (this.meterUsers++ === 0 && !this.disposed)
+      for (const bus of this.buses) if (bus.meter) bus.pan.connect(bus.meter.splitter);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--this.meterUsers > 0 || this.disposed) return;
+      for (const bus of this.buses) if (bus.meter) try { bus.pan.disconnect(bus.meter.splitter); } catch { /* Not connected. */ }
+    };
+  }
+  /** Running effect graphs: per-track insert stages and shared send instances. */
+  get effectStats() {
+    return { insertStages: this.buses.reduce((sum, bus) => sum + bus.builtStages, 0), sharedInstances: this.sharedFx.size };
   }
   update(project: Project) {
     this.project = project;
@@ -344,10 +546,12 @@ export class SynthEngine {
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const audible = !track.mute && (this.previewTrack !== null ? track.id === this.previewTrack : (!solo || track.solo));
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
+    // Locks may change without a patch edit; sequencer steps apply the policy.
+    b.setSendPolicy(sendPolicy(track));
     if (previous === p && this.audible[track.id] === audible && !tempoChanged) return;
     if (previous?.level !== p.level || this.audible[track.id] !== audible) {
-      b.level.gain.cancelScheduledValues(t);
-      b.level.gain.setTargetAtTime(audible ? 1 : 0, t, 0.02);
+      b.levelControl.offset.cancelScheduledValues(t);
+      b.levelControl.offset.setTargetAtTime(audible ? 1 : 0, t, 0.02);
     }
     this.audible[track.id] = audible;
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
@@ -357,7 +561,7 @@ export class SynthEngine {
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
       b.paraFilter.update(p, previous, t);
-    if (previous?.resonance !== p.resonance) {
+    if (p.voiceMode === "para" && previous?.resonance !== p.resonance) {
       b.paraFilter.Q.cancelScheduledValues(t);
       b.paraFilter.Q.setTargetAtTime(p.resonance, t, 0.025);
     }
@@ -376,7 +580,7 @@ export class SynthEngine {
         voice.filter.frequency.cancelScheduledValues(t);
         voice.filter.frequency.setTargetAtTime(p.cutoff, t, 0.025);
       }
-      if (previous?.resonance !== p.resonance) {
+      if (voice.patch.voiceMode !== "para" && previous?.resonance !== p.resonance) {
         voice.filter.Q.cancelScheduledValues(t);
         voice.filter.Q.setTargetAtTime(p.resonance, t, 0.025);
       }
@@ -391,6 +595,7 @@ export class SynthEngine {
         if (voice.modulationPatch.mods !== p.mods) voice.updateRoutes(p.mods, t);
         const edits=Object.fromEntries(Object.keys(PARAMS).filter(id=>!PARAMETER_REGISTRY[id as Param].trigger&&(voice.releaseAt>t||PARAMETER_REGISTRY[id as Param].scope!=="voice"||id==="level"||id==="pan")&&getParameter(p,id)!==getParameter(previous??voice.basePatch,id)).map(id=>[id,getParameter(p,id)]));
         const base = setParameters({ ...voice.patch, lfos: p.lfos, mods: p.mods }, edits);
+        if (!voice.modulator) voice.updateNative?.(base, t);
         if (voice.modulator) voice.modulator.update(base, t);
         else voice.control?.update(base, t);
         voice.patch = base;
@@ -407,7 +612,7 @@ export class SynthEngine {
     this.scheduleLfoParameters(track,patch,when);
     const b = this.buses[track];
     const values: [AudioParam, number][] = [
-      [b.level.gain, this.audible[track] ? 1 : 0],
+      [b.levelControl.offset, this.audible[track] ? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
@@ -500,7 +705,7 @@ export class SynthEngine {
         if(!this.lfoClocks.has(t.id)){
           const patch = this.trackPatches[t.id] ?? t.patch;
           const clock=new Modulator(this.context,patch,[],0,60,0,true,t.id+1,undefined,true);
-          clock.node.connect(this.clockSink);clock.setReporting(this.observedModulationTrack===t.id);clock.expression("tempo",this.tempo);this.lfoClocks.set(t.id,clock);
+          clock.setSink(this.clockSink);clock.setReporting(this.observedModulationTrack===t.id);clock.expression("tempo",this.tempo);this.lfoClocks.set(t.id,clock);
           this.buses[t.id].setLfoClock(clock);
           this.buses[t.id].prepareEffects(patch, this.tempo);
           this.buses[t.id].paraFilter.setReporting(this.observedModulationTrack===t.id,this.clockSink);
@@ -525,16 +730,37 @@ export class SynthEngine {
         .map((t) => this.loadSample(t.patch.sample!)),
     );
   }
+  /** The priority voice of a paraphonic track modulates the shared filter:
+   * the latest started voice that is still held, otherwise the latest one
+   * still sounding. Ownership is (re)scheduled from `from` on, at every start,
+   * release and end; a finished voice never modulates the filter again. */
+  private renderParaOwnership(track: number, from = this.context.currentTime) {
+    from = Math.max(from, this.context.currentTime);
+    const voices = this.voices.filter((v) => v.track === track && v.busGates.length && v.end > from);
+    const owner = (at: number) => {
+      const sounding = voices.filter((v) => v.time <= at && !v.stolen && v.end > at);
+      const held = sounding.filter((v) => v.releaseAt > at);
+      return (held.length ? held : sounding).reduce<Voice | undefined>((best, v) => !best || v.time >= best.time ? v : best, undefined);
+    };
+    const times = [...new Set([from, ...voices.flatMap((v) => [v.time, v.releaseAt, v.end]).filter((t) => Number.isFinite(t) && t > from)])].sort((a, b) => a - b);
+    for (const v of voices) for (const gate of v.busGates) gate.gain.cancelScheduledValues(from);
+    for (const at of times) {
+      const current = owner(at);
+      for (const v of voices) for (const gate of v.busGates) gate.gain.setValueAtTime(v === current ? 1 : 0, at);
+    }
+  }
   private cleanupVoice(voice: Voice) {
     const index = this.voices.indexOf(voice);
     if (index < 0) return;
     this.voices.splice(index, 1);
+    if (voice.busGates.length && !this.disposed) this.renderParaOwnership(voice.track);
     if (voice.cleanupTimer !== undefined) {
       window.clearTimeout(voice.cleanupTimer);
       this.cleanupTimers.delete(voice.cleanupTimer);
       voice.cleanupTimer = undefined;
     }
     for(const timer of voice.grainTimers)window.clearInterval(timer);voice.grainTimers.length=0;
+    for(const dispose of voice.disposers.splice(0))dispose();
     voice.setModulationReporting(false);voice.grainReadings.clear();voice.modulator?.dispose();voice.control?.dispose();
     voice.filter.dispose();
     for (const source of voice.sources) {
@@ -660,25 +886,36 @@ export class SynthEngine {
         gate.cancelScheduledValues(start);
         gate.setValueAtTime(0, victim.end);
       }
+      if (victim.busGates.length) this.renderParaOwnership(victim.track, start);
       this.queueCleanup(victim);
     };
-    sounding.sort((a, b) => Number(a.releaseAt > start) - Number(b.releaseAt > start) || a.time - b.time);
+    // Steal order: voices already in their release first (the one furthest
+    // into it first), then held voices from the oldest.
+    sounding.sort((a, b) => {
+      const releasedA = a.releaseAt <= start, releasedB = b.releaseAt <= start;
+      if (releasedA !== releasedB) return releasedA ? -1 : 1;
+      return releasedA ? a.releaseAt - b.releaseAt || a.time - b.time : a.time - b.time;
+    });
     if (p.engine === "fm" || p.engine === "kicks") {
       const candidates = sounding.filter((v) => v.patch.engine === p.engine && !v.stolen);
       let layers = candidates.reduce((sum, v) => sum + Math.round(v.patch.unison), 0);
       const layerLimit = p.engine === "kicks" ? 64 : 128;
-      while (candidates.length >= 32 || layers + Math.round(p.unison) > layerLimit) {
+      while (candidates.length >= MAX_VOICES || layers + Math.round(p.unison) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
         layers -= Math.round(victim.patch.unison);
         stealVoice(victim);
       }
     }
+    // Bounded worst-case load: per track and for the whole engine.
+    const sameTrack = sounding.filter((v) => v.track === track && !v.stolen);
+    if (sameTrack.length >= MAX_TRACK_VOICES)
+      for (const victim of sameTrack.slice(0, sameTrack.length - MAX_TRACK_VOICES + 1)) stealVoice(victim);
     const remaining = sounding.filter((v) => !v.stolen);
-    if (remaining.length >= 32) {
-      for (const victim of remaining.slice(0, remaining.length - 31)) stealVoice(victim);
-    }
+    if (remaining.length >= MAX_VOICES)
+      for (const victim of remaining.slice(0, remaining.length - MAX_VOICES + 1)) stealVoice(victim);
     filter.schedule(p, start);
-    filter.Q.value = p.resonance;
+    // A paraphonic voice bypasses its own filter; the bus filter is shared.
+    if (p.voiceMode !== "para") filter.Q.value = p.resonance;
     if (driveProcessor instanceof WaveShaperNode) {
       driveProcessor.curve = distortionCurve(p.drive * 0.2);
       driveProcessor.oversample = "2x";
@@ -712,7 +949,7 @@ export class SynthEngine {
         start,
       );
     else scheduleEnvelope(amp.gain, env, start, velocity * 0.24);
-    scheduleFilterAD(filter.frequency, envelopePatch, start);
+    if (!isPara) scheduleFilterAD(filter.frequency, envelopePatch, start);
     if (isPara) {
       bus.paraFilter.schedule(p, start);
       bus.paraFilter.setNote(note, start);
@@ -768,11 +1005,32 @@ export class SynthEngine {
       pitchModNodes: GainNode[] = [];
     const fixedEnds = new Map<Source, number>();
     let modulationRelease = duration===undefined?Infinity:start+Math.max(1/c.sampleRate,duration);
-    const bindings: Record<string, { param: AudioParam; weight: number }[]> = {};
+    // Modulation destinations: AudioParams, or the ownership gates of a
+    // paraphonic voice in front of the shared bus filter's AudioParams.
+    type Destination = AudioParam | AudioNode;
+    const link = (from: AudioNode, to: Destination) => { if (to instanceof AudioParam) from.connect(to); else from.connect(to); };
+    const bindings: Record<string, { param: Destination; weight: number }[]> = {};
     const routeOutputs: Record<string, GainNode[]> = {};
     const weightedOutputs = new Map<GainNode, Map<number, GainNode>>();
-    const connectBinding = (output: GainNode, param: AudioParam, weight: number) => {
-      if (weight === 1) { output.connect(param); return; }
+    // Paraphonic voices share one filter. Only the priority voice may
+    // modulate it, see renderParaOwnership(); otherwise every held note
+    // would add its own modulation to the shared filter.
+    const busGates: GainNode[] = [], gatedParams = new Map<AudioParam, GainNode>();
+    const busParam = (param: AudioParam): Destination => {
+      if (p.voiceMode !== "para") return param;
+      let gate = gatedParams.get(param);
+      if (!gate) {
+        gate = c.createGain();
+        gate.gain.value = 0;
+        gate.connect(param);
+        gatedParams.set(param, gate);
+        busGates.push(gate);
+        nodes.push(gate);
+      }
+      return gate;
+    };
+    const connectBinding = (output: GainNode, param: Destination, weight: number) => {
+      if (weight === 1) { link(output, param); return; }
       const cache = weightedOutputs.get(output) ?? new Map<number, GainNode>();
       weightedOutputs.set(output, cache);
       let scaled = cache.get(weight);
@@ -783,9 +1041,9 @@ export class SynthEngine {
         cache.set(weight, scaled);
         nodes.push(scaled);
       }
-      scaled.connect(param);
+      link(scaled, param);
     };
-    const bind = (key: string, param: AudioParam, weight = 1) => {
+    const bind = (key: string, param: Destination, weight = 1) => {
       (bindings[key] ??= []).push({ param, weight });
       for (const output of routeOutputs[key] ?? []) connectBinding(output, param, weight);
     };
@@ -910,14 +1168,16 @@ export class SynthEngine {
         applyLayerPitch(osc.detune, detune);
         level.gain.value = gain;
         if (wave === "square" && Math.abs(p.pulseWidth - 0.5) > 0.001) {
-          const real = new Float32Array(65),
-            imag = new Float32Array(65);
-          for (let n = 1; n < 65; n++) {
-            real[n] = Math.sin(n * 2 * Math.PI * p.pulseWidth) / (n * Math.PI);
-            imag[n] =
-              (1 - Math.cos(n * 2 * Math.PI * p.pulseWidth)) / (n * Math.PI);
-          }
-          osc.setPeriodicWave(c.createPeriodicWave(real, imag));
+          osc.setPeriodicWave(this.periodicWave(`pulse|${p.pulseWidth}`, () => {
+            const real = new Float32Array(65),
+              imag = new Float32Array(65);
+            for (let n = 1; n < 65; n++) {
+              real[n] = Math.sin(n * 2 * Math.PI * p.pulseWidth) / (n * Math.PI);
+              imag[n] =
+                (1 - Math.cos(n * 2 * Math.PI * p.pulseWidth)) / (n * Math.PI);
+            }
+            return { real, imag };
+          }));
         }
         osc.connect(level).connect(layerSink);
         nodes.push(level);
@@ -970,14 +1230,13 @@ export class SynthEngine {
             bind("detune", second.osc.detune, .5);
           }
         } else {
-        const { real, imag } = wavetableSpectrum(
+        const wave = this.periodicWave(`wavetable|${p.wavetable}|${p.shape}|${p.wtWarp}|${p.wtFormant}|${p.brightness}`, () => wavetableSpectrum(
           p.wavetable,
           p.shape,
           p.wtWarp,
           p.wtFormant,
           p.brightness,
-        );
-        const wave = c.createPeriodicWave(real, imag);
+        ));
         const first = addLayerOsc("sine", frequency, .8, -p.detune / 2);
         first.setPeriodicWave(wave);
         bind("detune", first.detune, -.5);
@@ -1002,7 +1261,7 @@ export class SynthEngine {
         }
         if (p.inharmonicity < 0.0001)
           addLayerOsc("sine", frequency, 0.85).setPeriodicWave(
-            c.createPeriodicWave(real, imag),
+            this.periodicWave(`additive|${Math.round(p.harmonics)}|${p.spectralPeak}|${p.brightness}|${p.spectralTilt}|${p.shape}|${p.spectralResonance}`, () => ({ real, imag })),
           );
         else {
           let energy = 0;
@@ -1330,21 +1589,21 @@ export class SynthEngine {
     // Modulation is connected at audio rate, including each LFO's own depth and tempo sync.
     this.lastNotes[track] = note;
     const activeFilter = isPara ? bus.paraFilter : filter;
-    bind("resonance", activeFilter.Q);
-    bind("drive", activeFilter.parameter("drive")!);
+    // Filter controls are only bound when routed: an unused control then
+    // needs no running source in the filter (see VoiceFilter).
+    if (routed("resonance")) bind("resonance", busParam(activeFilter.Q));
+    if (routed("drive")) bind("drive", busParam(activeFilter.parameter("drive")!));
     for (const key of FILTER_KEYS) {
-      if (FILTER_TARGETS[key].trigger) continue;
-      const param = activeFilter.parameter(key); if (param) bind(key, param);
+      if (FILTER_TARGETS[key].trigger || !routed(key)) continue;
+      const param = activeFilter.parameter(key); if (param) bind(key, busParam(param));
     }
-    bind("combFeedback", activeFilter.combFeedback);
-    bind("combDamping", activeFilter.combDamping);
-    bind("combMix", activeFilter.combMix);
+    for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (routed(key)) bind(key, busParam(activeFilter[key]));
     bind("level", volume.gain);
     if (routed("filterAmount")) {
       const source = c.createConstantSource(), amount = c.createGain();
       amount.gain.value = 0;
       scheduleFilterAD(source.offset, p, start, start, false, 1200 * filterVelocityScale);
-      source.connect(amount).connect(activeFilter.detune);
+      link(source.connect(amount), busParam(activeFilter.detune));
       source.start(start);
       sources.push(source);
       nodes.push(amount);
@@ -1354,12 +1613,12 @@ export class SynthEngine {
     // Deferred grains attach their pitch parameters after the control graph.
     if(p.engine==="granular"){bindings.tune??=[];bindings.sampleRoot??=[];}
     const futureGrainTarget=(id:string)=>p.engine==="granular"&&["pitch","tune","sampleRoot"].includes(id);
-    const targets: Record<string, { params: AudioParam[]; scale: number }> = {
+    const targets: Record<string, { params: Destination[]; scale: number }> = {
       ...Object.fromEntries(Object.entries(bindings).map(([key, values]) => [
         key, { params: values.map((value) => value.param), scale: modulationScale(key as ModTarget) },
       ])),
       cutoff: {
-        params: [isPara ? bus.paraFilter.frequency : filter.frequency],
+        params: [isPara ? busParam(bus.paraFilter.frequency) : filter.frequency],
         scale: Math.min(6000, p.cutoff * 2),
       },
       pitch: { params: pitch, scale: 1200 },
@@ -1393,19 +1652,72 @@ export class SynthEngine {
       return control;
     };
     let modulator: Modulator | undefined;
-    const nativeRoutes: { key: string; gain: AudioParam; scale: number; amount: number }[] = [];
-    if ((p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length && this.combAvailable) {
-      const ids = [...new Set(p.mods.filter(r=>(targets[r.target]?.params.length||futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger).map(r=>r.target))];
-      if (ids.length) modulator = new Modulator(c,p,ids,start,note,velocity,false,attackSeed,this.lfoClocks.get(track),false,control);
-      if (modulator) {
-        modulator.expression("tempo",this.tempo,start);modulator.expression("wheel",this.modwheel,start);modulator.expression("pressure",this.pressures[track],start);modulator.expression("bend",this.bends[track]/200,start);
-        for (const id of ids) {
-          const output=c.createGain();modulator.connect(id,output);nodes.push(output);
-          if(bindings[id])for(const binding of bindings[id])connectBinding(output,binding.param,binding.weight);
-          else for(const param of targets[id].params)output.connect(param);
-          routeOutputs[id]=[output];if(id==="pitch")pitchModNodes.push(output);
-        }
+    const nativeRoutes: { key: string; node: GainNode; gain: AudioParam; scale: number; amount: number }[] = [];
+    const modulationIds = (config: Patch) => [...new Set(config.mods.filter(r=>(targets[r.target]?.params.length||futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger).map(r=>r.target))];
+    // The control worklet computes the matrix for this voice.
+    const startModulator = (config: Patch, ids: string[]) => {
+      modulator = new Modulator(c,config,ids,start,note,velocity,false,attackSeed,this.lfoClocks.get(track),false,control);
+      modulator.expression("tempo",this.tempo,start);modulator.expression("wheel",this.modwheel,start);modulator.expression("pressure",this.pressures[track],start);modulator.expression("bend",this.bends[track]/200,start);
+      for (const id of ids) {
+        const output=c.createGain();modulator.connect(id,output);nodes.push(output);
+        if(bindings[id])for(const binding of bindings[id])connectBinding(output,binding.param,binding.weight);
+        else for(const param of targets[id].params)link(output,param);
+        routeOutputs[id]=[output];if(id==="pitch")pitchModNodes.push(output);
       }
+    };
+    // Native LFO sources of this voice (see nativeLfo). TRIG oscillators keep
+    // their phase bookkeeping for live waveform and rate edits.
+    type NativeLfo = { input: GainNode; depth: GainNode; settings: Lfo; source?: AudioNode; osc?: OscillatorNode; release?: () => void; phase: number; at: number; rate: number };
+    const clockReady = this.combAvailable && this.lfoClocks.has(track);
+    const nativeLfos = new Map<number, NativeLfo>();
+    const setLfoSource = (index: number, entry: NativeLfo, lfo: Lfo, at: number, phase = 0) => {
+      if (entry.osc) try { entry.osc.stop(at); } catch { /* Already stopped. */ }
+      if (entry.release) { try { entry.source?.disconnect(entry.input); } catch { /* Detached. */ } entry.release(); }
+      entry.osc = entry.release = undefined;
+      if (lfo.mode === "free") {
+        const tap = this.freeLfoTap(track, index, lfo);
+        tap.output.connect(entry.input);
+        entry.source = tap.output;
+        entry.release = tap.release;
+      } else {
+        const osc = c.createOscillator();
+        if (lfo.shape === "sine" && phase === 0) osc.type = "sine";
+        else osc.setPeriodicWave(phase === 0 ? this.cachedLfoWave(lfo.shape) : lfoWave(c, lfo.shape, phase));
+        osc.frequency.value = lfo.rate;
+        osc.connect(entry.input);
+        osc.start(at);
+        sources.push(osc);
+        Object.assign(entry, { osc, source: osc, phase, at, rate: lfo.rate });
+      }
+      entry.settings = lfo;
+    };
+    const lfoSource = (index: number) => {
+      let entry = nativeLfos.get(index);
+      if (!entry) {
+        const lfo = p.lfos[index], input = c.createGain(), depth = c.createGain();
+        // Like the control kernel, the voice's LFO is silent before the note.
+        input.gain.value = 0;
+        input.gain.setValueAtTime(1, start);
+        depth.gain.value = lfo.depth;
+        input.connect(depth);
+        nodes.push(input, depth);
+        entry = { input, depth, settings: lfo, phase: 0, at: start, rate: lfo.rate };
+        setLfoSource(index, entry, lfo, start);
+        nativeLfos.set(index, entry);
+      }
+      return entry.depth;
+    };
+    const disposeNativeLfos = (at: number) => {
+      for (const entry of nativeLfos.values()) {
+        if (entry.osc) try { entry.osc.stop(at); } catch { /* Already stopped. */ }
+        entry.release?.();
+      }
+      nativeLfos.clear();
+    };
+    const usesWorklet = (p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length > 0 && this.combAvailable && !nativeMatrix(p, clockReady, velocity);
+    const ids = usesWorklet ? modulationIds(p) : [];
+    if (usesWorklet) {
+      if (ids.length) startModulator(p, ids);
     } else {
     for (const mod of p.mods) {
       const target = targets[mod.target];
@@ -1415,9 +1727,11 @@ export class SynthEngine {
       const gain = c.createGain();
       const scale = control ? 1 : target.scale;
       gain.gain.value = mod.amount * scale;
-      nativeRoutes.push({ key: modulationRouteKey(mod), gain: gain.gain, scale, amount: mod.amount });
+      nativeRoutes.push({ key: modulationRouteKey(mod), node: gain, gain: gain.gain, scale, amount: mod.amount });
       nodes.push(gain);
-      {
+      const lfo = /^lfo([1-3])$/.exec(mod.source);
+      if (lfo && nativeLfo(p.lfos[+lfo[1] - 1], clockReady)) lfoSource(+lfo[1] - 1).connect(gain);
+      else {
         const source = c.createConstantSource();
         source.offset.value =
           mod.source === "velocity"
@@ -1441,10 +1755,53 @@ export class SynthEngine {
       else if (bindings[mod.target]) {
         for (const binding of bindings[mod.target]) connectBinding(gain, binding.param, binding.weight);
         (routeOutputs[mod.target] ??= []).push(gain);
-      } else {for (const param of target.params) gain.connect(param);(routeOutputs[mod.target]??=[]).push(gain);}
+      } else {for (const param of target.params) link(gain, param);(routeOutputs[mod.target]??=[]).push(gain);}
       if (mod.target === "pitch") pitchModNodes.push(gain);
     }
     }
+    /** Live edits on the native path. When the edited matrix needs the
+     * control worklet (e.g. an LFO mode or a new route), the voice switches to
+     * it; the worklet resumes from the note start, so its state is exact. */
+    const updateNative = (next: Patch, at: number) => {
+      if (modulator) return;
+      const routed = new Set(nativeRoutes.map((route) => route.key));
+      const added = next.mods.some((r) => Math.abs(r.amount) >= 0.0001 && !routed.has(modulationRouteKey(r)) && (targets[r.target]?.params.length || futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger);
+      if (this.combAvailable && !this.disposed && (added || next.modVersion === 2 || next.mods.some((r) => r.source.startsWith("lfo")) && !nativeMatrix(next, clockReady, velocity))) {
+        const nextIds = modulationIds(next);
+        if (!nextIds.length) return;
+        for (const route of nativeRoutes) route.node.disconnect();
+        const disconnected = new Set<AudioNode>(nativeRoutes.map((route) => route.node));
+        for (let i = pitchModNodes.length - 1; i >= 0; i--) if (disconnected.has(pitchModNodes[i])) pitchModNodes.splice(i, 1);
+        for (const [key, outputs] of Object.entries(routeOutputs)) if (outputs.some((node) => disconnected.has(node))) delete routeOutputs[key];
+        nativeRoutes.length = 0;
+        disposeNativeLfos(at);
+        startModulator(next, nextIds);
+        voice.modulator = modulator;
+        if (voice.released) modulator!.release(voice.releaseAt);
+        voice.setModulationReporting(false);
+        voice.setModulationReporting(this.observedModulationTrack === track);
+        return;
+      }
+      for (const [index, entry] of nativeLfos) {
+        const lfo = next.lfos[index];
+        if (!nativeLfo(lfo, clockReady)) continue;
+        if (lfo.depth !== entry.settings.depth) {
+          entry.depth.gain.cancelScheduledValues(at);
+          entry.depth.gain.setTargetAtTime(lfo.depth, at, .003);
+        }
+        if (lfo.mode !== entry.settings.mode) setLfoSource(index, entry, lfo, at, 0);
+        else if (lfo.mode === "free") { if (lfoCurveKey(lfo) !== lfoCurveKey(entry.settings)) setLfoSource(index, entry, lfo, at); }
+        else {
+          const phase = entry.phase + Math.max(0, at - entry.at) * entry.rate;
+          if (lfo.shape !== entry.settings.shape) setLfoSource(index, entry, lfo, at, phase % 1);
+          else if (lfo.rate !== entry.rate && entry.osc) {
+            entry.osc.frequency.setValueAtTime(lfo.rate, at);
+            Object.assign(entry, { phase, at, rate: lfo.rate });
+          }
+        }
+        entry.settings = lfo;
+      }
+    };
     let nativeMeter:NativeModulationMeter|undefined;
     const meterConfig=()=>Object.keys(routeOutputs).filter(id=>PARAMETER_REGISTRY[id as Param]).map(id=>{
       const meta=PARAMETER_REGISTRY[id as Param],bounded=controls.get(id),half=(meta.max-meta.min)/2;
@@ -1587,7 +1944,10 @@ export class SynthEngine {
       grainTimers,
       patch: p,
       basePatch: patch,
-      triggerLfo:(at,seed)=>{if(modulator)modulator.triggerLfo(at,seed);else control?.event({type:"lfoTrigger",at,seed});this.buses[track].effectLfoTrigger(at,seed);this.lfoClocks.get(track)?.triggerLfo(at,seed);},
+      updateNative,
+      disposers: [() => disposeNativeLfos(this.context.currentTime)],
+      busGates,
+      triggerLfo:(at,seed)=>{if(modulator)modulator.triggerLfo(at,seed);else{control?.event({type:"lfoTrigger",at,seed});for(const [index,entry] of nativeLfos)if(entry.settings.mode==="trig")setLfoSource(index,entry,entry.settings,at,0);}this.buses[track].effectLfoTrigger(at,seed);this.lfoClocks.get(track)?.triggerLfo(at,seed);},
       retune: (next, at) => {
         const delta = (next - note) * 100;
         pitchShift += delta;
@@ -1698,11 +2058,12 @@ export class SynthEngine {
           scheduleFilterRelease(bus.paraFilter.frequency, shared, latest, filterEnvelopeAt(shared, latest - bus.paraStart));
         }
       }
-      scheduleFilterRelease(filter.frequency, envelopePatch, releaseAt, filterEnvelopeAt(envelopePatch, releaseAt - start));
+      if (!isPara) scheduleFilterRelease(filter.frequency, envelopePatch, releaseAt, filterEnvelopeAt(envelopePatch, releaseAt - start));
       for (const { param, scale } of filterEnvParams)
         scheduleFilterRelease(param, p, releaseAt, Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, false);
       const end = releaseAt + releaseLength + 0.05;
       voice.end = end;grainVoiceEnd=end;
+      if (isPara) this.renderParaOwnership(track, releaseAt);
       for (const gate of gates) {
         gate.cancelScheduledValues(end);
         gate.setValueAtTime(0, end);
@@ -1727,6 +2088,7 @@ export class SynthEngine {
       this.queueCleanup(voice);
     };
     this.voices.push(voice);voice.setModulationReporting(this.observedModulationTrack===track);
+    if (busGates.length) this.renderParaOwnership(track, start);
     const releaseAfter = oneShotDuration ?? duration;
     if (releaseAfter !== undefined) voice.release(start + Math.max(1 / c.sampleRate, releaseAfter));
     return voice;
@@ -1857,10 +2219,13 @@ export class SynthEngine {
       b.paraAmp.disconnect();
       b.input.disconnect();
       b.level.disconnect();
+      b.levelControl.stop();
+      b.levelControl.disconnect();
       b.pan.disconnect();
       b.meter?.splitter.disconnect();
       b.meter?.channels.forEach((channel) => channel.disconnect());
     }
+    this.sharedFx.dispose();
     this.masterProcessor.dispose();
     for(const clock of this.lfoClocks.values())clock.dispose();this.lfoClocks.clear();this.clockSink?.disconnect();
     this.mixInput.disconnect();

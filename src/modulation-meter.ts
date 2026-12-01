@@ -12,7 +12,7 @@ class PhaseModulationMeter extends AudioWorkletProcessor {
     const length=outputs[0][0].length,now=(currentFrame+length-1)/sampleRate;
     while(this.events.length&&this.events[0].at<=now)this.config=this.events.shift().config;
     this.frames+=length;
-    if(this.frames>=sampleRate/30){this.frames%=sampleRate/30;const values={},bases={};
+    if(this.frames>=sampleRate/15){this.frames%=sampleRate/15;const values={},bases={};
       for(let i=0;i<this.config.length;i++){const c=this.config[i],signal=inputs[i]?.[0];bases[c.id]=c.base;values[c.id]=Math.max(c.min,Math.min(c.max,c.offset+(signal?.[signal.length-1]??0)));}
       this.port.postMessage({values,bases,sources:{},time:now});
     }

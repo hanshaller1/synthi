@@ -1192,6 +1192,9 @@
 .studio-viewport .modal .toggle-row small {
   font-size: 12px;
 }
+.studio-viewport .modal .latency-options button {
+  font-size: 11px;
+}
 .studio-viewport .modal .settings-grid > label {
   font-size: 11px;
 }

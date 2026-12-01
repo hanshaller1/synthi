@@ -47,9 +47,13 @@ export class MasterProcessor {
   private space: EffectRack;
   private spacePatch: Patch;
   private curveKey = "";
+  /** The drive chain (oversampled WaveShaper and filters) only receives the
+   * mix while the drive is switched on. */
+  private driving = false;
+  private driveTimer?: number;
   constructor(
     private c: Context,
-    input: AudioNode,
+    private input: AudioNode,
     output: AudioNode,
   ) {
     const node = <T extends AudioNode>(n: T): T => {
@@ -71,8 +75,7 @@ export class MasterProcessor {
     this.dc.type = "highpass";
     this.dc.frequency.value = 15;
     input.connect(this.dry).connect(this.trim);
-    input
-      .connect(this.lowCut)
+    this.lowCut
       .connect(this.shaper)
       .connect(this.dc)
       .connect(this.tone)
@@ -122,6 +125,7 @@ export class MasterProcessor {
     const active = p.enabled && p.driveEnabled;
     set(this.dry.gain, active ? 1 - p.mix : 1);
     set(this.wet.gain, active ? p.mix : 0);
+    this.routeDrive(active);
     set(this.tone.frequency, p.tone);
     set(this.lowCut.frequency, p.lowCut);
     set(this.trim.gain, 10 ** ((p.enabled ? p.output : 0) / 20));
@@ -188,7 +192,24 @@ export class MasterProcessor {
     };
     this.space.updateEffects(this.spacePatch, old, time);
   }
+  private routeDrive(active: boolean) {
+    if (this.driveTimer !== undefined) { window.clearTimeout(this.driveTimer); this.driveTimer = undefined; }
+    if (active) {
+      if (!this.driving) { this.input.connect(this.lowCut); this.driving = true; }
+      return;
+    }
+    if (!this.driving) return;
+    const detach = () => {
+      this.driveTimer = undefined;
+      try { this.input.disconnect(this.lowCut); } catch { /* Already detached. */ }
+      this.driving = false;
+    };
+    // The wet gain fades with a 20 ms time constant first.
+    if (this.c instanceof AudioContext) this.driveTimer = window.setTimeout(detach, 250);
+    else detach();
+  }
   dispose() {
+    if (this.driveTimer !== undefined) window.clearTimeout(this.driveTimer);
     this.space.disposeEffects();
     this.nodes.forEach((node) => node.disconnect());
   }

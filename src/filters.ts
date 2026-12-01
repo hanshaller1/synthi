@@ -23,17 +23,22 @@ const controlDefaults: Record<string, number> = {
   combFeedback: PARAMS.combFeedback[2], combDamping: PARAMS.combDamping[2], combMix: PARAMS.combMix[2],
   ...Object.fromEntries(FILTER_AUDIO_PARAMS.map((key) => [key, PARAMS[key][2]])),
 };
-/** Shared control sources retain scheduled envelopes and modulation across topology crossfades. */
+/** Shared control sources retain scheduled envelopes and modulation across
+ * topology crossfades. A source only exists once a filter branch or a
+ * modulation route uses it; until then its latest value is remembered. A
+ * native low-pass therefore runs 3 instead of 13 sources, a bypassed
+ * (paraphonic) voice filter none. */
 export class VoiceFilter {
   readonly input: GainNode;
   readonly output: GainNode;
-  readonly frequency: AudioParam;
-  readonly Q: AudioParam;
-  readonly detune: AudioParam;
-  readonly combFeedback: AudioParam;
-  readonly combDamping: AudioParam;
-  readonly combMix: AudioParam;
-  private sources: Record<string, ConstantSourceNode>;
+  get frequency() { return this.source("frequency").offset; }
+  get Q() { return this.source("resonance").offset; }
+  get detune() { return this.source("detune").offset; }
+  get combFeedback() { return this.source("combFeedback").offset; }
+  get combDamping() { return this.source("combDamping").offset; }
+  get combMix() { return this.source("combMix").offset; }
+  private sources: Record<string, ConstantSourceNode> = {};
+  private values: Record<string, number> = { frequency: 2400, resonance: 2.2, ...controlDefaults };
   private branches = new Set<Branch>();
   private branch?: Branch;
   private shape = "";
@@ -45,13 +50,18 @@ export class VoiceFilter {
   private patch?: Patch;
   constructor(private context: Context, private bypass = false) {
     this.input = context.createGain(); this.output = context.createGain();
-    this.sources = Object.fromEntries(Object.entries({ frequency: 2400, resonance: 2.2, ...controlDefaults }).map(([key, value]) => {
-      const source = context.createConstantSource(); source.offset.value = value; source.start(); return [key, source];
-    }));
-    this.frequency = this.sources.frequency.offset; this.Q = this.sources.resonance.offset;
-    this.detune = this.sources.detune.offset; this.combFeedback = this.sources.combFeedback.offset;
-    this.combDamping = this.sources.combDamping.offset; this.combMix = this.sources.combMix.offset;
     if (bypass) this.input.connect(this.output);
+  }
+  private source(key: string) {
+    let source = this.sources[key];
+    if (!source) {
+      if (!(key in this.values)) throw new Error(`Unknown filter control: ${key}`);
+      source = this.context.createConstantSource();
+      source.offset.value = this.values[key];
+      source.start();
+      this.sources[key] = source;
+    }
+    return source;
   }
   setReporting(enabled:boolean,sink?:AudioNode){
     const reporting=enabled&&!this.bypass&&!this.disposed&&this.context instanceof AudioContext;
@@ -63,7 +73,7 @@ export class VoiceFilter {
     branch.worklet?.port.postMessage({type:"telemetry",enabled:this.reporting});
     if(!this.reporting){branch.meter?.dispose();branch.meter=undefined;branch.reading=undefined;}
     else if(!branch.worklet&&!branch.meter&&branch.bounds&&this.reportSink&&this.context instanceof AudioContext)
-      branch.meter=new NativeFilterFrequencyMeter(this.context,branch.bounds,this.sources.frequency,this.sources.detune,this.reportSink);
+      branch.meter=new NativeFilterFrequencyMeter(this.context,branch.bounds,this.source("frequency"),this.source("detune"),this.reportSink);
   }
   get readings(){
     return [...this.branches].flatMap(branch=>{
@@ -71,8 +81,11 @@ export class VoiceFilter {
       return reading&&gain>1e-5&&this.context.currentTime-reading.time<=.3?[{branch:branch.id,gain,reading}]:[];
     });
   }
-  parameter(key: string) { return this.sources[key]?.offset; }
-  setNote(note: number, when: number) { this.sources.note.offset.setValueAtTime(note, when); }
+  parameter(key: string) { return key in this.values ? this.source(key).offset : undefined; }
+  setNote(note: number, when: number) {
+    this.values.note = note;
+    this.sources.note?.offset.setValueAtTime(note, when);
+  }
   private destroy(branch: Branch) {
     if (!this.branches.delete(branch)) return;
     branch.meter?.dispose();if(branch.worklet)branch.worklet.port.onmessage=null;
@@ -90,7 +103,7 @@ export class VoiceFilter {
     if (this.shape === shape) return false;
     const c = this.context, gain = c.createGain(), nodes: AudioNode[] = [gain], connections: Branch["connections"] = [];
     const wire = (key: string, target: AudioParam | AudioNode, scale = 1) => {
-      const source = this.sources[key];
+      const source = this.source(key);
       if (target instanceof AudioParam) target.value = 0;
       if (scale === 1) { if (target instanceof AudioParam) source.connect(target); else source.connect(target); connections.push([source, target]); }
       else { const weight = c.createGain(); weight.gain.value = scale; source.connect(weight); connections.push([source, weight]); if (target instanceof AudioParam) weight.connect(target); else weight.connect(target); nodes.push(weight); }
@@ -138,7 +151,9 @@ export class VoiceFilter {
       if (key === "detune" || key === "note") continue;
       const value = key === "polarity" ? p.combPolarity === "negative" ? -1 : 1 : getParameter(p,key);
       const old = key === "polarity" ? previous?.combPolarity === "negative" ? -1 : 1 : previous?.[key as Param];
-      const param = this.sources[key].offset;
+      const param = this.sources[key]?.offset;
+      if (scheduled || force || old !== value) this.values[key] = value;
+      if (!param) continue;
       if (scheduled) param.setValueAtTime(value, when);
       else if (force || old !== value) { param.cancelScheduledValues(when); param.setTargetAtTime(value, when, .015); }
     }

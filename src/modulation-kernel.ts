@@ -32,7 +32,11 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
       s.velocity=n.velocity;s.keytrack=(n.note-60)/36;s.modwheel=this.params.wheel;s.pressure=n.pressure??this.params.pressure;s.pitchbend=this.params.bend;
       if(this.allSources||c.sourceFlags.randomNote){if(this.noiseStart!==n.start||this.noiseSeed!==n.seed){this.noiseStart=n.start;this.noiseSeed=n.seed;this.noiseValue=lfoNoise(Math.floor(n.start*10000),n.seed);}s.randomNote=this.noiseValue;}
       if(this.allSources||c.sourceFlags.ampEnv)s.ampEnv=this.envelope('amp',now);if(this.allSources||c.sourceFlags.filterEnv)s.filterEnv=this.envelope('filter',now);
+      // Unrouted generators are skipped (all are computed for CPU snapshots and
+      // the live display). Their integrators are analytic and resume exactly.
+      const every=this.allSources||this.reporting||this.clockOnly||!c.generators;
       for(const id of c.order){
+        if(!every&&!c.generators[id])continue;
         if(id==='smoothRandom'){const rate=this.value('randomRate');this.randomPhase=this.randomIntegrator.sample(now,rate);s[id]=this.clockOnly&&!c.sourceFlags.smoothRandom?0:lfoValue('smooth',this.randomPhase,this.randomSeed,.5,0,this.value('randomSlew'),lfoNoise);continue;}
         if(id.startsWith('macro')){s[id]=this.value(id);continue;}
         if(id.startsWith('modEnv')){s[id]=this.clockOnly&&!c.sourceFlags[id]?0:this.envelope(id,now);continue;}
@@ -60,7 +64,7 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
         s[id]=elapsed<0||done?0:(unipolar?(bipolar+1)/2:bipolar)*v.depth*gain;
         if(this.clockOnly){this.clockValues[j*2]=this.freePhase[j]%1;this.clockValues[j*2+1]=Math.floor(this.freePhase[j]);this.clockValues[6]=Math.min(64,clockAge);}
       }
-      for(let slot=0;slot<modulationFxSlots.length;slot++){const name=modulationFxSlots[slot],value=Math.round(this.eventValue(modulationFxModeIds[slot]));this.modeValues[name]=modulationFxModes[name][value];}
+      if(this.allSources||this.reporting||c.fxModesRouted!==false)for(let slot=0;slot<modulationFxSlots.length;slot++){const name=modulationFxSlots[slot],value=Math.round(this.eventValue(modulationFxModeIds[slot]));this.modeValues[name]=modulationFxModes[name][value];}
       if(!this.clockOnly)for(let k=0;k<c.ids.length;k++){const id=c.ids[k],event=c.ranges[id]?.event,value=event?this.eventValue(id):this.value(id),base=c.values[id]??0,delta=value-base;const previous=this.last[id]??0,smoothed=event?delta:previous+(delta-previous)*(1-Math.pow(1-Math.min(1,1/(sampleRate*.003)),this.stepFrames||1));this.last[id]=smoothed;}
       this.age++;
   }

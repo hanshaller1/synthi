@@ -79,6 +79,15 @@ export function validModulationRoutes(routes:Modulation[]):Modulation[] {
   }
   return accepted;
 }
+/** Generators whose output reaches a destination, directly or by modulating
+ * another such generator. Others do not need to be evaluated. */
+export function routedGenerators(routes:Modulation[]) {
+  const ids=new Set(["macro1","macro2","macro3","macro4","modEnv1","modEnv2","smoothRandom","lfo1","lfo2","lfo3"]);
+  const active=routes.filter(r=>r.amount!==0&&ids.has(r.source)),needed=new Set<string>();
+  const visit=(id:string)=>{if(needed.has(id))return;needed.add(id);for(const r of active)if(generator(r.target)===id)visit(r.source);};
+  for(const r of active)if(!generator(r.target))visit(r.source);
+  return needed;
+}
 export function generatorOrder(routes:Modulation[]) {
   const ids=["macro1","macro2","macro3","macro4","modEnv1","modEnv2","smoothRandom","lfo1","lfo2","lfo3"],done=new Set<string>(),order:string[]=[];
   const visit=(id:string)=>{if(done.has(id))return;done.add(id);for(const r of routes)if(generator(r.target)===id&&ids.includes(r.source))visit(r.source);order.push(id);};ids.forEach(visit);return order;

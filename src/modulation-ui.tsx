@@ -12,6 +12,8 @@ const Context=createContext<{store:ModulationDisplayStore;patch:Patch}|null>(nul
 const NO_LOCKS:Partial<Record<Param,number>>={};
 const noSubscribe=()=>()=>{};
 const noFx=()=>undefined;
+/** Live displays refresh 15 times per second; the worklets report at that rate. */
+const DISPLAY_RATE=15;
 
 export function ModulationProvider({patch,locks=NO_LOCKS,track,read,release,children}:{
   patch:Patch;locks?:Partial<Record<Param,number>>;track:number;
@@ -29,7 +31,7 @@ export function ModulationProvider({patch,locks=NO_LOCKS,track,read,release,chil
     const visibility=()=>{if(document.hidden)suspend();};
     const tick=(at:number)=>{
       if(document.hidden||!store.observed)suspend();
-      else if(at-last>=1000/30){last=at-(at-last)%(1000/30);store.update(readRef.current());observing=true;}
+      else if(at-last>=1000/DISPLAY_RATE){last=at-(at-last)%(1000/DISPLAY_RATE);store.update(readRef.current());observing=true;}
       frame=requestAnimationFrame(tick);
     };
     document.addEventListener("visibilitychange",visibility);frame=requestAnimationFrame(tick);

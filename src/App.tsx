@@ -92,6 +92,13 @@ type ModalName =
   | "preset"
   | null;
 type Binding = { cc: number; track: number; param: MidiTarget; legacyPeak?: boolean; legacyRetrigger?:boolean };
+/** Audio buffer size, chosen via the AudioContext latency hint. */
+const LATENCY_MODES = [
+  { id: "interactive", label: "Niedrig", hint: "Kleinster Puffer, direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
+  { id: "balanced", label: "Ausgewogen", hint: "Größerer Puffer: robuster bei Lastspitzen, minimal verzögertes Spielgefühl." },
+  { id: "playback", label: "Stabil", hint: "Größter Puffer gegen Knistern und Aussetzer; Live-Spiel reagiert spürbar später." },
+] as const;
+type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
 const KEYBOARD_KEYS = [
   "a",
   "w",
@@ -171,7 +178,8 @@ export default function App() {
     [bindings, setBindings] = useState<Binding[]>([]);
   const [exportBars, setExportBars] = useState(4),
     [rendering, setRendering] = useState(false),
-    [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 });
+    [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 }),
+    [latencyMode, setLatencyMode] = useState<LatencyMode>("interactive");
   const [presetName, setPresetName] = useState("");
   const [redoAvailable, setRedoAvailable] = useState(false);
   const [noteClipboard, setNoteClipboard] = useState<PianoNote[]>([]);
@@ -196,7 +204,8 @@ export default function App() {
     modalRef = useRef(modal),
     learnRef = useRef(midiLearn),
     bindingsRef = useRef(bindings),
-    externalRef = useRef(externalClock);
+    externalRef = useRef(externalClock),
+    latencyRef = useRef(latencyMode);
   const toastTimer = useRef<number | undefined>(undefined),
     undoRef = useRef<Project[]>([]),
     keyboardHeld = useRef(new Map<string, { note: number; track: number }>()),
@@ -361,13 +370,30 @@ export default function App() {
     setPlaying(false);
     setPlayheads(Array(TRACK_COUNT).fill(-1));
   }, [releaseLiveNotes]);
+  /** Releases the audio context and everything that runs on it. */
+  const closeAudio = useCallback(() => {
+    const context = engineRef.current?.context;
+    transportRef.current?.stop();
+    previewRef.current?.stop(false);
+    releaseLiveNotes();
+    engineRef.current?.dispose();
+    if (context instanceof AudioContext) {
+      // Its asynchronous "closed" state must not overwrite a newer context.
+      context.onstatechange = null;
+      void context.close();
+    }
+    engineRef.current = null;
+    transportRef.current = null;
+    previewRef.current = null;
+    setAudioReady(false);
+  }, [releaseLiveNotes]);
   const ensureAudio = useCallback(() => {
     if (audioInit.current) return audioInit.current;
     if (!engineRef.current || engineRef.current.context.state !== "running")
       setAudioBusy(true);
     const initialize = async () => {
       if (!engineRef.current || engineRef.current.context.state === "closed") {
-        const context = new AudioContext({ latencyHint: "interactive" }),
+        const context = new AudioContext({ latencyHint: latencyRef.current }),
           engine = new SynthEngine(context),
           transport = new Transport(engine, () => projectRef.current);
         engineRef.current = engine;
@@ -426,15 +452,7 @@ export default function App() {
     };
     const pending = initialize()
       .catch((error: unknown) => {
-        const context = engineRef.current?.context;
-        transportRef.current?.stop();
-        previewRef.current?.stop(false);
-        releaseLiveNotes();
-        engineRef.current?.dispose();
-        if (context instanceof AudioContext) void context.close();
-        engineRef.current = null;
-        transportRef.current = null;
-        previewRef.current = null;
+        closeAudio();
         notify(`Audio: ${errorMessage(error)}`);
         throw error;
       })
@@ -444,7 +462,23 @@ export default function App() {
       });
     audioInit.current = pending;
     return pending;
-  }, [notify, releaseLiveNotes]);
+  }, [closeAudio, notify]);
+  /** The buffer size is fixed when an AudioContext is created. A new setting
+   * therefore restarts the audio engine; this click is the user gesture. */
+  const changeLatency = useCallback(async (mode: LatencyMode) => {
+    if (mode === latencyRef.current) return;
+    latencyRef.current = mode;
+    setLatencyMode(mode);
+    void writeStored("audioLatency", mode).catch(() => {});
+    await audioInit.current?.catch(() => {});
+    const engine = engineRef.current;
+    if (!engine) return;
+    const running = engine.context.state === "running";
+    setPlaying(false);
+    setPlayheads(Array(TRACK_COUNT).fill(-1));
+    closeAudio();
+    if (running) await ensureAudio().catch(() => {});
+  }, [closeAudio, ensureAudio]);
   const play = useCallback(async () => {
     if (previewRef.current && previewRef.current.state !== "stopped") stop();
     const request = ++playRequest.current;
@@ -591,9 +625,14 @@ export default function App() {
       readStored<unknown>("project"),
       readStored<Patch[]>("presets"),
       readStored<Binding[]>("midiBindings"),
+      readStored<unknown>("audioLatency"),
     ])
-      .then(([p, presets, mapping]) => {
+      .then(([p, presets, mapping, latency]) => {
         if (cancelled) return;
+        if (LATENCY_MODES.some((mode) => mode.id === latency)) {
+          latencyRef.current = latency as LatencyMode;
+          setLatencyMode(latency as LatencyMode);
+        }
         const restored = p ? sanitizeProject(p) : null;
         if (restored) setProject(restored);
         if (Array.isArray(presets)) setUserPresets(presets.map(sanitizePatch));
@@ -2059,6 +2098,28 @@ export default function App() {
             />
             <output>{Math.round(project.master * 100)}%</output>
           </label>
+          <div className="toggle-row latency-row">
+            <span>
+              <strong>Latenz</strong>
+              <small>
+                {LATENCY_MODES.find((mode) => mode.id === latencyMode)?.hint}
+              </small>
+            </span>
+            <div className="latency-options" role="radiogroup" aria-label="Audio-Latenz">
+              {LATENCY_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={latencyMode === mode.id}
+                  className={latencyMode === mode.id ? "active" : ""}
+                  onClick={() => void changeLatency(mode.id)}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="toggle-row">
             <span>
               <strong>On-screen keyboard</strong>
@@ -2073,11 +2134,12 @@ export default function App() {
             />
           </label>
           <div className="settings-text">
-            <h3>32 voices. Three ways to play.</h3>
+            <h3>24 voices. Three ways to play.</h3>
             <p>
               Poly: Filter und Hüllkurven pro Stimme. Para: gemeinsame
               Filter-/Amp-Hüllkurven. Mono: eine Note mit Legato und Portamento.
-              Der Modus lässt sich pro Track im Instrument umschalten.
+              Der Modus lässt sich pro Track im Instrument umschalten. Bis zu
+              8 Stimmen pro Track; ausklingende Stimmen werden zuerst ersetzt.
             </p>
             <h3>Everything stays here.</h3>
             <p>

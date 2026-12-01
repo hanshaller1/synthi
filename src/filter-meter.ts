@@ -11,7 +11,7 @@ class PhaseFilterFrequencyMeter extends AudioWorkletProcessor {
   process(inputs,outputs){
     if(!this.active)return false;
     const count=outputs[0][0].length;this.frames+=count;
-    if(this.frames>=sampleRate/30){this.frames%=sampleRate/30;
+    if(this.frames>=sampleRate/15){this.frames%=sampleRate/15;
       const last=count-1,b=this.bounds;
       const f=Math.max(b.frequency[0],Math.min(b.frequency[1],inputs[0]?.[0]?.[last]??0));
       const cents=Math.max(b.detune[0],Math.min(b.detune[1],inputs[1]?.[0]?.[last]??0));

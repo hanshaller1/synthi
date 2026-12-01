@@ -12,12 +12,14 @@ class PhaseFxLine {
   read(seconds){const delay=fxClamp(seconds*sampleRate,1,this.mask-3),n=Math.floor(delay),t=delay-n;if(n+1>this.written)return 0;const a=this.data[(this.at-n)&this.mask],b=this.data[(this.at-n-1)&this.mask];return a+(b-a)*t;}
   write(value){this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
   reset(){this.at=0;this.written=0;}
+  // Equivalent to writing n zeros: used while the effect is idle.
+  skip(n){const size=this.data.length;if(n>=size)this.data.fill(0);else{const end=this.at+n;if(end<=size)this.data.fill(0,this.at,end);else{this.data.fill(0,this.at);this.data.fill(0,0,end-size);}}this.at=(this.at+n)&this.mask;this.written=Math.min(this.mask+1,this.written+n);}
 }
 class PhaseFxModel {
   constructor(slot,mode,stages=4){
     this.slot=slot;this.mode=mode;this.stages=stages;this.incoming=[0,0];this.alphaValues=new Float64Array(32);this.alphaHz=new Float64Array(32).fill(NaN);this.filterCoefficients=Array.from({length:16},()=>[NaN,0]);this.dry=[0,0];this.phase=0;this.age=0;this.env=0;this.gate=0;this.hold=0;this.samples=0;
     this.low=new Float64Array(16);this.high=new Float64Array(4);this.dc=new Float64Array(4);this.held=new Float64Array(2);this.crushCount=0;this.prevInput=new Float64Array(2);
-    this.lines=[];this.allpass=Array.from({length:16},()=>[0,0,0,0]);this.filters=Array.from({length:4},()=>[0,0]);this.returned=[0,0];this.coef={};this.last='';
+    this.lines=[];this.allpass=Array.from({length:16},()=>[0,0,0,0]);this.filters=Array.from({length:4},()=>[0,0]);this.returned=[0,0];this.coef={};this.last='';this.probe=0;
     if(slot==='saturationMode'){this.osIn=[new Float64Array(32),new Float64Array(32)];this.osOut=[new Float64Array(64),new Float64Array(64)];}
     if(slot==='delayMode')this.lines=[new PhaseFxLine(fxDelayLimit),new PhaseFxLine(fxDelayLimit)];
     if(slot==='modulationMode')this.lines=[new PhaseFxLine(.12),new PhaseFxLine(.12)];
@@ -101,6 +103,7 @@ class PhaseFxModel {
     const motion=this.mode==='tape'?Math.sin(this.age*2*Math.PI*.8)*v.wow*.002+flutter:this.mode==='dub'?Math.sin(this.age*2*Math.PI*.31)*v.modDepth*.004:0;
     const rightTime=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
     const a=this.lines[0].read(fxClamp(time+motion,.001,fxDelayLimit)),b=this.lines[1].read(fxClamp(rightTime-motion,.001,fxDelayLimit));
+    const pa=Math.abs(a),pb=Math.abs(b);if(pa>this.probe)this.probe=pa;if(pb>this.probe)this.probe=pb;
     const envTarget=Math.max(Math.abs(left),Math.abs(right));this.env+=(envTarget-this.env)*(envTarget>this.env?.01:.00015);
     let fa=a,fb=b;
     const hz=this.mode==='tape'?9000-v.age*7800:this.mode==='dub'?v.frequency:v.tone??20000;
@@ -137,7 +140,7 @@ class PhaseFxModel {
     this.early.write(mono);let earlyL=0,earlyR=0;const taps=this.earlyTaps;for(let i=0;i<taps.length;i++){earlyL+=this.early.read(taps[i])/(i+2);earlyR+=this.early.read(taps[i]*1.07)/(i+2);}
     const count=this.mode==='spring'?this.springCount*2:8,decay=Math.max(.2,v.decay),tension=this.mode==='spring'?1.4-v.tension:1;
     if(this.samples%8===1)for(let i=0;i<count;i++){const seconds=(.0297+i*.00913+(i%3)*.0017)*tension;this.reverbTimes[i]=seconds;this.reverbGains[i]=Math.exp(-6.9078*seconds/decay);}
-    let sum=0;for(let i=0;i<count;i++){const x=this.lines[i].read(this.reverbTimes[i]),hz=this.mode==='plate'?3000+v.brightness*15000:v.damping??9000;this.low[i]+=this.cachedAlpha(hz,i)*(x-this.low[i]);this.network[i]=this.low[i];sum+=this.network[i];}
+    let sum=0,probe=Math.max(this.probe,Math.abs(excitation),Math.abs(earlyL),Math.abs(earlyR));for(let i=0;i<count;i++){const x=this.lines[i].read(this.reverbTimes[i]),hz=this.mode==='plate'?3000+v.brightness*15000:v.damping??9000;this.low[i]+=this.cachedAlpha(hz,i)*(x-this.low[i]);this.network[i]=this.low[i];sum+=this.network[i];const m=Math.abs(x);if(m>probe)probe=m;}this.probe=probe;
     for(let i=0;i<count;i++){const gain=this.reverbGains[i],mixed=sum*2/count-this.network[i];let x=excitation*.18+mixed*gain;
       if(this.mode==='spring')x=Math.tanh(x*(1+v.drive*8))/(1+v.drive*8);
       this.lines[i].write(x);
@@ -151,6 +154,30 @@ class PhaseFxModel {
     }
     a=this.highpass(a,0,v.lowCut);b=this.highpass(b,1,v.lowCut);a=this.tone(a,10,v.highCut);b=this.tone(b,11,v.highCut);
     const mid=(a+b)*.5,side=(a-b)*.5*v.width;out[0]=mid+side;out[1]=mid-side;return out;
+  }
+  // Longest delay (in samples) any line is currently read at. Once the input
+  // and all reads stayed below -120 dB for this long, every line holds only
+  // silence and the model may idle without changing its output.
+  reach(v,tempo){
+    if(this.slot==='delayMode'){
+      // Mirrors the read positions of delay(): both lines, motion and taps.
+      const time=v.sync>=.5?tempo/60*Math.max(1/24,v.division):v.time;
+      const right=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
+      const taps=this.mode==='multitap'?time*Math.max(1,v.spacing)*2:0;
+      return Math.min(this.lines[0].mask,Math.ceil((Math.max(time,right,taps)+.01)*sampleRate));
+    }
+    if(this.slot==='reverbMode')return Math.ceil(.32*sampleRate);
+    if(this.slot==='modulationMode')return Math.ceil(.125*sampleRate);
+    return 64;
+  }
+  // Advance an idle model by n samples, exactly as processing silence would
+  // (state below -120 dB is treated as zero).
+  idle(n,v,tempo){
+    this.samples+=n;const dt=n/sampleRate;
+    for(const line of [...this.lines,...(this.pre??[]),...(this.diff??[])])line.skip(n);if(this.early)this.early.skip(n);
+    if(this.slot==='modulationMode'){const rate=v.sync>=.5?tempo/60/Math.max(1/24,v.division):v.rate;this.phase=(this.phase+rate*dt)%1;this.age+=dt;}
+    if(this.slot==='delayMode'){this.age+=dt;this.env*=Math.pow(1-.00015,n);}
+    if(this.slot==='reverbMode'){this.env*=Math.pow(.99,n);if(this.mode==='gated'){this.hold=Math.max(0,this.hold-dt);this.gate*=Math.pow(1-Math.min(1,1/(sampleRate*v.release)),n);}}
   }
   process(a,b,v,tempo){this.samples++;this.dry[0]=a;this.dry[1]=b;if(this.slot==='saturationMode')return this.sat(a,b,v);if(this.slot==='modulationMode')return this.modulation(a,b,v,tempo);if(this.slot==='delayMode')return this.delay(a,b,v,tempo);return this.reverb(a,b,v);}
 }

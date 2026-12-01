@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "benchmark:fm": "node scripts/benchmark-fm.mjs",
+    "benchmark:render": "node scripts/benchmark-render.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "build:portable": "npm run build && node scripts/portable.mjs",

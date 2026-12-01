@@ -1,3 +1,57 @@
+# Audio-Last: Knistern und Aussetzer vom 01.12.2026
+
+Basis: GitHub-`main`, Commit `9f27700` (Audio-Fix aus `fix/audio-dropouts`, per Fast-Forward übernommen). Ziel: Der Audio-Thread soll auch bei vielen Stimmen und Effekten seine Frist halten. Klang und Bedienung bleiben erhalten; bewusste Abweichungen sind unten genannt.
+
+## Umsetzung
+
+- **Benchmark (Punkt 10):** `npm run benchmark:render` rendert neun Szenarien offline in Chromium mit echten Web-Audio-Knoten und Worklets und misst den Echtzeit-Faktor. Mit `--save`/`--compare` lassen sich Stände vergleichen. Playwright wird nur genutzt, wenn es vorhanden ist; keine neue Abhängigkeit.
+- **Effekte bei Bedarf (2):** Legacy-Stufen entstehen beim Einschalten und werden nach dem Ausschalten abgebaut (vorher waren alle vier Stufen auf jedem Bus und im Master dauerhaft verkabelt, rund 80 % der Leerlauf-Last). Eingeschaltete Stufen mit Mix 0 rechnen weiter wie bisher. Worklet-Effekte kopieren bei Bypass blockweise und ruhen bei stillem Eingang, sobald ihr Inhalt unter −120 dB liegt. Der Master-Drive läuft nur, wenn er aktiv ist. Ohne FX-Routen entsteht kein FX-Modulator samt Track-Clock.
+- **Gemeinsamer Hall/Delay (3):** Legacy- und Worklet-Hall bzw. -Delay laufen als Send in einer gemeinsamen Instanz pro identischer Einstellung, wenn das gleichwertig ist (letzte eingeschaltete Stufe, mittiger Bus, linearer Algorithmus, keine FX-Modulation, keine Locks auf Effekt, Effekt-Schalter oder v1-Panning). Wechsel zwischen Insert und Send erhalten jede Fahne. Impulsantworten enden unter −80 dB; ihre Normalisierung wird vorab nach dem Web-Audio-Verfahren aus der vollen Länge berechnet.
+- **Stimmenlimit (4):** 8 pro Track, 24 insgesamt (vorher 32). Gestohlen wird zuerst die am längsten ausklingende, dann die älteste gehaltene Stimme.
+- **LFO-Clocks bei Bedarf (6):** Die gemeinsame Phase läuft auf der CPU-Zeitleiste weiter; das Clock-Worklet entsteht nur für Stimmen, Worklet-FX-Modulation oder die geöffnete Anzeige und übernimmt exakt deren Zustand. Vorher liefen zwölf Clock-Worklets dauerhaft (rund 84 % der verbleibenden Leerlauf-Last).
+- **Modulation (1):** Der Kernel wertet nur geroutete Generatoren und nur modulierte FX-Varianten aus; der Prozessor springt zwischen Ereignissen und 16-Sample-Raster und schreibt Ausgaben blockweise. Matrix-v1-Sinus/Dreieck-LFOs laufen nativ: FREE über die Track-Clock und einen geteilten WaveShaper (ein Worklet pro Track für alle Stimmen), TRIG als Oszillator. Bei Live-Änderungen, die das nicht abdeckt, wechselt die Stimme zum Steuer-Worklet.
+- **Schlankere Stimmen (5):** Filter-Steuerquellen nur bei Bedarf (nativer Tiefpass 3 statt 13, Para-Stimme und ungenutzter Bus-Para-Filter 0). Wellenformen und Drive-Kurven werden wiederverwendet; Wavetable-/Additive-Anschläge brauchen etwa halb so viel Haupt-Thread-Zeit.
+- **Paraphonie (7):** Para-Stimmen fassen ihren eigenen Durchgangsfilter nicht mehr an. Den gemeinsamen Filter moduliert nur die Prioritätsstimme (Gates sample-genau geplant). Vorher addierte jede gehaltene Note ihre Modulation, und im WAV-Export wirkten beendete Noten weiter.
+- **Latenz (8):** Einstellungen → Latenz *Niedrig/Ausgewogen/Stabil* (`interactive/balanced/playback`), lokal gespeichert; der Wechsel startet die Audio-Engine neu (Klick = Benutzerinteraktion).
+- **Anzeigen (9):** Telemetrie und Overlays 15 statt 30 pro Sekunde; Track-Meter-Analyser nur bei sichtbarem Instrument Rack.
+
+## Messung
+
+`npm run benchmark:render`, Chromium 158 headless, langsame Sandbox, Median aus drei Durchläufen. Echtzeit-Faktor: ≥ 1 hält mit, höher ist besser.
+
+| Szenario | 9f27700 | neu |
+|---|---|---|
+| Demo, Leerlauf | 0,84 | 32,5 |
+| Track 1 Poly, 8 gehaltene Stimmen | 0,66 | 4,34 |
+| Track 1 Para, 8 gehaltene Stimmen | 0,66 | 5,11 |
+| Tracks 1–8, je 1 gehaltene Stimme | 0,64 | 2,26 |
+| Alle Tracks Hall+Delay (v1), 8 Stimmen | 0,65 | 2,44 |
+| Track 1 Matrix v2 (LFO-Worklet), 8 Stimmen | 0,53 | 1,45 |
+| Alle Tracks Worklet-FX Hall+Delay, 8 Stimmen | 0,13 | 0,77 |
+| 6 Tracks spielen, je Worklet-Hall | 0,25 | 1,10 |
+| WAV-Export Demo, 4 Takte | 0,25 | 1,36 |
+
+## Klanggleichheit
+
+Offline-Renderings von `9f27700` und neuem Stand mit festem Zufalls-Seed, Differenz relativ zum Signal:
+
+- Ohne Modulation alle zwölf Demo-Engines −114 bis −148 dB, Demo-WAV-Export −125 dB, Lock-Projekt mit altem Stimmenlimit −124 dB (Rauschboden ca. −140 dB).
+- Hall/Delay als Send und als Insert, Legacy und Worklet −105 bis −142 dB; Room −87 dB durch das Kürzen unter −80 dB. Master-Hall −110 dB; das Master-Delay ist schon im Original nicht deterministisch (−20,5 dB zwischen zwei Original-Renderings), der neue Stand liegt auf diesem Boden.
+- Bewusste Unterschiede: Para-Akkorde modulieren den Filter nur noch einfach (Original = vierfache Tiefe bei vier Noten, Rest −50 dB). Das Stimmenlimit ersetzt bei dichten Sechzehnteln mit langen Releases ausklingende Stimmen (Lock-Export −65 dB). Native LFOs ohne die 3-ms-Glättung des Kernels: gegen `9f27700` −33 bis −105 dB, gegen die ungeglättete Referenz −97 bis −144 dB (reine Verzögerung bei stetigen Formen). Als Send klingt eine Fahne nach Stummschalten aus, und Live-Änderungen am Hall-/Delay-Mix wirken auf neues Signal.
+- Nebenbei behoben: Offline wurde bei einem gelockten Wechsel des Legacy-Effektalgorithmus der alte Graph vor der Überblendung entfernt; live wurde er 80 ms nach dem Planen statt nach der Überblendung abgebaut.
+
+## Nicht umgesetzt
+
+- **Ein Worklet pro Track für alle übrigen Stimmen-Modulationen:** Acht leere Worklet-Knoten kosten zusammen rund 35 ms pro 5 s (0,7 % Echtzeit); die Last liegt in der Kernel-Rechnung und in der sample-genauen Biquad-Berechnung modulierter Filter. Der Umbau hätte keinen messbaren Gewinn gebracht. Einfache FREE-LFOs nutzen bereits das gemeinsame Track-Worklet.
+- **Stimmen-Pool für ganze Stimmen:** Web-Audio-Quellen lassen sich nicht neu starten, und jede Engine baut einen anderen Graph. Wiederverwendet werden stattdessen Wellenformen, Kurven und Steuerquellen.
+- **Filter-Parameter auf k-rate** würde schnelle Filterhüllkurven hörbar treppen lassen; das Drive-Oversampling bleibt aus Klanggründen.
+
+## Verifikation
+
+TypeScript-/Produktionsbuild und `npm run build:pages`; Benchmark wie oben; Offline-Vergleiche gegen `9f27700`; Echtzeit-Durchlauf in Chromium mit `AudioContext`: Effekt-Auf-/Abbau, gemeinsame Instanzen, Clock-Freigabe, Para-Live-Bearbeitung, Sequencer mit Locks und Latenz-Umschaltung in der Oberfläche ohne Konsolenfehler. Es wurden keine Testdateien oder Test-Abhängigkeiten angelegt. Eine Hörprüfung mit Kopfhörern war in der Cloud-Umgebung ohne Audioausgabe nicht möglich.
+
+---
+
 # Filter-Envelope, Grain-Lebensdauer und verbindliche Reglerbindung vom 25.10.2026
 
 Basis: ausschließlich GitHub-`main`, Commit `5a6a461`; sauberer Checkout vor Beginn. Bestehende Bedienung, Panelgrößen und Smartphone-Darstellung bleiben erhalten. Keine Tests, Testdateien, Test-Abhängigkeiten, Hörprüfungen, Browserprüfungen oder Benchmarks.
