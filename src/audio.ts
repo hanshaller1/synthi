@@ -10,8 +10,9 @@ import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
-import { ENGINE_KEYS, engineOwner, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
+import { ENGINE_KEYS, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
 import { KICK_DISCRETE, kickDuration } from "./kick-config";
+import { SNARE_DISCRETE, snareDuration } from "./snare-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -826,13 +827,14 @@ export class SynthEngine {
       if (voice.end <= c.currentTime) this.cleanupVoice(voice);
     const sounding = this.voices.filter((v) => v.time <= start && v.end > start && !v.stolen);
     const held = sounding.filter((v) => v.track === track && v.releaseAt > start);
-    if (p.voiceMode === "mono" && duration === undefined && p.engine !== "kicks") {
+    const drums = isDrumEngine(p.engine);
+    if (p.voiceMode === "mono" && duration === undefined && !drums) {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
       );
       this.monoHeld[track].push({ note, velocity, patch });
     }
-    const legato = p.engine !== "kicks" && p.voiceMode === "mono" && p.legato && held.length > 0;
+    const legato = !drums && p.voiceMode === "mono" && p.legato && held.length > 0;
     const previousVoice = held.at(-1);
     if (legato && duration === undefined && previousVoice?.releaseAt === Infinity && previousVoice.basePatch === patch) {
       previousVoice.retune(note, start);
@@ -896,10 +898,11 @@ export class SynthEngine {
       if (releasedA !== releasedB) return releasedA ? -1 : 1;
       return releasedA ? a.releaseAt - b.releaseAt || a.time - b.time : a.time - b.time;
     });
-    if (p.engine === "fm" || p.engine === "kicks") {
-      const candidates = sounding.filter((v) => v.patch.engine === p.engine && !v.stolen);
+    if (p.engine === "fm" || drums) {
+      const candidates = sounding.filter((v) => !v.stolen &&
+        (drums ? isDrumEngine(v.patch.engine) : v.patch.engine === p.engine));
       let layers = candidates.reduce((sum, v) => sum + Math.round(v.patch.unison), 0);
-      const layerLimit = p.engine === "kicks" ? 64 : 128;
+      const layerLimit = drums ? 64 : 128;
       while (candidates.length >= MAX_VOICES || layers + Math.round(p.unison) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
         layers -= Math.round(victim.patch.unison);
@@ -1105,7 +1108,8 @@ export class SynthEngine {
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
-    let oneShotDuration = p.engine === "kicks" ? kickDuration(p) : undefined;
+    let oneShotDuration = p.engine === "kicks" ? kickDuration(p)
+      : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext) : undefined;
     if (p.engine === "fm") {
       const fm = new FmSource(c, p);
       fmSource = fm;
@@ -1200,7 +1204,7 @@ export class SynthEngine {
         source.connect(layerSink); source.start(start); sources.push(source); engineSources.push(source);
         return source;
       };
-      if (enhanced && ["subtractive", "ring", "physical", "kicks"].includes(p.engine)) makeEngine();
+      if (enhanced && (drums || ["subtractive", "ring", "physical"].includes(p.engine))) makeEngine();
       if (p.engine === "subtractive" && !enhanced) {
         const add = (wave: Patch["wave"], second: boolean) => {
           const gain = second ? p.mix * .7 : 1 - p.mix * .5;
@@ -1567,10 +1571,10 @@ export class SynthEngine {
       p.engine !== "granular" &&
       p.engine !== "sampler" &&
       p.engine !== "physical" &&
-      p.engine !== "kicks"
+      !drums
     )
       addOsc((["sine", "triangle", "sawtooth", "square"] as const)[Math.round(p.subWave)], frequency * 2 ** p.subOctave, p.sub, 0, "sub");
-    if (p.engine !== "kicks" && (p.noise > 0.001 || routed("noise"))) {
+    if (!drums && (p.noise > 0.001 || routed("noise"))) {
       const source = c.createBufferSource(),
         gain = c.createGain();
       source.buffer = this.noise;
@@ -2089,6 +2093,12 @@ export class SynthEngine {
     };
     this.voices.push(voice);voice.setModulationReporting(this.observedModulationTrack===track);
     if (busGates.length) this.renderParaOwnership(track, start);
+    if (p.engine === "snare" && c instanceof AudioContext) {
+      let activeLayers = engineSources.length;
+      for (const source of engineSources) source.addEventListener("ended", () => {
+        if (--activeLayers === 0 && !voice.stolen && this.voices.includes(voice)) voice.release(c.currentTime);
+      }, { once: true });
+    }
     const releaseAfter = oneShotDuration ?? duration;
     if (releaseAfter !== undefined) voice.release(start + Math.max(1 / c.sampleRate, releaseAfter));
     return voice;
@@ -2410,7 +2420,7 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   for (const key of Object.keys(migrated) as Param[])
     if (LOCK_PARAMS.includes(key) && !Object.hasOwn(DYNAMIC_META,key))
       p[key] = clamp(migrated[key]!, PARAMS[key][0], PARAMS[key][1]);
-  for (const key of KICK_DISCRETE) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
+  for (const key of [...KICK_DISCRETE, ...SNARE_DISCRETE]) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
   const dynamic=Object.fromEntries(Object.entries(migrated).filter(([id])=>Object.hasOwn(DYNAMIC_META,id)));
   p=setParameters(p,dynamic);
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
@@ -2506,6 +2516,7 @@ export async function renderProject(
       clock.update(articulation,at,true);clock.event({type:"note",at,id,note:n.note,velocity:n.velocity,seed});
       let audibleGate=n.gate;
       if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
+      if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

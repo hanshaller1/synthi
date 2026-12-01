@@ -1,5 +1,6 @@
 import type { Engine, Patch } from "./model";
 import { KICK_MACHINES, KICK_VOICE_DEFAULTS } from "./kick-config";
+import { SNARE_MACHINES, SNARE_VOICE_DEFAULTS } from "./snare-config";
 
 type Recipe = Partial<Patch> & { name: string };
 type EightSounds = readonly [Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe];
@@ -8,7 +9,7 @@ const motion = { ...room, modulationMode: true };
 const echo = { ...room, delayMode: true };
 
 /** Hand-authored timbres. Separate recipes keep the original demo preset indices stable. */
-const recipes: Record<Exclude<Engine, "sampler" | "kicks">, EightSounds> = {
+const recipes: Record<Exclude<Engine, "sampler" | "kicks" | "snare">, EightSounds> = {
   subtractive: [
     { name: "SUB · Rounded foundation", wave: "square", wave2: "triangle", mix: .22, pulseWidth: .42, sub: .3, cutoff: 720, filterAmount: 2.4, filterDecay: .22, filterSustain: 0, voiceMode: "mono", sustain: .3, release: .14 },
     { name: "SUB · Amber brass", wave: "sawtooth", wave2: "sawtooth", detune: 7, mix: .5, cutoff: 2100, filterAmount: 1.5, filterAttack: .07, filterDecay: .4, filterSustain: .4, attack: .04, sustain: .75, release: .32 },
@@ -107,5 +108,24 @@ export function makeKickSoundBank(make: (recipe: Partial<Patch>) => Patch): Patc
     sub: 0, level: .65, filterAmount: 0, mods: [],
     ...KICK_VOICE_DEFAULTS,
     ...kickRecipes[kickMachine],
+  }));
+}
+
+const snareRecipes = [
+  { snareTune: -1, snareDecay: .24, snareSweep: .39, snareModFeedback: .58, snareOverdrive: .09 },
+  { snareTune: 1, snareDecay: .3, snareComplexity: .48, snarePunch: .28, snareOverdrive: .06 },
+  { snareTune: -1, snareFmTune: 16, snareFmAmount: .53, snareNoiseLevel: .67, snareOverdrive: .12 },
+  { snareDecay: .22, snareNoiseDecay: .31, snareNoiseBalance: .68, snareNoiseLowpass: 5700 },
+  { snareTune: 1, snareDetune: 7, snareSnap: .51, snareNoiseDecay: .26, snareOverdrive: .08 },
+  { snareTune: -2, snareSweepDepth: 21, snareSweepTime: .013, snareTick: .55, snareOverdrive: .22 },
+  { snareTune: -2, snareBodyDecay: .32, snareHold: .012, snareImpact: .73, snareNoiseLevel: .71 },
+] satisfies readonly Partial<Patch>[];
+
+export function makeSnareSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
+  return SNARE_MACHINES.map(({ name }, snareMachine) => make({
+    name: "SNARE · " + name, engine: "snare", snareMachine,
+    sub: 0, level: .65, filterAmount: 0, mods: [],
+    ...SNARE_VOICE_DEFAULTS,
+    ...snareRecipes[snareMachine],
   }));
 }

@@ -21,7 +21,7 @@ import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
 import { visibleFmTarget } from "./fm-config";
-import { isKickParameter } from "./kick-config";
+import { visibleDrumTarget } from "./engine-config";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
 type Props = {
@@ -314,7 +314,7 @@ export default function ModulationEditor({
                     {Object.entries(MOD_TARGETS)
                       .filter(
                         ([id, m]) => m.group === group && visibleFmTarget(id) &&
-                          (patch.engine === "kicks" || id === r.target || !isKickParameter(id)),
+                (id === r.target || visibleDrumTarget(id, patch.engine)),
                       )
                       .map(([id, m]) => (
                         <option

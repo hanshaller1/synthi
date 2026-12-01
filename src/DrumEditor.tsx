@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
-import { Select, formatTime, percent } from "./components";
-import { KICK_CONTROLS, KICK_MACHINES, KICK_PARAMS } from "./kick-config";
+import { Select, formatHz, formatTime, percent } from "./components";
+import { KICK_CONTROLS, KICK_MACHINES, isKickParameter } from "./kick-config";
 import type { KickParam } from "./kick-config";
+import { SNARE_CONTROLS, SNARE_MACHINES } from "./snare-config";
+import type { SnareParam } from "./snare-config";
 import type { MidiTarget, Param, Patch } from "./model";
 
 type Props = {
@@ -11,10 +13,13 @@ type Props = {
   onLearn: (key: MidiTarget) => void;
 };
 
-function KickSelect({ id, patch, onParam, onCheckpoint, onLearn }: Props & { id: KickParam }) {
-  const { label, options } = KICK_CONTROLS[id];
+type DrumParam = KickParam | SnareParam;
+const definition = (id: DrumParam) => isKickParameter(id) ? KICK_CONTROLS[id] : SNARE_CONTROLS[id];
+
+function DrumSelect({ id, patch, onParam, onCheckpoint, onLearn }: Props & { id: DrumParam }) {
+  const { label, options } = definition(id);
   return (
-    <Select label={id === "kickMachine" ? "Kick-Machine" : label}
+    <Select label={id === "kickMachine" ? "Kick-Machine" : id === "snareMachine" ? "Snare-Machine" : label}
       parameterId={id} showModulation value={Math.round(patch[id])}
       onLearn={() => onLearn(id)}
       onChange={(value) => { onCheckpoint(); onParam(id, +value); }}
@@ -24,9 +29,9 @@ function KickSelect({ id, patch, onParam, onCheckpoint, onLearn }: Props & { id:
   );
 }
 
-export function KickMachineSelect(props: Props) {
+export function DrumMachineSelect(props: Props) {
   return <div className="synth-select-grid">
-    <KickSelect {...props} id="kickMachine" />
+    <DrumSelect {...props} id={props.patch.engine === "snare" ? "snareMachine" : "kickMachine"} />
   </div>;
 }
 
@@ -35,31 +40,31 @@ const formatters = {
   st: (value: number) => value.toFixed(1) + " st",
   phase: (value: number) => Math.round(value * 360) + "°",
   ratio: (value: number) => value.toFixed(2) + "×",
+  hz: formatHz,
   percent,
 };
 
-export function KickControls(props: Props & {
+export function DrumControls(props: Props & {
   page: "original" | "advanced";
   knob: (key: Param, label: string, format?: (v: number) => string, log?: boolean, step?: number) => ReactNode;
 }) {
   const { patch, page, knob } = props;
-  const machine = KICK_MACHINES[Math.round(patch.kickMachine)];
-  const keys = machine[page];
-  const knobs = keys.filter((id) => !KICK_CONTROLS[id].options);
-  const choices = keys.filter((id) => KICK_CONTROLS[id].options);
+  const machine = patch.engine === "snare" ? SNARE_MACHINES[patch.snareMachine] : KICK_MACHINES[patch.kickMachine];
+  const keys: readonly DrumParam[] = machine[page];
+  const knobs = keys.filter((id) => !definition(id).options);
+  const choices = keys.filter((id) => definition(id).options);
   return (
     <>
       <div className="knob-grid">
         {knobs.map((id) => {
-          const { label, unit } = KICK_CONTROLS[id];
-          const [min, max] = KICK_PARAMS[id];
+          const { label, unit, range: [min, max] } = definition(id);
           return knob(id, label, formatters[unit ?? "percent"], min > 0 && max / min >= 100);
         })}
       </div>
       {choices.length > 0 && <div className="synth-select-grid">
         {choices.map((id) => <div className="engine-choice" key={id}>
-          <span>{KICK_CONTROLS[id].label}</span>
-          <KickSelect {...props} id={id} />
+          <span>{definition(id).label}</span>
+          <DrumSelect {...props} id={id} />
         </div>)}
       </div>}
     </>

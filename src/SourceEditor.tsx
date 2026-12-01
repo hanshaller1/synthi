@@ -1,5 +1,6 @@
 import EngineExtensions from "./EngineExtensions";
-import { KickControls, KickMachineSelect } from "./KickEditor";
+import { DrumControls, DrumMachineSelect } from "./DrumEditor";
+import { isDrumEngine } from "./engine-config";
 import { ENGINE_OPTIONS, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
@@ -112,7 +113,8 @@ export default function SourceEditor({
     number = (v: number) => v.toFixed(2);
   const isSample = p.engine === "sampler" || p.engine === "granular",
     dual = ["subtractive", "ring"].includes(p.engine);
-  const kickEditor = { patch: p, onParam, onCheckpoint, onLearn, knob };
+  const drums = isDrumEngine(p.engine);
+  const drumEditor = { patch: p, onParam, onCheckpoint, onLearn, knob };
   const unison = Math.round(p.unison);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;
@@ -131,6 +133,7 @@ export default function SourceEditor({
   );
   const basic: Record<Patch["engine"], ReactNode> = {
     kicks: null,
+    snare: null,
     subtractive: (
       <>
         {knob("detune", "Detune", cents)}
@@ -184,6 +187,7 @@ export default function SourceEditor({
   };
   const extra: Record<Patch["engine"], ReactNode> = {
     kicks: null,
+    snare: null,
     subtractive: (
       <>
         {knob("osc2Tune", "Osc 2 tune", semitone, false, 1)}
@@ -347,9 +351,9 @@ export default function SourceEditor({
           </h3>
           <span className="module-index">01</span>
         </div>
-        {p.engine === "kicks" ? <>
-          <KickMachineSelect {...kickEditor} />
-          <KickControls {...kickEditor} page="original" />
+        {drums ? <>
+          <DrumMachineSelect {...drumEditor} />
+          <DrumControls {...drumEditor} page="original" />
         </> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
         <div className={`source-visuals ${dual ? "source-dual" : ""}`}>
           {dual ? (["wave", "wave2"] as const).map((key, i) => {
@@ -413,7 +417,7 @@ export default function SourceEditor({
           <span className="module-index">02</span>
         </div>
         <div className="character-content">
-          {p.engine === "kicks" && <KickControls {...kickEditor} page="advanced" />}
+          {drums && <DrumControls {...drumEditor} page="advanced" />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {p.engine === "ring" && (
             <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}

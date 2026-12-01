@@ -96,7 +96,7 @@
   width: 100%;
   margin: 0;
 }
-.studio-viewport .source-module[data-engine="kicks"] > :is(.knob-grid, .synth-select-grid) {
+.studio-viewport .source-module:is([data-engine="kicks"], [data-engine="snare"]) > :is(.knob-grid, .synth-select-grid) {
   flex-shrink: 0;
 }
 .studio-viewport .synth-grid .source-noise {

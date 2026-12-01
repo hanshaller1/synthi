@@ -13,7 +13,7 @@ type Props = {
 };
 const primaryControls = new Set<EngineParam>(["ringModMode", "ringModHz", "bowMode", "bowPressure", "bowSpeed"]);
 const frequencyControls = new Set<EngineParam>(["bodyFrequency", "ringSidebandCutoff", "grainMotionRate"]);
-const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | "kicks">, string> = {
+const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | "kicks" | "snare">, string> = {
   subtractive: "Hard Sync setzt OSC 2 bei jedem Zyklus von OSC 1 zurück. Sync Amount erhöht die Slave-Frequenz. Pulse Width wirkt auf Square.",
   wavetable: "Table Spread verteilt die Positionen über Unison-Stimmen. Warp Amount steht oberhalb. Phase und Warp-Modus gelten ab dem nächsten Anschlag.",
   additive: "Acht Harmonic-Bänder steuern jeweils vier der 32 Partials. Spectral Decay ist die Abklingzeit der höchsten Obertöne; 0 schaltet es aus.",
@@ -36,7 +36,7 @@ function format(key: EngineParam): (value: number) => string {
   return percent;
 }
 export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLearn, knob }: Props) {
-  if (p.engine === "fm" || p.engine === "kicks") return null;
+  if (p.engine === "fm" || p.engine === "kicks" || p.engine === "snare") return null;
   const control = (key: EngineParam) => {
     const options = ENGINE_OPTIONS[key];
     const label = key === "pickHardness" && p.excitation !== "pick" ? "Attack hardness" : ENGINE_LABELS[key];

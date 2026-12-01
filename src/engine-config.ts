@@ -1,6 +1,8 @@
 import type { Engine, Numbers, Patch } from "./model";
-import { KICK_DISCRETE } from "./kick-config";
+import { KICK_DISCRETE, isKickParameter } from "./kick-config";
 import type { KickParam } from "./kick-config";
+import { SNARE_DISCRETE, isSnareParameter } from "./snare-config";
+import type { SnareParam } from "./snare-config";
 
 export const ENGINE_PARAMS = {
   syncAmount: [0, 1, 0], pulseWidth2: [.05, .95, .5],
@@ -26,7 +28,7 @@ export const ENGINE_PARAMS = {
 } as const;
 export type EngineParam = keyof typeof ENGINE_PARAMS;
 export const ENGINE_KEYS = Object.keys(ENGINE_PARAMS) as EngineParam[];
-export const ENGINE_DISCRETE: readonly (EngineParam | KickParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...KICK_DISCRETE];
+export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...KICK_DISCRETE, ...SNARE_DISCRETE];
 export const ENGINE_OPTIONS: Partial<Record<EngineParam, readonly string[]>> = {
   subWave: ["Sine", "Triangle", "Saw", "Square"], oscPhaseReset: ["Free phase", "Phase reset"],
   wtWarpMode: ["Bend", "Fold", "Sync", "Mirror"], wtPhaseReset: ["Free phase", "Phase reset"], wtRandomPhase: ["Fixed phase", "Random phase"],
@@ -45,7 +47,7 @@ export const ENGINE_LABELS: Record<EngineParam, string> = {
   sampleLoopCrossfade: "Loop crossfade", samplePlayback: "Playback mode", sampleSlices: "Slices", sampleSlice: "Slice", sampleVelocityStart: "Velocity → start", sampleStretchMode: "Time stretch mode", sampleStretch: "Duration", samplePingPong: "Loop direction",
   pickHardness: "Pick hardness", pickupPosition: "Pickup position", excitationDuration: "Excitation length", bodyFrequency: "Body frequency", bodyQ: "Body Q", stringStiffness: "String stiffness", bowMode: "Bow mode", bowPressure: "Bow pressure", bowSpeed: "Bow speed", stringCoupling: "String coupling",
 };
-type ExtendedEngine = Exclude<Engine, "fm" | "kicks">;
+type ExtendedEngine = Exclude<Engine, "fm" | "kicks" | "snare">;
 export const ENGINE_GROUPS: Record<ExtendedEngine, readonly { title: string; keys: readonly EngineParam[] }[]> = {
   subtractive: [{ title: "SYNC / PULSE", keys: ["syncAmount", "pulseWidth2"] }, { title: "PHASE / SUB / NOISE", keys: ["osc1Phase", "osc2Phase", "oscPhaseReset", "subWave", "subOctave", "noiseColor"] }],
   wavetable: [{ title: "WARP / SPECTRUM", keys: ["wtWarpMode", "wtSpread", "wtMorphSkew", "wtBlur"] }, { title: "PHASE", keys: ["wtPhase", "wtPhaseReset", "wtRandomPhase"] }],
@@ -86,8 +88,12 @@ export function enginePatchEdits(values: Partial<Patch>, previous: Patch): Parti
   if (values.samplePlayback !== undefined && values.samplePlayback !== 0) result.sampleLoop = values.samplePlayback === 3;
   return result;
 }
+export const isDrumEngine = (engine: Engine) => engine === "kicks" || engine === "snare";
+export const visibleDrumTarget = (id: string, engine: Engine) =>
+  (!isKickParameter(id) || engine === "kicks") && (!isSnareParameter(id) || engine === "snare");
+
 export function needsEngineWorklet(p: Patch) {
-  if (p.engine === "kicks") return true;
+  if (isDrumEngine(p.engine)) return true;
   if (p.engine === "fm" || p.engine === "granular") return false;
   return p.engineVersion === 2 || p.engine === "physical" && p.excitation === "bow" && p.bowMode >= .5 || ENGINE_KEYS.some((key) => owner(key) === p.engine && !["ringBiasMode", "bowMode"].includes(key) && p[key] !== (key === "pulseWidth2" ? p.pulseWidth : ENGINE_PARAMS[key][2])) || p.mods.some((m) => ENGINE_KEYS.includes(m.target as EngineParam) && owner(m.target as EngineParam) === p.engine && m.amount !== 0);
 }
