@@ -36,7 +36,7 @@ export function LockControls({ locks, patch, onSet, showHeading = true }: {
   locks: Partial<Numbers>; patch: Patch; onSet: (key: Param, value: number | null) => void; showHeading?: boolean;
 }) {
   const [addLock, setAddLock] = useState<Param>("cutoff");
-  const available = LOCK_PARAMS.filter((key) => visibleFmTarget(key) && visibleDrumTarget(key, patch.engine));
+  const available = LOCK_PARAMS.filter((key) => visibleFmTarget(key) && visibleDrumTarget(key, patch, locks));
   const selectedLock = available.includes(addLock) ? addLock : "cutoff";
   const group = (key: Param) => PARAMETER_REGISTRY[key].group;
   return <ModulationPatchScope patch={patch} locks={locks}>

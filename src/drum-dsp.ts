@@ -7,6 +7,12 @@ const drumExp = (t, seconds) => Math.exp(-t / seconds);
 const drumRatio = (semitones) => 2 ** (semitones / 12);
 const drumTime = (seconds, offset) => seconds * 2 ** (offset * 2);
 const drumSmooth = (x) => x * x * (3 - 2 * x);
+const drumPole = (hz) => 1 - drumExp(drumTau * Math.min(drumMaxHz, hz), sampleRate);
+const drumDecayStep = (duration) => drumSeconds / Math.max(drumSeconds, duration);
+const drumEnvelope = (progress) => {
+  const level = Math.max(0, 1 - progress);
+  return level * level * level * level;
+};
 const drumSweep = (base, depth, time, sweep, curve = 0) => {
   const progress = time / sweep;
   const contour = curve === 0 ? Math.exp(-progress) : Math.exp(-(progress ** (2 ** curve)));

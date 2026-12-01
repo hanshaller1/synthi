@@ -1,8 +1,10 @@
 import type { Engine, Numbers, Patch } from "./model";
 import { KICK_DISCRETE, isKickParameter } from "./kick-config";
 import type { KickParam } from "./kick-config";
-import { SNARE_DISCRETE, isSnareParameter } from "./snare-config";
+import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter } from "./snare-config";
 import type { SnareParam } from "./snare-config";
+import { HAT_DISCRETE, HAT_MACHINES, isHatParameter } from "./hat-config";
+import type { HatParam } from "./hat-config";
 
 export const ENGINE_PARAMS = {
   syncAmount: [0, 1, 0], pulseWidth2: [.05, .95, .5],
@@ -28,7 +30,8 @@ export const ENGINE_PARAMS = {
 } as const;
 export type EngineParam = keyof typeof ENGINE_PARAMS;
 export const ENGINE_KEYS = Object.keys(ENGINE_PARAMS) as EngineParam[];
-export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...KICK_DISCRETE, ...SNARE_DISCRETE];
+export const DRUM_DISCRETE = [...KICK_DISCRETE, ...SNARE_DISCRETE, ...HAT_DISCRETE];
+export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam | HatParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...DRUM_DISCRETE];
 export const ENGINE_OPTIONS: Partial<Record<EngineParam, readonly string[]>> = {
   subWave: ["Sine", "Triangle", "Saw", "Square"], oscPhaseReset: ["Free phase", "Phase reset"],
   wtWarpMode: ["Bend", "Fold", "Sync", "Mirror"], wtPhaseReset: ["Free phase", "Phase reset"], wtRandomPhase: ["Fixed phase", "Random phase"],
@@ -47,7 +50,7 @@ export const ENGINE_LABELS: Record<EngineParam, string> = {
   sampleLoopCrossfade: "Loop crossfade", samplePlayback: "Playback mode", sampleSlices: "Slices", sampleSlice: "Slice", sampleVelocityStart: "Velocity → start", sampleStretchMode: "Time stretch mode", sampleStretch: "Duration", samplePingPong: "Loop direction",
   pickHardness: "Pick hardness", pickupPosition: "Pickup position", excitationDuration: "Excitation length", bodyFrequency: "Body frequency", bodyQ: "Body Q", stringStiffness: "String stiffness", bowMode: "Bow mode", bowPressure: "Bow pressure", bowSpeed: "Bow speed", stringCoupling: "String coupling",
 };
-type ExtendedEngine = Exclude<Engine, "fm" | "kicks" | "snare">;
+type ExtendedEngine = Exclude<Engine, "fm" | DrumEngine>;
 export const ENGINE_GROUPS: Record<ExtendedEngine, readonly { title: string; keys: readonly EngineParam[] }[]> = {
   subtractive: [{ title: "SYNC / PULSE", keys: ["syncAmount", "pulseWidth2"] }, { title: "PHASE / SUB / NOISE", keys: ["osc1Phase", "osc2Phase", "oscPhaseReset", "subWave", "subOctave", "noiseColor"] }],
   wavetable: [{ title: "WARP / SPECTRUM", keys: ["wtWarpMode", "wtSpread", "wtMorphSkew", "wtBlur"] }, { title: "PHASE", keys: ["wtPhase", "wtPhaseReset", "wtRandomPhase"] }],
@@ -88,9 +91,25 @@ export function enginePatchEdits(values: Partial<Patch>, previous: Patch): Parti
   if (values.samplePlayback !== undefined && values.samplePlayback !== 0) result.sampleLoop = values.samplePlayback === 3;
   return result;
 }
-export const isDrumEngine = (engine: Engine) => engine === "kicks" || engine === "snare";
-export const visibleDrumTarget = (id: string, engine: Engine) =>
-  (!isKickParameter(id) || engine === "kicks") && (!isSnareParameter(id) || engine === "snare");
+export type DrumEngine = "kicks" | "snare" | "hats";
+export const isDrumEngine = (engine: Engine): engine is DrumEngine =>
+  engine === "kicks" || engine === "snare" || engine === "hats";
+export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numbers>) {
+  if (isKickParameter(id)) return patch.engine === "kicks";
+  if (isSnareParameter(id)) {
+    if (patch.engine !== "snare") return false;
+    if (id === "snareMachine" || patch.mods.some((r) => r.target === "snareMachine" && r.amount)) return true;
+    const machine = SNARE_MACHINES[locks?.snareMachine ?? patch.snareMachine];
+    return !!machine && (machine.original.includes(id) || machine.advanced.includes(id));
+  }
+  if (isHatParameter(id)) {
+    if (patch.engine !== "hats") return false;
+    if (id === "hatMachine" || patch.mods.some((r) => r.target === "hatMachine" && r.amount)) return true;
+    const machine = HAT_MACHINES[locks?.hatMachine ?? patch.hatMachine];
+    return !!machine && (machine.original.includes(id) || machine.advanced.includes(id));
+  }
+  return true;
+}
 
 export function needsEngineWorklet(p: Patch) {
   if (isDrumEngine(p.engine)) return true;

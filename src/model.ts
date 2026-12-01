@@ -5,7 +5,8 @@ import { DYNAMIC_META, DYNAMIC_PARAMS, DYNAMIC_TARGETS, normalizeModulationPatch
 import { ENGINE_PARAMS, ENGINE_KEYS, ENGINE_TARGETS, ENGINE_DISCRETE, sampleSliceSelection, normalizeSampleLocks } from "./engine-config";
 import { KICK_PARAMS, KICK_TARGETS } from "./kick-config";
 import { SNARE_PARAMS, SNARE_TARGETS } from "./snare-config";
-import { makeKickSoundBank, makeSnareSoundBank, makeSoundBank } from "./factory-presets";
+import { HAT_PARAMS, HAT_TARGETS } from "./hat-config";
+import { makeHatSoundBank, makeKickSoundBank, makeSnareSoundBank, makeSoundBank } from "./factory-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
 import type { FmAlgorithm } from "./fm-config";
@@ -24,7 +25,8 @@ export type Engine =
   | "sampler"
   | "physical"
   | "kicks"
-  | "snare";
+  | "snare"
+  | "hats";
 export type Wave = "sawtooth" | "square" | "triangle" | "sine";
 export type FilterType =
   | "lowpass"
@@ -81,6 +83,7 @@ export const BASE_PARAMS = {
   ...ENGINE_PARAMS,
   ...KICK_PARAMS,
   ...SNARE_PARAMS,
+  ...HAT_PARAMS,
   ...MODULATION_PARAMS,
   tune: [-24, 24, 0],
   unison: [1, 8, 1],
@@ -178,6 +181,7 @@ const TARGET_SPEC = {
   ...ENGINE_TARGETS,
   ...KICK_TARGETS,
   ...SNARE_TARGETS,
+  ...HAT_TARGETS,
   distortion: destination("Saturation drive", "Track FX"), chorus: destination("Modulation FX mix", "Track FX"), delay: destination("Delay mix", "Track FX"), delayTime: destination("Delay time", "Track FX"), feedback: destination("Delay feedback", "Track FX"), reverb: destination("Reverb mix", "Track FX"), reverbSize: destination("Reverb decay", "Track FX"),
   ...Object.fromEntries(Object.keys(MODULATION_PARAMS).filter(key=>key.startsWith("modEnv")).map(key=>[key,destination(MODULATION_LABELS[key],"Modulation envelopes",true)])) as Record<keyof typeof MODULATION_PARAMS,ReturnType<typeof destination>>,
   pitch: destination("Pitch", "Global"),
@@ -690,7 +694,13 @@ export const ENGINES: {
     id: "snare",
     label: "LKTRN Snare",
     short: "SNARE",
-    description: "Sieben Snare-Machines mit FM, Resonanzmodellen, Rauschen und Hybrid-Anschlag.",
+    description: "Zehn Machines für Snares, Rimshots und Clap mit FM, Resonanzmodellen und Rauschen.",
+  },
+  {
+    id: "hats",
+    label: "LKTRN Hats",
+    short: "HATS",
+    description: "Dreizehn Machines für Hi-Hats, Cymbals, Ride, Cowbells und metallische Percussion.",
   },
 ];
 export const NOTES = [
@@ -978,6 +988,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   makePatch({ name: "Coupled bow chamber", engine: "physical", excitation: "bow", bowPressure: .55, bowSpeed: .35, stringCoupling: .35, stringStiffness: .16, pickupPosition: .28, bodyFrequency: 360, bodyQ: 2.8, pickHardness: .35, damping: .998, attack: .1, sustain: .8, release: 1.1, cutoff: 7200, mods: [] }),
   ...makeKickSoundBank(makePatch),
   ...makeSnareSoundBank(makePatch),
+  ...makeHatSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({
   name: "Init preset",

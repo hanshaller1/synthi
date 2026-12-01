@@ -3,20 +3,21 @@ import type { Patch } from "./model";
 type SnareControl = {
   label: string;
   range: readonly [number, number, number];
-  unit?: "time" | "st" | "hz";
+  unit?: "time" | "st" | "hz" | "phase" | "number";
   options?: readonly string[];
 };
 const control = (label: string, range: SnareControl["range"], unit?: SnareControl["unit"]): SnareControl =>
   ({ label, range, unit });
 const machineNames = [
   "SD BASIC", "SD VINTAGE", "SD FM", "SD NATURAL", "SD CLASSIC", "SD HARD", "SD ACOUSTIC",
+  "RS HARD", "RS CLASSIC", "CP VINTAGE",
 ] as const;
 const modulatorWaves = ["Sine", "Triangle", "Sawtooth", "Square"];
 
 // Syntakt OS 1.42, Appendix A. The manual describes the controls and their
 // couplings. These ranges are PHASE's calibration in musical/physical units.
 export const SNARE_CONTROLS = {
-  snareMachine: { ...control("Machine", [0, 6, 0]), options: machineNames },
+  snareMachine: { ...control("Machine", [0, machineNames.length - 1, 0]), options: machineNames },
   snareTune: control("Tune", [-36, 36, 0], "st"),
   snareSweep: control("Pitch sweep", [0, 1, .34]),
   snarePunch: control("Punch", [0, 1, .34]),
@@ -71,12 +72,28 @@ export const SNARE_CONTROLS = {
   snareImpactMix: control("Impact PCM / noise mix", [0, 1, .32]),
   snareRattleDensity: control("Snare rattle density", [0, 1, .45]),
   snareBodyResonance: control("Body resonance", [-1, 1, 0]),
+  snareRimTune1: control("Oscillator 1 tune", [-36, 36, 0], "st"),
+  snareRimTune2: control("Oscillator 2 tune", [-36, 36, 14], "st"),
+  snareRimWave1: { ...control("Oscillator 1 waveform", [0, 3, 0]), options: modulatorWaves },
+  snareRimWave2: { ...control("Oscillator 2 waveform", [0, 3, 1]), options: modulatorWaves },
+  snareRimNoiseDecay: control("Noise decay", [.003, .65, .041], "time"),
+  snareRimPhaseStart: control("Phase start", [0, 1, 0], "phase"),
+  snareRimPhaseOffset: control("Phase offset", [0, 1, 0], "phase"),
+  snareClapSpacing: control("Spacing / crunch", [0, 127, 44], "number"),
+  snareClapBalance: control("Noise / FM body balance", [0, 127, 34], "number"),
+  snareClapBody: control("Body character", [0, 1, .41]),
+  snareClapBodyEnv: control("Body envelope", [.004, 1.5, .15], "time"),
+  snareClapHits: { ...control("Clap hit count", [0, 5, 2]), options: ["2", "3", "4", "5", "6", "7"] },
+  snareClapHitSpacing: control("Hit spacing offset", [-1, 1, 0]),
+  snareClapJitter: control("Timing jitter", [0, 1, 0]),
+  snareClapBodyPitch: control("Body pitch", [-24, 24, 0], "st"),
+  snareClapStereo: control("Stereo scatter", [0, 1, 0]),
 } satisfies Record<string, SnareControl>;
 
 export type SnareParam = keyof typeof SNARE_CONTROLS;
 type MachineControl = Exclude<SnareParam, "snareMachine">;
 const machine = (index: number, original: readonly MachineControl[], advanced: readonly MachineControl[]) =>
-  ({ name: machineNames[index], original: ["snareTune", ...original] as readonly MachineControl[], advanced });
+  ({ name: machineNames[index], original: index === 8 ? original : ["snareTune", ...original] as readonly MachineControl[], advanced });
 
 // Machine indices and control IDs are part of patch, project and MIDI data.
 export const SNARE_MACHINES = [
@@ -101,6 +118,15 @@ export const SNARE_MACHINES = [
   // TUNE, NDEC, NLEV, BDEC, HOLD, IMP, SDEP, OVER
   machine(6, ["snareNoiseDecay", "snareNoiseLevel", "snareBodyDecay", "snareHold", "snareImpact", "snareSweepDepth", "snareOverdrive"],
     ["snareImpactMix", "snareRattleDensity", "snareNoiseAttack", "snareBodyResonance"]),
+  // TUNE, STIM, SDEP, DEC, TICK, NLEV, OVER
+  machine(7, ["snareSweepTime", "snareSweepDepth", "snareDecay", "snareTick", "snareNoiseLevel", "snareOverdrive"],
+    ["snareRimNoiseDecay", "snareNoiseColor", "snareTickDuration", "snareRimPhaseStart"]),
+  // TUN1, TUN2, BAL, DEC, TICK, NLEV, OVER
+  machine(8, ["snareRimTune1", "snareRimTune2", "snareOscBalance", "snareDecay", "snareTick", "snareNoiseLevel", "snareOverdrive"],
+    ["snareRimWave1", "snareRimWave2", "snareOsc1Decay", "snareOsc2Decay", "snareRimNoiseDecay", "snareRimPhaseOffset"]),
+  // TUNE, SPCR, PNCH, DEC, BAL, BODY, BENV, OVER
+  machine(9, ["snareClapSpacing", "snarePunch", "snareDecay", "snareClapBalance", "snareClapBody", "snareClapBodyEnv", "snareOverdrive"],
+    ["snareClapHits", "snareClapHitSpacing", "snareClapJitter", "snareNoiseColor", "snareClapBodyPitch", "snareClapStereo"]),
 ] as const;
 
 const keys = Object.keys(SNARE_CONTROLS) as SnareParam[];
@@ -112,13 +138,14 @@ export const SNARE_TARGETS = Object.fromEntries(keys.map((key) => {
   const machines = key === "snareMachine" ? [] : SNARE_MACHINES.filter(({ original, advanced }) =>
     original.includes(key) || advanced.includes(key));
   return [key, { label: (machines.length === 1 ? machines[0].name : "Snare") + " · " + label,
-    group: "LKTRN Snare", trigger: options !== undefined }];
+    group: "LKTRN Snare", trigger: options !== undefined || key === "snareRimPhaseStart" || key === "snareRimPhaseOffset" }];
 })) as Record<SnareParam, { label: string; group: string; trigger: boolean }>;
 
 export const snareTail = .012;
 export const snareImpactDuration = .038;
 export const snareDecayFactor = (offset: number) => 2 ** (1.5 * offset);
 export const snareSnapDuration = .023;
+export const snareClapMaxGap = .046;
 
 /** Upper bound for scheduling. The worklet can finish sooner in live audio. */
 export function snareDuration(p: Patch, live = false) {
@@ -133,6 +160,10 @@ export function snareDuration(p: Patch, live = false) {
       snareSnapDuration * snareDecayFactor(upper("snareSnapDecay"))) + snareTail;
     case 5: return Math.max(body, noise, upper("snareTickDuration")) + snareTail;
     case 6: return Math.max(upper("snareHold") + upper("snareBodyDecay"), noise, snareImpactDuration) + snareTail;
+    case 7: return Math.max(body, upper("snareRimNoiseDecay"), upper("snareTickDuration")) + snareTail;
+    case 8: return Math.max(upper("snareRimNoiseDecay"), .011,
+      body * snareDecayFactor(Math.max(upper("snareOsc1Decay"), upper("snareOsc2Decay")))) + snareTail;
+    case 9: return Math.max(upper("snareClapBodyEnv"), body) + (p.snareClapHits + 1) * snareClapMaxGap + snareTail;
     default: return Math.max(body, noise) + snareTail;
   }
 }

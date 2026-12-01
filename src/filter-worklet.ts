@@ -6,6 +6,7 @@ import { engineProcessor } from "./engine-worklet";
 import { drumDsp } from "./drum-dsp";
 import { kickProcessor } from "./kick-worklet";
 import { snareProcessor } from "./snare-worklet";
+import { hatProcessor } from "./hat-worklet";
 import { sampleProcessor } from "./sample-worklet";
 import { advancedFilterProcessor } from "./advanced-filter-worklet";
 import { fmProcessor } from "./fm-worklet";
@@ -96,7 +97,7 @@ export function prepareFilterWorklet(context: Context): Promise<void> {
   // Classic and multimode filters still work in contexts without AudioWorklet.
   if (!context.audioWorklet) return Promise.resolve();
   const url = URL.createObjectURL(
-    new Blob([processor, spectralProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor], { type: "text/javascript" }),
+    new Blob([processor, spectralProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, hatProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor], { type: "text/javascript" }),
   );
   const pending = context.audioWorklet
     .addModule(url)

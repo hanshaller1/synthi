@@ -10,9 +10,10 @@ import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
-import { ENGINE_KEYS, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
-import { KICK_DISCRETE, kickDuration } from "./kick-config";
-import { SNARE_DISCRETE, snareDuration } from "./snare-config";
+import { DRUM_DISCRETE, ENGINE_KEYS, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
+import { kickDuration } from "./kick-config";
+import { snareDuration } from "./snare-config";
+import { hatDuration } from "./hat-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -1109,7 +1110,8 @@ export class SynthEngine {
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
     let oneShotDuration = p.engine === "kicks" ? kickDuration(p)
-      : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext) : undefined;
+      : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
+      : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext) : undefined;
     if (p.engine === "fm") {
       const fm = new FmSource(c, p);
       fmSource = fm;
@@ -2093,7 +2095,7 @@ export class SynthEngine {
     };
     this.voices.push(voice);voice.setModulationReporting(this.observedModulationTrack===track);
     if (busGates.length) this.renderParaOwnership(track, start);
-    if (p.engine === "snare" && c instanceof AudioContext) {
+    if ((p.engine === "snare" || p.engine === "hats") && c instanceof AudioContext) {
       let activeLayers = engineSources.length;
       for (const source of engineSources) source.addEventListener("ended", () => {
         if (--activeLayers === 0 && !voice.stolen && this.voices.includes(voice)) voice.release(c.currentTime);
@@ -2420,7 +2422,7 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   for (const key of Object.keys(migrated) as Param[])
     if (LOCK_PARAMS.includes(key) && !Object.hasOwn(DYNAMIC_META,key))
       p[key] = clamp(migrated[key]!, PARAMS[key][0], PARAMS[key][1]);
-  for (const key of [...KICK_DISCRETE, ...SNARE_DISCRETE]) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
+  for (const key of DRUM_DISCRETE) if (migrated[key] !== undefined) p[key] = Math.round(p[key]);
   const dynamic=Object.fromEntries(Object.entries(migrated).filter(([id])=>Object.hasOwn(DYNAMIC_META,id)));
   p=setParameters(p,dynamic);
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
@@ -2517,6 +2519,7 @@ export async function renderProject(
       let audibleGate=n.gate;
       if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
       if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
+      if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

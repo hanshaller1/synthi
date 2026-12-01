@@ -1,7 +1,6 @@
 import EngineExtensions from "./EngineExtensions";
 import { DrumControls, DrumMachineSelect } from "./DrumEditor";
-import { isDrumEngine } from "./engine-config";
-import { ENGINE_OPTIONS, isSampleLoop } from "./engine-config";
+import { ENGINE_OPTIONS, isDrumEngine, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useMemo, useState } from "react";
@@ -134,6 +133,7 @@ export default function SourceEditor({
   const basic: Record<Patch["engine"], ReactNode> = {
     kicks: null,
     snare: null,
+    hats: null,
     subtractive: (
       <>
         {knob("detune", "Detune", cents)}
@@ -188,6 +188,7 @@ export default function SourceEditor({
   const extra: Record<Patch["engine"], ReactNode> = {
     kicks: null,
     snare: null,
+    hats: null,
     subtractive: (
       <>
         {knob("osc2Tune", "Osc 2 tune", semitone, false, 1)}

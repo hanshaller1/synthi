@@ -1,4 +1,4 @@
-import { SNARE_MACHINES, snareDecayFactor, snareImpactDuration, snareSnapDuration, snareTail } from "./snare-config";
+import { SNARE_MACHINES, SNARE_TARGETS, snareClapMaxGap, snareDecayFactor, snareImpactDuration, snareSnapDuration, snareTail } from "./snare-config";
 import type { Patch } from "./model";
 import { PARAMS } from "./model";
 
@@ -10,7 +10,8 @@ export function snareProcessorOptions(patch: Patch) {
 const descriptors = [...new Set([...SNARE_MACHINES.flatMap(({ original, advanced }) => [...original, ...advanced]), ...commonKeys])]
   .map((name) => {
     const [minValue, maxValue, defaultValue] = PARAMS[name];
-    return { name, minValue, maxValue, defaultValue, automationRate: name === "snareModWave" ? "k-rate" : "a-rate" };
+    const trigger = name !== "noise" && name !== "noiseColor" && SNARE_TARGETS[name].trigger;
+    return { name, minValue, maxValue, defaultValue, automationRate: trigger ? "k-rate" : "a-rate" };
   });
 
 export const snareProcessor = `
@@ -19,20 +20,18 @@ const snareDecayFactor = ${snareDecayFactor.toString()};
 const snareImpactDuration = ${snareImpactDuration};
 const snareSnapDuration = ${snareSnapDuration};
 const snareTail = ${snareTail};
-const snareRegister = [1.46, 1.53, 1.34, 1.46, 1.28, 1.49, 1.49];
+const snareClapMaxGap = ${snareClapMaxGap};
+const snareRegister = [1.46, 1.53, 1.34, 1.46, 1.28, 1.49, 1.49, 2.85, 3.04, 2.13];
 const snareModeRatios = [1.48, 2.13, 2.85, 3.73, 4.86];
 const snareModeWeights = [.36, .29, .20, .14, .10];
 const snareSine = (phase) => Math.sin(drumTau * phase);
-const snarePole = (hz) => 1 - drumExp(drumTau * Math.min(drumMaxHz, hz), sampleRate);
+const snarePole = drumPole;
 const snareStep = (hz) => Math.min(drumMaxHz, hz) * drumSeconds;
 const snareMix = (a, b, amount) => a + (b - a) * amount;
 const snareOffset = (base, offset) => offset < 0 ? base * (1 + offset) : snareMix(base, 1, offset);
 const snareAdvance = (phase, step) => phaseEngineFract(phase + step);
-const snareDecayStep = (duration) => drumSeconds / Math.max(drumSeconds, duration);
-const snareEnv = (progress) => {
-  const level = Math.max(0, 1 - progress);
-  return level * level * level * level;
-};
+const snareDecayStep = drumDecayStep;
+const snareEnv = drumEnvelope;
 const snarePunch = (body, punch) => drumDrive(body * (1 + .85 * punch), .72 * punch);
 
 // Original synthesized PCM. The strike's shell and stick bands are separate
@@ -104,6 +103,18 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     this.dc = 0;
     this.dcIn = 0;
     this.dcPole = 1 - snarePole(9);
+    if (machine === 9) {
+      this.clapIndex = 0;
+      this.clapProgress = 0;
+      this.clapAges = new Float64Array(7);
+      this.clapJitter = 0;
+      this.clapBodyAge = 0;
+      this.clapTailAge = 0;
+      this.clapLow = 0;
+      this.side = 0;
+      this.sideIn = 0;
+      this.sideDc = 0;
+    }
     this.port.onmessage = ({ data }) => {
       if (data === "dispose") {
         this.disposed = true;
@@ -117,10 +128,10 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const c = this.control;
     const machine = this.machine;
     const reference = p.frequency * drumRatio(p.pitch / 100);
-    const base = phaseEngineClamp(reference * snareRegister[machine] * drumRatio(p.snareTune), 18, drumMaxHz);
+    const base = phaseEngineClamp(reference * snareRegister[machine] * drumRatio(p.snareTune ?? 0), 18, drumMaxHz);
     let pitch = base;
     c.body = snareDecayStep(p.snareDecay ?? p.snareBodyDecay);
-    c.noise = snareDecayStep(p.snareNoiseDecay ?? p.snareBasicNoiseDecay ?? p.snareDecay);
+    c.noise = snareDecayStep(p.snareNoiseDecay ?? p.snareBasicNoiseDecay ?? p.snareRimNoiseDecay ?? p.snareDecay);
 
     switch (machine) {
       case 0:
@@ -175,13 +186,45 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
         c.noisePole = snarePole(p.snareNoiseFilter);
         c.snap = snareDecayStep(p.snareTickDuration);
         break;
-      default:
+      case 6:
         pitch = drumSweep(base, p.snareSweepDepth, t, .016);
         c.second = snareStep(base * 1.646);
         c.hold = snareDecayStep(p.snareHold);
         c.rattle = (74 + 314 * p.snareRattleDensity) * drumSeconds;
         c.membrane = .24 + .21 * p.snareBodyResonance;
         break;
+      case 7:
+        pitch = drumSweep(base, p.snareSweepDepth, t, p.snareSweepTime);
+        c.second = snareStep(pitch * 1.618);
+        c.snap = snareDecayStep(p.snareTickDuration);
+        if (!this.frames) {
+          this.phase = p.snareRimPhaseStart;
+          this.second = phaseEngineFract(p.snareRimPhaseStart + .17);
+        }
+        break;
+      case 8:
+        pitch = base * drumRatio(p.snareRimTune1);
+        c.second = snareStep(base * drumRatio(p.snareRimTune2));
+        c.body = snareDecayStep(p.snareDecay * snareDecayFactor(p.snareOsc1Decay));
+        c.partial = snareDecayStep(p.snareDecay * snareDecayFactor(p.snareOsc2Decay));
+        c.snap = snareDecayStep(.011);
+        if (!this.frames) this.second = p.snareRimPhaseOffset;
+        break;
+      default: {
+        const character = p.snareClapBody;
+        const spacing = p.snareClapSpacing / 127;
+        c.clapSpacing = .004 + .020 * spacing;
+        c.clapBurst = .004 + .014 * spacing;
+        c.clapCrunch = Math.max(0, (p.snareClapSpacing - 64) / 63);
+        c.clapPunch = p.snarePunch * drumExp(t, .044);
+        c.clapPole = snarePole(phaseEngineClamp(3900 * base / 279, 660, 14600));
+        c.clapBody = snareDecayStep(p.snareClapBodyEnv);
+        pitch = base * drumRatio(p.snareClapBodyPitch);
+        c.second = snareStep(pitch * (1.34 + 3.2 * character));
+        c.clapIndex = .3 + 1.25 * character;
+        c.clapFeedback = .34 * character;
+        break;
+      }
     }
     c.primary = snareStep(pitch);
   }
@@ -290,6 +333,66 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     return .78 * membrane * body + p.snareNoiseLevel * rattle * this.noiseEnvelope(t) + p.snareImpact * impact;
   }
 
+  rim(body, noise, t) {
+    const p = this.p;
+    const c = this.control;
+    const hard = this.machine === 7;
+    const first = phaseEngineWave(hard ? 0 : p.snareRimWave1, this.phase, c.primary) * body;
+    const second = phaseEngineWave(hard ? 1 : p.snareRimWave2, this.second, c.second)
+      * (hard ? body : snareEnv(this.partialAge));
+    this.second = snareAdvance(this.second, c.second);
+    const shell = hard ? .71 * first + .39 * second + .24 * first * second
+      : snareMix(first, second, p.snareOscBalance);
+    const white = noise - .76 * this.noiseLow;
+    const tick = (.66 * snareSine((hard ? 2880 : 2070) * t) + white * .3) * snareEnv(this.snapAge);
+    const wires = this.color(white, p.snareNoiseColor ?? 0) * this.noiseEnvelope(t);
+    return shell + .69 * p.snareTick * tick + .69 * p.snareNoiseLevel * wires;
+  }
+
+  clap(noise) {
+    const p = this.p;
+    const c = this.control;
+    const hits = p.snareClapHits + 2;
+    const last = this.clapIndex === hits - 1;
+    const gap = Math.min(snareClapMaxGap, c.clapSpacing * (1 + .68 * p.snareClapHitSpacing)
+      * (1 + .34 * this.clapJitter * p.snareClapJitter));
+    let burst = 0;
+    let spread = 0;
+    const lastAge = this.clapAges[this.clapIndex];
+    for (let i = 0; i <= this.clapIndex; i++) {
+      const age = this.clapAges[i];
+      if (age < c.clapBurst) {
+        const hit = snareEnv(age / c.clapBurst) * drumSmooth(Math.min(1, age / .0007));
+        burst += hit;
+        spread += hit * (i % 2 ? .72 : -.72);
+      }
+      this.clapAges[i] += drumSeconds;
+    }
+    const tail = last ? drumSmooth(Math.min(1, lastAge / .002)) * snareEnv(this.clapTailAge) : 0;
+    const color = this.color(noise, p.snareNoiseColor);
+    this.clapLow += c.clapPole * (color - this.clapLow);
+    const filtered = (this.clapLow - .68 * this.noiseLow) * (1 + .82 * c.clapCrunch);
+    const grain = drumDrive(filtered, c.clapCrunch * .72);
+    const air = grain * (.93 * burst + .7 * tail);
+    const op = snareSine(this.second + this.feedback * c.clapFeedback);
+    this.feedback = op;
+    const body = snareSine(this.phase + op * c.clapIndex * snareEnv(this.clapBodyAge * 1.9))
+      * snareEnv(this.clapBodyAge);
+    this.second = snareAdvance(this.second, c.second);
+    const airLevel = Math.min(1, (127 - p.snareClapBalance) / 63);
+    const bodyLevel = Math.min(1, p.snareClapBalance / 64);
+    this.side = p.snareClapStereo * airLevel * (grain * .93 * spread + .27 * (noise - this.clapLow) * tail);
+    this.clapBodyAge += c.clapBody;
+    if (last) this.clapTailAge += c.body;
+    this.clapProgress += drumSeconds / gap;
+    if (!last && this.clapProgress >= 1) {
+      this.clapIndex++;
+      this.clapProgress = 0;
+      this.clapJitter = drumWhite(drumRandom(this.seed));
+    }
+    return snarePunch(air * airLevel + .72 * body * bodyLevel, c.clapPunch);
+  }
+
   color(noise, amount) {
     return amount >= 0 ? noise - .9 * amount * this.noiseLow
       : snareMix(noise, 1.75 * this.noiseLow, -amount * .92);
@@ -317,12 +420,15 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       case 3: value = this.natural(body, noise, t); break;
       case 4: value = this.classic(body, noise, t); break;
       case 5: value = this.hard(body, noise, t); break;
-      default: value = this.acoustic(body, noise, t);
+      case 6: value = this.acoustic(body, noise, t); break;
+      case 7:
+      case 8: value = this.rim(body, noise, t); break;
+      default: value = this.clap(noise);
     }
     this.phase = snareAdvance(this.phase, this.bodyStep);
     const drive = p.snareOverdrive;
     if (drive > 0) {
-      if (machine >= 2) value += .22 * drive * value * value / (1 + value * value);
+      if (machine >= 2 && machine !== 9) value += .22 * drive * value * value / (1 + value * value);
       value = drumDrive(value, drive);
     }
     if (p.noise > 0) {
@@ -331,7 +437,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       this.extraLow += this.extraColorPole * (white - this.extraLow);
       const color = p.noiseColor;
       const colored = color >= 0 ? white - color * this.extraLow : white + color * (white - 2 * this.extraLow);
-      value += .1 * colored * p.noise * Math.max(body, snareEnv(this.noiseAge),
+      value += .1 * colored * p.noise * Math.max(machine === 9 ? snareEnv(this.clapTailAge) : body, snareEnv(this.noiseAge),
         c.partial ? snareEnv(this.partialAge) : 0);
     }
     // Integrate running envelopes so a live decay/hold change never moves
@@ -341,12 +447,15 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     this.noiseAge += c.noise;
     if (c.partial) this.partialAge += c.partial;
     if (c.snap) this.snapAge += c.snap;
-    return value * drumSmooth(Math.min(1, t / .00036));
+    const onset = drumSmooth(Math.min(1, t / .00036));
+    if (machine === 9) this.side *= onset;
+    return value * onset;
   }
 
   process(_inputs, outputs, parameters) {
     if (this.disposed) return false;
     const out = outputs[0][0];
+    const right = outputs[0][1];
     if (!out) return true;
     const active = parameters.active;
     if (active.length === 1 && active[0] === 0) return !this.started;
@@ -364,15 +473,24 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
           this.update(t);
         }
         const c = this.control;
+        const clapActive = this.machine === 9 && (this.clapIndex < this.p.snareClapHits + 1
+          || this.clapTailAge < 1 || this.clapBodyAge < 1);
         if (this.bodyAge < 1 || this.noiseAge < 1 || c.partial && this.partialAge < 1 || c.snap && this.snapAge < 1
-          || this.machine === 6 && t < snareImpactDuration) {
+          || this.machine === 6 && t < snareImpactDuration || clapActive) {
           value = this.render(t);
         } else this.tailFrames = 1;
       }
       const dc = value - this.dcIn + this.dcPole * this.dc;
       this.dc = dc;
       this.dcIn = value;
-      out[i] = .86 * dc * (this.tailFrames ? 1 - this.tailFrames * drumSeconds / snareTail : 1);
+      const fade = .86 * (this.tailFrames ? 1 - this.tailFrames * drumSeconds / snareTail : 1);
+      if (right) {
+        const side = this.tailFrames ? 0 : this.side;
+        this.sideDc = side - this.sideIn + this.dcPole * this.sideDc;
+        this.sideIn = side;
+        out[i] = (dc + this.sideDc) * fade;
+        right[i] = (dc - this.sideDc) * fade;
+      } else out[i] = dc * fade;
       this.frames++;
       if (this.tailFrames && ++this.tailFrames * drumSeconds >= snareTail) {
         this.port.postMessage("ended");

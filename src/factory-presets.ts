@@ -1,6 +1,8 @@
 import type { Engine, Patch } from "./model";
 import { KICK_MACHINES, KICK_VOICE_DEFAULTS } from "./kick-config";
 import { SNARE_MACHINES, SNARE_VOICE_DEFAULTS } from "./snare-config";
+import { HAT_MACHINES } from "./hat-config";
+import type { DrumEngine } from "./engine-config";
 
 type Recipe = Partial<Patch> & { name: string };
 type EightSounds = readonly [Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe, Recipe];
@@ -9,7 +11,7 @@ const motion = { ...room, modulationMode: true };
 const echo = { ...room, delayMode: true };
 
 /** Hand-authored timbres. Separate recipes keep the original demo preset indices stable. */
-const recipes: Record<Exclude<Engine, "sampler" | "kicks" | "snare">, EightSounds> = {
+const recipes: Record<Exclude<Engine, "sampler" | DrumEngine>, EightSounds> = {
   subtractive: [
     { name: "SUB · Rounded foundation", wave: "square", wave2: "triangle", mix: .22, pulseWidth: .42, sub: .3, cutoff: 720, filterAmount: 2.4, filterDecay: .22, filterSustain: 0, voiceMode: "mono", sustain: .3, release: .14 },
     { name: "SUB · Amber brass", wave: "sawtooth", wave2: "sawtooth", detune: 7, mix: .5, cutoff: 2100, filterAmount: 1.5, filterAttack: .07, filterDecay: .4, filterSustain: .4, attack: .04, sustain: .75, release: .32 },
@@ -119,6 +121,9 @@ const snareRecipes = [
   { snareTune: 1, snareDetune: 7, snareSnap: .51, snareNoiseDecay: .26, snareOverdrive: .08 },
   { snareTune: -2, snareSweepDepth: 21, snareSweepTime: .013, snareTick: .55, snareOverdrive: .22 },
   { snareTune: -2, snareBodyDecay: .32, snareHold: .012, snareImpact: .73, snareNoiseLevel: .71 },
+  { snareTune: 1, snareDecay: .17, snareSweepDepth: 17, snareTick: .61, snareNoiseLevel: .24, snareOverdrive: .1 },
+  { snareRimTune1: 0, snareRimTune2: 16, snareOscBalance: .39, snareDecay: .16, snareTick: .3, snareNoiseLevel: .18 },
+  { snareClapSpacing: 57, snareClapBalance: 40, snarePunch: .53, snareDecay: .34, snareClapBodyEnv: .18 },
 ] satisfies readonly Partial<Patch>[];
 
 export function makeSnareSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
@@ -127,5 +132,30 @@ export function makeSnareSoundBank(make: (recipe: Partial<Patch>) => Patch): Pat
     sub: 0, level: .65, filterAmount: 0, mods: [],
     ...SNARE_VOICE_DEFAULTS,
     ...snareRecipes[snareMachine],
+  }));
+}
+
+const hatRecipes = [
+  { hatDecay: .37, hatNoiseColor: .18, hatOverdrive: .07 },
+  { hatDecay: .44, hatTune: 3, hatOverdrive: .14 },
+  { hatDecay: .58, hatNoiseColor: .25 },
+  { hatDecay: .64, hatTune: -2, hatOverdrive: .05 },
+  { hatDecay: .43, hatTone: .27, hatTransientDecay: .035 },
+  { hatDecay: .52, hatOsc2: 453, hatOsc5: 992, hatOverdrive: .06 },
+  { hatDecay: .62, hatShimmer: 17, hatRadio: 6, hatMod: .57 },
+  { hatDecay: .68, hatTone: .17, hatNoiseColor: .1 },
+  { hatDecay: .59, hatTransientDecay: .064, hatTone: .31 },
+  { hatDecay: .74, hatRideType: 1, hatHit: .67, hatWash: .57 },
+  { hatDecay: .54, hatDetune: 8, hatOverdrive: .09 },
+  { hatDecay: .53, hatTune: -1, hatDetune: 11 },
+  { hatDecay: .43, hatSweep: .46, hatInharmonicity: .52, hatOverdrive: .12 },
+] satisfies readonly Partial<Patch>[];
+
+export function makeHatSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
+  return HAT_MACHINES.map(({ name }, hatMachine) => make({
+    name: "HAT · " + name, engine: "hats", hatMachine,
+    sub: 0, level: .65, filterAmount: 0, mods: [],
+    ...SNARE_VOICE_DEFAULTS,
+    ...hatRecipes[hatMachine],
   }));
 }

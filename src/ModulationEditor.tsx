@@ -314,7 +314,7 @@ export default function ModulationEditor({
                     {Object.entries(MOD_TARGETS)
                       .filter(
                         ([id, m]) => m.group === group && visibleFmTarget(id) &&
-                (id === r.target || visibleDrumTarget(id, patch.engine)),
+                        (id === r.target || visibleDrumTarget(id, patch, locks)),
                       )
                       .map(([id, m]) => (
                         <option

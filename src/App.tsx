@@ -8,6 +8,7 @@ import { filterPatchEdits, needsAdvancedFilter } from "./filter-config";
 import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
 import { randomizeKickPatch } from "./kick-config";
 import { randomizeSnarePatch } from "./snare-config";
+import { randomizeHatPatch } from "./hat-config";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
@@ -935,7 +936,8 @@ export default function App() {
   };
   const randomizePatch = () => {
     checkpoint();
-    changePatch(patch.engine === "kicks" ? randomizeKickPatch(patch) : patch.engine === "snare" ? randomizeSnarePatch(patch) : {
+    changePatch(patch.engine === "kicks" ? randomizeKickPatch(patch)
+      : patch.engine === "snare" ? randomizeSnarePatch(patch) : patch.engine === "hats" ? randomizeHatPatch(patch) : {
       cutoff: 200 + Math.random() * 7000,
       resonance: Math.random() * 8,
       shape: Math.random(),
@@ -2211,7 +2213,7 @@ export default function App() {
             </section>
             <section>
               <h3>Sequence & lock</h3>
-              <p>Ein Klick schaltet den Step an oder aus. Shift-Klick oder Rechtsklick öffnet die Trig-Bearbeitung.</p>
+              <p>Ein Klick schaltet den Step an oder aus. <kbd>Strg</kbd> + Klick wählt den Step aus.</p>
               <p>
                 <kbd>Shift</kbd> + Klick oder Rechtsklick: Step und Parameter-Locks direkt bearbeiten. Lock-Werte mit dem Maus-Slider oder als Zahl einstellen.
               </p>
@@ -2270,14 +2272,14 @@ export default function App() {
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
               <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Die Machine-Regler stehen direkt unter der Auswahl. Character enthält die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
-              <p><b>LKTRN Snare</b> bietet sieben Snare-Machines mit derselben Bedienung. Für jede Machine gibt es ein Factory-Preset.</p>
+              <p><b>LKTRN Snare</b> bietet sieben Snares, zwei Rimshots und einen Clap. <b>LKTRN Hats</b> enthält dreizehn Machines für Hi-Hats, Cymbals, Ride, Cowbells und metallische Percussion. Für jede Machine gibt es ein Factory-Preset.</p>
               <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
             <section>
               <h3>Make it yours</h3>
               <p>
-                Neun Engines: Subtractive, Wavetable, FM, Additive, Ring/AM,
-                Granular, Sampler, Physical und LKTRN Kicks. Für jede Kick-Machine gibt es ein Factory-Preset.
+                Elf Engines: Subtractive, Wavetable, FM, Additive, Ring/AM,
+                Granular, Sampler, Physical, LKTRN Kicks, LKTRN Snare und LKTRN Hats.
               </p>
               <p>
                 Granular und Sampler enthalten eine interne Textur. Eigene 32

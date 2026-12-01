@@ -3,6 +3,7 @@ import { ENGINE_KEYS, ENGINE_PARAMS, ENGINE_TRIGGER, engineOwner } from "./engin
 import { PARAMS } from "./model";
 import { kickProcessorOptions } from "./kick-worklet";
 import { snareProcessorOptions } from "./snare-worklet";
+import { hatProcessorOptions } from "./hat-worklet";
 import type { Param, Patch } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -163,7 +164,8 @@ export class EngineSource extends EventTarget {
   readonly keys: readonly Param[];
   constructor(private context: Context, p: Patch, sample?: AudioBuffer, velocity = 1) {
     super();
-    const drum = p.engine === "kicks" ? kickProcessorOptions(p) : p.engine === "snare" ? snareProcessorOptions(p) : undefined;
+    const drum = p.engine === "kicks" ? kickProcessorOptions(p) : p.engine === "snare" ? snareProcessorOptions(p)
+      : p.engine === "hats" ? hatProcessorOptions(p) : undefined;
     this.keys = drum?.keys ?? (sample ? SAMPLE_DSP_KEYS : ENGINE_DSP_KEYS);
     const options: Record<string, unknown> = { engine: p.engine, wave: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave), wave2: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave2), excitation: p.excitation, seed: Math.floor(Math.random() * 0x7fffffff), sampleLoop: p.sampleLoop, velocity };
     const evicted: string[] = [];
@@ -180,9 +182,11 @@ export class EngineSource extends EventTarget {
       } else { bank.buffers.delete(sample); bank.buffers.set(sample, entry); }
       options.sampleKey = entry.id; options.sampleRate = sample.sampleRate;
     }
-    const processor = p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice" : sample ? "phase-sample-player" : "phase-engine-voice";
+    const processor = p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice"
+      : p.engine === "hats" ? "phase-hat-voice-" + p.hatMachine : sample ? "phase-sample-player" : "phase-engine-voice";
+    const stereo = sample || (p.engine === "snare" && p.snareMachine === 9);
     this.node = new AudioWorkletNode(context, processor, {
-      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [sample ? 2 : 1],
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [stereo ? 2 : 1],
       processorOptions: drum ? { ...drum, seed: options.seed } : options,
     });
     for (const id of evicted) this.node.port.postMessage({ drop: id });

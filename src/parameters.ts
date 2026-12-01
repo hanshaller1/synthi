@@ -2,6 +2,7 @@ import { GRAIN_CONTROL_SET } from "./grain-tools";
 import { FX_PARAMETERS, FX_PARAMETER_META } from "./fx-spec";
 import { KICK_CONTROLS, isKickParameter } from "./kick-config";
 import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
+import { HAT_CONTROLS, isHatParameter } from "./hat-config";
 import { PARAMS, MOD_TARGETS } from "./model";
 import type { Modulation, Numbers, Param, Patch } from "./model";
 import { DYNAMIC_META, getParameter, isDynamicParameter, normalizeModulationPatch, setParameters } from "./parameter-spec";
@@ -12,7 +13,9 @@ export const PARAMETER_REGISTRY = Object.fromEntries(Object.entries(PARAMS).map(
   const target=MOD_TARGETS[id as Param];
   const scale=FX_PARAMETER_META[id]?.log||min>0&&max/min>=100?"log":"linear";
   const meta:ParameterMeta=DYNAMIC_META[id as keyof typeof DYNAMIC_META]??{min,max,default:fallback,label:FX_PARAMETER_META[id]?.label??target.label,group:FX_PARAMETER_META[id]?.group??target.group,trigger:target.trigger,scale,scope:FX_PARAMETERS.has(id as Param)?"fx":/^(macro|random|modEnv)/.test(id)?"generator":"voice"};
-  const drumOptions = isKickParameter(id) ? KICK_CONTROLS[id].options : isSnareParameter(id) ? SNARE_CONTROLS[id].options : undefined;
+  const drumOptions = isKickParameter(id) ? KICK_CONTROLS[id].options
+    : isSnareParameter(id) ? SNARE_CONTROLS[id].options
+    : isHatParameter(id) ? HAT_CONTROLS[id].options : undefined;
   if (drumOptions) return [id, { ...meta, options: drumOptions.map((label, value) => ({ label, value })) }];
   if(GRAIN_CONTROL_SET.has(id))return [id,{...meta,evaluation:"grain"}];
   if(meta.canonical){const canonical=PARAMS[meta.canonical as Param];return [id,{...meta,min:canonical[0],max:canonical[1],default:canonical[2],scale:FX_PARAMETER_META[meta.canonical]?.log?"log":"linear"}];}

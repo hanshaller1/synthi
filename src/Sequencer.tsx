@@ -707,7 +707,7 @@ export default function Sequencer(p: Props) {
                                 p.setStep(index);
                               };
                               const duration = stepLengthLabel(span, pat.division);
-                              const instructions = "Klick: Trig umschalten · Shift/Rechtsklick: Note & P-Locks";
+                              const instructions = "Klick: Trig umschalten · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks";
                               return (
                                 <button
                                   key={index}
@@ -720,6 +720,7 @@ export default function Sequencer(p: Props) {
                                   title={s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
                                   onClick={(e) => {
                                     selectStep();
+                                    if (e.ctrlKey) return;
                                     if (e.shiftKey) setEditorOpen(true);
                                     else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
                                   }}
