@@ -55,8 +55,10 @@ function MatrixDestination({ route, index, destinations, valid, onChange }: {
     </Select>
     <Select label={`Route ${index + 1} target`} value={waitingForTarget ? "" : route.target}
       onChange={(id) => { setDraft(undefined); onChange(id as ModTarget); }}>
-      {!category && <option value={route.target} disabled>{MOD_TARGETS[route.target].label} · Inaktiv</option>}
+      {!category && <option value={route.target} disabled>{MOD_TARGETS[route.target].label} · Außerhalb der aktuellen Auswahl</option>}
       {waitingForTarget && <option value="" disabled>Parameter auswählen</option>}
+      {category && category === destinations.fxAliases.get(route.target) &&
+        <option value={route.target}>{MOD_TARGETS[route.target].label} · Legacy</option>}
       {category?.sections.map(({ label, targets }) => {
         const options = targets.map(({ id, label: name, trigger }) => (
           <option value={id} key={id} disabled={!valid(id)}>{name}{trigger ? " · Anschlag" : ""}</option>
