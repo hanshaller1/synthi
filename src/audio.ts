@@ -27,8 +27,11 @@ import { MasterProcessor } from "./master-audio";
 import {
   TRACK_COUNT,
   LOCK_PARAMS,
+  audibleTracks,
   clamp,
+  layeredTracks,
   midiHz,
+  relationTargets,
   stepIndex,
 } from "./model";
 import { EffectRack, SharedFxPool, usesAdvancedEffects } from "./effects";
@@ -555,20 +558,19 @@ export class SynthEngine {
       this.context.currentTime,
       0.015,
     );
-    const solo = project.tracks.some((t) => t.solo);
-    project.tracks.forEach((t) => this.updateTrack(t, solo));
+    const audible = audibleTracks(project.tracks, this.previewTrack);
+    project.tracks.forEach((t) => this.updateTrack(t, audible[t.id]));
   }
   restore(project: Project) {
     this.trackPatches = [];
     this.update(project);
   }
-  updateTrack(track: Track, solo = false) {
+  updateTrack(track: Track, audible = !track.mute) {
     const p = track.patch,
       b = this.buses[track.id],
       t = this.context.currentTime,
       previous = this.trackPatches[track.id];
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
-    const audible = !track.mute && (this.previewTrack !== null ? track.id === this.previewTrack : (!solo || track.solo));
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
     // Locks may change without a patch edit; sequencer steps apply the policy.
     b.setSendPolicy(sendPolicy(track));
@@ -816,6 +818,98 @@ export class SynthEngine {
     voice.cleanupTimer = timer;
     this.cleanupTimers.add(timer);
   }
+  /** Ends a voice within a few milliseconds from `at` (voice limit, choke). */
+  private cutVoice(victim: Voice, at: number) {
+    victim.release(at);
+    victim.stolen = true;
+    holdParameter(victim.amp.gain, at, Math.max(EPS, victim.amp.gain.value));
+    victim.amp.gain.setTargetAtTime(EPS, at, .002);
+    victim.end = at + .015;
+    for (const source of victim.sources) {
+      try { source.stop(victim.end); } catch { /* Already finished. */ }
+    }
+    for (const gate of victim.gates) {
+      gate.cancelScheduledValues(at);
+      gate.setValueAtTime(0, victim.end);
+    }
+    if (victim.busGates.length) this.renderParaOwnership(victim.track, at);
+    this.queueCleanup(victim);
+  }
+  /** Upcoming choke instants per track, for voices planned after the choke. */
+  private chokeTimes = new Map<number, number[]>();
+  /** Live notes: the tracks a held note was layered onto, for its release. */
+  private heldLayers = new Map<string, number[]>();
+  private startTime(when: number) {
+    const c = this.context;
+    return controlFrame(Math.max(when, c.currentTime), c.sampleRate) / c.sampleRate;
+  }
+  /** A trig of `track` at `at` cuts the voices of the tracks it chokes that
+   * started before it. Voices starting together with the trig keep playing, so
+   * tracks choking each other do not silence a common step. */
+  private choke(track: number, at: number) {
+    const tracks = this.project?.tracks;
+    if (!tracks) return;
+    const now = this.context.currentTime, edge = at - .5 / this.context.sampleRate;
+    for (const target of relationTargets(tracks, track, "choke")) {
+      const times = (this.chokeTimes.get(target) ?? []).filter((time) => time > now - .05);
+      if (!times.includes(at)) times.push(at);
+      this.chokeTimes.set(target, times.sort((a, b) => a - b));
+      this.monoHeld[target] = [];
+      for (const voice of [...this.voices])
+        if (voice.track === target && !voice.stolen && voice.time < edge && voice.end > at) this.cutVoice(voice, at);
+    }
+  }
+  /** A voice planned before an already known choke of its track ends there. */
+  private applyChoke(voice: Voice) {
+    if (voice.stolen) return;
+    const edge = voice.time + .5 / this.context.sampleRate;
+    const at = this.chokeTimes.get(voice.track)?.find((time) => time > edge);
+    if (at !== undefined && at < voice.end) this.cutVoice(voice, at);
+  }
+  /** One trig of one track: chokes what it chokes, then sounds if the track is
+   * audible. `configure` also applies the trig's track-level values. */
+  trigger(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number, configure = false) {
+    const start = this.startTime(when);
+    this.choke(track, start);
+    if (!this.audible[track]) return undefined;
+    if (configure) this.scheduleTrack(track, patch, when);
+    const voice = this.noteOn(track, note, velocity, patch, start, duration);
+    this.applyChoke(voice);
+    return voice;
+  }
+  /** Plays a trig of `track` with its track relations: the tracks it layers
+   * play the same note with their own sound, and each playing track chokes
+   * its choke targets. Without `duration` the note is held until release().
+   * `played` reports every track that sounded. */
+  play(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number,
+    options: { configure?: boolean; played?: (track: number) => void } = {}) {
+    const tracks = this.project?.tracks;
+    const ids = tracks?.[track] ? layeredTracks(tracks, track) : [track];
+    let failure: unknown;
+    const held: number[] = [];
+    for (const id of ids) {
+      const sound = id === track ? patch : this.trackPatches[id];
+      if (!sound) continue;
+      try {
+        if (this.trigger(id, note, velocity, sound, when, duration, options.configure)) {
+          held.push(id);
+          options.played?.(id);
+        }
+      } catch (error) {
+        // A layer that cannot play must not silence the others.
+        failure ??= error;
+      }
+    }
+    if (duration === undefined) this.heldLayers.set(`${track}:${note}`, held.filter((id) => id !== track));
+    if (failure !== undefined) throw failure;
+  }
+  /** Releases a held note of `track`, with the layers it was played on. */
+  release(track: number, note: number, when = this.context.currentTime) {
+    const key = `${track}:${note}`, layers = this.heldLayers.get(key) ?? [];
+    this.heldLayers.delete(key);
+    this.noteOff(track, note, when);
+    for (const id of layers) this.noteOff(id, note, when);
+  }
   noteOn(
     track: number,
     note: number,
@@ -900,22 +994,7 @@ export class SynthEngine {
         old.released = true;
         this.queueCleanup(old);
       }
-    const stealVoice = (victim: Voice) => {
-      victim.release(start);
-      victim.stolen = true;
-      holdParameter(victim.amp.gain, start, Math.max(EPS, victim.amp.gain.value));
-      victim.amp.gain.setTargetAtTime(EPS, start, .002);
-      victim.end = start + .015;
-      for (const source of victim.sources) {
-        try { source.stop(victim.end); } catch { /* Already finished. */ }
-      }
-      for (const gate of victim.gates) {
-        gate.cancelScheduledValues(start);
-        gate.setValueAtTime(0, victim.end);
-      }
-      if (victim.busGates.length) this.renderParaOwnership(victim.track, start);
-      this.queueCleanup(victim);
-    };
+    const stealVoice = (victim: Voice) => this.cutVoice(victim, start);
     // Steal order: voices already in their release first (the one furthest
     // into it first), then held voices from the oldest.
     sounding.sort((a, b) => {
@@ -2224,6 +2303,8 @@ export class SynthEngine {
   panic(track?: number) {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.panic(this.context.currentTime);}
     const now = this.context.currentTime;
+    if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); }
+    else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); }
     this.monoHeld = this.monoHeld.map((notes, i) =>
       track === undefined || i === track ? [] : notes,
     );
@@ -2439,11 +2520,12 @@ export class Transport {
         this.uiQueue.push(event.head);
         if (event.configure) this.engine.scheduleTrack(track.id, track.patch, at);
       }
-      if (!event.note || track.mute || (project.tracks.some((t) => t.solo) && !track.solo)) continue;
+      // Mute stops a track's trigs. A track that is silent only because another
+      // track is soloed still plays its layers and chokes, see play().
+      if (!event.note || track.mute) continue;
       const n = event.note, patch = n.locks ? lockedPatch(track.patch, n.locks) : n.patch;
-      this.engine.scheduleTrack(track.id, patch, at);
-      this.engine.noteOn(track.id, n.note, n.velocity, patch, at, n.gate);
-      this.onNote(track.id, n.note, n.velocity, at, n.gate);
+      this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
+        configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, n.gate) });
     }
     this.uiQueue.sort((a, b) => a.time - b.time);
     while (this.uiQueue.length && this.uiQueue[0].time <= now) this.onStep(this.uiQueue.shift()!);
@@ -2517,9 +2599,11 @@ export async function renderProject(
     seconds = bars * 4 * quarter,
     ticks = bars * 32;
   const events: PendingEvent[] = [];
+  const audible = audibleTracks(project.tracks);
   let end = seconds;
   for (const track of project.tracks) {
-    if (track.mute || (project.tracks.some((t) => t.solo) && !track.solo)) continue;
+    // Muted tracks have no trigs; tracks silenced by solo still layer and choke.
+    if (track.mute) continue;
     const pat = track.patterns[project.activePattern], chance: ChanceState = new Map();
     let tick = 0, position = 0;
     while (tick < ticks) {
@@ -2529,9 +2613,13 @@ export async function renderProject(
       position += frame.advance;
       tick += 32 / pat.division * frame.advance;
       for (const n of frame.notes) {
-        const patch = lockedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
-        events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: track.id, patch,
-          note: { track: track.id, note: n.note, velocity: n.velocity, patch, at, gate } });
+        const locked = lockedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
+        // The trig also plays the tracks it layers, each with its own sound.
+        for (const id of layeredTracks(project.tracks, track.id)) {
+          const patch = id === track.id ? locked : project.tracks[id].patch;
+          events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
+            note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate } });
+        }
       }
     }
   }
@@ -2544,10 +2632,11 @@ export async function renderProject(
     clock.expression("tempo",project.tempo,0);clock.event({type:"clockReset",at:0});clocks.set(track.id,clock);
   }
   events.sort((a,b)=>triggerEventOrder(a,b,planningContext.sampleRate));
-  for(const event of events)clocks.get(event.track)!.update(event.patch,event.at,true);
+  const sounding=events.filter(event=>audible[event.track]);
+  for(const event of sounding)clocks.get(event.track)!.update(event.patch,event.at,true);
   let planningId=0;
   try {
-    for(const event of events){
+    for(const event of sounding){
       const clock=clocks.get(event.track)!;
       clock.update(event.patch,event.at,true);
       const n=event.note;if(!n)continue;
@@ -2597,7 +2686,7 @@ export async function renderProject(
     for (const event of events) {
       engine.scheduleTrack(event.track, event.patch, event.at);
       const n = event.note;
-      if (n) engine.noteOn(n.track, n.note, n.velocity, n.patch, n.at, n.gate);
+      if (n) engine.trigger(n.track, n.note, n.velocity, n.patch, n.at, n.gate);
     }
     engine.finishScheduling();
     return await ctx.startRendering();

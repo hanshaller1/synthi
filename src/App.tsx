@@ -1,6 +1,7 @@
 import { ModulationProvider } from "./modulation-ui";
 import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
 import InstrumentRack from "./InstrumentRack";
+import TrackRelations from "./TrackRelations";
 import { parameterEdits, PARAMETER_REGISTRY } from "./parameters";
 import { normalizeTrackSampleLocks } from "./model";
 import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
@@ -69,6 +70,9 @@ import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
 import {
   TRACK_COUNT,
+  RELATION_KINDS,
+  relationSources,
+  relationTargets,
   MAX_STEPS,
   SCALES,
   ENGINES,
@@ -353,7 +357,7 @@ export default function App() {
     for (const key of [...recordedNotes.current.keys()]) finishRecordingRef.current(key);
     for (const key of pendingNotes.current.keys()) {
       const [which, note] = key.split(":").map(Number);
-      engineRef.current?.noteOff(which, note);
+      engineRef.current?.release(which, note);
     }
     midiRef.current.panic();
     latchedNotes.current.clear();
@@ -525,7 +529,7 @@ export default function App() {
       if (latched) {
         latchedNotes.current.delete(key);
         finishRecordingRef.current(key);
-        engineRef.current?.noteOff(which, note);
+        engineRef.current?.release(which, note);
         if (latched.sendMidi) midiRef.current.send([0x80 + which, note, 0]);
       }
       pendingNotes.current.set(key, token);
@@ -534,7 +538,7 @@ export default function App() {
         if (pendingNotes.current.get(key) !== token) return;
         const p = projectRef.current,
           t = p.tracks[which];
-        engine.noteOn(which, note, velocity, t.patch);
+        engine.play(which, note, velocity, t.patch);
         setActiveNotes((prev) => new Set(prev).add(note));
         liveVoices.current.set(note, which);
         const midi = midiRef.current;
@@ -584,7 +588,7 @@ export default function App() {
       latchedNotes.current.delete(`${which}:${note}`);
       finishRecordingRef.current(`${which}:${note}`);
       pendingNotes.current.delete(`${which}:${note}`);
-      engineRef.current?.noteOff(which, note);
+      engineRef.current?.release(which, note);
       if (sendMidi) midiRef.current.send([0x80 + which, note, 0]);
       if (![...pendingNotes.current.keys()].some((key) => key.endsWith(`:${note}`))) {
         setActiveNotes((prev) => {
@@ -1539,6 +1543,12 @@ export default function App() {
               onRandom={randomizePatch}
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
+              relationCount={RELATION_KINDS.reduce((sum, kind) => sum + relationTargets(project.tracks, track, kind, false).length + relationSources(project.tracks, track, kind, false).length, 0)}
+              relations={<TrackRelations tracks={project.tracks} index={track} patch={patch} onSelect={selectTrack}
+                onChange={(which, kind, relation) => {
+                  checkpoint();
+                  changeTrack(which, { relations: { ...projectRef.current.tracks[which].relations, [kind]: relation } });
+                }} />}
             />
           )}
           {view === "master" && (
@@ -1555,7 +1565,7 @@ export default function App() {
               onMode={changeMode}
               onRestorePiano={restorePiano}
               onNotes={(which, notes) => { checkpoint(); changePattern(which, { notes }); }}
-              onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.noteOn(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
+              onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
               onUndo={undo} onRedo={redo}
               noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
               getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
@@ -2233,6 +2243,8 @@ export default function App() {
               </p>
               <p>Doppelklick auf einen Drehregler setzt ihn auf den Standardwert. Ein Klick auf den angezeigten Wert oder Enter öffnet die numerische Eingabe.</p>
               <p>Das <b>?</b> im Titel von Klangquelle, Filter und Amplifier erklärt das Panel und alle Einstellungen der gewählten Machine.</p>
+              <p><b>Relations</b> (Synthesizer-Register): <b>Layering</b> lässt einen Track bei jedem Trig weitere Tracks mitspielen, <b>Choke</b> schneidet andere Tracks sofort ab. Gilt für Step- und Piano-Roll-Tracks und das Live-Spiel. Icons im Rack: gefüllt = Master bzw. chokt, umrandet = Slave bzw. wird gechoked, gestrichelt = ausgeschaltet.</p>
+              <p>Gestrichelte, hohle Tracks mit <b>FREI</b> sind unbenutzt. Gemutete Tracks sind geschlossen, abgeblendet und schraffiert.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>

@@ -612,6 +612,29 @@ export const AMP_HELP: readonly HelpSection[] = [
   ] },
 ];
 
+export const RELATION_HELP: readonly HelpSection[] = [
+  { title: "Layering", intro: "Ein Trig des Master-Tracks löst die gewählten Slave-Tracks mit aus.", items: [
+    { name: "Was mitkommt", text: "Note, Velocity und Länge (Gate) des Trigs, auch Retrigs, Microtiming, Chance und Conditions, so wie sie beim Master ausgelöst werden. Jeder Slave klingt mit seinem eigenen Sound, Level und seinen eigenen Effekten." },
+    { name: "Parameter-Locks", text: "Bleiben beim Master. Ein Slave spielt seinen eigenen Sound, als hätte er einen Trig ohne Locks." },
+    { name: "Ketten", text: "Ein Slave gibt den Trig an seine eigenen Layer weiter. Jeder Track spielt pro Trig höchstens einmal, auch wenn sich Tracks gegenseitig layern." },
+    { name: "Eigene Pattern", text: "Slaves spielen ihr eigenes Pattern weiterhin; die gelayerten Trigs kommen hinzu." },
+    { name: "Live", text: "Das Keyboard und MIDI-Noten auf einem Master spielen den ganzen Stack; beim Loslassen enden alle Layer der Note." },
+  ] },
+  { title: "Choke", intro: "Ein Trig des Tracks schneidet die gewählten Tracks innerhalb weniger Millisekunden ab, klickfrei und sample-genau zum Trig.", items: [
+    { name: "Typischer Einsatz", text: "Geschlossene Hi-Hat schneidet die offene ab. Für eine Choke-Gruppe, in der jeder jeden beendet, die Tracks gegenseitig eintragen." },
+    { name: "Gleichzeitige Noten", text: "Noten, die exakt mit dem Trig starten, klingen weiter. So löschen sich gegenseitig chokende Tracks auf einem gemeinsamen Step nicht aus." },
+    { name: "Step und Piano Roll", text: "Choke wirkt in beiden Modi, als Auslöser wie als Ziel, und beim Live-Spiel. In der Piano Roll ergeben sich daraus z. B. Hi-Hats, die dort programmiert sind, oder ein Bass, der eine Fläche kurz abreißt." },
+    { name: "Effekte", text: "Es werden nur die Stimmen beendet. Hall- und Delay-Fahnen des Ziel-Tracks klingen aus." },
+    { name: "Mit Layering", text: "Ein gelayerter Trig ist ein echter Trig des Slaves: Er chokt dessen Choke-Ziele ebenfalls." },
+  ] },
+  { title: "Mute, Solo und Anzeige", items: [
+    { name: "Mute", text: "Ein gemuteter Track löst nichts aus: kein Layering, kein Choke. Mute auf dem Master stummt damit den ganzen Stack; ein gemuteter Slave fällt nur selbst weg." },
+    { name: "Solo", text: "Solo auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen ihre Relations weiter aus – ein solo gehörter Slave klingt deshalb so wie im Mix." },
+    { name: "AN / AUS", text: "Schaltet eine Relation des Tracks ab, ohne die Ziele zu vergessen – praktisch für A/B-Vergleiche." },
+    { name: "Rack-Icons", text: "Gefüllte Icons: der Track ist Layer-Master bzw. chokt andere. Umrandete Icons: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
+  ] },
+];
+
 /** Folds operator, oscillator, slot and voice numbers of a machine control's
  * full name into a MACHINE_TERMS key; `who` names the numbered part. */
 export function machineTermKey(label: string): { key: string; who?: string } {

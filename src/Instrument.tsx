@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { PanelHelp } from "./HelpDialog";
 import ModulationEditor from "./ModulationEditor";
 import { MOD_SOURCES } from "./modulation-spec";
@@ -54,6 +54,9 @@ type Props = {
   onRandom: () => void;
   onPreset: (offset: number) => void;
   onSample: (file: File, slot?: TwinSlot) => void;
+  /** Content of the track relations tab and the number of its relations. */
+  relations: ReactNode;
+  relationCount: number;
 };
 const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[id,m.label])) as Record<ModSource,string>;
 const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
@@ -192,6 +195,7 @@ export default function Instrument(props: Props) {
             { id: "synth", label: "Synthesis" },
             { id: "modulation", label: "Modulation" },
             { id: "effects", label: "Effects" },
+            { id: "relations", label: "Relations" },
           ].map((t) => (
             <button
               key={t.id}
@@ -203,6 +207,9 @@ export default function Instrument(props: Props) {
               {t.label}
               {t.id === "modulation" && p.mods.length > 0 && (
                 <small>{p.mods.length}<span className="sr-only"> Modulationsrouten</span></small>
+              )}
+              {t.id === "relations" && props.relationCount > 0 && (
+                <small>{props.relationCount}<span className="sr-only"> Track Relations</span></small>
               )}
             </button>
           ))}
@@ -320,6 +327,7 @@ export default function Instrument(props: Props) {
         </>
       )}
       {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
+      {tab === "relations" && props.relations}
       {tab === "effects" && (
         <FxRack
           patch={p}

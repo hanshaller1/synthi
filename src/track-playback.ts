@@ -1,5 +1,5 @@
 import { SynthEngine, lockedPatch } from "./audio";
-import { clamp, makeStep, pianoRange, shouldTrigger } from "./model";
+import { clamp, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
 import type { Pattern, PianoNote, Project } from "./model";
 import { effectiveSwing, swingOffset, triggerEventOrder } from "./swing";
 import type { Swing } from "./swing";
@@ -32,6 +32,11 @@ export class TrackPlayback {
   onNote: (track: number, note: number, velocity: number, at: number, gate: number) => void = () => {};
 
   constructor(private engine: SynthEngine, private getProject: () => Project) {}
+
+  /** Stops the previewed track and the tracks it layers. */
+  private silence() {
+    for (const id of layeredTracks(this.getProject().tracks, this.track)) this.engine.panic(id);
+  }
 
   private currentSegment() {
     const now = this.engine.context.currentTime;
@@ -148,7 +153,7 @@ export class TrackPlayback {
         range.start !== previousRange.start || range.end !== previousRange.end || range.loop !== previousRange.loop ||
         p.tempo !== this.tempo) {
       this.onSilence();
-      this.engine.panic(this.track);
+      this.silence();
       this.rebase(position.step, position.absolute, current.cycle);
     } else {
       const swingChanged = swing.amount !== this.swing.amount || swing.resolution !== this.swing.resolution;
@@ -161,7 +166,7 @@ export class TrackPlayback {
     const endTime = (s: Segment) => s.at + (s.end - s.from) * s.unit;
     if (endTime(last) < now - .15 && range.loop) {
       this.onSilence();
-      this.engine.panic(this.track);
+      this.silence();
       this.rebase(range.start, last.absolute + last.end - last.from, last.cycle + 1);
       last = this.segments[this.segments.length - 1];
     }
@@ -179,9 +184,8 @@ export class TrackPlayback {
       if (track.mute || !shouldTrigger({ ...makeStep(), on: true, probability: 1, condition: n.condition }, event.segment.cycle, this.fill, () => 0)) continue;
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));
-      this.engine.scheduleTrack(this.track, patch, at);
-      this.engine.noteOn(this.track, n.note, n.velocity, patch, at, gate);
-      this.onNote(this.track, n.note, n.velocity, at, gate);
+      this.engine.play(this.track, n.note, n.velocity, patch, at, gate, {
+        configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, gate) });
     }
     this.onPosition(this.track, Math.floor(this.position(this.track)!.step));
     while (this.segments.length > 1 && this.segments[1].at <= now) this.segments.shift();
@@ -204,7 +208,7 @@ export class TrackPlayback {
     this.pending = [];
     this.segments = [];
     this.swingChanges = [];
-    if (this.track >= 0) this.engine.panic(this.track);
+    if (this.track >= 0) this.silence();
   }
   stop(notify = true) {
     if (this.state !== "stopped") this.onSilence();
