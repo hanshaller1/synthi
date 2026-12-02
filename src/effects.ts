@@ -3,8 +3,8 @@ import { WorkletRack } from "./worklet-rack";
 import { fxValues } from "./fx-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
 import { clamp } from "./model";
-import { IdleWatch, SharedFxPool } from "./fx-share";
-import type { FxSharing, SharedEngine } from "./fx-share";
+import { IdleWatch, SharedFxPool, silenceOutput } from "./fx-share";
+import type { FxSharing, SharedEngine, ShareSender } from "./fx-share";
 export { SharedFxPool };
 import type { FxSlot, Param, Patch } from "./model";
 type Context = AudioContext | OfflineAudioContext;
@@ -400,11 +400,11 @@ function sharedFxTail(slot: FxSlot, mode: string, v: Values) {
 /** One shared legacy reverb/delay instance with fixed settings. */
 class SharedFx implements SharedEngine {
   readonly input: GainNode;
-  users = 0;
+  readonly senders = new Set<ShareSender>();
   lastUse = 0;
   tail: number;
   private graph: FxGraph;
-  constructor(c: Context, public key: string, readonly slot: FxSlot, readonly mode: string, v: Values, output: AudioNode, at: number) {
+  constructor(private c: Context, public key: string, readonly slot: FxSlot, readonly mode: string, private v: Values, private output: AudioNode, at: number) {
     this.graph = createFxGraph(c, slot, mode, at);
     // Fixed settings take effect immediately, without a live-edit glide.
     this.graph.apply(v, (param, value) => { param.value = value; });
@@ -415,12 +415,17 @@ class SharedFx implements SharedEngine {
   }
   /** Retune a privately used instance (e.g. while a knob is dragged). */
   retune(v: Values, set: FxSetter) {
+    this.v = v;
     this.tail = sharedFxTail(this.slot, this.mode, v);
     this.graph.apply(v, set);
   }
+  silent = false;
+  silence(at: number, silent: boolean) { this.silent = silent; silenceOutput(this.graph.gate.gain, at, silent); }
+  clone() { return new SharedFx(this.c, this.key, this.slot, this.mode, this.v, this.output, this.c.currentTime); }
   dispose() { this.graph.dispose(); }
 }
-type SendLink = { engine: SharedFx; send: GainNode; watch: IdleWatch };
+/** `value`: the send level last set. */
+type SendLink = ShareSender & { engine: SharedFx; send: GainNode; watch: IdleWatch; value: number };
 
 /** One serial legacy FX slot. Its processing graph exists only while the
  * stage is switched on: it is built on activation and removed after it has
@@ -454,6 +459,18 @@ class FxStage {
   private links = new Map<SharedFx, SendLink>();
   private current?: SendLink;
   private sendMute?: GainNode;
+  /** The track is not muted (its sends follow the bus mute/solo gain). */
+  private audible = true;
+  private sendLevel(link: SendLink, value: number, at: number, off: boolean) {
+    link.value = value;
+    this.sharing?.pool.sending(link.engine, link, value > 0 && this.audible, at, off);
+  }
+  /** Mute/solo: a muted track stops its share of shared instances, see SharedFxPool. */
+  setAudible(audible: boolean, at: number) {
+    if (audible === this.audible) return;
+    this.audible = audible;
+    for (const link of this.links.values()) this.sharing?.pool.sending(link.engine, link, link.value > 0 && audible, at, true);
+  }
   constructor(
     private c: Context,
     readonly slot: FxSlot,
@@ -519,6 +536,7 @@ class FxStage {
       const send = link === target ? mix : 0;
       const sendChanged = changed(link.send.gain, send);
       set(link.send.gain, send);
+      this.sendLevel(link, send, at, !enabled);
       if (sendChanged) link.watch.activity.record(at, send > 0, !scheduled);
       link.watch.plan();
     }
@@ -530,7 +548,7 @@ class FxStage {
     const current = this.current;
     // A privately used instance follows edits in place, so dragging a knob
     // does not leave a trail of instances with their tails behind.
-    if (current && this.links.has(current.engine) && current.engine.users === 1 && current.engine.mode === mode && !sharing.pool.has(key)) {
+    if (current && this.links.has(current.engine) && current.engine.senders.size === 1 && current.engine.mode === mode && !sharing.pool.has(key)) {
       sharing.pool.rekey(current.engine, key);
       current.engine.retune(v, set);
       return current;
@@ -542,12 +560,23 @@ class FxStage {
       sharing.level.connect(this.sendMute.gain);
       this.input.connect(this.sendMute);
     }
-    const engine = sharing.pool.acquire(key, () => new SharedFx(this.c, key, this.slot, mode, v, sharing.pool.output, at));
     const send = this.c.createGain();
     send.gain.value = 0;
-    this.sendMute.connect(send).connect(engine.input);
-    const link: SendLink = { engine, send, watch: new IdleWatch(this.c, () => STAGE_TEARDOWN_SECONDS, () => this.unlink(link)) };
-    this.links.set(engine, link);
+    this.sendMute.connect(send);
+    const link = {
+      send, value: 0, sending: false, stoppedAt: -Infinity, signalEnd: () => sharing.signalEnd(this.slot),
+      watch: new IdleWatch(this.c, () => STAGE_TEARDOWN_SECONDS, () => this.unlink(link)),
+      rebind: (previous: SharedEngine, fresh: SharedEngine) => {
+        this.links.delete(previous as SharedFx);
+        try { send.disconnect(previous.input); } catch { /* Already detached. */ }
+        send.connect(fresh.input);
+        link.engine = fresh as SharedFx;
+        this.links.set(link.engine, link);
+      },
+    } as SendLink;
+    link.engine = sharing.pool.acquire(key, () => new SharedFx(this.c, key, this.slot, mode, v, sharing.pool.output, at), link);
+    send.connect(link.engine.input);
+    this.links.set(link.engine, link);
     return (this.current = link);
   }
   private unlink(link: SendLink) {
@@ -556,7 +585,8 @@ class FxStage {
     if (this.current === link) this.current = undefined;
     this.previous.delete(link.send.gain);
     link.send.disconnect();
-    this.sharing?.pool.release(link.engine, link.watch.activity.last?.at ?? this.c.currentTime);
+    try { this.sendMute?.disconnect(link.send); } catch { /* Already detached. */ }
+    this.sharing?.pool.release(link.engine, link.watch.activity.last?.at ?? this.c.currentTime, link);
   }
   /** Switch off without touching dry/wet, used when another rack takes over
    * (its input is faded out upstream). */
@@ -569,6 +599,8 @@ class FxStage {
     // levels are unchanged.
     this.previous.delete(this.feed.gain);
     for (const link of this.links.values()) {
+      // The rack's output fades out, as before; so does a private instance.
+      this.sendLevel(link, 0, at, true);
       link.watch.activity.record(at, false, false);
       link.watch.plan();
       this.previous.delete(link.send.gain);
@@ -688,6 +720,9 @@ class LegacyEffectRack {
   suspend(at: number) {
     for (const stage of Object.values(this.stages)) stage.suspend(at);
   }
+  setAudible(audible: boolean, at: number) {
+    for (const stage of Object.values(this.stages)) stage.setAudible(audible, at);
+  }
   /** Number of stages with a processing graph (diagnostics/benchmarks). */
   get builtStages() {
     return Object.values(this.stages).filter((stage) => stage.built).length;
@@ -729,13 +764,19 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);}
+    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
+      for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){
+        // A live switch replaces switches queued by steps planned before it.
+        if(!scheduled)gain.cancelScheduledValues(at);
+      }
       this.legacyOut.gain.setTargetAtTime(advanced?0:1,at,.008);
       this.legacyFeed.gain.setTargetAtTime(advanced?0:1,at,.008);
       this.advancedOut.gain.setTargetAtTime(advanced?1:0,at,.008);
-      if(advanced)this.legacy.suspend(at);
+      // The rack that is no longer used must stop completely, including its
+      // sends into shared instances, which bypass these output gains.
+      if(advanced)this.legacy.suspend(at);else this.worklet?.suspend(at);
     }
     return advanced;
   }
@@ -767,6 +808,9 @@ export class EffectRack {
    * (matrix v1) the bus panning, see SynthEngine. Otherwise a locked step
    * would turn the insert into a send and back. */
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;this.legacy.sendPolicy=policy;this.worklet?.setSendPolicy(policy);}
+  private audible=true;
+  /** Mute/solo of the track bus; shared instances stop with it, see SharedFxPool. */
+  setAudible(audible:boolean,at:number){this.audible=audible;this.legacy.setAudible(audible,at);this.worklet?.setAudible(audible,at);}
   private sendPolicy:Partial<Record<FxSlot,boolean>>={};
   /** Before the worklets are ready, a track patch for the worklet rack must
    * not build legacy graphs that are replaced once preparation completes.

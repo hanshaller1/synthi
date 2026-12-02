@@ -51,34 +51,78 @@ export class IdleWatch {
   }
 }
 
+/** A track's send into a shared instance. */
+export interface ShareSender {
+  /** Sends a level above 0 and is audible (not muted), see SharedFxPool.sending(). */
+  sending: boolean;
+  /** When it last stopped sending. */
+  stoppedAt: number;
+  /** From when the track's send input stays silent: its voices have ended and
+   * the effects before the send have rung out (Infinity while it plays). */
+  signalEnd(): number;
+  /** Moves this send from `previous` to the `fresh` instance. */
+  rebind(previous: SharedEngine, fresh: SharedEngine): void;
+}
 /** A shared effect instance: one per distinct setting, fed by track sends. */
 export interface SharedEngine {
   key: string;
   readonly slot: FxSlot;
   readonly mode: string;
   readonly input: AudioNode;
-  users: number;
+  /** The sends connected to this instance. */
+  readonly senders: Set<ShareSender>;
   lastUse: number;
   /** Seconds the instance keeps sounding after its last input. */
   tail: number;
+  /** Mutes (`true`) or restores the instance's output from `at`. */
+  silence(at: number, silent: boolean): void;
+  /** Whether silence(…, true) muted the output. */
+  readonly silent: boolean;
+  /** A new, empty instance with the same settings. */
+  clone(): SharedEngine;
   dispose(): void;
 }
+/** Output switch of a shared instance, see SharedEngine.silence(). */
+export function silenceOutput(gain: AudioParam, at: number, silent: boolean) {
+  gain.cancelScheduledValues(at);
+  gain.setTargetAtTime(silent ? 0 : 1, at, 0.015);
+  // setTargetAtTime only approaches 0; land on it so the output is silent.
+  if (silent) gain.setValueAtTime(0, at + 0.15);
+}
+/** Tracks share reverb/delay instances through these, see SharedFxPool.
+ * `level`: the bus mute/solo gain, `signalEnd`: ShareSender.signalEnd() of
+ * the track's send at `slot`. */
+export type FxSharing = { pool: SharedFxPool; level: AudioNode; signalEnd: (slot: FxSlot) => number };
 /** Shared send effects: one instance per distinct reverb/delay setting
- * instead of one per track. Instances live while used plus their tail. */
+ * instead of one per track. Instances live while used plus their tail.
+ *
+ * Switching an insert off or muting its track stops it at once, tail
+ * included. A shared instance does the same: when a track stops sending
+ * because of that (`cut`) and no other send has signal left in the instance,
+ * the instance is muted, or, while other tracks still send, replaced by an
+ * empty one for them. Only while another track's tail is mixed into the same
+ * instance does the stopped track's tail ring out, as it cannot be removed
+ * separately. A track moving its effect to the insert lets its tail ring out
+ * here, as the insert's would. */
 export class SharedFxPool {
   private engines = new Map<string, SharedEngine>();
   private timers = new Map<SharedEngine, number>();
+  /** The send whose stop muted an instance. */
+  private silencedBy = new Map<SharedEngine, ShareSender>();
+  /** Instances waiting for their release (also after a renewal). */
+  private retiring = new Set<SharedEngine>();
   constructor(private c: Context, readonly output: AudioNode) {}
   /** Number of running instances (diagnostics/benchmarks). */
   get size() { return this.engines.size; }
   has(key: string) { return this.engines.has(key); }
-  acquire<T extends SharedEngine>(key: string, create: () => T): T {
+  acquire<T extends SharedEngine>(key: string, create: () => T, sender: ShareSender): T {
     let engine = this.engines.get(key) as T | undefined;
     if (!engine) {
       engine = create();
       this.engines.set(key, engine);
     }
-    engine.users++;
+    engine.senders.add(sender);
+    this.retiring.delete(engine);
     const timer = this.timers.get(engine);
     if (timer !== undefined) { window.clearTimeout(timer); this.timers.delete(engine); }
     return engine;
@@ -89,28 +133,73 @@ export class SharedFxPool {
     engine.key = key;
     this.engines.set(key, engine);
   }
-  /** `until` is the time of the user's last signal; its tail must finish. */
-  release(engine: SharedEngine, until: number) {
-    engine.users = Math.max(0, engine.users - 1);
+  /** A track starts or stops sending, see the class comment. */
+  sending(engine: SharedEngine, sender: ShareSender, sending: boolean, at: number, cut: boolean) {
+    if (sender.sending === sending) return;
+    sender.sending = sending;
+    if (sending) {
+      if (!engine.silent) return;
+      // The same track resumes (e.g. unmuted): like an insert behind its
+      // mute, what is still ringing comes back. Another track starts empty.
+      if (this.silencedBy.get(engine) === sender) { engine.silence(at, false); this.silencedBy.delete(engine); }
+      else this.renew(engine, at);
+      return;
+    }
+    sender.stoppedAt = at;
+    if (!cut || engine.silent) return;
+    const others = [...engine.senders].filter((other) => other !== sender);
+    // Signal of another send that is still in the instance at `at`.
+    const ringing = others.some((other) => Math.min(other.sending ? Infinity : other.stoppedAt, other.signalEnd()) + engine.tail > at);
+    if (ringing) return;
+    if (others.some((other) => other.sending)) this.renew(engine, at);
+    else { engine.silence(at, true); this.silencedBy.set(engine, sender); }
+  }
+  /** Replaces an instance by an empty one with the same settings; the old one
+   * fades out with what it holds. */
+  private renew(engine: SharedEngine, at: number) {
+    const fresh = engine.clone();
+    fresh.lastUse = engine.lastUse;
+    if (this.engines.get(engine.key) === engine) this.engines.set(engine.key, fresh);
+    for (const sender of [...engine.senders]) { fresh.senders.add(sender); sender.rebind(engine, fresh); }
+    engine.senders.clear();
+    this.silencedBy.delete(engine);
+    engine.silence(at, true);
+    this.retire(engine, at + 0.2);
+  }
+  /** `until` is the time of the sender's last signal; its tail must finish. */
+  release(engine: SharedEngine, until: number, sender: ShareSender) {
+    engine.senders.delete(sender);
     engine.lastUse = Math.max(engine.lastUse, until);
+    if (engine.senders.size > 0) return;
+    // A muted instance has no audible tail left once its fade is over.
+    this.retire(engine, engine.lastUse + (engine.silent ? 0.2 : engine.tail));
+  }
+  private retire(engine: SharedEngine, end: number) {
     const c = this.c;
-    if (engine.users > 0 || !(c instanceof AudioContext)) return;
+    this.retiring.add(engine);
+    // Offline graphs are built before rendering and keep every instance.
+    if (!(c instanceof AudioContext)) return;
     const check = () => {
       this.timers.delete(engine);
-      if (engine.users > 0) return;
-      const remaining = engine.lastUse + engine.tail - c.currentTime;
+      if (engine.senders.size > 0) { this.retiring.delete(engine); return; }
+      const remaining = end - c.currentTime;
       if (remaining > 0) { this.timers.set(engine, window.setTimeout(check, remaining * 1000 + 10)); return; }
       if (this.engines.get(engine.key) === engine) this.engines.delete(engine.key);
+      this.silencedBy.delete(engine);
+      this.retiring.delete(engine);
       engine.dispose();
     };
+    const timer = this.timers.get(engine);
+    if (timer !== undefined) window.clearTimeout(timer);
     check();
   }
   dispose() {
     for (const timer of this.timers.values()) window.clearTimeout(timer);
     this.timers.clear();
-    for (const engine of this.engines.values()) engine.dispose();
+    const engines = new Set([...this.engines.values(), ...this.retiring]);
+    for (const engine of engines) engine.dispose();
     this.engines.clear();
+    this.retiring.clear();
+    this.silencedBy.clear();
   }
 }
-/** Tracks share reverb/delay instances through these, see SharedFxPool. */
-export type FxSharing = { pool: SharedFxPool; level: AudioNode };

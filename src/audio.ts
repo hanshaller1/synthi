@@ -339,6 +339,8 @@ export class SynthEngine {
   private sampleCache = new Map<string, AudioBuffer>();
   private sampleLoads = new Map<string, Promise<AudioBuffer>>();
   private trackPatches: (Patch | undefined)[] = [];
+  /** End of the last removed voice per track, see trackSignalEnd(). */
+  private lastVoiceEnd: number[] = [];
   private trackTempos: (number | undefined)[] = [];
   private project?: Project;
   private preparation?: { project: Project; promise: Promise<void> };
@@ -402,9 +404,21 @@ export class SynthEngine {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.sharedFx = new SharedFxPool(context, this.mixInput);
-    for (let i = 0; i < TRACK_COUNT; i++) this.buses.push(this.createBus());
+    for (let i = 0; i < TRACK_COUNT; i++) this.buses.push(this.createBus(i));
   }
-  private createBus(): Bus {
+  /** From when the send of `track` into a shared instance at `slot` carries no
+   * more signal: its voices have ended and the effects before that slot (the
+   * shared effect is the last switched-on one) have rung out. The bound is
+   * conservative, so another track's sound is never cut, see SharedFxPool. */
+  private trackSignalEnd(track: number, slot: FxSlot) {
+    let end = this.lastVoiceEnd[track] ?? -Infinity;
+    for (const voice of this.voices) if (voice.track === track) end = Math.max(end, voice.end);
+    if (end === -Infinity || end === Infinity) return end;
+    const patch = this.trackPatches[track];
+    if (!patch) return Infinity;
+    return end + effectTail({ ...patch, fxEnabled: { ...patch.fxEnabled, [slot]: false } }, this.tempo);
+  }
+  private createBus(track: number): Bus {
     const c = this.context,
       input = c.createGain(),
       level = c.createGain(),
@@ -430,7 +444,8 @@ export class SynthEngine {
       });
       meter = { splitter, channels };
     }
-    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: levelControl }), {
+    const signalEnd = (slot: FxSlot) => this.trackSignalEnd(track, slot);
+    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: levelControl, signalEnd }), {
       input,
       meter,
       paraFilter,
@@ -562,6 +577,7 @@ export class SynthEngine {
       b.levelControl.offset.cancelScheduledValues(t);
       b.levelControl.offset.setTargetAtTime(audible ? 1 : 0, t, 0.02);
     }
+    b.setAudible(audible, t);
     this.audible[track.id] = audible;
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
@@ -759,6 +775,7 @@ export class SynthEngine {
     const index = this.voices.indexOf(voice);
     if (index < 0) return;
     this.voices.splice(index, 1);
+    this.lastVoiceEnd[voice.track] = Math.max(this.lastVoiceEnd[voice.track] ?? -Infinity, Math.min(voice.end, this.context.currentTime));
     if (voice.busGates.length && !this.disposed) this.renderParaOwnership(voice.track);
     if (voice.cleanupTimer !== undefined) {
       window.clearTimeout(voice.cleanupTimer);
@@ -2278,6 +2295,10 @@ export type StepEvent = {
 type ScheduledNote = {
   track: number; note: number; velocity: number; patch: Patch;
   at: number; gate: number;
+  /** Live transport: the step's locks, applied to the track's patch as it is
+   * when the note is played, so edits made during the look-ahead (e.g.
+   * switching an effect off) are not undone by notes planned before them. */
+  locks?: Partial<Numbers>;
 };
 type PendingEvent = { at: number; nominalAt?:number; track: number; patch: Patch; configure?: boolean; note?: ScheduledNote; head?: StepEvent };
 export class Transport {
@@ -2400,9 +2421,8 @@ export class Transport {
         this.positions.set(track.id, frames);
         for (const n of frame.notes) {
           const at = Math.max(this.epoch, baseTime + n.offset * duration);
-          const patch = lockedPatch(track.patch, n.locks);
-          this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch,
-            note: { track: track.id, note: n.note, velocity: n.velocity, patch, at, gate: n.duration * duration } });
+          this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch: track.patch,
+            note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at, gate: n.duration * duration } });
         }
       }
     }
@@ -2420,9 +2440,9 @@ export class Transport {
         if (event.configure) this.engine.scheduleTrack(track.id, track.patch, at);
       }
       if (!event.note || track.mute || (project.tracks.some((t) => t.solo) && !track.solo)) continue;
-      const n = event.note;
-      this.engine.scheduleTrack(track.id, n.patch, at);
-      this.engine.noteOn(track.id, n.note, n.velocity, n.patch, at, n.gate);
+      const n = event.note, patch = n.locks ? lockedPatch(track.patch, n.locks) : n.patch;
+      this.engine.scheduleTrack(track.id, patch, at);
+      this.engine.noteOn(track.id, n.note, n.velocity, patch, at, n.gate);
       this.onNote(track.id, n.note, n.velocity, at, n.gate);
     }
     this.uiQueue.sort((a, b) => a.time - b.time);

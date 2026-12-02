@@ -1,3 +1,21 @@
+# Effekte nach dem Ausschalten weiter hörbar vom 02.12.2026
+
+Basis: GitHub-`main`, Commit `3d15ead`. Meldung: Nach dem Deaktivieren von Effekten waren sie weiter zu hören. Geprüft wurden Track-FX (Legacy und Worklet, Insert und gemeinsamer Send) und Master-FX.
+
+## Ursachen und Korrekturen
+
+- **Worklet-FX (fxVersion 2) liefen nach dem Ausschalten weiter (Hauptursache):** Waren alle Effekte eines Tracks aus, wechselte die Effektkette auf den nativen Pfad, ohne das Worklet-Rack zu benachrichtigen. Dessen Sends in den gemeinsamen Hall/Delay umgehen die ausgeblendete Rack-Ausgabe, deshalb blieb der Effekt in voller Stärke hörbar, auch für neue Noten. Das Rack schaltet jetzt beim Wechsel alle Stufen auf Bypass und schließt seine Sends.
+- **Sequencer-Vorausplanung schaltete Effekte wieder ein:** Bei laufendem Transport sind Schritte etwa 120 ms im Voraus mit dem damaligen Patch geplant. Ein Live-Ausschalten ersetzt jetzt zuvor geplante Werte (Worklet-Parameter, Rack-Umschaltung, Bypass), und Parameter-Locks werden erst beim Übergeben des Schritts auf den aktuellen Patch angewendet. Unveränderte Werte lassen geplante Locks bestehen.
+- **Fahnen gemeinsamer Instanzen:** Ein Insert endet beim Ausschalten sofort; ein gemeinsamer Send ließ die Fahne ausklingen, ebenso nach Stummschalten oder Solo eines anderen Tracks. Jetzt wird die Instanz stummgeschaltet oder, wenn andere Tracks weiter hineinsenden, für diese durch eine leere Instanz mit gleichen Einstellungen ersetzt. Liegt zu diesem Zeitpunkt noch Signal eines anderen Tracks in der Instanz (konservativ berechnet aus Stimmenende und Fahnen der vorherigen Effekte), bleibt sie unangetastet, damit dessen Klang nicht abgeschnitten wird; nur dann klingt die eigene Fahne aus.
+- **Master-FX:** Ausschalten einzelner Effekte und des ganzen Master-FX wirkt sofort, auch während einer Fahne. Kein Fehler gefunden.
+- Nebenbei: Freigegebene Sends wurden nicht vom Mute-Knoten getrennt (kleines Knotenleck bei langem Betrieb).
+
+## Verifikation
+
+Echtzeit-`AudioContext` in Chromium (Spitzenpegel am Master nach dem Ausschalten, jeweils während der Fahne und für spätere Noten): Track-Hall/Delay Legacy und Worklet, Insert und Send, Master-Hall/-Delay/alles aus: 0. Ausschalten während geplanter Sequencer-Schritte: 0. Zwei Tracks auf einer Instanz: der andere Track behält seinen Effekt, beide aus ergibt 0; Stummschalten, während ein zweiter, stiller Track dieselbe Instanz nutzt: vorher 0,0252, jetzt nur noch die 15-ms-Abblende des Mutes; hält der andere Track eine Note, bleibt seine Instanz unverändert. Alle Instanzen und ersetzten Instanzen werden wieder freigegeben. Offline-Vergleich gegen `9f27700` unverändert (−87 bis −142 dB). TypeScript-Build und `npm run build:pages`. Keine Testdateien oder Test-Abhängigkeiten; eine Hörprüfung war in der Cloud-Umgebung ohne Audioausgabe nicht möglich.
+
+---
+
 # Audio-Last: Knistern und Aussetzer vom 01.12.2026
 
 Basis: GitHub-`main`, Commit `9f27700` (Audio-Fix aus `fix/audio-dropouts`, per Fast-Forward übernommen). Ziel: Der Audio-Thread soll auch bei vielen Stimmen und Effekten seine Frist halten. Klang und Bedienung bleiben erhalten; bewusste Abweichungen sind unten genannt.
@@ -37,7 +55,7 @@ Offline-Renderings von `9f27700` und neuem Stand mit festem Zufalls-Seed, Differ
 
 - Ohne Modulation alle zwölf Demo-Engines −114 bis −148 dB, Demo-WAV-Export −125 dB, Lock-Projekt mit altem Stimmenlimit −124 dB (Rauschboden ca. −140 dB).
 - Hall/Delay als Send und als Insert, Legacy und Worklet −105 bis −142 dB; Room −87 dB durch das Kürzen unter −80 dB. Master-Hall −110 dB; das Master-Delay ist schon im Original nicht deterministisch (−20,5 dB zwischen zwei Original-Renderings), der neue Stand liegt auf diesem Boden.
-- Bewusste Unterschiede: Para-Akkorde modulieren den Filter nur noch einfach (Original = vierfache Tiefe bei vier Noten, Rest −50 dB). Das Stimmenlimit ersetzt bei dichten Sechzehnteln mit langen Releases ausklingende Stimmen (Lock-Export −65 dB). Native LFOs ohne die 3-ms-Glättung des Kernels: gegen `9f27700` −33 bis −105 dB, gegen die ungeglättete Referenz −97 bis −144 dB (reine Verzögerung bei stetigen Formen). Als Send klingt eine Fahne nach Stummschalten aus, und Live-Änderungen am Hall-/Delay-Mix wirken auf neues Signal.
+- Bewusste Unterschiede: Para-Akkorde modulieren den Filter nur noch einfach (Original = vierfache Tiefe bei vier Noten, Rest −50 dB). Das Stimmenlimit ersetzt bei dichten Sechzehnteln mit langen Releases ausklingende Stimmen (Lock-Export −65 dB). Native LFOs ohne die 3-ms-Glättung des Kernels: gegen `9f27700` −33 bis −105 dB, gegen die ungeglättete Referenz −97 bis −144 dB (reine Verzögerung bei stetigen Formen). Live-Änderungen am Hall-/Delay-Mix eines Sends wirken auf neues Signal. (Das Ausklingen nach Stummschalten ist seit dem 02.12.2026 behoben, siehe oben.)
 - Nebenbei behoben: Offline wurde bei einem gelockten Wechsel des Legacy-Effektalgorithmus der alte Graph vor der Überblendung entfernt; live wurde er 80 ms nach dem Planen statt nach der Überblendung abgebaut.
 
 ## Nicht umgesetzt

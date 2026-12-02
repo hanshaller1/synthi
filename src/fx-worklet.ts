@@ -86,12 +86,22 @@ export class WorkletFxStage {
   private reporting=false;
   constructor(private context:AudioContext|OfflineAudioContext,readonly slot:FxSlot){this.input=this.output=new AudioWorkletNode(context,`phase-track-effect-${slot}`,{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{slot,telemetry:false}});this.input.port.onmessage=({data})=>{if(this.reporting)this.reading=data;};}
   setReporting(enabled:boolean){if(this.reporting===enabled)return;this.reporting=enabled;this.reading=undefined;this.input.port.postMessage({type:"telemetry",enabled});}
-  update(p:Patch,at:number,tempo:number){
-    const set=(id:string,value:number)=>{const param=this.input.parameters.get(id)!;param.setValueAtTime(value,at);};
+  private live=new Map<string,number>();
+  /** Sequencer steps (`live` false) queue their values. A live edit replaces
+   * values queued for later by steps planned before it, so e.g. switching an
+   * effect off is not undone by the look-ahead; unchanged values keep them. */
+  update(p:Patch,at:number,tempo:number,live=false){
+    const set=(id:string,value:number)=>{
+      const param=this.input.parameters.get(id)!;
+      if(live){if(this.live.get(id)===value)return;this.live.set(id,value);param.cancelScheduledValues(at);}
+      param.setValueAtTime(value,at);
+    };
     set("algorithm",(FX_SLOT_MODES[this.slot] as readonly string[]).indexOf(p[this.slot]));set("bypass",Number(!p.fxEnabled[this.slot]));set("tempo",tempo);
     for(const mode of FX_SLOT_MODES[this.slot]){const values=fxValues(p,mode);for(const c of FX_CONTROLS[mode])set(`fx.${this.slot}.${mode}.${c.key}`,values[c.key]??c.default);}
   }
-  cancel(at:number){for(const param of this.input.parameters.values())param.cancelScheduledValues(at);}
+  /** The next live update sets every value again (after suspend). */
+  forget(){this.live.clear();}
+  cancel(at:number){for(const param of this.input.parameters.values())param.cancelScheduledValues(at);this.live.clear();}
   parameters(id:string){
     if(id===`fx.${this.slot}.mode`)return [this.input.parameters.get("algorithm")!];
     if(id===`fx.${this.slot}.bypass`)return [this.input.parameters.get("bypass")!];
