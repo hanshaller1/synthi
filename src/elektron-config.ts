@@ -87,6 +87,7 @@ export function randomizeElektronPatch(p: Patch): Partial<Patch> {
   const result: Partial<Patch> = {};
   const machine = elektronMachine(p);
   for (const id of keysFor(machine)) {
+    if (id === "syEnvelopeMode") continue;
     const { range: [min, max, initial], options, unit } = ELEKTRON_CONTROLS[id];
     const spread = machine.advanced.includes(id) ? .25 : .55;
     if (id === "twSample1" || id === "twSample2") result[id] = 2 * Math.floor(Math.random() * (twinSamples.length - 1)) + (p[id] % 2);

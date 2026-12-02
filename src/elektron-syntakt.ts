@@ -36,6 +36,7 @@ const chipSpeed = [...chipDivisions.map((value) => value + " × beat"),
 export const SY_CONTROLS = {
   tonalMachine: choice("Machine", TONAL_NAMES),
   utilityMachine: choice("Machine", UTILITY_NAMES),
+  syEnvelopeMode: choice("Envelope mode", ["Gate", "One shot"]),
   syTune: tune("Tune"), syRatio: ratio("Ratio", 2), syPunch: pct("Punch", .25),
   syDecay: time("Decay", .7, 7, .012), syFeedback: pct("Feedback", .15),
   syMod: pct("Modulation", .43), syModEnv: pct("Modulation envelope", .5), syDrive: pct("Overdrive"),
@@ -125,7 +126,7 @@ export const TONAL_MACHINES = [
     ["syInversion","syChordLevel1","syChordLevel2","syChordLevel3","syChordLevel4","syStrum","syChordSpread","syChordPhase"], true),
   machine(TONAL_NAMES[7], ["syTune","syForm","syPunch","syDecay","syImpact","syBrightness","syPartial","syDrive"],
     ["syHardness","syImpactTime","syDamping","syPartialDetune","syResonance"]),
-];
+].map((definition) => ({ ...definition, advanced: ["syEnvelopeMode", ...definition.advanced] as readonly Key[] }));
 export const UTILITY_MACHINES = [
   machine(UTILITY_NAMES[0], ["twTune1","twSample1","twFilter1","twDecay1","twTune2","twSample2","twMix","syDrive"],
     ["twStart1","twEnd1","twStart2","twEnd2","twFilter2","twDecay2","twOffset","twLoop1","twLoop2","twCross1","twCross2","twPan1","twPan2"], true),

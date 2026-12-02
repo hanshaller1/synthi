@@ -2283,7 +2283,8 @@ export default function App() {
             <section>
               <h3>Make it yours</h3>
               <p>
-                LKTRN Tonal enthält acht Syntakt-Machines. LKTRN Utility enthält Twinshot mit zwei unabhängigen Sample-Slots, Noise Gen und Impulse.
+                LKTRN Tonal enthält acht Syntakt-Machines. Im Envelope mode Gate hält der Amplifier die Note. One shot lässt die Machine selbst ausklingen.
+                LKTRN Utility enthält Twinshot mit zwei unabhängigen Sample-Slots, Noise Gen und Impulse.
                 DN II Swarmer, Wavetone, FM Drum und FM Tone sind eigenständige Synthesetypen.
               </p>
               <p>

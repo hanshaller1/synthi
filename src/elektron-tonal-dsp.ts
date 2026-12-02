@@ -12,6 +12,13 @@ const elChipOffsets = ["syOf2", "syOf3", "syOf4"];
 const elChipOneShot = [4, 8, 16, 32, 64, 128];
 const elToyRatios = [[1.48, 2.71, 4.12], [1.73, 3.46, 5.19], [2.13, 3.92, 6.23], [2.76, 5.39, 8.93], [3.19, 6.01, 10.77]];
 
+function elTonalLevel(voice, progress) {
+  const decay = elEnv(progress);
+  // Keep the machine's attack-to-body contour. PHASE's amplifier owns
+  // the sustain and release of gated voices.
+  return voice.p.syEnvelopeMode === 1 ? decay : .5 + .5 * decay;
+}
+
 function elTonalUpdate(t) {
   const p = this.p;
   const c = this.c;
@@ -44,7 +51,7 @@ function elToneSample() {
   const carrier = elWave(p.syCarrier, elFract(this.phase[0] + this.last[1] * this.c.mod), this.steps[0]);
   this.step(0);
   this.step(1);
-  return elTonalDrive.call(this, carrier * elEnv(this.age[0]));
+  return elTonalDrive.call(this, carrier * elTonalLevel(this, this.age[0]));
 }
 
 function elDualUpdate(t) {
@@ -89,12 +96,13 @@ function elDualSample() {
     this.phase[1] = elFract(elMix(this.phase[1], remaining, p.sySync));
     this.last[0] = b - elAnalog(c.waveB, this.phase[1], this.steps[1]);
   }
-  const pureA = a * elMix(1, ringWave, c.ring) * elEnv(this.age[0]);
-  const pureB = (b + this.last[0]) * elEnv(this.age[1]);
+  const envA = elTonalLevel(this, this.age[0]);
+  const pureA = a * elMix(1, ringWave, c.ring) * envA;
+  const pureB = (b + this.last[0]) * elTonalLevel(this, this.age[1]);
   this.last[0] *= .45;
   const white = raw && p.syNoiseLevel > 0 || c.transient > 1e-5 ? this.white() : 0;
   const color = this.pole(0, white, .15);
-  const noise = raw ? elMix(white, color * 1.6, -p.syNoiseColor) * p.syNoiseLevel * elEnv(this.age[0])
+  const noise = raw ? elMix(white, color * 1.6, -p.syNoiseColor) * p.syNoiseLevel * envA
     : white * c.transient;
   return elTonalDrive.call(this, elMix(pureA, pureB, c.balance) + noise * .68);
 }
@@ -136,7 +144,7 @@ function elBitsSample() {
       ? a * Math.round(osc1 * q) / q + b * Math.round(osc2 * q) / q
       : Math.round((airMix * air + a * osc1 + b * osc2) * q) / q;
   }
-  return elTonalDrive.call(this, (this.values[0] + (p.syCrusherPosition ? airMix * air : 0)) * elEnv(this.age[0]));
+  return elTonalDrive.call(this, (this.values[0] + (p.syCrusherPosition ? airMix * air : 0)) * elTonalLevel(this, this.age[0]));
 }
 
 function elChipUpdate(t) {
@@ -198,7 +206,7 @@ function elChipSample(t) {
       c.randomStep = Math.min(3, Math.floor((this.white() + 1) * 2));
     }
   }
-  return elTonalDrive.call(this, value * gate * elEnv(this.age[0]) * (1 + (step === 0 ? .53 : -.18) * p.syAccent));
+  return elTonalDrive.call(this, value * gate * elTonalLevel(this, this.age[0]) * (1 + (step === 0 ? .53 : -.18) * p.syAccent));
 }
 
 const elSwarm = {
@@ -230,7 +238,7 @@ const elSwarm = {
     const p = this.p;
     const c = this.c;
     const dn = this.machine === 11;
-    const env = dn ? 1 : elEnv(this.age[0]);
+    const env = dn ? 1 : elTonalLevel(this, this.age[0]);
     let mid = elDirectWave(c.mainWave, this.phase[0], this.steps[0]) * (1 - p.sySwarmMix);
     this.step(0);
     let side = 0;
@@ -275,7 +283,7 @@ function elChordSample(t) {
     const phase = this.phase[i], advance = this.steps[i];
     const wave = elMix(elWave(index, phase, advance), elWave(index + 1, phase, advance), position - index);
     this.step(i);
-    const env = elEnv(elapsed / p.syDecay) * Math.min(1, 1500 * elapsed);
+    const env = elTonalLevel(this, elapsed / p.syDecay) * Math.min(1, 1500 * elapsed);
     const balance = p.syChordType < 3 ? 1 : i === 0 ? 1 - .5 * p.syChordBalance : 1 + .68 * p.syChordBalance;
     const voice = wave * env * balance * p[elChordLevels[i]] / Math.sqrt(c.voices);
     const pan = (i / (c.voices - 1) * 2 - 1) * p.syChordSpread;
@@ -303,10 +311,11 @@ function elToySample() {
   const p = this.p, c = this.c;
   const feedback = elSine(this.phase[1] + this.last[1] * .32 * c.impact);
   this.last[1] = feedback;
-  let value = elSine(this.phase[0] + feedback * .85 * c.impact) * elEnv(this.age[0]);
+  const body = elTonalLevel(this, this.age[0]);
+  let value = elSine(this.phase[0] + feedback * .85 * c.impact) * body;
   this.step(0);
   for (let i = 1; i < 4; i++) {
-    const env = elEnv(this.age[i]) + .22 * p.syPartial * elEnv(this.age[0]);
+    const env = elEnv(this.age[i]) + .22 * p.syPartial * body;
     const gain = (p.syBrightness / i + (i === 1 ? .45 * p.syResonance : 0)) * env;
     value += elSine(this.phase[i]) * gain * .58;
     this.step(i);
@@ -323,5 +332,8 @@ const elTonal = [
   { ...elSwarm, done() { return this.age[0] >= 1; } },
   { update: elChordUpdate, start: elChordStart, sample: elChordSample, done(t) { return t >= this.p.syDecay + (this.c.voices - 1) * this.p.syStrum; } },
   { update: elToyUpdate, sample: elToySample, done() { return this.age[0] >= 1 && this.age[1] >= 1 && this.age[2] >= 1 && this.age[3] >= 1; } },
-];
+].map(({ done, ...dsp }) => ({
+  ...dsp,
+  done(t) { return this.p.syEnvelopeMode === 1 && done.call(this, t); },
+}));
 `;
