@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { Layers, Network, Scissors } from "lucide-react";
 import { PanelHelp } from "./HelpDialog";
-import { ENGINES, RELATION_KINDS, isFreeTrack, relationSources, relationTargets } from "./model";
+import { ENGINES, RELATION_KINDS, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
 import type { Patch, RelationKind, Track, TrackRelation } from "./model";
 
 type Props = {
@@ -37,9 +37,9 @@ const ICONS = { layer: Layers, choke: Scissors };
 function TrackChip({ track, index, className = "", ...rest }: { track: Track; index: number; className?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const engine = ENGINES.find((entry) => entry.id === track.patch.engine)?.short;
   return <button type="button" className={`relation-track ${className}`} style={{ "--track-color": track.color } as CSSProperties}
-    title={`Track ${index + 1} · ${track.name}`} {...rest}>
+    title={`Track ${index + 1} · ${trackTitle(track)}`} {...rest}>
     <b>{number(index)}</b>
-    <span>{track.name}</span>
+    <span>{trackTitle(track)}</span>
     <small>{engine}</small>
   </button>;
 }
@@ -115,7 +115,7 @@ function RelationMatrix({ tracks, index, onChange, onSelect }: Props) {
         style={{ "--track-color": track.color } as CSSProperties}>{number(target)}</span>)}
       {tracks.map((track, source) => <div key={source} className={`matrix-row ${source === index ? "current" : ""}`}>
         <button type="button" className="matrix-head" style={{ "--track-color": track.color } as CSSProperties}
-          title={`Track ${source + 1} · ${track.name} auswählen`} onClick={() => onSelect(source)}>{number(source)}</button>
+          title={`Track ${source + 1} · ${trackTitle(track)} auswählen`} onClick={() => onSelect(source)}>{number(source)}</button>
         {tracks.map((_, target) => {
           if (target === source) return <span key={target} className="matrix-cell self" aria-hidden="true" />;
           const marks = RELATION_KINDS.filter((option) => tracks[source].relations[option].tracks.includes(target));

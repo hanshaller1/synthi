@@ -499,7 +499,14 @@ export type Track = {
   mode: EditorMode;
   patterns: Pattern[];
   relations: TrackRelations;
+  /** Name given by the user; empty shows the preset name (`name`). */
+  label: string;
+  /** The sound was never edited since the slot was created empty. */
+  pristine: boolean;
 };
+export const TRACK_LABEL_MAX = 40;
+/** The name a track shows: the user's name, else its preset name. */
+export const trackTitle = (track: Pick<Track, "label" | "name">) => track.label || track.name;
 /** Track relations: a trig of a track can also play other tracks (layer) or
  * cut the sound of other tracks at once (choke). Both work for step and piano
  * roll tracks, live notes included. */
@@ -1096,11 +1103,12 @@ export function isInitPatch(patch: Patch): boolean {
 const patternHasContent = (pattern: Pattern) =>
   pattern.steps.some((step) => step.on) || pattern.notes.length > 0 ||
   !!pattern.pianoBackup && (pattern.pianoBackup.steps.some((step) => step.on) || pattern.pianoBackup.notes.length > 0);
-/** A track slot nobody has used yet: no trigs or notes in any pattern, the
- * unchanged init sound and no track relation, as source or as target. */
+/** A track slot nobody has used yet: no name, no trigs or notes in any
+ * pattern, the init sound (never edited, or loaded again unchanged) and no
+ * track relation, as source or as target. */
 export function isFreeTrack(tracks: Track[], index: number): boolean {
   const track = tracks[index];
-  return !!track && track.name === INIT_PRESET.name && isInitPatch(track.patch) &&
+  return !!track && !track.label && track.name === INIT_PRESET.name && (track.pristine || isInitPatch(track.patch)) &&
     !track.patterns.some(patternHasContent) &&
     !RELATION_KINDS.some((kind) => relationTargets(tracks, index, kind, false).length ||
       relationSources(tracks, index, kind, false).length);
@@ -1147,6 +1155,8 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
         mode: "step",
         patterns: Array.from({ length: 8 }, makePattern),
         relations: makeRelations(),
+        label: "",
+        pristine: template === "empty",
       };
     },
   );
@@ -1547,6 +1557,11 @@ export function sanitizeProject(value: unknown): Project {
     base.solo = v.solo === true;
     base.mode = v.mode === "piano" ? "piano" : "step";
     base.relations = sanitizeRelations(v.relations, i, (value.tracks as unknown[]).length);
+    base.label = typeof v.label === "string" ? v.label.trim().slice(0, TRACK_LABEL_MAX) : "";
+    // Projects saved before `pristine` existed: an init track counts as
+    // untouched; parameter defaults may have changed since it was saved.
+    base.pristine = typeof v.pristine === "boolean" ? v.pristine
+      : base.name === INIT_PRESET.name && base.patch.name === INIT_PRESET.name && base.patch.engine === INIT_PRESET.engine;
     if (Array.isArray(v.patterns))
       base.patterns = base.patterns.map((pat, j) => {
         const item = (v.patterns as unknown[])[j];

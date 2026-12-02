@@ -19,6 +19,7 @@ import {
   patternTimeline,
   stepLengthLabel,
   noteName,
+  trackTitle,
 } from "./model";
 import type {
   Condition,
@@ -414,7 +415,7 @@ export default function Sequencer(p: Props) {
                 >
                   {visibleTracks.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {String(t.id + 1).padStart(2, "0")} · {t.name}
+                      {String(t.id + 1).padStart(2, "0")} · {trackTitle(t)}
                     </option>
                   ))}
                 </Select>
@@ -630,13 +631,13 @@ export default function Sequencer(p: Props) {
                       >
                         <i />
                         <span>{String(ti + 1).padStart(2, "0")}</span>
-                        <b>{t.name}</b>
+                        <b>{trackTitle(t)}</b>
                       </button>
                       {t.mode === "piano" ? (
                         <div
                           className="piano-step-preview"
                           role="img"
-                          aria-label={`${t.name}: Piano-Roll-Noten, schreibgeschützt`}
+                          aria-label={`${trackTitle(t)}: Piano-Roll-Noten, schreibgeschützt`}
                         >
                           <span>PIANO ROLL</span>
                           {pat.notes
@@ -813,7 +814,7 @@ export default function Sequencer(p: Props) {
       )}
       {!modeMatches && (
         <div className="sequencer-empty">
-          <strong>Track {track + 1} · {project.tracks[track].name} verwendet den Step-Sequencer.</strong>
+          <strong>Track {track + 1} · {trackTitle(project.tracks[track])} verwendet den Step-Sequencer.</strong>
           <p>{visibleTracks.length
             ? "Wähle einen Piano-Roll-Track oder ändere oben den Track Mode."
             : "Stelle oben den Track Mode auf Piano Roll, um seine Patterns zu übernehmen."}</p>
@@ -821,7 +822,7 @@ export default function Sequencer(p: Props) {
             <Select label="Piano-Roll-Track auswählen" value="" onChange={(value) => p.selectTrack(+value)}>
               <option value="" disabled>Piano-Roll-Track auswählen</option>
               {visibleTracks.map((t) => <option key={t.id} value={t.id}>
-                {String(t.id + 1).padStart(2, "0")} · {t.name}
+                {String(t.id + 1).padStart(2, "0")} · {trackTitle(t)}
               </option>)}
             </Select>
           )}

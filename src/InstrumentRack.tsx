@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ChevronRight, Layers, Scissors } from "lucide-react";
 import type { SynthEngine } from "./audio";
-import { ENGINES, TRACK_COUNT, audibleTracks, isFreeTrack, relationSources, relationTargets } from "./model";
+import { ENGINES, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
 import type { RelationKind, Track } from "./model";
 
 const trackList = (ids: number[]) => ids.map((id) => `T${String(id + 1).padStart(2, "0")}`).join(", ");
@@ -43,10 +43,32 @@ type Props = {
   engine?: SynthEngine | null;
   onSelect: (index: number) => void;
   onSwitch: (index: number, key: "mute" | "solo") => void;
+  /** New name of a track; empty restores the preset name. */
+  onRename: (index: number, name: string) => void;
 };
 
-export default function InstrumentRack({ tracks, selected, engine, onSelect, onSwitch }: Props) {
+export default function InstrumentRack({ tracks, selected, engine, onSelect, onSwitch, onRename }: Props) {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  const selects = useRef<(HTMLButtonElement | null)[]>([]);
+  // Inline renaming: double-click or F2. The ref guards against a second
+  // commit from the blur that follows Enter or Escape.
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const editingRef = useRef<number | null>(null);
+  const startRename = (index: number) => {
+    editingRef.current = index;
+    setDraft(trackTitle(tracks[index]));
+    setEditing(index);
+  };
+  const finishRename = (commit: boolean, refocus: boolean) => {
+    const index = editingRef.current;
+    if (index === null) return;
+    editingRef.current = null;
+    setEditing(null);
+    // An unchanged name keeps following the preset.
+    if (commit && draft.trim() !== trackTitle(tracks[index])) onRename(index, draft);
+    if (refocus) requestAnimationFrame(() => selects.current[index]?.focus());
+  };
   const lights = useRef<(HTMLElement | null)[]>([]);
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -104,21 +126,39 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
     if (event.code === "Space") event.stopPropagation();
   }}>
     {tracks.map((track, i) => {
-      const label = `Track ${i + 1} · ${track.name}${free[i] ? " · frei" : ""}`;
+      const title = trackTitle(track);
+      const label = `Track ${i + 1} · ${title}${free[i] ? " · frei" : ""}`;
+      const tip = `${label}${track.label ? ` · Preset: ${track.name}` : ""} · Doppelklick oder F2: umbenennen`;
+      const top = <span className="rack-track-top">
+        <span className="rack-number">{String(i + 1).padStart(2, "0")}</span>
+        <span>{ENGINES.find((entry) => entry.id === track.patch.engine)?.short}</span>
+        <span className="rack-track-mode">{track.mode === "piano" ? "PIANO" : "STEP"}</span>
+        {free[i] && <span className="rack-free-tag" title="Freier Track: kein Name, keine Trigs oder Noten, unverändertes Init-Preset, keine Track Relations">FREI</span>}
+        <i ref={(node) => { lights.current[i] = node; }} title="Audioaktivität" aria-hidden="true" />
+      </span>;
       const dimmed = !audible[i];
       return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""}`}
         style={{ "--track-color": track.color } as CSSProperties}>
-        <button type="button" className="rack-track-select" aria-label={label}
-          aria-pressed={selected === i} title={label} onClick={() => onSelect(i)}>
-          <span className="rack-track-top">
-            <span className="rack-number">{String(i + 1).padStart(2, "0")}</span>
-            <span>{ENGINES.find((entry) => entry.id === track.patch.engine)?.short}</span>
-            <span className="rack-track-mode">{track.mode === "piano" ? "PIANO" : "STEP"}</span>
-            {free[i] && <span className="rack-free-tag" title="Freier Track: keine Trigs oder Noten, unverändertes Init-Preset, keine Track Relations">FREI</span>}
-            <i ref={(node) => { lights.current[i] = node; }} title="Audioaktivität" aria-hidden="true" />
-          </span>
-          <strong>{track.name}</strong>
-        </button>
+        {editing === i ? <div className="rack-track-select is-renaming">
+          {top}
+          <input className="rack-track-name" value={draft} maxLength={TRACK_LABEL_MAX} autoFocus spellCheck={false}
+            aria-label={`Name von Track ${i + 1}`} placeholder={track.name} title="Enter übernimmt, Esc bricht ab, leer = Preset-Name"
+            onChange={(event) => setDraft(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={() => finishRename(true, false)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") { event.preventDefault(); finishRename(true, true); }
+              else if (event.key === "Escape") { event.preventDefault(); finishRename(false, true); }
+            }} />
+        </div> : <button type="button" className="rack-track-select" aria-label={label}
+          ref={(node) => { selects.current[i] = node; }}
+          aria-pressed={selected === i} title={tip} onClick={() => onSelect(i)}
+          onDoubleClick={() => startRename(i)}
+          onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); startRename(i); } }}>
+          {top}
+          <strong className={track.label ? "has-label" : undefined}>{title}</strong>
+        </button>}
         <div className="rack-track-switches">
           <button type="button" aria-pressed={track.mute} aria-label={`Mute · ${label}`} title="Mute" onClick={() => onSwitch(i, "mute")}>M</button>
           <button type="button" aria-pressed={track.solo} aria-label={`Solo · ${label}`} title="Solo" onClick={() => onSwitch(i, "solo")}>S</button>

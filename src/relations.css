@@ -188,3 +188,20 @@ button.matrix-head:hover { background: color-mix(in srgb, var(--track-color) 18%
 .matrix-cell i.off, .relation-legend i.off { background: transparent; border: 1px dashed var(--relation-off); }
 .relation-legend { display: flex; gap: 12px; color: #8e9589; font: 8px var(--mono); letter-spacing: .5px; }
 .relation-legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* Inline track renaming (double-click or F2 on a rack track). */
+.rack-track-select.is-renaming { cursor: default; }
+.rack-track-name {
+  width: 100%;
+  min-width: 0;
+  height: 19px;
+  padding: 0 4px;
+  border: 1px solid var(--track-color);
+  border-radius: 3px;
+  background: var(--surface-low, #242724);
+  color: var(--text);
+  font: 600 12px/1 Inter, "Helvetica Neue", Arial, sans-serif;
+  outline: none;
+}
+.rack-track-name::placeholder { color: #7c8278; font-style: italic; font-weight: 400; }
+.rack-track-name:focus, .rack-track-name:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--track-color); }

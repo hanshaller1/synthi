@@ -70,6 +70,7 @@ import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
 import {
   TRACK_COUNT,
+  TRACK_LABEL_MAX,
   RELATION_KINDS,
   relationSources,
   relationTargets,
@@ -246,8 +247,13 @@ export default function App() {
   const updateProject = useCallback(
     (fn: (p: Project) => Project) => {
       const previous = projectRef.current, proposed = fn(previous);
-      const next = { ...proposed, tracks: proposed.tracks.map((track, i) =>
-        track === previous.tracks[i] ? track : normalizeTrackSampleLocks(track, previous.tracks[i])) };
+      const next = { ...proposed, tracks: proposed.tracks.map((track, i) => {
+        if (track === previous.tracks[i]) return track;
+        const normalized = normalizeTrackSampleLocks(track, previous.tracks[i]);
+        // Any edit of the sound ends a slot's untouched state, see isFreeTrack().
+        return normalized.pristine && normalized.patch !== previous.tracks[i]?.patch
+          ? { ...normalized, pristine: false } : normalized;
+      }) };
       projectRef.current = next;
       setProject(next);
       redoRef.current = [];
@@ -1374,6 +1380,12 @@ export default function App() {
             onSelect={selectTrack} onSwitch={(index, key) => {
               checkpoint();
               changeTrack(index, { [key]: !projectRef.current.tracks[index][key] });
+            }} onRename={(index, text) => {
+              // An empty name shows the preset name again.
+              const label = text.trim().slice(0, TRACK_LABEL_MAX);
+              if (label === projectRef.current.tracks[index].label) return;
+              checkpoint();
+              changeTrack(index, { label });
             }} />
           <div className="sidebar-bottom">
             <div className="master-heading">
@@ -2245,6 +2257,7 @@ export default function App() {
               <p>Das <b>?</b> im Titel von Klangquelle, Filter und Amplifier erklärt das Panel und alle Einstellungen der gewählten Machine.</p>
               <p><b>Relations</b> (Synthesizer-Register): <b>Layering</b> lässt einen Track bei jedem Trig weitere Tracks mitspielen, <b>Choke</b> schneidet andere Tracks sofort ab. Gilt für Step- und Piano-Roll-Tracks und das Live-Spiel. Icons im Rack: gefüllt = Master bzw. chokt, umrandet = Slave bzw. wird gechoked, gestrichelt = ausgeschaltet.</p>
               <p>Gestrichelte, hohle Tracks mit <b>FREI</b> sind unbenutzt. Gemutete Tracks sind geschlossen, abgeblendet und schraffiert.</p>
+              <p><b>Track umbenennen:</b> Doppelklick oder F2 auf den Track im Rack, Enter übernimmt, Esc bricht ab. Ein leeres Feld zeigt wieder den Preset-Namen. Der Name wird automatisch gespeichert.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>
