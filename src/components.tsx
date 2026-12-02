@@ -27,7 +27,7 @@ export function NumberInput({ value, min, max, step = 1, onChange, ...input }:
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
-  const shown = String(+value.toFixed(6));
+  const shown = entryText(value, step);
   const apply = (text: string) => {
     const parsed = Number(text.trim().replace(",", "."));
     if (!text.trim() || !Number.isFinite(parsed)) return;
@@ -214,6 +214,17 @@ export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,po
     <ModulationOverlay id={parameterId} base={value} scale={scale} kind="slider" format={format} baseTitle={title}/>
   </span>;
 }
+/** Text for the numeric entry: the decimals of the step for stepped
+ * controls, otherwise four significant digits with at most four decimals
+ * (0.1348 s, 2.667 oct, 65.43 %, 2400 Hz). */
+export function entryText(shown: number, step?: number) {
+  if (!Number.isFinite(shown)) return "";
+  const decimals = step
+    ? (String(+step.toPrecision(6)).split(".")[1] ?? "").length
+    : Math.max(0, Math.min(4, 3 - Math.floor(Math.log10(Math.max(Math.abs(shown), 1e-4)))));
+  const rounded = step ? Math.round(shown / step) * step : shown;
+  return String(+rounded.toFixed(Math.min(decimals, 6)));
+}
 type KnobUnits = { unit: string; factor?: number; offset?: number };
 export function Knob({
   label,
@@ -270,14 +281,17 @@ export function Knob({
   const normalized=parameterPosition(value,scale);
   const normalize = (v: number) => clamp(step ? Math.round(v / step) * step : v, min, max);
   const change = (n: number) => onChange(normalize(parameterAt(n,scale)));
+  const entry = useRef("");
   const beginEntry = () => {
     if (text !== null) return;
     cancel.current = false;
-    setText(String(Number((value * factor + offset).toPrecision(10))));
+    entry.current = entryText(value * factor + offset, step === undefined ? undefined : step * factor);
+    setText(entry.current);
   };
   const commitEntry = () => {
     setText(null);
-    if (cancel.current || !text?.trim()) return;
+    // An unchanged entry keeps the exact value instead of its rounded text.
+    if (cancel.current || !text?.trim() || text === entry.current) return;
     const match = /^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?)\s*([a-z%°×]*)$/i.exec(text.trim());
     if (!match) return;
     const suffix = match[2].toLowerCase();

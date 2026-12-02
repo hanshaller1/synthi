@@ -261,7 +261,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     this.second = snareAdvance(this.second, c.second);
     const carrier = snareSine(this.phase + modulator * c.fm + noise * c.fm * .035);
     return snarePunch(.83 * carrier * body, c.punch)
-      + .43 * this.color(noise, p.snareNoiseColor) * snareEnv(this.noiseAge);
+      + .43 * this.color(noise, p.snareNoiseColor) * this.envelope(this.noiseAge);
   }
 
   vintage(body, noise) {
@@ -273,7 +273,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const textured = this.color(noise, this.p.snareNoiseTexture);
     return snarePunch(.65 * snareSine(this.phase) * body
       + (modes * (.46 + .8 * this.control.modEnvelope) + textured * .44)
-        * snareEnv(this.partialAge), this.control.punch);
+        * this.envelope(this.partialAge), this.control.punch);
   }
 
   fm(body, noise, t) {
@@ -302,7 +302,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const p = this.p;
     const c = this.control;
     const first = (snareSine(this.phase) + c.membrane * snareSine(2 * this.phase)) * body;
-    const second = snareSine(this.second) * snareEnv(this.partialAge);
+    const second = snareSine(this.second) * this.envelope(this.partialAge);
     this.second = snareAdvance(this.second, c.second);
     const snap = this.color(noise, .6) * snareEnv(this.snapAge) * .75;
     return .90 * snareMix(first, second, p.snareOscBalance) + p.snareSnap * snap
@@ -339,7 +339,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const hard = this.machine === 7;
     const first = phaseEngineWave(hard ? 0 : p.snareRimWave1, this.phase, c.primary) * body;
     const second = phaseEngineWave(hard ? 1 : p.snareRimWave2, this.second, c.second)
-      * (hard ? body : snareEnv(this.partialAge));
+      * (hard ? body : this.envelope(this.partialAge));
     this.second = snareAdvance(this.second, c.second);
     const shell = hard ? .71 * first + .39 * second + .24 * first * second
       : snareMix(first, second, p.snareOscBalance);
@@ -368,7 +368,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       }
       this.clapAges[i] += drumSeconds;
     }
-    const tail = last ? drumSmooth(Math.min(1, lastAge / .002)) * snareEnv(this.clapTailAge) : 0;
+    const tail = last ? drumSmooth(Math.min(1, lastAge / .002)) * this.envelope(this.clapTailAge) : 0;
     const color = this.color(noise, p.snareNoiseColor);
     this.clapLow += c.clapPole * (color - this.clapLow);
     const filtered = (this.clapLow - .68 * this.noiseLow) * (1 + .82 * c.clapCrunch);
@@ -393,6 +393,13 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     return snarePunch(air * airLevel + .72 * body * bodyLevel, c.clapPunch);
   }
 
+  // Envelopes set by the decay controls. Gate holds them at half level until
+  // PHASE's amplifier releases the note; snaps, ticks and strikes stay one-shot.
+  envelope(age) {
+    const level = snareEnv(age);
+    return this.p.snareEnvelopeMode < .5 ? .5 + .5 * level : level;
+  }
+
   color(noise, amount) {
     return amount >= 0 ? noise - .9 * amount * this.noiseLow
       : snareMix(noise, 1.75 * this.noiseLow, -amount * .92);
@@ -400,7 +407,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
 
   noiseEnvelope(t) {
     const attack = this.p.snareNoiseAttack || 0;
-    return snareEnv(this.noiseAge) * (attack ? drumSmooth(Math.min(1, t / attack)) : 1);
+    return this.envelope(this.noiseAge) * (attack ? drumSmooth(Math.min(1, t / attack)) : 1);
   }
 
   render(t) {
@@ -408,7 +415,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const machine = this.machine;
     const c = this.control;
     this.bodyStep = c.primary;
-    const body = snareEnv(this.bodyAge);
+    const body = this.envelope(this.bodyAge);
     this.seed = drumRandom(this.seed);
     const noise = drumWhite(this.seed);
     this.noiseLow += this.noiseColorPole * (noise - this.noiseLow);
@@ -437,8 +444,8 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       this.extraLow += this.extraColorPole * (white - this.extraLow);
       const color = p.noiseColor;
       const colored = color >= 0 ? white - color * this.extraLow : white + color * (white - 2 * this.extraLow);
-      value += .1 * colored * p.noise * Math.max(machine === 9 ? snareEnv(this.clapTailAge) : body, snareEnv(this.noiseAge),
-        c.partial ? snareEnv(this.partialAge) : 0);
+      value += .1 * colored * p.noise * Math.max(machine === 9 ? this.envelope(this.clapTailAge) : body, this.envelope(this.noiseAge),
+        c.partial ? this.envelope(this.partialAge) : 0);
     }
     // Integrate running envelopes so a live decay/hold change never moves
     // a voice back in time or jumps its current amplitude.
@@ -475,7 +482,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
         const c = this.control;
         const clapActive = this.machine === 9 && (this.clapIndex < this.p.snareClapHits + 1
           || this.clapTailAge < 1 || this.clapBodyAge < 1);
-        if (this.bodyAge < 1 || this.noiseAge < 1 || c.partial && this.partialAge < 1 || c.snap && this.snapAge < 1
+        if (this.p.snareEnvelopeMode < .5 || this.bodyAge < 1 || this.noiseAge < 1 || c.partial && this.partialAge < 1 || c.snap && this.snapAge < 1
           || this.machine === 6 && t < snareImpactDuration || clapActive) {
           value = this.render(t);
         } else this.tailFrames = 1;

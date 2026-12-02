@@ -59,8 +59,25 @@ export const patchSamplePayloads = (p: Patch) =>
 // The machine envelopes control the lifetime of percussive sounds. Infinite
 // decay and looping are held by PHASE's existing gate and release.
 export function elektronOneShot(p: Patch, maxForLive = false): number | undefined {
-  const upper = (key: ElektronParam) => maxForLive || p.mods.some((r) => r.target === key && r.amount)
-    ? ELEKTRON_PARAMS[key][1] : p[key];
+  const varies = (key: ElektronParam) => maxForLive || p.mods.some((r) => r.target === key && r.amount);
+  const upper = (key: ElektronParam) => varies(key) ? ELEKTRON_PARAMS[key][1] : p[key];
+  if (p.engine === "tonal") {
+    // Gate is held by the note; One shot plays the machine's decay to its end,
+    // independent of the trig length (see elTonal in elektron-tonal-dsp.ts).
+    if (p.syEnvelopeMode < .5) return undefined;
+    let length = upper("syDecay");
+    switch (p.tonalMachine) {
+      case 1: case 2: length = Math.max(upper("syDecay1"), upper("syDecay2")); break;
+      case 6: length += 3 * upper("syStrum"); break;
+      case 7: {
+        // Partials may outlast the body: decay × (.29 + .68 · partial) / (1 + .55 · damping).
+        const damping = varies("syDamping") ? ELEKTRON_PARAMS.syDamping[0] : p.syDamping;
+        length *= Math.max(1, (.29 + .68 * upper("syPartial")) / (1 + .55 * damping));
+        break;
+      }
+    }
+    return length + .015;
+  }
   if (p.engine === "utility") {
     if (p.utilityMachine === 0) {
       if (p.twLoop1 || p.twLoop2) return undefined;

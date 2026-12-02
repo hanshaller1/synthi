@@ -88,12 +88,15 @@ export const SNARE_CONTROLS = {
   snareClapJitter: control("Timing jitter", [0, 1, 0]),
   snareClapBodyPitch: control("Body pitch", [-24, 24, 0], "st"),
   snareClapStereo: control("Stereo scatter", [0, 1, 0]),
+  // Gate holds body and noise at half level while the note is held (as LKTRN Tonal).
+  snareEnvelopeMode: { ...control("Envelope mode", [0, 1, 1]), options: ["Gate", "One shot"] },
 } satisfies Record<string, SnareControl>;
 
 export type SnareParam = keyof typeof SNARE_CONTROLS;
 type MachineControl = Exclude<SnareParam, "snareMachine">;
 const machine = (index: number, original: readonly MachineControl[], advanced: readonly MachineControl[]) =>
-  ({ name: machineNames[index], original: index === 8 ? original : ["snareTune", ...original] as readonly MachineControl[], advanced });
+  ({ name: machineNames[index], original: index === 8 ? original : ["snareTune", ...original] as readonly MachineControl[],
+    advanced: [...advanced, "snareEnvelopeMode"] as readonly MachineControl[] });
 
 // Machine indices and control IDs are part of patch, project and MIDI data.
 export const SNARE_MACHINES = [
@@ -147,6 +150,8 @@ export const snareDecayFactor = (offset: number) => 2 ** (1.5 * offset);
 export const snareSnapDuration = .023;
 export const snareClapMaxGap = .046;
 
+/** Envelope mode Gate: the voice follows the note instead of the decay. */
+export const snareGate = (p: Patch) => p.snareEnvelopeMode < .5;
 /** Upper bound for scheduling. The worklet can finish sooner in live audio. */
 export function snareDuration(p: Patch, live = false) {
   const upper = (key: SnareParam) => live || p.mods.some((route) => route.target === key && route.amount !== 0)
@@ -172,6 +177,7 @@ export function randomizeSnarePatch(patch: Patch): Partial<Patch> {
   const { original, advanced } = SNARE_MACHINES[patch.snareMachine];
   const result: Partial<Patch> = {};
   for (const key of [...original, ...advanced]) {
+    if (key === "snareEnvelopeMode") continue;
     const { range: [min, max, initial], options, unit } = SNARE_CONTROLS[key];
     const isOriginal = original.includes(key);
     if (options) result[key] = Math.random() < .18 ? Math.floor(Math.random() * options.length) : initial;

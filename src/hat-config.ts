@@ -99,6 +99,8 @@ export const HAT_CONTROLS = {
   hatModulatorRatio: control("Modulator ratio", [.25, 4, 1], "ratio"),
   hatResonance: control("Resonance", [0, 1, 0]),
   hatSweepCurve: signed("Pitch sweep curve"),
+  // Gate holds the decay at half level while the note is held (as LKTRN Tonal).
+  hatEnvelopeMode: choice("Envelope mode", ["Gate", "One shot"], 1),
 } satisfies Record<string, HatControl>;
 
 export type HatParam = keyof typeof HAT_CONTROLS;
@@ -106,7 +108,7 @@ type MachineControl = Exclude<HatParam, "hatMachine">;
 const machine = (index: number, original: readonly MachineControl[], advanced: readonly MachineControl[],
   floor: number, ceiling: number) => ({
   name: names[index], original: [...original, "hatOverdrive"] as readonly MachineControl[],
-  advanced, floor, ceiling,
+  advanced: [...advanced, "hatEnvelopeMode"] as readonly MachineControl[], floor, ceiling,
 });
 export const HAT_MACHINES = [
   machine(0, ["hatTune", "hatDecay", "hatNoiseColor"], ["hatSpread", "hatMix", "hatTransientDuration", "hatPhaseRandom"], .025, .48),
@@ -146,6 +148,8 @@ export const HAT_TARGETS = Object.fromEntries(keys.map((key) => {
 export const hatDecaySeconds = (floor: number, ceiling: number, value: number) => floor * (ceiling / floor) ** value;
 export const hatDecayScale = (offset: number) => 2 ** offset;
 export const hatTail = .012;
+/** Envelope mode Gate: the voice follows the note instead of the decay. */
+export const hatGate = (p: Patch) => p.hatEnvelopeMode < .5;
 export function hatDuration(p: Patch, live = false) {
   const { floor, ceiling } = HAT_MACHINES[p.hatMachine];
   const upper = (key: HatParam) => live || p.mods.some((route) => route.target === key && route.amount)
@@ -168,6 +172,7 @@ export function randomizeHatPatch(p: Patch): Partial<Patch> {
   const { original, advanced } = HAT_MACHINES[p.hatMachine];
   const result: Partial<Patch> = {};
   for (const key of [...original, ...advanced]) {
+    if (key === "hatEnvelopeMode") continue;
     const { range: [min, max, initial], options, unit } = HAT_CONTROLS[key];
     const spread = original.includes(key) ? .55 : .25;
     if (options) result[key] = Math.random() < spread / 2 ? Math.floor(Math.random() * options.length) : initial;

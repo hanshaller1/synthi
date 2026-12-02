@@ -7,7 +7,7 @@ import { FILTER_DISCRETE } from "./filter-config";
 import { FM_KEYS } from "./fm-config";
 import { useEffect, useRef, useState } from "react";
 import { LockKeyhole, X } from "lucide-react";
-import { IconButton, Select, Slider } from "./components";
+import { IconButton, Select, Slider, entryText } from "./components";
 import { PARAMS, PARAM_LABELS, clamp } from "./model";
 import type { Numbers, Param, Patch } from "./model";
 
@@ -15,18 +15,20 @@ const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "ha
 function LockValue({ label, value, min, max, integral, onChange }: {
   label: string; value: number; min: number; max: number; integral: boolean; onChange: (value: number) => void;
 }) {
-  const [text, setText] = useState(String(+value.toFixed(4)));
+  const shown = integral ? String(Math.round(value)) : entryText(value);
+  const [text, setText] = useState(shown);
   const editing = useRef(false), cancelled = useRef(false);
-  useEffect(() => { if (!editing.current) setText(String(+value.toFixed(4))); }, [value]);
+  useEffect(() => { if (!editing.current) setText(shown); }, [shown]);
   return <input aria-label={`${label} Wert`} type="number" min={min} max={max} step={integral ? 1 : "any"} value={text}
     onFocus={(e) => { editing.current = true; e.currentTarget.select(); }}
     onChange={(e) => setText(e.currentTarget.value)}
     onBlur={() => {
-      const parsed = Number(text);
-      const next = !cancelled.current && text.trim() && Number.isFinite(parsed) ? clamp(parsed, min, max) : value;
+      const parsed = Number(text.replace(",", "."));
+      // An untouched field keeps the exact value behind its rounded text.
+      const edited = !cancelled.current && text.trim() !== "" && text !== shown && Number.isFinite(parsed);
       editing.current = false; cancelled.current = false;
-      const result = integral ? Math.round(next) : +next.toFixed(4);
-      setText(String(result)); if (result !== value) onChange(result);
+      const result = edited ? (integral ? Math.round(clamp(parsed, min, max)) : clamp(parsed, min, max)) : value;
+      setText(integral ? String(Math.round(result)) : entryText(result)); if (result !== value) onChange(result);
     }}
     onKeyDown={(e) => {
       if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }

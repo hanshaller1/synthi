@@ -1,9 +1,9 @@
 import type { Engine, Numbers, Patch } from "./model";
-import { KICK_DISCRETE, KICK_MACHINES, isKickParameter } from "./kick-config";
+import { KICK_DISCRETE, KICK_MACHINES, isKickParameter, kickGate } from "./kick-config";
 import type { KickParam } from "./kick-config";
-import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter } from "./snare-config";
+import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter, snareGate } from "./snare-config";
 import type { SnareParam } from "./snare-config";
-import { HAT_DISCRETE, HAT_MACHINES, isHatParameter } from "./hat-config";
+import { HAT_DISCRETE, HAT_MACHINES, hatGate, isHatParameter } from "./hat-config";
 import type { HatParam } from "./hat-config";
 import { ELEKTRON_DISCRETE, isElektronEngine } from "./elektron-config";
 import type { ElektronEngine, ElektronParam } from "./elektron-config";
@@ -110,6 +110,9 @@ export function enginePatchEdits(values: Partial<Patch>, previous: Patch): Parti
 export type DrumEngine = "kicks" | "snare" | "hats";
 export const isDrumEngine = (engine: Engine): engine is DrumEngine =>
   engine === "kicks" || engine === "snare" || engine === "hats";
+/** A drum voice in envelope mode Gate is held like a note, not a one-shot. */
+export const drumGate = (p: Patch) => p.engine === "kicks" ? kickGate(p)
+  : p.engine === "snare" ? snareGate(p) : p.engine === "hats" ? hatGate(p) : false;
 export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numbers>) {
   if (isKickParameter(id)) {
     if (patch.engine !== "kicks") return false;

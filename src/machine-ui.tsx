@@ -48,6 +48,7 @@ export function controlFormat(id: Param): (v: number) => string {
   switch (id) {
     case "ddBodyDecay": case "ddNoiseDecay": case "utNoiseDecay":
       return (v) => v >= 127 ? "∞" : formatTime(oneShotDecay(v));
+    case "twDecay1": case "twDecay2": return (v) => v >= def.range[1] ? "∞" : formatTime(v);
     case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(.001 * 4700 ** (v / 126) - .001);
     case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
     case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;
