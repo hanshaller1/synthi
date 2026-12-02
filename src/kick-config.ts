@@ -80,6 +80,8 @@ export const KICK_CONTROLS = {
   kickImpactMix: control("Impact PCM / noise mix", [0, 1, .3]),
   kickImpactDuration: control("Impact duration", [-1, 1, 0]),
   kickBodyResonance: control("Body resonance", [-1, 1, 0]),
+  // Gate holds the body at half level while the note is held (as LKTRN Tonal).
+  kickEnvelopeMode: control("Envelope mode", [0, 1, 1], { options: ["Gate", "One shot"] }),
 } satisfies Record<string, KickControl>;
 
 export type KickParam = keyof typeof KICK_CONTROLS;
@@ -87,7 +89,7 @@ export const isKickParameter = (id: string): id is KickParam => Object.hasOwn(KI
 type MachineControl = Exclude<KickParam, "kickMachine">;
 type KickMachine = { name: string; original: readonly MachineControl[]; advanced: readonly MachineControl[] };
 const machine = (index: number, original: readonly MachineControl[], advanced: readonly MachineControl[]): KickMachine =>
-  ({ name: machineNames[index], original: ["kickTune", ...original, "kickOverdrive"], advanced });
+  ({ name: machineNames[index], original: ["kickTune", ...original, "kickOverdrive"], advanced: [...advanced, "kickEnvelopeMode"] });
 
 // Keep these IDs and their order stable for presets, locks and MIDI mappings.
 export const KICK_MACHINES = [
@@ -121,6 +123,9 @@ export const KICK_TARGETS = Object.fromEntries(keys.map((key) => {
     group: "LKTRN Kicks", trigger: trigger === true || options !== undefined }];
 })) as Record<KickParam, { label: string; group: string; trigger: boolean }>;
 
+/** Envelope mode Gate: the voice follows the note instead of the decay. */
+export const kickGate = (patch: Patch) => patch.kickEnvelopeMode < .5;
+/** Length of the one-shot envelope (hold + decay). */
 export function kickDuration(patch: Patch) {
   const machine = KICK_MACHINES[patch.kickMachine];
   return patch.kickDecay + (machine.original.includes("kickHold") ? patch.kickHold : 0);
@@ -138,6 +143,7 @@ export function randomizeKickPatch(p: Patch): Partial<Patch> {
     result[key] = Math.min(max, Math.max(min, result[key]!));
   }
   for (const key of advanced) {
+    if (key === "kickEnvelopeMode") continue;
     const { range: [min, max, initial], options } = KICK_CONTROLS[key];
     if (options) result[key] = Math.random() < .18 ? Math.floor(Math.random() * options.length) : initial;
     else result[key] = initial + (min + Math.random() * (max - min) - initial) * .28;

@@ -1,5 +1,8 @@
+import { SY_CONTROLS } from "./elektron-syntakt";
+
 export const elektronUtilityDsp = `
 const elTwinCache = new Map();
+const elTwinInfinite = ${SY_CONTROLS.twDecay1.range[1]};
 const elTwinParam = [
   ["twTune1", "twStart1", "twEnd1", "twFilter1", "twDecay1", "twLoop1", "twCross1", "twPan1"],
   ["twTune2", "twStart2", "twEnd2", "twFilter2", "twDecay2", "twLoop2", "twCross2", "twPan2"],
@@ -28,7 +31,7 @@ const elTwin = {
       state.loop = p[loop];
       state.cross = Math.min((state.end - state.start) * .49, p[cross] * state.asset.rate);
       state.pan = p[pan];
-      state.decay = drumDecayStep(p[decay]);
+      state.decay = p[decay] >= elTwinInfinite ? 0 : drumDecayStep(p[decay]);
     }
   },
   prepare() {

@@ -185,6 +185,13 @@ class PhaseHatVoice extends AudioWorkletProcessor {
     }
   }
 
+  // Envelopes set by the decay controls. Gate holds them at half level until
+  // PHASE's amplifier releases the note; transients and strikes stay one-shot.
+  envelope(age) {
+    const level = drumEnvelope(age);
+    return this.p.hatEnvelopeMode < .5 ? .5 + .5 * level : level;
+  }
+
   metalOscillator(i) {
     const s = hatSine(this.phase[i]);
     const square = s * s;
@@ -203,7 +210,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
   alloyOrCarbon(body, noise) {
     const p = this.p;
     const alloy = this.machine === 6;
-    const modEnv = alloy ? drumEnvelope(this.age[2]) : 1;
+    const modEnv = alloy ? this.envelope(this.age[2]) : 1;
     const signal = this.waveform(1, p.hatOpBWave ?? 0);
     const aliasGuard = Math.max(0, Math.min(1, (.43 - this.step[0]) / (3 * this.step[1] + .02)));
     const modulation = signal * this.modulation * modEnv * aliasGuard;
@@ -211,7 +218,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
     const carrier = phaseEngineWave(p.hatOpAWave ?? 0, phase, this.step[0]);
     this.phase[0] = phaseEngineFract(this.phase[0] + this.step[0]);
     this.feedback = carrier;
-    if (alloy) return .76 * carrier * drumEnvelope(this.age[1]) + .29 * signal * modEnv
+    if (alloy) return .76 * carrier * this.envelope(this.age[1]) + .29 * signal * modEnv
       + .36 * body * (noise - this.noiseDark);
     const hardness = p.hatExcitationHardness;
     const damping = p.hatPartialDamping;
@@ -224,8 +231,8 @@ class PhaseHatVoice extends AudioWorkletProcessor {
   cowbell(body, noise) {
     const p = this.p;
     const metallic = this.machine === 11;
-    const a = (metallic ? this.metalOscillator(0) : this.waveform(0, p.hatBellWave1)) * drumEnvelope(this.age[1]);
-    const b = (metallic ? this.metalOscillator(1) : this.waveform(1, p.hatBellWave2)) * drumEnvelope(this.age[2]);
+    const a = (metallic ? this.metalOscillator(0) : this.waveform(0, p.hatBellWave1)) * this.envelope(this.age[1]);
+    const b = (metallic ? this.metalOscillator(1) : this.waveform(1, p.hatBellWave2)) * this.envelope(this.age[2]);
     if (!metallic) return a * p.hatBellLevel1 + b * p.hatBellLevel2;
     return .49 * a + .31 * b + hatOffset(.68, p.hatRingDepth) * a * b
       + p.hatExcitationTick * noise * drumEnvelope(this.age[0] * 15) * body;
@@ -263,7 +270,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
       case 8: {
         const coloredStrike = .45 + p.hatTone * .31;
         const shell = hatLerp(sum, ring, hatOffset(.83, p.hatRingDepth));
-        return hatLerp(shell, hiss, hatOffset(.10, p.hatNoiseMix)) * drumEnvelope(this.age[2])
+        return hatLerp(shell, hiss, hatOffset(.10, p.hatNoiseMix)) * this.envelope(this.age[2])
           + transient * (coloredStrike * (hiss - ring) + (.46 - coloredStrike) * sum);
       }
       default: {
@@ -286,7 +293,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
   render(t) {
     const p = this.p;
     const m = this.machine;
-    const body = drumEnvelope(this.age[0]);
+    const body = this.envelope(this.age[0]);
     this.seed = drumRandom(this.seed);
     const white = drumWhite(this.seed);
     this.noiseLow += this.noisePole * (white - this.noiseLow);
@@ -335,7 +342,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
           this.update(t);
           if (!this.frames) this.initialize(i);
         }
-        if (this.age[0] < 1 || this.rates[1] > 0 && this.age[1] < 1 || this.rates[2] > 0 && this.age[2] < 1)
+        if (this.p.hatEnvelopeMode < .5 || this.age[0] < 1 || this.rates[1] > 0 && this.age[1] < 1 || this.rates[2] > 0 && this.age[2] < 1)
           value = this.render(t);
         else this.tail = 1;
       }

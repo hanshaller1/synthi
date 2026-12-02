@@ -10,7 +10,7 @@ import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
-import { DRUM_DISCRETE, ENGINE_KEYS, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
+import { DRUM_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
 import { kickDuration } from "./kick-config";
 import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
@@ -1213,7 +1213,8 @@ export class SynthEngine {
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
-    let oneShotDuration = p.engine === "kicks" ? kickDuration(p)
+    // Drums in envelope mode Gate follow the note like any other voice.
+    let oneShotDuration = drums && drumGate(p) ? undefined : p.engine === "kicks" ? kickDuration(p)
       : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
       : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext)
       : elektron ? elektronOneShot(p, c instanceof AudioContext) : undefined;
@@ -2648,9 +2649,11 @@ export async function renderProject(
       finally {control.dispose();}
       clock.update(articulation,at,true);clock.event({type:"note",at,id,note:n.note,velocity:n.velocity,seed});
       let audibleGate=n.gate;
-      if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
-      if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
-      if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
+      if (!drumGate(articulation)) {
+        if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
+        if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
+        if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
+      }
       if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation) ?? audibleGate;
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;

@@ -281,9 +281,13 @@ class PhaseKickVoice extends AudioWorkletProcessor {
       value += colored * p.noise * .1;
     }
     const progress = Math.max(0, t - (p.kickHold ?? 0)) / p.kickDecay;
-    const edge = Math.min(1, (this.duration - t) / .004);
     const onset = Math.min(1, t / .00065);
-    const input = value * Math.exp(-this.bodyFalloff * progress) * drumSmooth(edge) * drumSmooth(onset);
+    const decay = Math.exp(-this.bodyFalloff * progress);
+    // Gate: the body settles at half level and is held until PHASE's
+    // amplifier releases the note. One shot: it ends with its decay.
+    const level = p.kickEnvelopeMode < .5 ? .5 + .5 * decay
+      : decay * drumSmooth(Math.min(1, (this.duration - t) / .004));
+    const input = value * level * drumSmooth(onset);
     const dc = input - this.dcInput + this.dcPole * this.dc;
     this.dcInput = input;
     this.dc = dc;
@@ -306,7 +310,7 @@ class PhaseKickVoice extends AudioWorkletProcessor {
     for (let i = 0; i < out.length; i++) {
       if (active[active.length === 1 ? 0 : i] === 0) continue;
       const t = this.frames++ * drumSeconds;
-      if (t >= this.duration) {
+      if (t >= this.duration && this.p.kickEnvelopeMode >= .5) {
         // Let the DC blocker settle without retaining the voice or truncating
         // a low-frequency discontinuity at its end.
         this.dc = this.dc * this.dcPole - this.dcInput;

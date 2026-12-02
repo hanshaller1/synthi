@@ -9,8 +9,16 @@ export type MachineSpec = { primary: readonly Cell[]; sections: readonly Section
 const one = (title: string, cells: readonly Cell[], note?: string): Section => ({ title, groups: [{ cells }], note });
 const sec = (title: string, ...groups: { title?: string; cells: readonly Cell[] }[]): Section => ({ title, groups });
 
+/** Leads column 02 with the envelope mode, as for the LKTRN Tonal machines. */
+const withEnvelope = (cell: Cell) => (spec: MachineSpec): MachineSpec => ({
+  ...spec,
+  sections: spec.sections.map((section, i) => i ? section : {
+    ...section, groups: section.groups.map((group, j) => j ? group : { ...group, cells: [cell, ...group.cells] }),
+  }),
+});
+
 const tune = ["kickTune", "Tune"] as const, kDrive = ["kickOverdrive", "Drive"] as const;
-export const KICK_SPECS: readonly MachineSpec[] = [
+export const KICK_SPECS: readonly MachineSpec[] = ([
   { primary: [tune, ["kickSweep", "Sweep"], ["kickPunch", "Punch"], ["kickDecay", "Decay"], ["kickSquareMod", "Square"], ["kickTriangleMod", "Triangle"], ["kickModEnv", "Mod env"], kDrive],
     sections: [one("Pitch sweep", [["kickModernSweepTime", "Time"], ["kickModernSweepDepth", "Depth"], ["kickPhaseReset", "Phase"]]),
       one("Modulation envelope", [["kickModAttack", "Attack"], ["kickModDecay", "Decay"], ["kickModDepth", "Depth"], ["kickModernFeedback", "Feedback"]])] },
@@ -28,10 +36,10 @@ export const KICK_SPECS: readonly MachineSpec[] = [
     sections: [one("Waveform · Tick", [["kickWaveSkew", "Skew"], ["kickPhaseStart", "Phase"], ["kickTickDecay", "Tick dec"], ["kickSweepCurve", "Curve"]])] },
   { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickHold", "Hold"], ["kickImpact", "Impact"], ["kickPhaseWave", "Wave"], kDrive],
     sections: [one("Beater · Shell", [["kickImpactMix", "PCM/noise"], ["kickImpactDuration", "Impact len"], ["kickBodyResonance", "Resonance"], ["kickSweepCurve", "Curve"]])] },
-];
+] satisfies readonly MachineSpec[]).map(withEnvelope(["kickEnvelopeMode", "Env mode"]));
 
 const sTune = ["snareTune", "Tune"] as const, sDrive = ["snareOverdrive", "Drive"] as const, sDecay = ["snareDecay", "Decay"] as const;
-export const SNARE_SPECS: readonly MachineSpec[] = [
+export const SNARE_SPECS: readonly MachineSpec[] = ([
   { primary: [sTune, ["snareSweep", "Sweep"], ["snarePunch", "Punch"], sDecay, ["snareInharmonicity", "Inharm"], ["snareModFeedback", "Mod/FB"], ["snareModEnvelope", "Mod env"], sDrive],
     sections: [sec("FM body", { cells: [["snareBasicFmAmount", "FM amt"], ["snareBasicFeedback", "FM fb"], ["snareModWave", "Wave"], ["snareDigitalSweepTime", "Sweep t"]] }),
       one("Noise", [["snareBasicNoiseDecay", "Decay"], ["snareNoiseColor", "Color"]])] },
@@ -61,10 +69,10 @@ export const SNARE_SPECS: readonly MachineSpec[] = [
   { primary: [sTune, ["snareClapSpacing", "Crunch"], ["snarePunch", "Punch"], sDecay, ["snareClapBalance", "N/body"], ["snareClapBody", "Body"], ["snareClapBodyEnv", "Body env"], sDrive],
     sections: [one("Hands", [["snareClapHits", "Hits"], ["snareClapHitSpacing", "Spacing"], ["snareClapJitter", "Jitter"], ["snareClapStereo", "Stereo"]]),
       one("Body · Noise", [["snareClapBodyPitch", "Pitch"], ["snareNoiseColor", "Color"]])] },
-];
+] satisfies readonly MachineSpec[]).map(withEnvelope(["snareEnvelopeMode", "Env mode"]));
 
 const hTune = ["hatTune", "Tune"] as const, hDecay = ["hatDecay", "Decay"] as const, hDrive = ["hatOverdrive", "Drive"] as const;
-export const HAT_SPECS: readonly MachineSpec[] = [
+export const HAT_SPECS: readonly MachineSpec[] = ([
   { primary: [hTune, hDecay, ["hatNoiseColor", "Color"], hDrive],
     sections: [one("Metal · Noise", [["hatSpread", "Spread"], ["hatMix", "Metal/nse"], ["hatTransientDuration", "Transient"], ["hatPhaseRandom", "Phase rnd"]])] },
   { primary: [hTune, hDecay, hDrive],
@@ -94,7 +102,7 @@ export const HAT_SPECS: readonly MachineSpec[] = [
     sections: [one("Bell metal", [["hatRingDepth", "Ring"], ["hatPartialTilt", "Tilt"], ["hatBellDecay1", "Decay 1"], ["hatBellDecay2", "Decay 2"], ["hatExcitationTick", "Tick"]])] },
   { primary: [hTune, ["hatSweep", "Sweep"], ["hatPunch", "Punch"], hDecay, ["hatInharmonicity", "Inharm"], ["hatMod", "Mod"], ["hatModEnvelope", "Mod env"], hDrive],
     sections: [one("Strike · Body", [["hatExcitationHardness", "Hardness"], ["hatPartialDamping", "Damping"], ["hatModulatorRatio", "Mod ratio"], ["hatResonance", "Reso"], ["hatSweepCurve", "Curve"]])] },
-];
+] satisfies readonly MachineSpec[]).map(withEnvelope(["hatEnvelopeMode", "Env mode"]));
 
 /* LKTRN Tonal: the envelope mode leads column 02 for every machine. */
 const env = ["syEnvelopeMode", "Env mode"] as const, yTune = ["syTune", "Tune"] as const, yDrive = ["syDrive", "Drive"] as const, yDecay = ["syDecay", "Decay"] as const;

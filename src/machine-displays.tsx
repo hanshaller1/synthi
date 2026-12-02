@@ -1,9 +1,9 @@
 import { useId, useMemo } from "react";
 import type { ReactNode } from "react";
 import { formatHz, formatTime, percent } from "./components";
-import { kickDuration } from "./kick-config";
-import { SNARE_MACHINES, snareDuration } from "./snare-config";
-import { HAT_MACHINES, hatDuration } from "./hat-config";
+import { kickDuration, kickGate } from "./kick-config";
+import { SNARE_MACHINES, snareDuration, snareGate } from "./snare-config";
+import { HAT_MACHINES, hatDuration, hatGate } from "./hat-config";
 import { KICK_MACHINES } from "./kick-config";
 import { TONAL_NAMES, UTILITY_NAMES, chipModes, chordModes, dualModes, twinSamples } from "./elektron-syntakt";
 import { DN_DRUM_ROUTES, DN_TONE_ROUTES } from "./elektron-digitone";
@@ -58,14 +58,19 @@ function WavePlot({ value, cycles = 2, ghost }: { value: (phase: number) => numb
 }
 
 /* ---------------------------------------------------------------- drums */
-type Layer = { kind: "body" | "noise" | "click"; level: number; decay: number; start?: number; hold?: number };
+/** `sustain`: envelope mode Gate holds the layer at this level while the note is held. */
+type Layer = { kind: "body" | "noise" | "click"; level: number; decay: number; start?: number; hold?: number; sustain?: number };
 type HitModel = { length: number; layers: Layer[]; pitch?: { depth: number; time: number; curve?: number }; caption: string };
-const envelope = (t: number, { start = 0, hold = 0, decay, kind }: Layer) => {
+const envelope = (t: number, { start = 0, hold = 0, decay, kind, sustain = 0 }: Layer) => {
   if (t < start) return 0;
   const age = t - start;
   if (age < hold) return 1;
-  return Math.exp(-(age - hold) / Math.max(.0004, kind === "click" ? decay : decay / 4.6));
+  return sustain + (1 - sustain) * Math.exp(-(age - hold) / Math.max(.0004, kind === "click" ? decay : decay / 4.6));
 };
+/** Gate: the layers shaped by the decay controls settle at half level. */
+const gated = (layers: Layer[], held: (layer: Layer, index: number) => boolean) =>
+  layers.map((layer, i) => held(layer, i) ? { ...layer, sustain: .5 } : layer);
+const gateText = " · Gate";
 const drumTime = (seconds: number, offset: number) => seconds * 2 ** (offset * 2);
 
 function kickModel(p: Patch): HitModel {
@@ -107,7 +112,9 @@ function kickModel(p: Patch): HitModel {
       pitch = { depth: p.kickSweepDepth, time: p.kickSweepTime, curve: p.kickSweepCurve };
       layers.push({ kind: "click", level: p.kickImpact, decay: drumTime(.02, p.kickImpactDuration) });
   }
-  return { length: kickDuration(p), layers, pitch, caption: `${name} · ${signedSt(pitch.depth)} sweep · ${formatTime(p.kickDecay + hold)}` };
+  const gate = kickGate(p);
+  return { length: kickDuration(p), layers: gate ? gated(layers, (_, i) => i === 0) : layers, pitch,
+    caption: `${name} · ${signedSt(pitch.depth)} sweep · ${formatTime(p.kickDecay + hold)}${gate ? gateText : ""}` };
 }
 
 function snareModel(p: Patch): HitModel {
@@ -136,11 +143,15 @@ function snareModel(p: Patch): HitModel {
       layers = Array.from({ length: hits }, (_, i): Layer => ({ kind: "noise", level: .9 - i * .06, decay: .004 + .014 * p.snareClapSpacing / 127, start: i * gap }));
       const tail = (hits - 1) * gap;
       layers.push(noise(p.snareDecay, (127 - p.snareClapBalance) / 127, tail), { kind: "body", level: p.snareClapBody * p.snareClapBalance / 127 + .15, decay: p.snareClapBodyEnv, start: tail });
-      return { length: snareDuration(p), layers, caption: `${name} · ${hits} hits · ${formatTime(p.snareDecay)}` };
+      const gate = snareGate(p);
+      return { length: snareDuration(p), layers: gate ? gated(layers, (_, i) => i === hits) : layers,
+        caption: `${name} · ${hits} hits · ${formatTime(p.snareDecay)}${gate ? gateText : ""}` };
     }
   }
   const pitchText = pitch && Math.abs(pitch.depth) > .5 ? ` · ${signedSt(pitch.depth)} sweep` : "";
-  return { length: snareDuration(p), layers, pitch, caption: `${name}${pitchText} · ${formatTime(p.snareDecay)}` };
+  const gate = snareGate(p);
+  return { length: snareDuration(p), layers: gate ? gated(layers, (layer) => layer.kind !== "click") : layers, pitch,
+    caption: `${name}${pitchText} · ${formatTime(m === 6 ? p.snareBodyDecay : p.snareDecay)}${gate ? gateText : ""}` };
 }
 
 function HitPlot({ model }: { model: HitModel }) {
@@ -227,7 +238,7 @@ export function MetalDisplay({ patch }: { patch: Patch }) {
     </Plot>
   </>;
 }
-export const metalCaption = (p: Patch) => `${HAT_MACHINES[p.hatMachine].name} · ${signedSt(p.hatTune)} · ${formatTime(hatDuration(p))}`;
+export const metalCaption = (p: Patch) => `${HAT_MACHINES[p.hatMachine].name} · ${signedSt(p.hatTune)} · ${formatTime(hatDuration(p))}${hatGate(p) ? gateText : ""}`;
 
 /* ------------------------------------------------------------ LKTRN Tonal */
 function toneWave(p: Patch) {
