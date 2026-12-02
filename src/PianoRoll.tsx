@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { Copy, ClipboardPaste, Trash2, Undo2, Redo2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
+import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
 import { Disclosure, IconButton, Select } from "./components";
 import { MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
 import type { ScaleConfig, Condition, Patch, Pattern, PianoNote } from "./model";
@@ -17,7 +17,7 @@ type Props = {
   onScale: (scale: ScaleConfig) => void;
   onChange: (notes: PianoNote[]) => void;
   onAudition: (note: number, velocity: number) => void;
-  onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean;
+  onUndo: () => void; onRedo: () => void;
   clipboard: PianoNote[]; onClipboard: (notes: PianoNote[]) => void;
   getPosition: () => number | null;
 };
@@ -399,8 +399,6 @@ export default function PianoRoll(p: Props) {
         <IconButton label="Auswahl duplizieren (Ctrl/Cmd+D)" disabled={!selection.length} onClick={duplicate}><CopyPlus size={15} /></IconButton>
         <IconButton label="Auswahl auf das Raster quantisieren" disabled={!selection.length || !snap} onClick={() => commit(notes.map((n) => selected.has(n.id) ? { ...n, start: clamp(quantize(n.start + n.micro), 0, (MAX_STEPS - .001)), duration: Math.max(minimum, quantize(n.duration)), micro: 0 } : n))}><Grid2X2 size={15} /></IconButton>
         <IconButton label="Auswahl löschen" disabled={!selection.length} onClick={remove}><Trash2 size={14} /></IconButton>
-        <IconButton label="Rückgängig (Ctrl+Z)" disabled={!p.canUndo} onClick={p.onUndo}><Undo2 size={14} /></IconButton>
-        <IconButton label="Wiederholen (Ctrl+Shift+Z)" disabled={!p.canRedo} onClick={p.onRedo}><Redo2 size={14} /></IconButton>
       </div>
       <div className="roll-toolbar-group" role="group" aria-label="Zoom und Abspielkopf">
         <IconButton label="Horizontal herauszoomen" disabled={zoom <= MIN_ZOOM} onClick={() => zoomAt(zoom / 1.25)}><Minus size={14} /></IconButton>

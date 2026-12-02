@@ -27,7 +27,8 @@ import {
   formatTime,
   percent,
 } from "./components";
-import { ENGINES, MOD_TARGETS, PARAMS } from "./model";
+import { ENGINES, PARAMS } from "./model";
+import { modulationTargetCategories, targetName } from "./machine-modulation-targets";
 import type {
   MidiTarget,
   ModSource,
@@ -54,9 +55,6 @@ type Props = {
   onSample: (file: File, slot?: TwinSlot) => void;
 };
 const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[id,m.label])) as Record<ModSource,string>;
-const targetNames = Object.fromEntries(
-  Object.entries(MOD_TARGETS).map(([key, item]) => [key, item.label]),
-);
 const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
   resonance: { unit: "%", factor: 5 },
   pan: { unit: "%", factor: 100 },
@@ -309,7 +307,7 @@ export default function Instrument(props: Props) {
             <span className="mod-route">
               <i />{" "}
               {p.mods.length
-                ? `${sourceNames[p.mods[0].source]} → ${targetNames[p.mods[0].target]}`
+                ? `${sourceNames[p.mods[0].source]} → ${targetName(modulationTargetCategories(setParameters(p, props.locks)), p.mods[0].target)}`
                 : "Add modulation"}{" "}
               <ChevronRight size={12} />
             </span>

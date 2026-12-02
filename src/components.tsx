@@ -133,7 +133,7 @@ export function Select({
   const format = (number: number) => meta?.options?.find((option) => option.value === Math.round(number))?.label ?? String(Math.round(number));
   const title = `${label}${menu.hint ?? ""}`;
   return (
-    <label className={`select-wrap ${className}`}>
+    <label className={`select-wrap ${className}`} data-parameter-id={parameterId}>
       <span className="sr-only">{label}</span>
       <select
         aria-label={label}

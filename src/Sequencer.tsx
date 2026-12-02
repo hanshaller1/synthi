@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Trash2,
   UnlockKeyhole,
-  Undo2,
+  History,
 } from "lucide-react";
 import { IconButton, Select, Modal, PanelHeader } from "./components";
 import {
@@ -34,6 +34,9 @@ import PianoRoll from "./PianoRoll";
 import { LockControls } from "./ParameterLocks";
 import type { TrackPlaybackState } from "./track-playback";
 
+/** One bar in sixty-fourth notes: the width of a step-sequencer page. */
+const BAR_UNITS = 64;
+
 type Props = {
   project: Project;
   preview: TrackPlaybackState;
@@ -45,8 +48,6 @@ type Props = {
   onAudition: (track: number, note: number, velocity: number) => void;
   onUndo: () => void;
   onRedo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
   noteClipboard: PianoNote[];
   onNoteClipboard: (notes: PianoNote[]) => void;
   getPosition: (track: number) => number | null;
@@ -97,18 +98,19 @@ export default function Sequencer(p: Props) {
     const pat = t.patterns[project.activePattern];
     return patternTimeline(pat, true);
   });
-  const first = page * 16,
-    last = first + 15;
-  const startUnit = Math.min(
-    ...(visibleTracks.length ? visibleTracks : [project.tracks[track]]).map(
-      (t) => (first * 64) / t.patterns[project.activePattern].division,
-    ),
-  );
-  const endUnit = Math.max(
-    ...(visibleTracks.length ? visibleTracks : [project.tracks[track]]).map(
-      (t) => ((last + 1) * 64) / t.patterns[project.activePattern].division,
-    ),
-  );
+  // A page is one bar (64 sixty-fourth notes) on the shared time axis, so
+  // 1/8, 1/16 and 1/32 tracks show 8, 16 and 32 steps in the same window.
+  const shown = visibleTracks.length ? visibleTracks : [project.tracks[track]];
+  const lastPage = Math.max(0, ...shown.map((t) => {
+    const pat = t.patterns[project.activePattern];
+    return Math.ceil((pat.steps.length * BAR_UNITS) / pat.division / BAR_UNITS) - 1;
+  }));
+  const pageIndex = Math.min(page, lastPage);
+  const startUnit = pageIndex * BAR_UNITS,
+    endUnit = startUnit + BAR_UNITS;
+  /** Step indices [first, end) of a pattern inside the visible bar. */
+  const stepWindow = (pat: Pattern) => [pageIndex * pat.division, (pageIndex + 1) * pat.division] as const;
+  const selectedWindow = stepWindow(pattern);
   const timelineStyle = {
     gridTemplateColumns: `repeat(${endUnit - startUnit}, minmax(0, 1fr))`,
   };
@@ -328,12 +330,14 @@ export default function Sequencer(p: Props) {
               </Select>
             </label>
             {project.tracks[track].patterns.some((pat) => pat.pianoBackup) && (
-              <IconButton
-                label="Original-Piano-Roll wiederherstellen"
+              <button
+                type="button"
+                className="small-button restore-piano"
+                title="Original-Piano-Roll wiederherstellen: holt die Noten zurück, die beim Wechsel in den Step-Sequencer gesichert wurden"
                 onClick={() => p.onRestorePiano(track)}
               >
-                <Undo2 size={14} />
-              </IconButton>
+                <History size={12} /> Piano Roll
+              </button>
             )}
             <button
               className={`small-button fill-button ${p.fill ? "on" : ""}`}
@@ -530,20 +534,18 @@ export default function Sequencer(p: Props) {
               <div className="step-pages">
                 <IconButton
                   label="Vorherige Step-Seite"
-                  onClick={() => p.setPage(Math.max(0, page - 1))}
-                  disabled={page === 0}
+                  onClick={() => p.setPage(Math.max(0, pageIndex - 1))}
+                  disabled={pageIndex === 0}
                 >
                   <ChevronLeft size={12} />
                 </IconButton>
-                <span>
-                  {page * 16 + 1}–{page * 16 + 16}
+                <span title={`Takt ${pageIndex + 1} · Steps des gewählten Tracks`}>
+                  {selectedWindow[0] + 1}–{Math.min(pattern.steps.length, selectedWindow[1])}
                 </span>
                 <IconButton
                   label="Nächste Step-Seite"
-                  onClick={() =>
-                    p.setPage(Math.min(MAX_STEPS / 16 - 1, page + 1))
-                  }
-                  disabled={page === MAX_STEPS / 16 - 1}
+                  onClick={() => p.setPage(Math.min(lastPage, pageIndex + 1))}
+                  disabled={pageIndex >= lastPage}
                 >
                   <ChevronRight size={12} />
                 </IconButton>
@@ -578,8 +580,6 @@ export default function Sequencer(p: Props) {
                 }
                 onUndo={p.onUndo}
                 onRedo={p.onRedo}
-                canUndo={p.canUndo}
-                canRedo={p.canRedo}
                 clipboard={p.noteClipboard}
                 onClipboard={p.onNoteClipboard}
                 getPosition={() => p.getPosition(track)}
@@ -616,6 +616,7 @@ export default function Sequencer(p: Props) {
                 </div>
                 {project.tracks.map((t, ti) => {
                   const pat = t.patterns[project.activePattern];
+                  const [first, until] = stepWindow(pat);
                   const low = Math.min(60, ...pat.notes.map((n) => n.note));
                   const high = Math.max(72, ...pat.notes.map((n) => n.note));
                   return (
@@ -648,14 +649,14 @@ export default function Sequencer(p: Props) {
                           {pat.notes
                             .filter(
                               (n) =>
-                                n.start < last + 1 &&
+                                n.start < until &&
                                 n.start + n.duration > first,
                             )
                             .map((n) => {
                               const start =
                                 (Math.max(first, n.start) * 64) / pat.division;
                               const end =
-                                (Math.min(last + 1, n.start + n.duration) *
+                                (Math.min(until, n.start + n.duration) *
                                   64) /
                                 pat.division;
                               return (
@@ -676,7 +677,7 @@ export default function Sequencer(p: Props) {
                             })}
                           {p.playing &&
                             p.playheads[ti] >= first &&
-                            p.playheads[ti] < last + 1 && (
+                            p.playheads[ti] < until && (
                               <b
                                 style={{
                                   left: `${(((p.playheads[ti] * 64) / pat.division - startUnit) / (endUnit - startUnit)) * 100}%`,
@@ -689,7 +690,7 @@ export default function Sequencer(p: Props) {
                           {timelines[ti]
                             .filter(
                               (entry) =>
-                                entry.index <= last &&
+                                entry.index < until &&
                                 entry.index + entry.span > first,
                             )
                             .map((entry) => {
@@ -697,7 +698,7 @@ export default function Sequencer(p: Props) {
                                 start =
                                   (Math.max(index, first) * 64) / pat.division,
                                 end =
-                                  (Math.min(index + span, last + 1) * 64) /
+                                  (Math.min(index + span, until) * 64) /
                                   pat.division,
                                 continuation = index < first,
                                 s = pat.steps[index],

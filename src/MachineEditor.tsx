@@ -2,30 +2,18 @@ import type { ReactNode } from "react";
 import { Upload } from "lucide-react";
 import { ChoiceCell, DisplaySlot, MachineStepper, ParamGrid, SectionStack, SectionTabs } from "./machine-ui";
 import type { MachineEditor, Section } from "./machine-ui";
-import { DN_SPECS, HAT_SPECS, KICK_SPECS, SNARE_SPECS, TONAL_SELECTS, TONAL_SPECS, UTILITY_SPECS } from "./machine-layouts";
-import type { MachineSpec } from "./machine-layouts";
+import { TONAL_SELECTS, machineSpec } from "./machine-layouts";
 import {
   DrumAlgorithmDisplay, DrumLayersDisplay, DrumOperatorGraph, KickDisplay, MetalDisplay, SnareDisplay, SwarmMainDisplay,
   SwarmVoicesDisplay, ToneAlgorithmDisplay, ToneEnvelopeGraph, TonalDisplay, UtilityDisplay, WavetoneDisplay, kickCaption,
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption,
 } from "./machine-displays";
 import type { TwinSlot } from "./elektron-config";
-import type { Param, Patch } from "./model";
+import type { Param } from "./model";
 
 type Props = MachineEditor & { onSample: (file: File, slot?: TwinSlot) => void };
 export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone";
 
-export function machineSpec(p: Patch): MachineSpec {
-  switch (p.engine) {
-    case "kicks": return KICK_SPECS[Math.round(p.kickMachine)];
-    case "snare": return SNARE_SPECS[Math.round(p.snareMachine)];
-    case "hats": return HAT_SPECS[Math.round(p.hatMachine)];
-    case "tonal": return TONAL_SPECS[Math.round(p.tonalMachine)];
-    case "utility": return UTILITY_SPECS[Math.round(p.utilityMachine)];
-    case "dnSwarmer": case "dnWavetone": case "dnDrum": case "dnTone": return DN_SPECS[p.engine];
-    default: return { primary: [], sections: [] };
-  }
-}
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
   return <ChoiceCell id={id} editor={editor} className="slot-select" />;
@@ -91,8 +79,8 @@ function decorate(props: Props, sections: readonly Section[]): readonly Section[
   const p = props.patch;
   const graph = (title: string): ReactNode => {
     if (p.engine === "dnTone" && (title === "A" || title === "B" || title === "B1" || title === "B2")) return <ToneEnvelopeGraph patch={p} op={title} />;
-    if (p.engine === "dnDrum" && (title === "OP A" || title === "OP B")) return <DrumOperatorGraph patch={p} op={title === "OP A" ? "A" : "B"} />;
-    if (p.engine === "utility" && Math.round(p.utilityMachine) === 0 && (title === "SLOT 1" || title === "SLOT 2")) return <TwinSample slot={title === "SLOT 1" ? 1 : 2} props={props} />;
+    if (p.engine === "dnDrum" && (title === "Op A" || title === "Op B")) return <DrumOperatorGraph patch={p} op={title === "Op A" ? "A" : "B"} />;
+    if (p.engine === "utility" && Math.round(p.utilityMachine) === 0 && (title === "Slot 1" || title === "Slot 2")) return <TwinSample slot={title === "Slot 1" ? 1 : 2} props={props} />;
     return null;
   };
   return sections.map((section) => {

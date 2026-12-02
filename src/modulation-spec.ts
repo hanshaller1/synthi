@@ -54,4 +54,9 @@ export type LfoParam = `lfo.${1|2|3}.${LfoField}`;
 export type DynamicFxParam = `fx.${string}`;
 export type DynamicParam = LfoParam | DynamicFxParam;
 
-export const MODULATION_LABELS=Object.fromEntries(Object.keys(MODULATION_PARAMS).map(id=>[id,id.replace(/^macro(\d)$/,"Macro $1").replace(/^modEnv(\d)/,"Mod envelope $1 · ").replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^random/,"Random ")]));
+const words=(text:string)=>{const spaced=text.replace(/([a-z])([A-Z])/g,"$1 $2").toLowerCase();return spaced.charAt(0).toUpperCase()+spaced.slice(1);};
+/** "Macro 1", "Mod envelope 1 · Attack curve", "Random rate". */
+export const MODULATION_LABELS=Object.fromEntries(Object.keys(MODULATION_PARAMS).map(id=>{
+  const macro=/^macro(\d)$/.exec(id),envelope=/^modEnv(\d)(.+)$/.exec(id);
+  return [id,macro?`Macro ${macro[1]}`:envelope?`Mod envelope ${envelope[1]} · ${words(envelope[2])}`:words(id)];
+}));

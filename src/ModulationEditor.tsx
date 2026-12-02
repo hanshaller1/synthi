@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Fragment, useState } from "react";
 import { SlidersHorizontal, Waves, X } from "lucide-react";
 import {
   EnvelopeGraph,
@@ -10,8 +9,7 @@ import {
   formatTime,
   percent,
 } from "./components";
-import { MOD_TARGETS } from "./model";
-import type { MidiTarget, ModSource, ModTarget, Modulation, Param, Patch } from "./model";
+import type { MidiTarget, ModSource, ModTarget, Param, Patch } from "./model";
 import {
   MOD_SOURCES,
   LFO_FIELDS,
@@ -22,6 +20,7 @@ import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
 import { modulationTargetCategories } from "./machine-modulation-targets";
+import { TargetPicker } from "./target-picker";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
 type Props = {
@@ -33,41 +32,6 @@ type Props = {
   onLearn: (id: MidiTarget) => void;
   onCheckpoint: () => void;
 };
-function MatrixDestination({ route, index, destinations, valid, onChange }: {
-  route: Modulation;
-  index: number;
-  destinations: ReturnType<typeof modulationTargetCategories>;
-  valid: (id: ModTarget) => boolean;
-  onChange: (id: ModTarget) => void;
-}) {
-  const [draft, setDraft] = useState<{ route: Modulation; category: string }>();
-  const assigned = destinations.byTarget.get(route.target);
-  const chosen = draft?.route === route
-    ? destinations.categories.find(({ label }) => label === draft.category)
-    : undefined;
-  const category = chosen ?? assigned;
-  const waitingForTarget = category && category !== assigned;
-  return <>
-    <Select label={`Route ${index + 1} category`} value={category?.label ?? ""}
-      onChange={(label) => setDraft(label === assigned?.label ? undefined : { route, category: label })}>
-      {!category && <option value="" disabled>Inaktiv</option>}
-      {destinations.categories.map(({ label }) => <option value={label} key={label}>{label}</option>)}
-    </Select>
-    <Select label={`Route ${index + 1} target`} value={waitingForTarget ? "" : route.target}
-      onChange={(id) => { setDraft(undefined); onChange(id as ModTarget); }}>
-      {!category && <option value={route.target} disabled>{MOD_TARGETS[route.target].label} · Außerhalb der aktuellen Auswahl</option>}
-      {waitingForTarget && <option value="" disabled>Parameter auswählen</option>}
-      {category && category === destinations.fxAliases.get(route.target) &&
-        <option value={route.target}>{MOD_TARGETS[route.target].label} · Legacy</option>}
-      {category?.sections.map(({ label, targets }) => {
-        const options = targets.map(({ id, label: name, trigger }) => (
-          <option value={id} key={id} disabled={!valid(id)}>{name}{trigger ? " · Anschlag" : ""}</option>
-        ));
-        return label ? <optgroup label={label} key={label}>{options}</optgroup> : <Fragment key="parameters">{options}</Fragment>;
-      })}
-    </Select>
-  </>;
-}
 export default function ModulationEditor({
   patch,
   locks,
@@ -340,7 +304,7 @@ export default function ModulationEditor({
               )}
             </Select>
             <span className="route-arrow">→</span>
-            <MatrixDestination route={r} index={i} destinations={destinations}
+            <TargetPicker catalog={destinations} value={r.target} categoryLabel={`Route ${i + 1} category`} targetLabel={`Route ${i + 1} target`}
               valid={(id) => valid(i, "target", id)} onChange={(id) => {
                 if (id === r.target || !valid(i, "target", id)) return;
                 onCheckpoint();

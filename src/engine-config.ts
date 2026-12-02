@@ -54,18 +54,32 @@ export const ENGINE_LABELS: Record<EngineParam, string> = {
 };
 type ExtendedEngine = Exclude<Engine, "fm" | DrumEngine | ElektronEngine>;
 export const ENGINE_GROUPS: Record<ExtendedEngine, readonly { title: string; keys: readonly EngineParam[] }[]> = {
-  subtractive: [{ title: "SYNC / PULSE", keys: ["syncAmount", "pulseWidth2"] }, { title: "PHASE / SUB / NOISE", keys: ["osc1Phase", "osc2Phase", "oscPhaseReset", "subWave", "subOctave", "noiseColor"] }],
-  wavetable: [{ title: "WARP / SPECTRUM", keys: ["wtWarpMode", "wtSpread", "wtMorphSkew", "wtBlur"] }, { title: "PHASE", keys: ["wtPhase", "wtPhaseReset", "wtRandomPhase"] }],
-  additive: [{ title: "HARMONIC BANDS", keys: ["addBand1", "addBand2", "addBand3", "addBand4", "addBand5", "addBand6", "addBand7", "addBand8"] }, { title: "PARTIAL CHARACTER", keys: ["addSpectralDecay", "addPartialDetune", "addPartialDrift", "addBlur", "addRandomPhase"] }],
-  ring: [{ title: "MODULATOR / SIDEBANDS", keys: ["ringModMode", "ringModHz", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringSidebandTilt", "ringSidebandCutoff"] }, { title: "PITCH ENVELOPE", keys: ["ringPitchDepth", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease"] }, { title: "MODULATION ENVELOPE", keys: ["ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease"] }],
-  granular: [{ title: "GRAIN WINDOW", keys: ["grainWindowShape", "grainAttack", "grainRelease"] }, { title: "PITCH / CLOCK", keys: ["grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision"] }, { title: "CLOUD / STEREO", keys: ["grainFreeze", "grainStereoMotion", "grainMotionRate", "grainDrift"] }],
-  sampler: [{ title: "PLAYBACK / SLICES", keys: ["samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart"] }, { title: "LOOP / STRETCH", keys: ["sampleLoopCrossfade", "samplePingPong", "sampleStretchMode", "sampleStretch"] }],
-  physical: [{ title: "PICK / STRING", keys: ["pickHardness", "pickupPosition", "excitationDuration", "stringStiffness", "stringCoupling"] }, { title: "BODY / BOW", keys: ["bodyFrequency", "bodyQ", "bowMode", "bowPressure", "bowSpeed"] }],
+  // noiseColor stays listed for ownership; it acts on the noise layer of every engine and sits in the voice block.
+  subtractive: [{ title: "Sync / Pulse", keys: ["syncAmount", "pulseWidth2"] }, { title: "Phase / Sub", keys: ["osc1Phase", "osc2Phase", "oscPhaseReset", "subWave", "subOctave", "noiseColor"] }],
+  wavetable: [{ title: "Warp / Spectrum", keys: ["wtWarpMode", "wtSpread", "wtMorphSkew", "wtBlur"] }, { title: "Phase", keys: ["wtPhase", "wtPhaseReset", "wtRandomPhase"] }],
+  additive: [{ title: "Bands", keys: ["addBand1", "addBand2", "addBand3", "addBand4", "addBand5", "addBand6", "addBand7", "addBand8"] }, { title: "Partials", keys: ["addSpectralDecay", "addPartialDetune", "addPartialDrift", "addBlur", "addRandomPhase"] }],
+  ring: [{ title: "Mod Osc", keys: ["ringModMode", "ringModHz", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringSidebandTilt", "ringSidebandCutoff"] }, { title: "Pitch", keys: ["ringPitchDepth", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease"] }, { title: "Depth", keys: ["ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease"] }],
+  granular: [{ title: "Window", keys: ["grainWindowShape", "grainAttack", "grainRelease"] }, { title: "Pitch", keys: ["grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision"] }, { title: "Cloud", keys: ["grainFreeze", "grainStereoMotion", "grainMotionRate", "grainDrift"] }],
+  sampler: [{ title: "Playback / Slices", keys: ["samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart"] }, { title: "Loop / Stretch", keys: ["sampleLoopCrossfade", "samplePingPong", "sampleStretchMode", "sampleStretch"] }],
+  physical: [{ title: "Pick / String", keys: ["pickHardness", "pickupPosition", "excitationDuration", "stringStiffness", "stringCoupling"] }, { title: "Body / Bow", keys: ["bodyFrequency", "bodyQ", "bowMode", "bowPressure", "bowSpeed"] }],
 };
 const owner = (key: EngineParam): ExtendedEngine => Object.entries(ENGINE_GROUPS).find(([, groups]) => groups.some((g) => (g.keys as readonly string[]).includes(key)))![0] as ExtendedEngine;
 export const engineOwner = owner;
 export const ENGINE_TRIGGER = new Set<EngineParam>(["subWave", "subOctave", "osc1Phase", "osc2Phase", "oscPhaseReset", "wtWarpMode", "wtPhase", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease", "ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease", "samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart", "sampleStretchMode", "samplePingPong", "bowMode"]);
-export const ENGINE_TARGETS = Object.fromEntries(ENGINE_KEYS.map((key) => [key, { label: `${owner(key)} · ${ENGINE_LABELS[key]}`, group: owner(key) === "granular" ? "Granular · per grain" : `${owner(key)} · character`, trigger: ENGINE_TRIGGER.has(key) }])) as Record<EngineParam, { label: string; group: string; trigger: boolean }>;
+const ENGINE_NAMES: Record<ExtendedEngine, string> = {
+  subtractive: "Subtractive", wavetable: "Wavetable", additive: "Additive", ring: "Ring / AM", granular: "Granular", sampler: "Sampler", physical: "Physical",
+};
+const groupTitle = (key: EngineParam) => ENGINE_GROUPS[owner(key)].find((g) => (g.keys as readonly string[]).includes(key))!.title;
+/** Stand-alone names (MIDI bindings, routes outside the current machine). The
+ * pickers use the panel catalog in machine-modulation-targets.ts. */
+export const ENGINE_TARGETS = Object.fromEntries(ENGINE_KEYS.map((key) => {
+  const sub = key === "subWave" || key === "subOctave", global = key === "noiseColor";
+  return [key, {
+    label: global || sub ? ENGINE_LABELS[key] : `${ENGINE_NAMES[owner(key)]} · ${ENGINE_LABELS[key]}`,
+    group: global ? "Global" : sub ? "Sub oscillator" : `${ENGINE_NAMES[owner(key)]} · ${groupTitle(key)}`,
+    trigger: ENGINE_TRIGGER.has(key),
+  }];
+})) as Record<EngineParam, { label: string; group: string; trigger: boolean }>;
 /** Shared invariant for patch state, note locks, the UI and render helpers. */
 export function sampleSliceSelection(sampleSlices: number, sampleSlice: number) {
   const count = Math.max(1, Math.min(32, Math.round(Number.isFinite(sampleSlices) ? sampleSlices : 1)));

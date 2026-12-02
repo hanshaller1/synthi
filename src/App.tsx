@@ -42,6 +42,7 @@ import {
   SlidersHorizontal,
   Square,
   Undo2,
+  Redo2,
   Upload,
   Volume2,
   Waves,
@@ -618,7 +619,11 @@ export default function App() {
     stop(); undoRef.current.push(clone(projectRef.current));
     projectRef.current = next; setProject(next);
     setUndoAvailable(true); setRedoAvailable(redoRef.current.length > 0);
-  }, [stop]);
+    notify("Aktion wiederhergestellt.");
+  }, [stop, notify]);
+  const undoRef2 = useRef(undo), redoRef2 = useRef(redo);
+  undoRef2.current = undo;
+  redoRef2.current = redo;
   useEffect(() => {
     if (!recording) for (const key of [...recordedNotes.current.keys()]) finishRecordingRef.current(key);
   }, [recording]);
@@ -807,6 +812,16 @@ export default function App() {
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
+      const historyKey = (e.ctrlKey || e.metaKey) && !e.altKey ? e.key.toLowerCase() : "";
+      // Project undo/redo everywhere except text fields, dialogs and the
+      // piano roll, which handles the same shortcuts itself.
+      if ((historyKey === "z" || historyKey === "y") && !el.closest(
+        'input:not([type="range"]),select,textarea,[role="dialog"],[contenteditable="true"],[data-piano-roll]',
+      ) && !modalRef.current && !migrationRef.current && !document.querySelector('[role="dialog"]')) {
+        e.preventDefault();
+        if (historyKey === "y" || e.shiftKey) redoRef2.current(); else undoRef2.current();
+        return;
+      }
       if (
         el.closest(
           'input:not([type="range"]),select,textarea,[role="dialog"],[contenteditable="true"]',
@@ -1462,13 +1477,22 @@ export default function App() {
               >
                 <KeyboardIcon size={14} /> <span>Keyboard</span>
               </button>
-              <IconButton
-                label="Letzte größere Aktion rückgängig"
-                disabled={!undoAvailable}
-                onClick={undo}
-              >
-                <Undo2 size={15} />
-              </IconButton>
+              <div className="button-pair history-buttons" role="group" aria-label="Verlauf">
+                <IconButton
+                  label="Rückgängig (Ctrl+Z)"
+                  disabled={!undoAvailable}
+                  onClick={undo}
+                >
+                  <Undo2 size={15} />
+                </IconButton>
+                <IconButton
+                  label="Wiederholen (Ctrl+Shift+Z / Ctrl+Y)"
+                  disabled={!redoAvailable}
+                  onClick={redo}
+                >
+                  <Redo2 size={15} />
+                </IconButton>
+              </div>
               <button
                 className="text-button browse-sounds"
                 onClick={() => setModal("library")}
@@ -1534,7 +1558,7 @@ export default function App() {
               onRestorePiano={restorePiano}
               onNotes={(which, notes) => { checkpoint(); changePattern(which, { notes }); }}
               onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.noteOn(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
-              onUndo={undo} onRedo={redo} canUndo={undoAvailable} canRedo={redoAvailable}
+              onUndo={undo} onRedo={redo}
               noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
               getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
               preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()} onStopTrack={stop}
@@ -2273,7 +2297,7 @@ export default function App() {
             </section>
             <section>
               <h3>Erweiterte Klangquellen</h3>
-              <p>In Character lassen sich die Parametergruppen einzeln aufklappen. Subtractive: Hard Sync, zwei Pulsbreiten, Phase, Sub-Wellenform/Oktave und Noise Color. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
+              <p>In Character lassen sich die Parametergruppen einzeln aufklappen; Ring/AM, Granular und Additive zeigen sie als Tabs. Subtractive: Hard Sync, zwei Pulsbreiten, Phase und Sub-Wellenform/Oktave. Wavetable, FM, Additive und Ring/AM haben eine eigene Sub-Oscillator-Sektion. Noise Color, Analog Drift, Unison und Glide stehen im Voice-Block jeder Engine. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
               <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Das Display zeigt Amplitude, Pitch-Sweep und Transient; ◀/▶ wechseln die Machine. Die Spielregler stehen direkt darunter, Character gruppiert die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>

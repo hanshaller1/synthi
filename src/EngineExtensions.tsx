@@ -15,7 +15,9 @@ type Props = {
   onLearn: (key: MidiTarget) => void;
   knob: (key: Param, label: string, format?: (v: number) => string, log?: boolean, step?: number) => ReactNode;
 };
-const primaryControls = new Set<EngineParam>(["ringModMode", "ringModHz", "bowMode", "bowPressure", "bowSpeed"]);
+// Shown elsewhere: Ring's modulator Hz sits in the source column, the bow has
+// its own section and noise color belongs to the voice block of every engine.
+const primaryControls = new Set<EngineParam>(["ringModHz", "bowMode", "bowPressure", "bowSpeed", "noiseColor"]);
 const frequencyControls = new Set<EngineParam>(["bodyFrequency", "ringSidebandCutoff", "grainMotionRate"]);
 const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | DrumEngine | ElektronEngine>, string> = {
   subtractive: "Hard Sync setzt OSC 2 bei jedem Zyklus von OSC 1 zurück. Sync Amount erhöht die Slave-Frequenz. Pulse Width wirkt auf Square.",
@@ -24,10 +26,6 @@ const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | DrumEngine | El
   ring: "Ratio folgt der Note; Fixed Hz bleibt unabhängig von der gespielten Note. DC Bias verschiebt das Modulatorsignal. Hüllkurven gelten ab dem nächsten Anschlag.",
   granular: "Sync ersetzt Density durch das Taktraster. Freeze wiederholt die aktuelle Cloud mit ihren Positionen, Tonhöhen und Panorama-Werten. Änderungen greifen innerhalb des 150-ms-Planungsfensters.",
   sampler: "One-shot spielt den gewählten Slice unabhängig vom Loslassen zu Ende. Gate folgt der Taste; Loop wiederholt den Loop-Bereich. Duration wirkt im Time-Stretch-Modus unabhängig von der Tonhöhe. Starke Dehnungen können körnig klingen.",
-};
-const TAB_TITLES: Record<string, string> = {
-  "MODULATOR / SIDEBANDS": "MODULATOR", "PITCH ENVELOPE": "PITCH ENV", "MODULATION ENVELOPE": "MOD ENV",
-  "GRAIN WINDOW": "WINDOW", "PITCH / CLOCK": "PITCH", "CLOUD / STEREO": "CLOUD",
 };
 function format(key: EngineParam): (value: number) => string {
   if (/Attack|Release|Decay|Duration|Crossfade/.test(key) && key !== "ringPitchDepth") return (v) => v === 0 ? "Off" : formatTime(v);
@@ -47,13 +45,16 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
   /** A first tab from the source editor (Granular scatter controls). */
   lead?: { title: string; content: ReactNode };
 }) {
-  if (p.engine === "fm" || isDrumEngine(p.engine) || isElektronEngine(p.engine)) return null;
+  if (isDrumEngine(p.engine) || isElektronEngine(p.engine)) return null;
   const control = (key: EngineParam) => {
     const options = ENGINE_OPTIONS[key];
     const label = key === "pickHardness" && p.excitation !== "pick" ? "Attack hardness" : ENGINE_LABELS[key];
     if (options) return <div key={key} className="engine-choice"><span>{label}</span><Select label={label} parameterId={key} value={p[key]} onLearn={() => onLearn(key)} onChange={(value) => { onCheckpoint(); onParam(key, +value); }}>{options.map((name, value) => <option key={value} value={value}>{name}</option>)}</Select></div>;
     return knob(key, label, format(key), frequencyControls.has(key) || undefined, ENGINE_DISCRETE.includes(key) ? 1 : undefined);
   };
+  if (p.engine === "fm") return <Disclosure title="Sub Oscillator" className="engine-section">
+    <SubOscillator knob={knob} control={control} level />
+  </Disclosure>;
   if (p.engine === "physical") {
     const [strings, body] = ENGINE_GROUPS.physical;
     return <>
@@ -81,7 +82,7 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
   const groups = ENGINE_GROUPS[p.engine];
   const hint = hints[p.engine];
   const panels = groups.map((group) => {
-    const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE";
+    const pitch = group.title === "Pitch" && p.engine === "ring", depth = group.title === "Depth" && p.engine === "ring";
     const keys = group.keys.filter((key) => !primaryControls.has(key));
     const options = keys.filter((key) => ENGINE_OPTIONS[key]);
     const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
@@ -95,15 +96,35 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
       {adsr.length > 0 && <div className="knob-grid">{adsr.map(control)}</div>}
     </> };
   });
-  // Ring and Granular have three deep groups: one at a time keeps them in view.
-  if (p.engine === "ring" || p.engine === "granular") return <div className="engine-section engine-tabs">
-    <Tabs label="Engine-Bereich" tabs={[...(lead ? [lead] : []), ...panels.map((panel) => ({ title: TAB_TITLES[panel.title] ?? panel.title, content: panel.content }))]} />
+  // Deep engines show one group at a time; the sub oscillator also plays
+  // under Wavetable, Additive and Ring.
+  const tabbed = p.engine === "ring" || p.engine === "granular" || p.engine === "additive";
+  const sub = p.engine === "wavetable" || p.engine === "additive" || p.engine === "ring" ? {
+    title: tabbed ? "Sub Osc" : "Sub Oscillator",
+    content: <SubOscillator knob={knob} control={control} level={p.engine !== "wavetable"} />,
+  } : undefined;
+  if (tabbed) return <div className="engine-section engine-tabs">
+    <Tabs label="Engine-Bereich" tabs={[...(lead ? [lead] : []), ...panels, ...(sub ? [sub] : [])]} />
     <p className="engine-hint">{hint}</p>
   </div>;
+  const all = sub ? [...panels, sub] : panels;
   return <>
-    {panels.map((panel, index) => <Disclosure title={panel.title} className="engine-section" key={panel.title} initiallyOpen={index === 0 || roomyPanel()}>
+    {all.map((panel, index) => <Disclosure title={panel.title} className="engine-section" key={panel.title} initiallyOpen={panel !== sub && (index === 0 || roomyPanel())}>
       {panel.content}
-      {index === panels.length - 1 && <p className="engine-hint">{hint}</p>}
+      {index === all.length - 1 && <p className="engine-hint">{hint}</p>}
     </Disclosure>)}
+  </>;
+}
+
+/** Level (where the source column has none), waveform and octave of the sub oscillator. */
+export function SubOscillator({ knob, control, level }: {
+  knob: Props["knob"]; control: (key: EngineParam) => ReactNode; level: boolean;
+}) {
+  return <>
+    <div className="engine-options">{control("subWave")}</div>
+    <div className="knob-grid">
+      {level && knob("sub", "Sub level")}
+      {control("subOctave")}
+    </div>
   </>;
 }

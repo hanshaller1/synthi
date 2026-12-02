@@ -3,7 +3,7 @@ import { MachineCharacter, MachineSource } from "./MachineEditor";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { TwinSlot } from "./elektron-config";
-import { ENGINE_OPTIONS, isDrumEngine, isSampleLoop } from "./engine-config";
+import { isDrumEngine, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useMemo, useState } from "react";
@@ -225,7 +225,6 @@ export default function SourceEditor({
       <>
         {knob("osc2Tune", "Osc 2 tune", semitone, false, 1)}
         {knob("pulseWidth", "OSC 1 pulse width")}
-        {knob("drift", "Analog drift", cents)}
       </>
     ),
     wavetable: (
@@ -355,11 +354,11 @@ export default function SourceEditor({
       ))}
     </Select>
   );
-  const voiceRange = (key: "noise" | "unisonDetune" | "unisonWidth", label: string, aria: string, format: (v: number) => string) => (
-    <label className="inline-range voice-range">
-      {label}
+  const signedPercent = (v: number) => `${v > 0.0005 ? "+" : ""}${Math.round(v * 100)}%`;
+  const voiceCell = (key: "noise" | "noiseColor" | "unisonDetune" | "unisonWidth" | "drift" | "glide", label: string, aria: string, format: (v: number) => string) => (
+    <label className="voice-cell">
+      <span><b>{label}</b><output>{format(p[key])}</output></span>
       <Slider aria-label={aria} parameterId={key} value={p[key]} format={format} onPointerDown={onCheckpoint} onLearn={() => onLearn(key)} onChange={(v) => onParam(key, v)} />
-      <output>{format(p[key])}</output>
     </label>
   );
   return (
@@ -401,45 +400,36 @@ export default function SourceEditor({
         </div>
         <div className={`knob-grid source-basic ${merged ? "source-expanded" : ""}`}>{basic[p.engine]}{merged && extra[p.engine]}</div>
         </>}
+        {/* Voice: noise, unison and pitch drift act on every engine. */}
         {hasElektronVoiceExtras(p) && <div className="voice-block">
-          {voiceRange("noise", "NOISE", "Noise level", percent)}
-          <div className="unison-row">
-            <span className="voice-label">UNISON</span>
-            <Select label="Unison-Stimmen" parameterId="unison" showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
-              ))}
-            </Select>
-            <div className="unison-art" aria-hidden="true">
-              {Array.from({ length: unison }, (_, i) => (
-                <i
-                  key={i}
-                  style={{
-                    left: `${50 + (unison === 1 ? 0 : (i / (unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
-                    height: `${14 + Math.cos(i * 2) * 5}px`,
-                  }}
-                />
-              ))}
+          <div className="voice-pair">
+            {voiceCell("noise", "NOISE", "Noise level", percent)}
+            {voiceCell("noiseColor", "COLOR", "Noise color", signedPercent)}
+          </div>
+          <div className="voice-pair">
+            <div className="voice-cell">
+              <span><b>UNISON</b></span>
+              <Select label="Unison-Stimmen" parameterId="unison" showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
+                ))}
+              </Select>
             </div>
+            {voiceCell("drift", "DRIFT", "Analog drift", cents)}
           </div>
           {/* Detune and width only act on two or more voices. */}
-          {unison > 1 && <div className="unison-spread">
-            {voiceRange("unisonDetune", "DETUNE", "Unison detune", cents)}
-            {voiceRange("unisonWidth", "WIDTH", "Unison width", percent)}
+          {unison > 1 && <div className="voice-pair">
+            {voiceCell("unisonDetune", "DETUNE", "Unison detune", cents)}
+            {voiceCell("unisonWidth", "WIDTH", "Unison width", percent)}
           </div>}
-          {p.voiceMode === "mono" && (
-            <div className="mono-controls">
-              <button
-                className={`small-button ${p.legato ? "on" : ""}`}
-                onClick={() => onPatch({ legato: !p.legato })}
-              >LEGATO {p.legato ? "ON" : "OFF"}</button>
-              <label>
-                GLIDE
-                <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
-                <output>{formatTime(p.glide)}</output>
-              </label>
-            </div>
-          )}
+          {p.voiceMode === "mono" && <div className="voice-pair">
+            {voiceCell("glide", "GLIDE", "Portamento", formatTime)}
+            <button
+              className={`small-button legato-button ${p.legato ? "on" : ""}`}
+              aria-pressed={p.legato}
+              onClick={() => onPatch({ legato: !p.legato })}
+            >LEGATO {p.legato ? "ON" : "OFF"}</button>
+          </div>}
         </div>}
       </section>
       <section className="module character-module" data-engine={p.engine}>
@@ -450,12 +440,6 @@ export default function SourceEditor({
         <div className="character-content">
           {machine && <MachineCharacter {...machineEditor} />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
-          {p.engine === "ring" && (
-            <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}
-              onChange={(v) => { onCheckpoint(); onParam("ringModMode", +v); }}>
-              {ENGINE_OPTIONS.ringModMode?.map((name, index) => <option key={name} value={index}>{name}</option>)}
-            </Select>
-          )}
           {isSample && (
             <div className="source-sample-tools">
               <label className="small-button upload">
@@ -488,7 +472,7 @@ export default function SourceEditor({
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
           </Disclosure>}
           <EngineExtensions key={p.engine} patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob}
-            lead={p.engine === "granular" ? { title: "SCATTER", content: <div className="knob-grid source-detail-controls">{extra.granular}</div> } : undefined} />
+            lead={p.engine === "granular" ? { title: "Scatter", content: <div className="knob-grid source-detail-controls">{extra.granular}</div> } : undefined} />
         </div>
       </section>
     </>

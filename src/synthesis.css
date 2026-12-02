@@ -414,3 +414,34 @@
 @media (max-height: 860px) {
   .section-graph { grid-template-rows: 10px 34px; padding: 5px 8px; }
 }
+.restore-piano { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+/* Voice block cells: label and value above a full-width slider, two per row. */
+.voice-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.voice-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.voice-cell > span { display: flex; justify-content: space-between; gap: 6px; color: #a5b298; font: 9px/14px var(--mono); letter-spacing: .5px; }
+.voice-cell > span b { font-weight: 400; }
+.voice-cell output { color: #a8b29c; font: 9px/14px var(--mono); white-space: nowrap; }
+.studio-viewport .voice-cell .parameter-slider { display: grid; width: 100%; }
+.studio-viewport .voice-cell input { width: 100%; }
+.section-tabs button, .machine-group-title { text-transform: uppercase; }
+.studio-viewport .character-module[data-engine="fm"] .fm-routing svg { height: 82px; }
+.studio-viewport .character-module[data-engine="fm"] .fm-envelope-graph { height: 54px; }
+/* The routing figure carries the same text in its accessible name. */
+.studio-viewport .character-module[data-engine="fm"] .fm-routing figcaption {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.legato-button { align-self: end; height: 26px; }
+@media (max-height: 860px) {
+  /* Machines with an extra menu under the display trade display height for it. */
+  .studio-viewport .synth-grid .machine-visuals:has(.slot-extra) { --source-display-height: 66px; }
+  .section-graph { grid-template-rows: 46px; padding: 4px 8px; }
+  .section-graph > .source-caption, .section-graph > .display-legend { position: absolute; top: 4px; left: 8px; z-index: 1; }
+  .section-tabs-block, .section-tab-panel { gap: 6px; }
+  .machine-group { gap: 4px; }
+  .machine-group + .machine-group { padding-top: 4px; }
+}
+@media (max-height: 860px) {
+  .section-graph { grid-template-rows: 32px; }
+  .section-tabs button { height: 24px; }
+}
+.section-tabs button { padding: 0 3px; letter-spacing: 0; }
