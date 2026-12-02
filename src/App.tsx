@@ -2276,7 +2276,7 @@ export default function App() {
               <p>In Character lassen sich die Parametergruppen einzeln aufklappen. Subtractive: Hard Sync, zwei Pulsbreiten, Phase, Sub-Wellenform/Oktave und Noise Color. Wavetable: Bend/Fold/Sync/Mirror, Unison-Positionen, Morph Skew, Phase und Blur. Additive: acht Bänder für alle 32 Partials, Spectral Decay, Detune/Drift, Blur und Random Phase.</p>
               <p>Ring/AM: Ratio oder Fixed Hz, Modulatorphase, eigene Pitch- und Depth-ADSR, Sideband Tilt/LP und echter DC-Modulator-Bias. Granular: vier Fensterformen mit Attack/Release, Skalenquantisierung, Tempo Sync, Freeze und Stereo Motion/Drift. Freeze hält die aktuelle Cloud; Änderungen greifen bei neuen Grains innerhalb des 150-ms-Vorlaufs.</p>
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
-              <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Die Machine-Regler stehen direkt unter der Auswahl. Character enthält die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
+              <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Das Display zeigt Amplitude, Pitch-Sweep und Transient; ◀/▶ wechseln die Machine. Die Spielregler stehen direkt darunter, Character gruppiert die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
               <p><b>LKTRN Snare</b> bietet sieben Snares, zwei Rimshots und einen Clap. <b>LKTRN Hats</b> enthält dreizehn Machines für Hi-Hats, Cymbals, Ride, Cowbells und metallische Percussion. Für jede Machine gibt es ein Factory-Preset.</p>
               <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
@@ -2285,7 +2285,7 @@ export default function App() {
               <p>
                 LKTRN Tonal enthält acht Syntakt-Machines. Im Envelope mode Gate hält der Amplifier die Note. One shot lässt die Machine selbst ausklingen.
                 LKTRN Utility enthält Twinshot mit zwei unabhängigen Sample-Slots, Noise Gen und Impulse.
-                DN II Swarmer, Wavetone, FM Drum und FM Tone sind eigenständige Synthesetypen.
+                DN II Swarmer, Wavetone, FM Drum und FM Tone sind eigenständige Synthesetypen. FM Tone zeigt das Algorithmus-Schaltbild; in Character wählen die Tabs A, B, B1, B2 und TONE einen Operator bzw. die Operator-Matrix.
               </p>
               <p>
                 Granular und Sampler enthalten eine interne Textur. Eigene 32

@@ -133,12 +133,14 @@ export default function Instrument(props: Props) {
     format = percent,
     log?: boolean,
     step?: number,
+    description?: string,
   ) => (
     <Knob
       key={key}
       parameterId={key}
       onEdit={props.onCheckpoint}
       label={label}
+      description={description}
       value={key === "sampleSlice" ? sampleSliceSelection(props.locks.sampleSlices ?? p.sampleSlices, props.locks.sampleSlice ?? p.sampleSlice).sampleSlice : props.locks[key] ?? getParameter(p,key)}
       min={PARAMS[key][0]}
       max={key === "sampleSlice" ? sampleSliceSelection(props.locks.sampleSlices ?? p.sampleSlices, 0).sampleSlices - 1 : PARAMS[key][1]}

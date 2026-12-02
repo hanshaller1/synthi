@@ -1,0 +1,193 @@
+import type { Cell, Section } from "./machine-ui";
+import type { Param } from "./model";
+
+/* Panel layout per machine. Column 01 holds the playing controls in the
+   hardware page order; column 02 groups the remaining controls by what they
+   shape. Every machine parameter appears exactly once (checked in dev). */
+
+export type MachineSpec = { primary: readonly Cell[]; sections: readonly Section[]; tabs?: boolean; initialTab?: number };
+const one = (title: string, cells: readonly Cell[], note?: string): Section => ({ title, groups: [{ cells }], note });
+const sec = (title: string, ...groups: { title?: string; cells: readonly Cell[] }[]): Section => ({ title, groups });
+
+const tune = ["kickTune", "Tune"] as const, kDrive = ["kickOverdrive", "Drive"] as const;
+export const KICK_SPECS: readonly MachineSpec[] = [
+  { primary: [tune, ["kickSweep", "Sweep"], ["kickPunch", "Punch"], ["kickDecay", "Decay"], ["kickSquareMod", "Square"], ["kickTriangleMod", "Triangle"], ["kickModEnv", "Mod env"], kDrive],
+    sections: [one("Pitch sweep", [["kickModernSweepTime", "Time"], ["kickModernSweepDepth", "Depth"], ["kickPhaseReset", "Phase"]]),
+      one("Modulation envelope", [["kickModAttack", "Attack"], ["kickModDecay", "Decay"], ["kickModDepth", "Depth"], ["kickModernFeedback", "Feedback"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSnap", "Snap"], ["kickDecay", "Decay"], ["kickBasicWave", "Wave"], ["kickHold", "Hold"], ["kickTick", "Tick"], kDrive],
+    sections: [one("Sweep · Snap", [["kickHardSweepDepth", "Depth"], ["kickSnapDecay", "Snap dec"], ["kickTransientPitch", "Snap pitch"], ["kickOscPhase", "Phase"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickBasicWave", "Wave"], ["kickHold", "Hold"], ["kickTransient", "Transient"], kDrive],
+    sections: [one("Sweep · Transient", [["kickSweepCurve", "Curve"], ["kickTransientDecay", "Tr. decay"], ["kickTransientTone", "Tr. tone"], ["kickOscSaturation", "Saturate"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickFmDecay", "FM decay"], ["kickDecay", "Decay"], ["kickFmTune", "FM tune"], ["kickFmSweepTime", "FM sweep"], ["kickFmAmount", "FM amt"], kDrive],
+    sections: [one("FM operator", [["kickFmWave", "Wave"], ["kickFmSweepDepth", "Sweep dep"], ["kickFmFeedback", "Feedback"], ["kickFmPhase", "Phase"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickPlasticType", "Type"], ["kickPlasticMod", "Mod"], ["kickTick", "Tick"], kDrive],
+    sections: [one("Modulator", [["kickPlasticRingMix", "FM/Ring"], ["kickModRatio", "Ratio"], ["kickSweepCurve", "Curve"], ["kickTickDuration", "Tick len"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickDust", "Dust"], ["kickHold", "Hold"], ["kickClick", "Click"], kDrive],
+    sections: [one("Dust · Click", [["kickDustColor", "Color"], ["kickDustDecay", "Dust dec"], ["kickClickDuration", "Click len"], ["kickSaturationCharacter", "Saturate"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickPhaseWave", "Wave"], ["kickHold", "Hold"], ["kickTick", "Tick"], kDrive],
+    sections: [one("Waveform · Tick", [["kickWaveSkew", "Skew"], ["kickPhaseStart", "Phase"], ["kickTickDecay", "Tick dec"], ["kickSweepCurve", "Curve"]])] },
+  { primary: [tune, ["kickSweepTime", "Sweep"], ["kickSweepDepth", "Depth"], ["kickDecay", "Decay"], ["kickHold", "Hold"], ["kickImpact", "Impact"], ["kickPhaseWave", "Wave"], kDrive],
+    sections: [one("Beater · Shell", [["kickImpactMix", "PCM/noise"], ["kickImpactDuration", "Impact len"], ["kickBodyResonance", "Resonance"], ["kickSweepCurve", "Curve"]])] },
+];
+
+const sTune = ["snareTune", "Tune"] as const, sDrive = ["snareOverdrive", "Drive"] as const, sDecay = ["snareDecay", "Decay"] as const;
+export const SNARE_SPECS: readonly MachineSpec[] = [
+  { primary: [sTune, ["snareSweep", "Sweep"], ["snarePunch", "Punch"], sDecay, ["snareInharmonicity", "Inharm"], ["snareModFeedback", "Mod/FB"], ["snareModEnvelope", "Mod env"], sDrive],
+    sections: [sec("FM body", { cells: [["snareBasicFmAmount", "FM amt"], ["snareBasicFeedback", "FM fb"], ["snareModWave", "Wave"], ["snareDigitalSweepTime", "Sweep t"]] }),
+      one("Noise", [["snareBasicNoiseDecay", "Decay"], ["snareNoiseColor", "Color"]])] },
+  { primary: [sTune, ["snareSweep", "Sweep"], ["snarePunch", "Punch"], sDecay, ["snareInharmonicity", "Inharm"], ["snareComplexity", "Complex"], ["snareModEnvelope", "Mod env"], sDrive],
+    sections: [one("Resonant modes", [["snareModeFrequency", "Mode"], ["snareModeDensity", "Density"], ["snarePartialDecay", "Partials"], ["snareDigitalSweepTime", "Sweep t"]]),
+      one("Noise", [["snareNoiseTexture", "Texture"]])] },
+  { primary: [sTune, ["snareFmTune", "FM tune"], ["snareFmDecay", "FM dec"], sDecay, ["snareFmAmount", "FM amt"], ["snareNoiseDecay", "N decay"], ["snareNoiseLevel", "N level"], sDrive],
+    sections: [one("Modulator", [["snareModWave", "Wave"]]),
+      one("Noise filter", [["snareFmNoiseHighpass", "Highpass"], ["snareFmNoiseResonance", "Reso"], ["snareNoiseColor", "Color"], ["snareNoiseAttack", "Attack"]])] },
+  { primary: [sTune, ["snareNoiseDecay", "N decay"], ["snareNoiseBalance", "Balance"], sDecay, ["snareNoiseHighpass", "Highpass"], ["snareNoiseLowpass", "Lowpass"], ["snareResonance", "Reso"], sDrive],
+    sections: [one("Membrane", [["snareBodySweep", "Sweep"], ["snareMembraneResonance", "Resonance"]]),
+      one("Noise", [["snareNoiseTexture", "Texture"], ["snareNoiseAttack", "Attack"]])] },
+  { primary: [sTune, ["snareDetune", "Detune"], ["snareOscBalance", "Balance"], sDecay, ["snareSnap", "Snap"], ["snareNoiseDecay", "N decay"], ["snareNoiseLevel", "N level"], sDrive],
+    sections: [one("Oscillators", [["snareOsc1Decay", "Decay 1"], ["snareOsc2Decay", "Decay 2"], ["snareMembraneDamping", "Damping"]]),
+      one("Snap · Noise", [["snareSnapDecay", "Snap dec"], ["snareNoiseColor", "Color"]])] },
+  { primary: [sTune, ["snareSweepTime", "Sweep"], ["snareSweepDepth", "Depth"], sDecay, ["snareTick", "Tick"], ["snareNoiseDecay", "N decay"], ["snareNoiseLevel", "N level"], sDrive],
+    sections: [one("Body", [["snareOscInterval", "Interval"], ["snareSweepCurve", "Curve"]]),
+      one("Tick · Noise", [["snareTickDuration", "Tick len"], ["snareNoiseFilter", "Filter"]])] },
+  { primary: [sTune, ["snareNoiseDecay", "N decay"], ["snareNoiseLevel", "N level"], ["snareBodyDecay", "Body dec"], ["snareHold", "Hold"], ["snareImpact", "Impact"], ["snareSweepDepth", "Sweep"], sDrive],
+    sections: [one("Stick · Shell", [["snareImpactMix", "PCM/noise"], ["snareBodyResonance", "Resonance"]]),
+      one("Snare wires", [["snareRattleDensity", "Rattle"], ["snareNoiseAttack", "Attack"]])] },
+  { primary: [sTune, ["snareSweepTime", "Sweep"], ["snareSweepDepth", "Depth"], sDecay, ["snareTick", "Tick"], ["snareNoiseLevel", "N level"], sDrive],
+    sections: [one("Rim · Noise", [["snareRimNoiseDecay", "N decay"], ["snareNoiseColor", "Color"], ["snareTickDuration", "Tick len"], ["snareRimPhaseStart", "Phase"]])] },
+  { primary: [["snareRimTune1", "Tune 1"], ["snareRimTune2", "Tune 2"], ["snareOscBalance", "Balance"], sDecay, ["snareTick", "Tick"], ["snareNoiseLevel", "N level"], sDrive],
+    sections: [sec("Oscillators", { title: "OSC 1 · OSC 2", cells: [["snareRimWave1", "Wave 1"], ["snareRimWave2", "Wave 2"], ["snareOsc1Decay", "Decay 1"], ["snareOsc2Decay", "Decay 2"]] },
+      { cells: [["snareRimPhaseOffset", "Phase"], ["snareRimNoiseDecay", "N decay"]] })] },
+  { primary: [sTune, ["snareClapSpacing", "Crunch"], ["snarePunch", "Punch"], sDecay, ["snareClapBalance", "N/body"], ["snareClapBody", "Body"], ["snareClapBodyEnv", "Body env"], sDrive],
+    sections: [one("Hands", [["snareClapHits", "Hits"], ["snareClapHitSpacing", "Spacing"], ["snareClapJitter", "Jitter"], ["snareClapStereo", "Stereo"]]),
+      one("Body · Noise", [["snareClapBodyPitch", "Pitch"], ["snareNoiseColor", "Color"]])] },
+];
+
+const hTune = ["hatTune", "Tune"] as const, hDecay = ["hatDecay", "Decay"] as const, hDrive = ["hatOverdrive", "Drive"] as const;
+export const HAT_SPECS: readonly MachineSpec[] = [
+  { primary: [hTune, hDecay, ["hatNoiseColor", "Color"], hDrive],
+    sections: [one("Metal · Noise", [["hatSpread", "Spread"], ["hatMix", "Metal/nse"], ["hatTransientDuration", "Transient"], ["hatPhaseRandom", "Phase rnd"]])] },
+  { primary: [hTune, hDecay, hDrive],
+    sections: [one("Ring metal", [["hatInharmonicity", "Inharm"], ["hatRingDepth", "Ring"], ["hatNoiseMix", "Noise"], ["hatReset", "Reset"]])] },
+  { primary: [hTune, hDecay, ["hatNoiseColor", "Color"], hDrive],
+    sections: [one("Metal · Noise", [["hatSpread", "Spread"], ["hatMix", "Metal/nse"], ["hatTailDamping", "Tail damp"], ["hatPhaseRandom", "Phase rnd"]])] },
+  { primary: [hTune, hDecay, hDrive],
+    sections: [one("Ring metal", [["hatRatios", "Ratios"], ["hatRingDepth", "Ring"], ["hatBeating", "Beating"], ["hatHighDamping", "HF damp"]])] },
+  { primary: [hTune, ["hatTone", "Tone"], ["hatTransientDecay", "Tr. decay"], hDecay, ["hatReset", "Reset"], hDrive],
+    sections: [one("Oscillators · Noise", [["hatSpread", "Spread"], ["hatDistribution", "Distrib."], ["hatOscNoiseMix", "Osc/noise"], ["hatTransientBrightness", "Tr. bright"]])] },
+  { primary: [["hatOsc1", "Osc 1"], ["hatOsc2", "Osc 2"], ["hatOsc3", "Osc 3"], ["hatOsc4", "Osc 4"], ["hatOsc5", "Osc 5"], ["hatOsc6", "Osc 6"], hDecay, hDrive],
+    sections: [one("Oscillator levels", [["hatLevel1", "Level 1"], ["hatLevel2", "Level 2"], ["hatLevel3", "Level 3"], ["hatLevel4", "Level 4"], ["hatLevel5", "Level 5"], ["hatLevel6", "Level 6"], ["hatPairBalance", "Pairs"], ["hatNoiseLayer", "Noise"]]),
+      one("Strike", [["hatLabTransient", "Transient"], ["hatLabReset", "Reset"]])] },
+  { primary: [hTune, ["hatShimmer", "Shimmer"], ["hatPunch", "Punch"], hDecay, ["hatRadio", "Radio"], ["hatMod", "Mod"], ["hatModEnvelope", "Mod env"], hDrive],
+    sections: [sec("Operators", { cells: [["hatOpAWave", "Wave A"], ["hatOpBWave", "Wave B"], ["hatOpADecay", "Decay A"], ["hatOpBDecay", "Decay B"]] }),
+      one("Spectrum", [["hatSpectralTilt", "Tilt"], ["hatPartialDetune", "Detune"]])] },
+  { primary: [hTune, ["hatTone", "Tone"], hDecay, ["hatNoiseColor", "Color"], hDrive],
+    sections: [one("Cymbal", [["hatRatios", "Ratios"], ["hatPartialDamping", "Damping"], ["hatStrikeHardness", "Hardness"], ["hatMetalNoiseBalance", "Metal/nse"]])] },
+  { primary: [hTune, ["hatTone", "Tone"], ["hatTransientDecay", "Tr. decay"], hDecay, hDrive],
+    sections: [one("Ring metal", [["hatRingDepth", "Ring"], ["hatRatios", "Ratios"], ["hatNoiseMix", "Noise"], ["hatPartialDecay", "Partials"]])] },
+  { primary: [hTune, ["hatRideType", "Type"], ["hatHitDecay", "Hit dec"], hDecay, ["hatHit", "Hit"], ["hatTimbre", "Timbre"], ["hatWash", "Wash"], hDrive],
+    sections: [one("Ride", [["hatStrikeHardness", "Hardness"], ["hatBellBody", "Bell/body"], ["hatPartialDamping", "Damping"], ["hatWashMotion", "Motion"], ["hatTypeFineTune", "Fine"]])] },
+  { primary: [hTune, hDecay, ["hatDetune", "Detune"], hDrive],
+    sections: [sec("Bell oscillators", { title: "OSC 1", cells: [["hatBellWave1", "Wave"], ["hatBellLevel1", "Level"], ["hatBellDecay1", "Decay"]] },
+      { title: "OSC 2", cells: [["hatBellWave2", "Wave"], ["hatBellLevel2", "Level"], ["hatBellDecay2", "Decay"], ["hatBellReset", "Reset"]] })] },
+  { primary: [hTune, hDecay, ["hatDetune", "Detune"], hDrive],
+    sections: [one("Bell metal", [["hatRingDepth", "Ring"], ["hatPartialTilt", "Tilt"], ["hatBellDecay1", "Decay 1"], ["hatBellDecay2", "Decay 2"], ["hatExcitationTick", "Tick"]])] },
+  { primary: [hTune, ["hatSweep", "Sweep"], ["hatPunch", "Punch"], hDecay, ["hatInharmonicity", "Inharm"], ["hatMod", "Mod"], ["hatModEnvelope", "Mod env"], hDrive],
+    sections: [one("Strike · Body", [["hatExcitationHardness", "Hardness"], ["hatPartialDamping", "Damping"], ["hatModulatorRatio", "Mod ratio"], ["hatResonance", "Reso"], ["hatSweepCurve", "Curve"]])] },
+];
+
+/* LKTRN Tonal: the envelope mode leads column 02 for every machine. */
+const env = ["syEnvelopeMode", "Env mode"] as const, yTune = ["syTune", "Tune"] as const, yDrive = ["syDrive", "Drive"] as const, yDecay = ["syDecay", "Decay"] as const;
+export const TONAL_SPECS: readonly MachineSpec[] = [
+  { primary: [yTune, ["syRatio", "Ratio"], ["syPunch", "Punch"], yDecay, ["syFeedback", "Feedback"], ["syMod", "Mod"], ["syModEnv", "Mod env"], yDrive],
+    sections: [one("Operators", [env, ["syCarrier", "Carrier"], ["syModWave", "Modulator"], ["syFineRatio", "Fine"]]),
+      one("Modulation envelope", [["syModAttack", "Attack"], ["syModDecay", "Decay"], ["syModDepth", "Depth"]])] },
+  { primary: [yTune, ["syDetune", "Detune"], ["syDecay1", "Decay 1"], ["syDecay2", "Decay 2"], ["syBend", "Bend"], ["syDualBalance", "Balance"], yDrive],
+    sections: [one("Oscillators", [env, ["syPhase", "Phase"], ["sySkew", "Skew"], ["syBendTime", "Bend time"]]),
+      one("Interaction", [["syFmDepth", "FM depth"], ["syRing", "Ring"]])] },
+  { primary: [yTune, ["syDetune", "Detune"], ["syOsc2Level", "Level 2"], ["syDecay2", "Decay 2"], ["syRawWave1", "Wave 1"], ["syRawWave2", "Wave 2"], ["syNoiseLevel", "Noise"], yDrive],
+    sections: [one("Oscillators", [env, ["syDecay1", "Decay 1"], ["syPhase", "Phase"], ["sySync", "Sync"]]),
+      one("Ring · Noise", [["syRing", "Ring"], ["syNoiseColor", "Color"]])] },
+  { primary: [yTune, ["syDetune", "Detune"], ["syBitsBalance", "Osc/noise"], yDecay, ["syBitsWave", "Wave/PW"], ["sySampleReduce", "Rate"], ["syBitDepth", "Bits"], yDrive],
+    sections: [sec("Oscillators", { cells: [env, ["syBitsReset", "Reset"]] },
+      { title: "OSC 1 · OSC 2", cells: [["syBitsWave1", "Wave 1"], ["syPulse1", "PW 1"], ["syBitsWave2", "Wave 2"], ["syPulse2", "PW 2"]] }),
+      one("Crusher · Noise", [["syCrusherPosition", "Position"], ["syNoiseColor", "Color"]])] },
+  { primary: [yTune, yDecay, ["syOf2", "Step 2"], ["syOf3", "Step 3"], ["syOf4", "Step 4"], yDrive],
+    sections: [one("Arpeggio", [env, ["syArpOrder", "Order"], ["syArpGate", "Gate"], ["syAccent", "Accent"], ["syTempoSync", "Sync"]]),
+      one("Pulse", [["syChipPulse", "Width"], ["syChipReset", "Reset"]])] },
+  { primary: [yTune, ["sySwarmDetune", "Detune"], ["sySwarmMix", "Mix"], yDecay, ["sySwarmNoise", "Noise"], ["sySwarmAnim", "Anim"], ["sySubOct", "Octave"], yDrive],
+    sections: [one("Swarm", [env, ["sySwarmWave", "Wave"], ["syDistribution", "Distrib."], ["syPhaseSpread", "Phase"], ["sySwarmStereo", "Stereo"]]),
+      one("Animation rates", [["syPair1", "Pair 1"], ["syPair2", "Pair 2"], ["syPair3", "Pair 3"]])] },
+  { primary: [yTune, ["syChordWave", "Wave pos"], ["syPunch", "Punch"], yDecay, ["syChordBalance", "Balance"], ["syChordFilter", "Filter env"], yDrive],
+    sections: [one("Voicing", [env, ["syInversion", "Inversion"], ["syStrum", "Strum"], ["syChordSpread", "Spread"], ["syChordPhase", "Phase"]]),
+      one("Voice levels", [["syChordLevel1", "Voice 1"], ["syChordLevel2", "Voice 2"], ["syChordLevel3", "Voice 3"], ["syChordLevel4", "Voice 4"]])] },
+  { primary: [yTune, ["syForm", "Form"], ["syPunch", "Punch"], yDecay, ["syImpact", "Impact"], ["syBrightness", "Bright"], ["syPartial", "Partial"], yDrive],
+    sections: [one("Strike", [env, ["syHardness", "Hardness"], ["syImpactTime", "Duration"]]),
+      one("Material", [["syDamping", "Damping"], ["syPartialDetune", "Detune"], ["syResonance", "Reso"]])] },
+];
+/** Selects shown under the display for the tonal machines with long menus. */
+export const TONAL_SELECTS: Partial<Record<number, readonly Param[]>> = { 1: ["syDualMode"], 4: ["syChipWave", "syChipSpeed"], 6: ["syChordType"] };
+
+export const UTILITY_SPECS: readonly MachineSpec[] = [
+  { tabs: true, primary: [["twTune1", "Tune 1"], ["twFilter1", "Filter 1"], ["twDecay1", "Decay 1"], ["twMix", "Mix"], ["twTune2", "Tune 2"], ["twFilter2", "Filter 2"], ["twDecay2", "Decay 2"], ["syDrive", "Drive"]],
+    sections: [one("SLOT 1", [["twStart1", "Start"], ["twEnd1", "End"], ["twLoop1", "Loop"], ["twCross1", "X-fade"], ["twPan1", "Pan"]]),
+      one("SLOT 2", [["twStart2", "Start"], ["twEnd2", "End"], ["twLoop2", "Loop"], ["twCross2", "X-fade"], ["twPan2", "Pan"], ["twOffset", "Offset"]],
+        "Offset verschiebt Slot 2 gegenüber Slot 1.")] },
+  { primary: [["utSweep", "Sweep"], ["utSweepTime", "Sweep t"], ["utAttack", "Attack"], ["utNoiseDecay", "Decay"], ["utHP", "Highpass"], ["utLP", "Lowpass"], ["utRes", "Reso"], ["utLevel", "Level"]],
+    sections: [one("Noise", [["utNoiseType", "Type"], ["utDensity", "Density"], ["utCorrelation", "Stereo"]]),
+      one("Motion", [["utRandomRate", "Random"], ["utCurve", "Curve"]])] },
+  { primary: [["utAttack", "Attack"], ["utImpulseDecay", "Decay"], ["utPolarity", "Polarity"], ["utLevel", "Level"]],
+    sections: [one("Impulse", [["utWidth", "Width"], ["utShape", "Shape"]]),
+      one("Second impulse", [["utSecondDelay", "Delay"], ["utSecondLevel", "Level"]])] },
+];
+
+export const DN_SPECS = {
+  dnSwarmer: {
+    primary: [["syTune", "Tune"], ["sySwarmDetune", "Detune"], ["sySwarmMix", "Mix"], ["sySubOct", "Octave"], ["sySwarmAnim", "Anim"], ["sySwarmNoise", "Noise"]],
+    sections: [one("Swarm voices", [["dnSwarmLevel1", "Voice 1"], ["dnSwarmLevel2", "Voice 2"], ["dnSwarmLevel3", "Voice 3"], ["dnSwarmLevel4", "Voice 4"],
+      ["dnSwarmLevel5", "Voice 5"], ["dnSwarmLevel6", "Voice 6"], ["dnStereo", "Stereo"], ["dnVoiceWidth", "Width"]]),
+    one("Animation", [["syPair1", "Pair 1"], ["syPair2", "Pair 2"], ["syPair3", "Pair 3"], ["syDistribution", "Distrib."], ["dnSwarmReset", "Reset"]])],
+  },
+  dnWavetone: {
+    primary: [["wtTune1", "Tune 1"], ["wtWave1", "Wave 1"], ["wtPd1", "PD 1"], ["wtLevel1", "Level 1"], ["wtTune2", "Tune 2"], ["wtWave2", "Wave 2"], ["wtPd2", "PD 2"], ["wtLevel2", "Level 2"]],
+    tabs: true,
+    sections: [
+      sec("OSC", { cells: [["wtMod", "Mod"], ["wtReset", "Reset"], ["wtDrift", "Drift"], ["wtCrossFm", "Cross FM"]] },
+        { title: "OSC 1 · OSC 2", cells: [["wtOffset1", "Offset 1"], ["wtPhase1", "Phase 1"], ["wtFold1", "Fold 1"], ["wtStereo", "Stereo"], ["wtOffset2", "Offset 2"], ["wtPhase2", "Phase 2"], ["wtFold2", "Fold 2"]] }),
+      sec("ENV", { title: "PITCH ENVELOPE", cells: [["wtPitchDepth1", "Depth 1"], ["wtPitchTime1", "Decay 1"], ["wtPitchDepth2", "Depth 2"], ["wtPitchTime2", "Decay 2"]] },
+        { title: "PHASE DISTORTION ENVELOPE", cells: [["wtPdDepth1", "Depth 1"], ["wtPdTime1", "Decay 1"], ["wtPdDepth2", "Depth 2"], ["wtPdTime2", "Decay 2"]] }),
+      sec("NOISE", { cells: [["wtNoiseType", "Type"], ["wtNoiseLevel", "Level"], ["wtNoiseBase", "Base"], ["wtNoiseWidth", "Width"]] },
+        { title: "ENVELOPE · CHARACTER", cells: [["wtNoiseAttack", "Attack"], ["wtNoiseHold", "Hold"], ["wtNoiseDecay", "Decay"], ["wtNoiseChar", "Character"]] }),
+    ],
+  },
+  dnDrum: {
+    primary: [["ddTune", "Tune"], ["ddSweepTime", "Sweep"], ["ddSweepDepth", "Depth"], ["ddFeedback", "Feedback"], ["ddWaveC", "Wave C"], ["ddWaveAB", "Wave A·B"], ["ddFold", "Fold"], ["ddBodyLevel", "Body"]],
+    tabs: true,
+    sections: [
+      sec("OP A", { cells: [["ddRatioA", "Ratio"], ["ddModA", "Mod"], ["ddWaveA", "Wave"], ["ddPhaseA", "Phase"], ["ddAttackA", "Attack"], ["ddDecayA", "Decay"], ["ddEndA", "End"]] }),
+      sec("OP B", { cells: [["ddRatioB", "Ratio"], ["ddModB", "Mod"], ["ddWaveB", "Wave"], ["ddPhaseB", "Phase"], ["ddAttackB", "Attack"], ["ddDecayB", "Decay"], ["ddEndB", "End"]] }),
+      sec("BODY", { cells: [["ddBodyHold", "Hold"], ["ddBodyDecay", "Decay"], ["ddPhaseC", "Phase C"], ["ddFoldMix", "Fold mix"], ["ddSaturation", "Saturate"]] }),
+      sec("NOISE", { cells: [["ddNoiseHold", "Hold"], ["ddNoiseDecay", "Decay"], ["ddNoiseLevel", "Level"], ["ddGrain", "Grain"], ["ddNoiseBase", "Base"], ["ddNoiseWidth", "Width"], ["ddNoiseStereo", "Stereo"]] },
+        { title: "PHASE · RING", cells: [["ddNoiseReset", "Reset"], ["ddNoiseRing", "Ring mod"]] }),
+      sec("HIT", { cells: [["ddTransientLevel", "Level"], ["ddTransientPitch", "Pitch"], ["ddTransientLength", "Length"]] }),
+    ],
+  },
+  dnTone: {
+    primary: [["dtRatioC", "Ratio C"], ["dtRatioA", "Ratio A"], ["dtRatioB", "Ratio B"], ["dtHarm", "Harm"], ["dtDetune", "Detune"], ["dtFeedback", "Feedback"], ["dtMix", "X / Y"], ["dtPhaseReset", "Reset"]],
+    tabs: true,
+    sections: [
+      sec("A", { title: "ENVELOPE", cells: [["dtDelayA", "Delay"], ["dtAttackA", "Attack"], ["dtDecayA", "Decay"], ["dtEndA", "End"], ["dtCurveAA", "Atk curve"], ["dtCurveAD", "Dec curve"], ["dtTrigA", "Trigger"], ["dtResetA", "Reset"]] },
+        { title: "OPERATOR", cells: [["dtLevelA", "Level"], ["dtOffsetA", "Offset"], ["dtTrackA", "Keytrack"]] }),
+      sec("B", { title: "SHARED ENVELOPE B1 · B2", cells: [["dtDelayB", "Delay"], ["dtAttackB", "Attack"], ["dtDecayB", "Decay"], ["dtEndB", "End"], ["dtLevelB", "B1 → B2"], ["dtTrigB", "Trigger"], ["dtResetB", "Reset"]] }),
+      sec("B1", { title: "ENVELOPE OFFSET", cells: [["dtAttackB1", "Attack Δ"], ["dtDecayB1", "Decay Δ"], ["dtEndB1", "End Δ"], ["dtLevelB1", "Level Δ"], ["dtCurveB1A", "Atk curve"], ["dtCurveB1D", "Dec curve"]] },
+        { title: "OPERATOR", cells: [["dtRatioB1", "Ratio"], ["dtOffsetB1", "Offset"], ["dtTrackB1", "Keytrack"]] }),
+      sec("B2", { title: "ENVELOPE OFFSET", cells: [["dtAttackB2", "Attack Δ"], ["dtDecayB2", "Decay Δ"], ["dtEndB2", "End Δ"], ["dtLevelB2", "Level Δ"], ["dtCurveB2A", "Atk curve"], ["dtCurveB2D", "Dec curve"]] },
+        { title: "OPERATOR", cells: [["dtRatioB2", "Ratio"], ["dtOffsetB2", "Offset"], ["dtTrackB2", "Keytrack"]] }),
+      // Operator matrix: the same four tone controls for each operator, row by row.
+      sec("TONE", { title: "C · CARRIER", cells: [["dtProfileC", "Profile"], ["dtFeedbackC", "Feedback"], ["dtPhaseC", "Phase"], ["dtVelocityC", "Velocity"], ["dtOffsetC", "Offset"]] },
+        { title: "A", cells: [["dtProfileA", "Profile"], ["dtFeedbackA", "Feedback"], ["dtPhaseA", "Phase"], ["dtVelocityA", "Velocity"]] },
+        { title: "B1", cells: [["dtProfileB1", "Profile"], ["dtFeedbackB1", "Feedback"], ["dtPhaseB1", "Phase"], ["dtVelocityB1", "Velocity"]] },
+        { title: "B2", cells: [["dtProfileB2", "Profile"], ["dtFeedbackB2", "Feedback"], ["dtPhaseB2", "Phase"], ["dtVelocityB2", "Velocity"]] }),
+    ],
+  },
+} satisfies Record<string, MachineSpec>;

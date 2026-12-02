@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Disclosure, Select, Waveform, formatHz, formatTime, percent } from "./components";
 import { FM_ALGORITHMS, FM_OPERATORS, FM_OP_KEYS, FM_WAVES, fmCurve } from "./fm-config";
 import type { FmOperator } from "./fm-config";
+import { roomyPanel } from "./machine-ui";
 import type { MidiTarget, Param, Patch } from "./model";
 
 type Controls = {
@@ -77,16 +78,18 @@ export function FmCharacter({ patch: p, op, setOp, knob, onLearn, onAlgorithm }:
   return <div className="fm-character">
     <Select label="FM-Algorithmus" onLearn={() => onLearn("fmAlgorithm")} value={p.fmAlgorithm} onChange={(id) => onAlgorithm(id as Patch["fmAlgorithm"])}>{FM_ALGORITHMS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</Select>
     <Routing patch={p} />
-    <Disclosure title="Operator Envelope">
+    <Disclosure title="Operator Envelope" initiallyOpen={roomyPanel()}>
     <div className="fm-envelope-section">
       <OperatorTabs value={op} onChange={setOp} label="FM-Operator-Hüllkurve auswählen" />
       <OperatorEnvelope patch={p} op={op} />
       <div className="knob-grid fm-adsr-controls">
         {knob(k.attack, "Attack", formatTime)}{knob(k.decay, "Decay", formatTime, true)}{knob(k.sustain, "Sustain", percent)}{knob(k.release, "Release", formatTime, true)}
       </div>
-      <div className="knob-grid fm-curve-controls">
-        {(["attackCurve", "decayCurve", "releaseCurve"] as const).map((key, i) => knob(k[key], ["Attack curve", "Decay curve", "Release curve"][i], (v) => Math.abs(v) < .01 ? "Linear" : `${v > 0 ? "+" : ""}${v.toFixed(1)}`))}
-      </div>
+      <Disclosure title={`Curves · OP ${op}`}>
+        <div className="knob-grid fm-curve-controls">
+          {(["attackCurve", "decayCurve", "releaseCurve"] as const).map((key, i) => knob(k[key], ["Attack curve", "Decay curve", "Release curve"][i], (v) => Math.abs(v) < .01 ? "Linear" : `${v > 0 ? "+" : ""}${v.toFixed(1)}`))}
+        </div>
+      </Disclosure>
     </div>
     <p className="fm-articulation-note">Routing, Waveform, Frequenzmodus und ADSR gelten ab dem nächsten Anschlag.</p>
     </Disclosure>

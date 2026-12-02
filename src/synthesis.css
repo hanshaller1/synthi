@@ -269,3 +269,148 @@
     font-size: 10px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Machine editors (LKTRN, DN II) and the shared voice block.
+   Four encoders per row at every column width; long menus span two cells. */
+.studio-viewport .synth-grid > .source-module > :is(.machine-visuals, .machine-grid, .voice-block) { flex-shrink: 0; }
+.machine-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px 4px;
+}
+.machine-grid > .knob-control { grid-column: auto / span 2; min-width: 0; }
+.machine-grid > .choice-cell.wide { grid-column: auto / span 4; align-self: center; }
+.studio-viewport .instrument .machine-grid .knob {
+  width: min(100%, var(--studio-knob-size)) !important;
+  height: auto !important;
+}
+.studio-viewport .synth-grid .machine-grid .knob-label {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+.studio-viewport .synth-grid .machine-grid .knob-value { max-width: 100%; }
+.studio-viewport .synth-grid .machine-grid .knob-value output {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.machine-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.machine-group + .machine-group { padding-top: 6px; border-top: 1px dashed #3d413b; }
+.machine-group-title { font: 8px var(--mono); letter-spacing: .6px; color: #8fb4bf; }
+.choice-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.choice-cell > span { overflow: hidden; color: var(--muted); font: 9px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+.studio-viewport .choice-cell .select-wrap, .studio-viewport .choice-cell select { width: 100%; min-width: 0; }
+.studio-viewport .choice-cell select { height: 28px; padding: 4px 20px 4px 6px; font-size: 10px; text-overflow: ellipsis; }
+.slot-select > span { display: none; }
+
+/* Display slot: picture, then the machine or algorithm menu (plus extra menus). */
+.machine-visuals .source-slot { grid-template-rows: var(--source-display-height) auto; }
+.machine-visuals .source-display { position: relative; }
+.slot-selectors { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.slot-extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 5px; }
+.machine-stepper { display: flex; align-items: center; gap: 3px; min-width: 0; height: var(--source-selector-height); }
+.studio-viewport .machine-stepper .icon-button { flex: 0 0 24px; width: 24px; height: var(--source-selector-height); padding: 0; justify-content: center; }
+.machine-stepper .select-wrap { flex: 1; min-width: 0; }
+.studio-viewport .synth-grid .machine-stepper select {
+  width: 100%; min-width: 0; height: var(--source-selector-height); padding: 4px 22px 4px 7px; font: 11px var(--mono); text-overflow: ellipsis;
+}
+.studio-viewport .machine-visuals .slot-select select { height: var(--source-selector-height); font: 11px var(--mono); }
+
+.machine-plot { display: block; width: 100%; height: 100%; min-height: 0; overflow: visible; color: #c6cdb4; }
+.machine-plot :is(path, line, rect) { vector-effect: non-scaling-stroke; }
+.machine-plot .plot-axis { stroke: currentColor; opacity: .14; }
+.machine-plot .plot-line { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.machine-plot .plot-ghost { fill: none; stroke: #8fb4bf; stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+.machine-plot .plot-fill { stroke: none; fill: currentColor; opacity: .12; }
+.machine-plot .plot-noise { color: #8fb4bf; }
+.machine-plot .plot-click { fill: none; stroke: #e5ac86; stroke-width: 1.4; }
+.machine-plot .plot-pitch { fill: none; stroke: #e5ac86; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.machine-plot .plot-partial { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.machine-plot .plot-decay { fill: #e5ac86; opacity: .55; }
+.machine-plot .plot-step { fill: #e5ac86; opacity: .75; }
+.machine-plot .plot-swarm { fill: none; stroke: #8fb4bf; stroke-width: 1; }
+.machine-plot .plot-sample { fill: currentColor; opacity: .6; stroke: none; }
+.machine-plot .plot-mask { fill: #1d201c; opacity: .62; }
+.machine-plot .plot-marker { stroke: #e5ac86; stroke-width: 1.2; }
+.machine-plot .route-b { stroke: #8fb4bf; }
+.machine-plot.chord-keys .key-white { fill: #cfd2c8; opacity: .9; }
+.machine-plot.chord-keys .key-black { fill: #1c1d1b; }
+.display-legend {
+  position: absolute; right: 8px; bottom: 6px; z-index: 1; display: flex; align-items: center; gap: 4px;
+  padding: 1px 4px; border-radius: 2px; background: #252a24d0; color: #b6c0ab; font: 7px/10px var(--mono); letter-spacing: .3px; pointer-events: none;
+}
+.display-legend i { display: inline-block; width: 8px; height: 2px; margin-left: 4px; background: #c6cdb4; }
+.display-legend i:first-child { margin-left: 0; }
+.display-legend i.noise { background: #8fb4bf; }
+.display-legend i.pitch { background: #e5ac86; }
+
+/* Routing diagrams keep their proportions so labels stay legible. */
+.machine-routing { display: block; width: 100%; height: 100%; min-height: 0; color: #8fb4bf; }
+.machine-routing .route-node rect { fill: var(--surface-raised); stroke: #8fb4bf; stroke-width: 1; }
+.machine-routing .route-node.carrier rect { stroke: #a9c6a0; }
+.machine-routing .route-node.muted { opacity: .35; }
+.machine-routing .route-node text, .machine-routing .route-label { fill: var(--text); font: 8px var(--mono); text-anchor: middle; }
+.machine-routing .route-label { fill: #a9c6a0; }
+.machine-routing .route-mod { fill: none; stroke: #8fb4bf; stroke-width: 1.1; }
+.machine-routing .route-out { fill: none; stroke: #a9c6a0; stroke-width: 1.1; }
+.machine-routing .route-feedback { fill: none; stroke: #e5ac86; stroke-width: 1; }
+
+/* Character column: tabs for dense machines, open sections otherwise. */
+.section-tabs-block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.section-tabs {
+  display: grid; grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr)); gap: 3px;
+  padding: 3px; border: 1px solid var(--panel-line); border-radius: 4px; background: var(--surface-low);
+}
+.section-tabs button { height: 26px; min-width: 0; overflow: hidden; border-radius: 3px; color: var(--muted); font: 10px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+.section-tabs button:hover { color: var(--text); }
+.section-tabs button.active { color: var(--accent); background: #e5ac8615; box-shadow: inset 0 0 0 1px #9a7957; }
+.section-tab-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.machine-section .disclosure-content { gap: 8px; }
+.section-graph {
+  position: relative; display: grid; grid-template-rows: 10px 46px; gap: 4px; padding: 6px 8px;
+  background: #252a24; border: 1px solid #4a5443; border-radius: 4px;
+}
+.twin-sample { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
+.twin-sample .choice-cell { flex: 1; }
+.studio-viewport .twin-sample .upload { flex: 0 0 30px; height: 28px; padding: 0; justify-content: center; }
+
+/* Voice block: noise, unison voices and spread in four compact rows. */
+.voice-block { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid #4a5245; flex-shrink: 0; }
+.voice-range { display: grid; grid-template-columns: 48px minmax(0, 1fr) 42px; align-items: center; gap: 8px; min-height: 22px; color: #a5b298; font: 9px var(--mono); letter-spacing: .5px; }
+.voice-range output { text-align: right; color: #a8b29c; font: 9px var(--mono); }
+.voice-range .parameter-slider { min-width: 0; }
+.voice-label { flex: 0 0 48px; color: #a5b298; font: 9px var(--mono); letter-spacing: .5px; }
+.unison-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.unison-row .select-wrap { flex: 1 1 auto; min-width: 0; }
+.studio-viewport .unison-row select { width: 100%; min-width: 0; height: 28px; padding: 4px 18px 4px 6px; font-size: 11px; }
+.studio-viewport .unison-row .unison-art { position: relative; flex: 0 1 30%; height: 26px; overflow: hidden; }
+.unison-row .unison-art i { bottom: 3px; width: 2px; }
+.unison-spread { display: flex; flex-direction: column; gap: 4px; transition: opacity .15s; }
+.unison-spread.inactive { opacity: .45; }
+.voice-block .mono-controls { flex-wrap: wrap; margin-top: 4px; }
+.studio-viewport .voice-range .parameter-slider { display: grid; width: 100%; }
+.studio-viewport .voice-range input { width: 100%; }
+.studio-viewport .synth-grid .source-basic.source-expanded { flex: 0 0 auto; }
+.engine-tabs { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--panel-line); }
+.sample-preview .sample-mask { fill: #1d201c; opacity: .62; }
+.sample-preview .sample-marker { stroke: #e5ac86; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.sample-preview .sample-loop { fill: #8fb4bf; opacity: .16; }
+.sample-preview .sample-loop-edge { stroke: #8fb4bf; stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.sample-preview .grain-window { fill: #e5ac86; opacity: .2; }
+.sample-preview .grain-jitter { fill: #e5ac86; opacity: .08; }
+.studio-viewport .character-module[data-engine="fm"] .fm-routing svg { height: 96px; }
+.studio-viewport .character-module[data-engine="fm"] .fm-envelope-graph { height: 60px; }
+@media (max-height: 860px) {
+  .studio-viewport .synth-grid { --source-display-height: 84px; --source-selector-height: 28px; }
+  .machine-grid { gap: 6px 4px; }
+}
+@media (max-height: 860px) {
+  .section-graph { grid-template-rows: 10px 34px; padding: 5px 8px; }
+}

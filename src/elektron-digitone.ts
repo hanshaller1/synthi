@@ -2,6 +2,28 @@ import { choice, ctl, hz, pct, phase, ratio, raw, reset, signed, time, tune, wav
 import type { ElektronControl } from "./elektron-controls";
 import { SY_CONTROLS } from "./elektron-syntakt";
 
+// Routing tables are shared by the audio worklet and the editor displays.
+// FM Drum: [B modulates A, A modulates B, A and B modulate C in parallel,
+// feedback operator (1 = A, 2 = B)]. Algorithms 5–7 also send B directly out.
+export const DN_DRUM_ROUTES = [
+  [true, false, false, 1], [false, true, false, 2], [false, false, true, 1], [true, false, true, 2],
+  [false, false, false, 1], [false, false, false, 2], [false, false, true, 1],
+] as const;
+// FM Tone operators are C, A, B1, B2. Each row lists the evaluation order,
+// the modulation inputs per operator, the feedback operator, the Y output and
+// whether Y follows its operator envelope. C is always output X.
+export const DN_TONE_ROUTES = [
+  [[1,3,2,0], [[1,2],[],[3],[]], 1, 1, false],
+  [[1,3,2,0], [[1,2],[],[3],[]], 3, 2, false],
+  [[1,3,2,0], [[1,3],[],[1,3],[]], 1, 2, true],
+  [[3,2,1,0], [[1],[2],[3],[]], 3, 1, false],
+  [[3,2,1,0], [[1],[2,3],[],[]], 2, 3, true],
+  [[1,3,2,0], [[3],[],[1],[]], 1, 2, false],
+  [[1,3,2,0], [[1,3],[],[1,3],[]], 3, 2, false],
+  [[1,3,2,0], [[1],[],[],[]], 1, 2, true],
+] as const;
+export const DN_TONE_RATIO_SERIES = [.25, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
+
 const algorithms = (count: number) => Array.from({ length: count }, (_, i) => "Algorithm " + (i + 1));
 const groups = ["Sine", "Triangle", "Sawtooth", "Square", "Folded sine", "Sine + 2nd", "Sine + 3rd", "Pulse"];
 const waveOverride = ["Linked", ...groups];

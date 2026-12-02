@@ -1,3 +1,5 @@
+import { DN_DRUM_ROUTES, DN_TONE_ROUTES, DN_TONE_RATIO_SERIES } from "./elektron-digitone";
+
 export const elektronDigitoneDsp = `
 const elKeyRatio = (note, amount) => 2 ** (-Math.max(0, note - 48) * amount / 22);
 const elBandUpper = (base, octaves) => Math.min(drumMaxHz, base * 2 ** octaves);
@@ -89,10 +91,7 @@ const elWavetone = {
 
 // The FM Drum has a separate direct B output in algorithms 5 through 7
 // and keeps the transient/noise path outside of the body wavefolder.
-const elDrumRouting = [
-  [true, false, false, 1], [false, true, false, 2], [false, false, true, 1], [true, false, true, 2],
-  [false, false, false, 1], [false, false, false, 2], [false, false, true, 1],
-];
+const elDrumRouting = ${JSON.stringify(DN_DRUM_ROUTES)};
 const elDnDrum = {
   update(t) {
     const p = this.p, c = this.c;
@@ -166,17 +165,8 @@ const elDnDrum = {
 
 // Operator ordering here is C, A, B1, B2. Each row gives the topological
 // evaluation order, incoming modulation edges, the feedback operator, and Y.
-const elFmToneRoutes = [
-  [[1,3,2,0], [[1,2],[],[3],[]],1,1,false],
-  [[1,3,2,0], [[1,2],[],[3],[]],3,2,false],
-  [[1,3,2,0], [[1,3],[],[1,3],[]],1,2,true],
-  [[3,2,1,0], [[1],[2],[3],[]],3,1,false],
-  [[3,2,1,0], [[1],[2,3],[],[]],2,3,true],
-  [[1,3,2,0], [[3],[],[1],[]],1,2,false],
-  [[1,3,2,0], [[1,3],[],[1,3],[]],3,2,false],
-  [[1,3,2,0], [[1],[],[],[]],1,2,true],
-];
-const elToneRatioSeries = [.25,.5,1,1.5,2,2.5,3,3.5,4,5,6,7,8,9,10,11,12,13,14,15,16];
+const elFmToneRoutes = ${JSON.stringify(DN_TONE_ROUTES)};
+const elToneRatioSeries = ${JSON.stringify(DN_TONE_RATIO_SERIES)};
 const elToneHarmKeys = ["dtProfileC","dtProfileA","dtProfileB1","dtProfileB2"];
 const elToneFbKeys = ["dtFeedbackC","dtFeedbackA","dtFeedbackB1","dtFeedbackB2"];
 const elTonePhaseKeys = ["dtPhaseC","dtPhaseA","dtPhaseB1","dtPhaseB2"];

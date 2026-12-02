@@ -196,8 +196,11 @@ export function Knob({
   onEdit,
   parameterId,
   modulation,
+  description,
 }: ParameterBinding & {
   label: string;
+  /** Full name for tooltips and screen readers when the visible label is short. */
+  description?: string;
   value: number;
   min?: number;
   max?: number;
@@ -255,8 +258,9 @@ export function Knob({
     onEdit?.();
     onChange(defaultValue ?? min);
   };
-  const menu = useParameterMenu({ label, target: parameterId, learn: onLearn, reset });
-  const title = `${label}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Wert eingeben${menu.hint}`;
+  const name = description ?? label;
+  const menu = useParameterMenu({ label: name, target: parameterId, learn: onLearn, reset });
+  const title = `${name}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Wert eingeben${menu.hint}`;
   const angle = -135 + normalized * 270;
   return (
     <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId} onDoubleClick={beginEntry}>
@@ -264,7 +268,7 @@ export function Knob({
         ref={dial}
         className="knob"
         role="slider"
-        aria-label={label}
+        aria-label={name}
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={Number(value.toFixed(4))}
@@ -352,7 +356,7 @@ export function Knob({
       <div className="knob-value">
         {text === null ? <output>{format(value)}</output> : <span className="knob-entry">
           <input
-            aria-label={unit ? `${label} (${unit})` : label}
+            aria-label={unit ? `${name} (${unit})` : name}
             inputMode="decimal"
             value={text}
             ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
@@ -414,9 +418,12 @@ export function EnvelopeGraph({
 export function Waveform({
   patch,
   compact = false,
+  pulseWidth,
 }: {
   patch: Patch;
   compact?: boolean;
+  /** Duty cycle for the square wave (0–1); omitted draws 50 %. */
+  pulseWidth?: number;
 }) {
   const spectrum = (() => {
     if (patch.engine === "wavetable")
@@ -482,7 +489,7 @@ export function Waveform({
         patch.wave === "sine"
           ? Math.sin(t)
           : patch.wave === "square"
-            ? Math.sin(t) > 0
+            ? ((t / (2 * Math.PI)) % 1) < (pulseWidth ?? .5)
               ? 0.7
               : -0.7
             : patch.wave === "triangle"

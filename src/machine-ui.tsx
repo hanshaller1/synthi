@@ -1,0 +1,183 @@
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Disclosure, IconButton, Select, formatHz, formatTime, percent } from "./components";
+import { KICK_CONTROLS, isKickParameter } from "./kick-config";
+import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
+import { HAT_CONTROLS, isHatParameter } from "./hat-config";
+import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
+import { oneShotDecay } from "./elektron-controls";
+import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
+import type { MidiTarget, Param, Patch } from "./model";
+
+/** Shared building blocks for the LKTRN and DN II machine editors. */
+export type KnobFn = (key: Param, label: string, format?: (v: number) => string, log?: boolean,
+  step?: number, description?: string) => ReactNode;
+export type MachineEditor = {
+  patch: Patch;
+  onParam: (key: Param, value: number) => void;
+  onCheckpoint: () => void;
+  onLearn: (key: MidiTarget) => void;
+  knob: KnobFn;
+};
+type ControlDef = { label: string; range: readonly [number, number, number]; unit?: string; options?: readonly string[] };
+
+/** A grid cell: a parameter and an optional short label for the panel. */
+export type Cell = Param | readonly [Param, string];
+export type Group = { title?: string; cells: readonly Cell[]; graph?: ReactNode };
+export type Section = { title: string; groups: readonly Group[]; note?: string };
+
+/** Choices up to this size are stepped encoders; longer lists stay menus. */
+const STEPPED_LIMIT = 12;
+
+export function controlDef(id: Param): ControlDef | undefined {
+  if (isKickParameter(id)) return KICK_CONTROLS[id];
+  if (isSnareParameter(id)) return SNARE_CONTROLS[id];
+  if (isHatParameter(id)) return HAT_CONTROLS[id];
+  if (isElektronParameter(id)) return ELEKTRON_CONTROLS[id];
+  return undefined;
+}
+
+const signed = (text: string, value: number) => (value > 0.0005 ? "+" : "") + text;
+/** Musical units for every machine parameter. Raw 0–127 controls show their
+ * time when the DSP maps them to a time, so the value reads as heard. */
+export function controlFormat(id: Param): (v: number) => string {
+  const def = controlDef(id);
+  if (!def) return percent;
+  if (def.options) return (v) => def.options![Math.round(v)] ?? String(Math.round(v));
+  switch (id) {
+    case "ddBodyDecay": case "ddNoiseDecay": case "utNoiseDecay":
+      return (v) => v >= 127 ? "∞" : formatTime(oneShotDecay(v));
+    case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(.001 * 4700 ** (v / 126) - .001);
+    case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
+    case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;
+    case "dtRatioB": return (v) => {
+      const combined = Math.round(v / 127 * 440);
+      const b1 = DN_TONE_RATIO_SERIES[Math.floor(combined / 21)] ?? 16, b2 = DN_TONE_RATIO_SERIES[combined % 21];
+      return `${b1} · ${b2}`;
+    };
+    case "dtMix": return (v) => signed(String(Math.round(v)), v);
+    case "dtHarm": return (v) => signed(String(Math.round(v)), v);
+  }
+  const [min] = def.range;
+  switch (def.unit) {
+    case "time": return formatTime;
+    case "hz": return formatHz;
+    case "st": return (v) => signed(`${v.toFixed(1)} st`, v);
+    case "ratio": return (v) => `${v.toFixed(2)}×`;
+    case "phase": return (v) => `${Math.round(v * 360)}°`;
+    case "number": return (v) => v.toFixed(0);
+    case "cents": return (v) => `${v.toFixed(1)} ct`;
+    case "bits": return (v) => `${Math.round(v)} bit`;
+  }
+  return min < 0 ? (v) => signed(percent(v), v) : percent;
+}
+
+const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined] as const : cell;
+
+function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
+  const def = controlDef(id);
+  const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
+  return <>{def?.options?.map((name, value) => <option key={value} value={value}>
+    {imported && name.startsWith("Imported sample") ? name.replace("Imported sample", imported) : name}
+  </option>)}</>;
+}
+
+/** Full-width menu for long option lists (chords, chip waves, samples). */
+export function ChoiceCell({ id, label, editor, className = "" }: { id: Param; label?: string; editor: MachineEditor; className?: string }) {
+  const def = controlDef(id);
+  const full = def?.label ?? id;
+  return <div className={`choice-cell ${className}`}>
+    <span>{label ?? full}</span>
+    <Select label={full} parameterId={id} showModulation value={Math.round(editor.patch[id] ?? 0)}
+      onLearn={() => editor.onLearn(id)} onChange={(value) => { editor.onCheckpoint(); editor.onParam(id, +value); }}>
+      <MachineSelectOptions id={id} patch={editor.patch} />
+    </Select>
+  </div>;
+}
+
+function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
+  const [id, short] = cellParts(cell);
+  const def = controlDef(id);
+  const full = def?.label ?? id;
+  if (def?.options && def.options.length > STEPPED_LIMIT) return <ChoiceCell id={id} label={short} editor={editor} className="wide" />;
+  const [min, max] = def?.range ?? [0, 1];
+  const discrete = def?.options || def?.unit === "number" || def?.unit === "bits";
+  return <>{editor.knob(id, short ?? full, controlFormat(id), !def?.options && min > 0 && max / min >= 100,
+    discrete ? 1 : undefined, short && short !== full ? full : undefined)}</>;
+}
+
+/** Four encoders per row; long menus span two cells. */
+export function ParamGrid({ cells, editor, className = "" }: { cells: readonly Cell[]; editor: MachineEditor; className?: string }) {
+  return <div className={`machine-grid ${className}`}>
+    {cells.map((cell) => <MachineCell key={cellParts(cell)[0]} cell={cell} editor={editor} />)}
+  </div>;
+}
+
+export function GroupBlock({ group, editor }: { group: Group; editor: MachineEditor }) {
+  return <div className="machine-group">
+    {group.title && <div className="machine-group-title">{group.title}</div>}
+    {group.graph}
+    {group.cells.length > 0 && <ParamGrid cells={group.cells} editor={editor} />}
+  </div>;
+}
+
+export function SectionBody({ section, editor }: { section: Section; editor: MachineEditor }) {
+  return <>
+    {section.groups.map((group, i) => <GroupBlock key={group.title ?? i} group={group} editor={editor} />)}
+    {section.note && <p className="engine-hint">{section.note}</p>}
+  </>;
+}
+
+/** One panel at a time: keeps dense sections inside the column height. */
+export function Tabs({ tabs, label, initial = 0 }: { tabs: readonly { title: string; content: ReactNode }[]; label: string; initial?: number }) {
+  const [active, setActive] = useState(initial);
+  const current = Math.min(active, tabs.length - 1);
+  return <div className="section-tabs-block">
+    <div className="section-tabs" role="tablist" aria-label={label} style={{ "--tab-count": tabs.length } as React.CSSProperties}>
+      {tabs.map((tab, i) => <button type="button" role="tab" key={tab.title} aria-selected={i === current}
+        className={i === current ? "active" : ""} onClick={() => setActive(i)}>{tab.title}</button>)}
+    </div>
+    <div className="section-tab-panel" role="tabpanel" aria-label={tabs[current].title}>{tabs[current].content}</div>
+  </div>;
+}
+export function SectionTabs({ sections, label, editor, initial }: { sections: readonly Section[]; label: string; editor: MachineEditor; initial?: number }) {
+  return <Tabs label={label} initial={initial} tabs={sections.map((section) => ({ title: section.title, content: <SectionBody section={section} editor={editor} /> }))} />;
+}
+
+/** Tall windows open every group; short ones only the first, so the column fits. */
+export const roomyPanel = () => typeof window === "undefined" || window.matchMedia("(min-height: 861px)").matches;
+export function SectionStack({ sections, editor }: { sections: readonly Section[]; editor: MachineEditor }) {
+  const roomy = roomyPanel();
+  return <>{sections.map((section, i) => <Disclosure key={section.title} title={section.title} className="machine-section" initiallyOpen={roomy || i === 0}>
+    <SectionBody section={section} editor={editor} />
+  </Disclosure>)}</>;
+}
+
+/** Machine menu with previous / next buttons for quick auditioning. */
+export function MachineStepper({ id, label, editor }: { id: Param; label: string; editor: MachineEditor }) {
+  const count = controlDef(id)?.options?.length ?? 1;
+  const value = Math.round(editor.patch[id] ?? 0);
+  const step = (delta: number) => { editor.onCheckpoint(); editor.onParam(id, (value + delta + count) % count); };
+  return <div className="machine-stepper">
+    <IconButton label={`${label}: vorherige`} onClick={() => step(-1)}><ChevronLeft size={14} /></IconButton>
+    <Select label={label} parameterId={id} showModulation value={value} onLearn={() => editor.onLearn(id)}
+      onChange={(next) => { editor.onCheckpoint(); editor.onParam(id, +next); }}>
+      <MachineSelectOptions id={id} patch={editor.patch} />
+    </Select>
+    <IconButton label={`${label}: nächste`} onClick={() => step(1)}><ChevronRight size={14} /></IconButton>
+  </div>;
+}
+
+/** The display frame shared with the classic oscillators. */
+export function DisplaySlot({ label, caption, children, selector }: {
+  label: string; caption: ReactNode; children: ReactNode; selector?: ReactNode;
+}) {
+  return <div className={`source-slot ${selector ? "" : "no-selector"}`}>
+    <div className="source-display" role="img" aria-label={label}>
+      <span className="source-caption">{caption}</span>
+      {children}
+    </div>
+    {selector}
+  </div>;
+}

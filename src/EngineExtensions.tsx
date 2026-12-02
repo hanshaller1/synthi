@@ -6,6 +6,7 @@ import { isElektronEngine } from "./elektron-config";
 import type { ElektronEngine } from "./elektron-config";
 import type { EngineParam } from "./engine-config";
 import type { MidiTarget, Param, Patch } from "./model";
+import { Tabs, roomyPanel } from "./machine-ui";
 
 type Props = {
   patch: Patch;
@@ -24,6 +25,10 @@ const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | DrumEngine | El
   granular: "Sync ersetzt Density durch das Taktraster. Freeze wiederholt die aktuelle Cloud mit ihren Positionen, Tonhöhen und Panorama-Werten. Änderungen greifen innerhalb des 150-ms-Planungsfensters.",
   sampler: "One-shot spielt den gewählten Slice unabhängig vom Loslassen zu Ende. Gate folgt der Taste; Loop wiederholt den Loop-Bereich. Duration wirkt im Time-Stretch-Modus unabhängig von der Tonhöhe. Starke Dehnungen können körnig klingen.",
 };
+const TAB_TITLES: Record<string, string> = {
+  "MODULATOR / SIDEBANDS": "MODULATOR", "PITCH ENVELOPE": "PITCH ENV", "MODULATION ENVELOPE": "MOD ENV",
+  "GRAIN WINDOW": "WINDOW", "PITCH / CLOCK": "PITCH", "CLOUD / STEREO": "CLOUD",
+};
 function format(key: EngineParam): (value: number) => string {
   if (/Attack|Release|Decay|Duration|Crossfade/.test(key) && key !== "ringPitchDepth") return (v) => v === 0 ? "Off" : formatTime(v);
   if (key === "bodyFrequency" || key === "ringModHz" || key === "ringSidebandCutoff") return (v) => v === 0 ? "Auto" : key === "ringSidebandCutoff" && v >= 17999 ? "Open" : formatHz(v);
@@ -38,7 +43,10 @@ function format(key: EngineParam): (value: number) => string {
   if (key === "grainMotionRate") return (v) => `${v.toFixed(2)} Hz`;
   return percent;
 }
-export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLearn, knob }: Props) {
+export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLearn, knob, lead }: Props & {
+  /** A first tab from the source editor (Granular scatter controls). */
+  lead?: { title: string; content: ReactNode };
+}) {
   if (p.engine === "fm" || isDrumEngine(p.engine) || isElektronEngine(p.engine)) return null;
   const control = (key: EngineParam) => {
     const options = ENGINE_OPTIONS[key];
@@ -57,7 +65,7 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
           {strings.keys.map(control)}
         </div>
       </Disclosure>
-      <Disclosure title="Body Resonance" className="engine-section">
+      <Disclosure title="Body Resonance" className="engine-section" initiallyOpen={roomyPanel()}>
         <div className="knob-grid">{body.keys.filter((key) => !primaryControls.has(key)).map(control)}</div>
         <p className="engine-hint">Auf Auto leiten sich Body Frequency und Q aus dem Body-Regler ab.</p>
       </Disclosure>
@@ -72,22 +80,30 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
   }
   const groups = ENGINE_GROUPS[p.engine];
   const hint = hints[p.engine];
+  const panels = groups.map((group) => {
+    const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE";
+    const keys = group.keys.filter((key) => !primaryControls.has(key));
+    const options = keys.filter((key) => ENGINE_OPTIONS[key]);
+    const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
+    const adsr = pitch ? knobs.slice(1) : knobs;
+    return { title: group.title, content: <>
+      {(pitch || depth) && <EnvelopeGraph kind="amp" env={pitch
+        ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease }
+        : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
+      {options.length > 0 && <div className="engine-options">{options.map(control)}</div>}
+      {pitch && <div className="knob-grid">{control(knobs[0])}</div>}
+      {adsr.length > 0 && <div className="knob-grid">{adsr.map(control)}</div>}
+    </> };
+  });
+  // Ring and Granular have three deep groups: one at a time keeps them in view.
+  if (p.engine === "ring" || p.engine === "granular") return <div className="engine-section engine-tabs">
+    <Tabs label="Engine-Bereich" tabs={[...(lead ? [lead] : []), ...panels.map((panel) => ({ title: TAB_TITLES[panel.title] ?? panel.title, content: panel.content }))]} />
+    <p className="engine-hint">{hint}</p>
+  </div>;
   return <>
-    {groups.map((group, index) => {
-      const pitch = group.title === "PITCH ENVELOPE", depth = group.title === "MODULATION ENVELOPE";
-      const keys = group.keys.filter((key) => !primaryControls.has(key));
-      const options = keys.filter((key) => ENGINE_OPTIONS[key]);
-      const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
-      const adsr = pitch ? knobs.slice(1) : knobs;
-      return <Disclosure title={group.title} className="engine-section" key={group.title}>
-        {(pitch || depth) && <EnvelopeGraph kind="amp" env={pitch
-          ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease }
-          : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
-        {options.length > 0 && <div className="engine-options">{options.map(control)}</div>}
-        {pitch && <div className="knob-grid">{control(knobs[0])}</div>}
-        {adsr.length > 0 && <div className="knob-grid">{adsr.map(control)}</div>}
-        {index === groups.length - 1 && <p className="engine-hint">{hint}</p>}
-      </Disclosure>;
-    })}
+    {panels.map((panel, index) => <Disclosure title={panel.title} className="engine-section" key={panel.title} initiallyOpen={index === 0 || roomyPanel()}>
+      {panel.content}
+      {index === panels.length - 1 && <p className="engine-hint">{hint}</p>}
+    </Disclosure>)}
   </>;
 }

@@ -1,6 +1,6 @@
 import EngineExtensions from "./EngineExtensions";
-import { DrumControls, DrumMachineSelect } from "./DrumEditor";
-import { ElektronAdvanced, ElektronOriginal } from "./ElektronEditor";
+import { MachineCharacter, MachineSource } from "./MachineEditor";
+import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { TwinSlot } from "./elektron-config";
 import { ENGINE_OPTIONS, isDrumEngine, isSampleLoop } from "./engine-config";
@@ -27,13 +27,7 @@ type Props = {
   onLearn: (key: MidiTarget) => void;
   onParam: (p: Param, v: number) => void;
   onSample: (f: File, slot?: TwinSlot) => void;
-  knob: (
-    key: Param,
-    label: string,
-    format?: (v: number) => string,
-    log?: boolean,
-    step?: number,
-  ) => ReactNode;
+  knob: KnobFn;
 };
 const ADDITIVE_SPECTRA = [
   { id: "sine", name: "Pure sine", harmonics: 1, shape: 0, brightness: 0.5, spectralTilt: 0, spectralPeak: 4, spectralResonance: 0, inharmonicity: 0 },
@@ -60,7 +54,9 @@ function SourceSlot({ label, children, selector }: {
     </div>
   );
 }
-function SamplePreview({ id }: { id: string }) {
+type SampleMarks = { start: number; end: number; loop?: readonly [number, number]; grain?: { position: number; width: number; jitter: number } };
+function SamplePreview({ id, marks }: { id: string; marks?: SampleMarks }) {
+  const duration = SAMPLE_LIBRARY.find((s) => s.id === id)?.duration ?? 1;
   const points = useMemo(() => {
     const descriptor = SAMPLE_LIBRARY.find((s) => s.id === id);
     if (!descriptor) return "";
@@ -87,8 +83,37 @@ function SamplePreview({ id }: { id: string }) {
       role="img"
     >
       <polygon points={points} fill="currentColor" opacity=".65" />
+      {marks && <SampleOverlay marks={marks} duration={duration} />}
     </svg>
   );
+}
+/** Playback region, loop and grain window drawn over the sample (200 × 70 units). */
+function SampleOverlay({ marks, duration }: { marks: SampleMarks; duration: number }) {
+  const x = (v: number) => Math.min(1, Math.max(0, v)) * 200;
+  const lo = Math.min(marks.start, marks.end), hi = Math.max(marks.start, marks.end);
+  const grain = marks.grain && (() => {
+    const width = Math.max(1.5, marks.grain.width / duration * 200), center = x(marks.grain.position);
+    const jitter = marks.grain.jitter * 200;
+    return <>
+      <rect className="grain-jitter" x={center - jitter / 2} y="0" width={jitter} height="70" />
+      <rect className="grain-window" x={center - width / 2} y="0" width={width} height="70" />
+      <line className="sample-marker" x1={center} x2={center} y1="0" y2="70" />
+    </>;
+  })();
+  return <g aria-hidden="true">
+    {marks.loop && <>
+      <rect className="sample-loop" x={x(marks.loop[0])} y="0" width={Math.max(0, x(marks.loop[1]) - x(marks.loop[0]))} height="70" />
+      <line className="sample-loop-edge" x1={x(marks.loop[0])} x2={x(marks.loop[0])} y1="0" y2="70" />
+      <line className="sample-loop-edge" x1={x(marks.loop[1])} x2={x(marks.loop[1])} y1="0" y2="70" />
+    </>}
+    {!marks.grain && <>
+      <rect className="sample-mask" x="0" y="0" width={x(lo)} height="70" />
+      <rect className="sample-mask" x={x(hi)} y="0" width={200 - x(hi)} height="70" />
+      <line className="sample-marker" x1={x(lo)} x2={x(lo)} y1="0" y2="70" />
+      <line className="sample-marker" x1={x(hi)} x2={x(hi)} y1="0" y2="70" />
+    </>}
+    {grain}
+  </g>;
 }
 const characterGroupTitles: Partial<Record<Patch["engine"], string>> = {
   subtractive: "Oscillator Character",
@@ -117,8 +142,10 @@ export default function SourceEditor({
     dual = ["subtractive", "ring"].includes(p.engine);
   const drums = isDrumEngine(p.engine);
   const elektron = isElektronEngine(p.engine);
-  const drumEditor = { patch: p, onParam, onCheckpoint, onLearn, knob };
-  const elektronEditor = { ...drumEditor, onSample };
+  const machine = drums || elektron;
+  // Engines whose character controls fit next to the basic ones in column 01.
+  const merged = ["subtractive", "wavetable", "additive", "ring", "sampler"].includes(p.engine);
+  const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSample };
   const unison = Math.round(p.unison);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;
@@ -328,25 +355,13 @@ export default function SourceEditor({
       ))}
     </Select>
   );
-  const unisonControls = <>
-      <div className="knob-grid unison-knobs">
-        {knob("unisonDetune", "Unison detune", cents)}
-        {knob("unisonWidth", "Unison width")}
-      </div>
-      {p.voiceMode === "mono" && (
-        <div className="mono-controls">
-          <button
-            className={`small-button ${p.legato ? "on" : ""}`}
-            onClick={() => onPatch({ legato: !p.legato })}
-          >LEGATO {p.legato ? "ON" : "OFF"}</button>
-          <label>
-            GLIDE
-            <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
-            <output>{formatTime(p.glide)}</output>
-          </label>
-        </div>
-      )}
-  </>;
+  const voiceRange = (key: "noise" | "unisonDetune" | "unisonWidth", label: string, aria: string, format: (v: number) => string) => (
+    <label className="inline-range voice-range">
+      {label}
+      <Slider aria-label={aria} parameterId={key} value={p[key]} format={format} onPointerDown={onCheckpoint} onLearn={() => onLearn(key)} onChange={(v) => onParam(key, v)} />
+      <output>{format(p[key])}</output>
+    </label>
+  );
   return (
     <>
       <section className="module oscillator-module source-module" data-engine={p.engine}>
@@ -357,10 +372,7 @@ export default function SourceEditor({
           </h3>
           <span className="module-index">01</span>
         </div>
-        {elektron ? <ElektronOriginal {...elektronEditor} /> : drums ? <>
-          <DrumMachineSelect {...drumEditor} />
-          <DrumControls {...drumEditor} page="original" />
-        </> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
+        {machine ? <MachineSource {...machineEditor} /> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
         <div className={`source-visuals ${dual ? "source-dual" : ""}`}>
           {dual ? (["wave", "wave2"] as const).map((key, i) => {
             const label = p.engine === "ring"
@@ -368,7 +380,7 @@ export default function SourceEditor({
                 : `OSCILLATOR ${i + 1}`;
             return (
               <SourceSlot key={key} label={label} selector={wave(key, `${label} Wellenform`)}>
-                <Waveform patch={{ ...p, engine: "subtractive", wave: p[key] }} />
+                <Waveform patch={{ ...p, engine: "subtractive", wave: p[key] }} pulseWidth={p.engine === "subtractive" ? i ? p.pulseWidth2 : p.pulseWidth : undefined} />
               </SourceSlot>
             );
           }) : (
@@ -381,22 +393,19 @@ export default function SourceEditor({
                   <Upload size={22} />
                   <span>{p.sampleName}</span>
                 </div>
-              ) : <SamplePreview id={selectedId} /> : <Waveform patch={p} />}
+              ) : <SamplePreview id={selectedId} marks={p.engine === "granular"
+                ? { start: 0, end: 1, grain: { position: p.position, width: p.grainSize, jitter: p.spread } }
+                : { start: p.sampleStart, end: p.sampleEnd, loop: isSampleLoop(p) ? [p.sampleLoopStart, p.sampleLoopEnd] : undefined }} /> : <Waveform patch={p} />}
             </SourceSlot>
           )}
         </div>
-        <div className="knob-grid source-basic">{basic[p.engine]}</div>
+        <div className={`knob-grid source-basic ${merged ? "source-expanded" : ""}`}>{basic[p.engine]}{merged && extra[p.engine]}</div>
         </>}
-        {hasElektronVoiceExtras(p) && <>
-        <label className="inline-range source-noise">
-          NOISE
-          <Slider aria-label="Noise level" parameterId="noise" value={p.noise} min={0} max={1} step={.01} onPointerDown={onCheckpoint} onLearn={()=>onLearn("noise")} onChange={v=>onParam("noise",v)}/>
-          <output>{percent(p.noise)}</output>
-        </label>
-        <div className="unison-section">
-          <div className="synthesis-subheading">UNISON</div>
-          <div className="unison-voices">
-            <Select label="Unison-Stimmen" parameterId="unison" showModulation={elektron} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+        {hasElektronVoiceExtras(p) && <div className="voice-block">
+          {voiceRange("noise", "NOISE", "Noise level", percent)}
+          <div className="unison-row">
+            <span className="voice-label">UNISON</span>
+            <Select label="Unison-Stimmen" parameterId="unison" showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                 <option value={n} key={n}>{n === 1 ? "Off · 1 voice" : `${n} voices`}</option>
               ))}
@@ -407,17 +416,31 @@ export default function SourceEditor({
                   key={i}
                   style={{
                     left: `${50 + (unison === 1 ? 0 : (i / (unison - 1)) * 2 - 1) * p.unisonWidth * 38}%`,
-                    height: `${22 + Math.cos(i * 2) * 7}px`,
+                    height: `${14 + Math.cos(i * 2) * 5}px`,
                   }}
                 />
               ))}
             </div>
           </div>
-          {p.engine === "fm"
-            ? <Disclosure title="Advanced · Unison">{unisonControls}</Disclosure>
-            : unisonControls}
-        </div>
-        </>}
+          {/* Detune and width only act on two or more voices. */}
+          {unison > 1 && <div className="unison-spread">
+            {voiceRange("unisonDetune", "DETUNE", "Unison detune", cents)}
+            {voiceRange("unisonWidth", "WIDTH", "Unison width", percent)}
+          </div>}
+          {p.voiceMode === "mono" && (
+            <div className="mono-controls">
+              <button
+                className={`small-button ${p.legato ? "on" : ""}`}
+                onClick={() => onPatch({ legato: !p.legato })}
+              >LEGATO {p.legato ? "ON" : "OFF"}</button>
+              <label>
+                GLIDE
+                <Slider aria-label="Portamento" parameterId="glide" value={p.glide} min={0} max={2} step={.01} format={formatTime} onPointerDown={onCheckpoint} onLearn={()=>onLearn("glide")} onChange={v=>onParam("glide",v)}/>
+                <output>{formatTime(p.glide)}</output>
+              </label>
+            </div>
+          )}
+        </div>}
       </section>
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
@@ -425,8 +448,7 @@ export default function SourceEditor({
           <span className="module-index">02</span>
         </div>
         <div className="character-content">
-          {drums && <DrumControls {...drumEditor} page="advanced" />}
-          {elektron && <ElektronAdvanced {...elektronEditor} />}
+          {machine && <MachineCharacter {...machineEditor} />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {p.engine === "ring" && (
             <Select label="Modulator-Frequenzmodus" parameterId="ringModMode" value={p.ringModMode} onLearn={() => onLearn("ringModMode")}
@@ -462,10 +484,11 @@ export default function SourceEditor({
               )}
             </div>
           )}
-          {characterGroupTitles[p.engine] && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
+          {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
           </Disclosure>}
-          <EngineExtensions key={p.engine} patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob} />
+          <EngineExtensions key={p.engine} patch={p} onParam={onParam} onCheckpoint={onCheckpoint} onLearn={onLearn} knob={knob}
+            lead={p.engine === "granular" ? { title: "SCATTER", content: <div className="knob-grid source-detail-controls">{extra.granular}</div> } : undefined} />
         </div>
       </section>
     </>
