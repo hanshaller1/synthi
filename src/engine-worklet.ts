@@ -87,9 +87,56 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
       this.losses[j]=Math.min(.99995,p.damping)*Math.exp(-4/(f*Math.max(.2,p.stringDecay)));
     }
   }
+  // Continuous bow: a digital waveguide with a neck and a bridge half and a
+  // bow friction table (after Smith and the STK bowed string). The table's
+  // falling slope drives the stick-slip motion, so the bow sustains the
+  // string as long as the note is held. Pluck position sets the bow position
+  // from near the bridge (sul ponticello) to over the fingerboard.
+  bowed(hz,p,count){
+    this.neck??=new Float64Array(this.mask+1);this.bridge??=new Float64Array(this.mask+1);
+    const contact=p.gate>=.5?1:0;
+    this.bow+=(contact-this.bow)*Math.min(1,1/(sampleRate*(contact?.04:.015)));
+    const beta=.04+.3*p.pluckPosition,total=this.delays[0];
+    const neckOut=this.read(this.neck,Math.max(1,total*(1-beta))),bridgeOut=this.read(this.bridge,Math.max(1,total*beta));
+    // Bridge reflection: string loss, damping low-pass and stiffness all-pass.
+    const low=bridgeOut*(.5+p.dispersion*.2)+this.smooth[0]*(.5-p.dispersion*.2);this.smooth[0]=bridgeOut;
+    let reflected=low;const stiffness=p.stringStiffness*.7;
+    if(stiffness>0){reflected=-stiffness*low+this.apIn[0]+stiffness*this.apOut[0];this.apIn[0]=low;this.apOut[0]=reflected;}
+    const bridgeReflection=-reflected*this.losses[0],nutReflection=-neckOut;
+    const deltaV=(.03+.2*p.bowSpeed)*this.bow-(bridgeReflection+nutReflection);
+    const friction=Math.min(1,Math.max(.01,(Math.abs(deltaV*(5-4*p.bowPressure))+.75)**-4));
+    let excitation=0;
+    if(p.excitationDuration>0&&this.elapsed<p.excitationDuration)excitation=(this.random()*2-1)*Math.exp(-6*this.elapsed/p.excitationDuration)*.08*(.2+p.pickHardness*.8);
+    // The bow only acts while it touches the string; lifted, the string rings on.
+    const push=deltaV*friction*Math.min(1,this.bow*3)+excitation;
+    this.neck[this.position]=Math.tanh(bridgeReflection+push);
+    this.bridge[this.position]=Math.tanh(nutReflection+push);
+    let out=bridgeOut*3.2;
+    // Pickup comb from the output history; coupled strings resonate along.
+    this.strings[0][this.position]=out;
+    if(p.pickupPosition>0){
+      const mix=Math.min(1,p.pickupPosition/.1),weight=mix*mix*(3-2*mix);
+      out-=weight*this.read(this.strings[0],Math.max(1,sampleRate/hz*(1-p.pickupPosition)));
+    }
+    if(count>1){
+      let sum=0;
+      for(let j=1;j<count;j++){
+        const v=this.read(this.strings[j],this.delays[j]),lowJ=v*(.5+p.dispersion*.2)+this.smooth[j]*(.5-p.dispersion*.2);this.smooth[j]=v;
+        this.strings[j][this.position]=Math.tanh((lowJ*this.losses[j]+out*p.stringCoupling*.04)*.8)/.8;sum+=v;
+      }
+      out=(out+sum*p.stringCoupling*.25)/(1+p.stringCoupling*.75);
+    }
+    return this.physicalOutput(out,p);
+  }
+  physicalOutput(out,p){
+    const dc=out-this.dc[0]+.997*this.dc[1];this.dc[0]=out;this.dc[1]=dc;
+    this.rebuildBody();const b=this.body,filtered=b[0]*dc+this.bs[0];this.bs[0]=b[1]*dc-b[3]*filtered+this.bs[1];this.bs[1]=b[2]*dc-b[4]*filtered;
+    this.position=(this.position+1)&this.mask;this.physicalTone+=(filtered-this.physicalTone)*(.02+.98*p.brightness*p.brightness);return this.physicalTone;
+  }
   physical(hz,p){
     const count=p.stringCoupling>0?3:1,stiffness=p.stringStiffness*.7;
     this.tuneStrings(hz,p);
+    if(this.o.excitation==='bow'&&p.bowMode>=.5)return this.bowed(hz,p,count);
     for(let j=0;j<count;j++){
       const delay=this.delays[j];
       const v=this.read(this.strings[j],delay),low=v*(.5+p.dispersion*.2)+this.smooth[j]*(.5-p.dispersion*.2);this.smooth[j]=v;
@@ -98,10 +145,6 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
     }
     let excitation=0;
     if(p.excitationDuration>0&&this.elapsed<p.excitationDuration)excitation=(this.random()*2-1)*Math.exp(-6*this.elapsed/p.excitationDuration)*.08*(.2+p.pickHardness*.8);
-    const bowTarget=this.o.excitation==='bow'&&p.bowMode>=.5&&p.gate>=.5?p.bowPressure:0;
-    this.bow+=(bowTarget-this.bow)*Math.min(1,1/(sampleRate*.01));
-    const velocity=this.values[0]-this.lastString;this.lastString=this.values[0];
-    if(this.bow>1e-6){const relative=p.bowSpeed*.08-velocity;excitation+=this.bow*Math.tanh(relative*25)*Math.exp(-Math.abs(relative)*3)*.04;}
     let sum=0;for(let j=0;j<count;j++)sum+=this.values[j];
     const coupling=p.stringCoupling*.2;
     for(let j=0;j<count;j++){
@@ -116,9 +159,7 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
       out-=weight*this.read(this.strings[0],Math.max(1,sampleRate/hz*(1-p.pickupPosition)));
     }
     if(count>1)out=(out+sum*p.stringCoupling*.25)/(1+p.stringCoupling*.75);
-    const dc=out-this.dc[0]+.997*this.dc[1];this.dc[0]=out;this.dc[1]=dc;
-    this.rebuildBody();const b=this.body,filtered=b[0]*dc+this.bs[0];this.bs[0]=b[1]*dc-b[3]*filtered+this.bs[1];this.bs[1]=b[2]*dc-b[4]*filtered;
-    this.position=(this.position+1)&this.mask;this.physicalTone+=(filtered-this.physicalTone)*(.02+.98*p.brightness*p.brightness);return this.physicalTone;
+    return this.physicalOutput(out,p);
   }
   process(inputs,outputs,params){
     if(this.disposed)return false;const out=outputs[0][0];if(!out)return true;

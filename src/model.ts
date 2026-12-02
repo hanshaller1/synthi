@@ -889,7 +889,8 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
   if (overrides.pulseWidth2 === undefined && overrides.pulseWidth !== undefined) patch.pulseWidth2 = overrides.pulseWidth;
   return normalizeModulationPatch(Object.assign(patch, sampleSliceSelection(patch.sampleSlices, patch.sampleSlice)));
 }
-const makeLegacyPatch = (recipe: Partial<Patch> = {}) => makePatch({ ...recipe, engineVersion: 1, modVersion: 1, fxVersion: 1, ringBiasMode: 0, bowMode: 0 });
+// A recipe may still choose the continuous bow (bowMode 1) explicitly.
+const makeLegacyPatch = (recipe: Partial<Patch> = {}) => makePatch({ ...recipe, engineVersion: 1, modVersion: 1, fxVersion: 1, ringBiasMode: 0, bowMode: recipe.bowMode ?? 0 });
 const PROGRAMMED_PRESETS: Patch[] = [
   makeLegacyPatch(),
   makeLegacyPatch({

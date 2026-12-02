@@ -27,7 +27,8 @@ const elPrimaryTable = (phase, advance, position) => {
 const elWavetone = {
   update(t) {
     const p = this.p, c = this.c;
-    const drift = this.pole(0, this.white(), .055) * p.wtDrift * 15;
+    // Slow analog drift (below 1 Hz), up to about ±10 cents at maximum.
+    const drift = this.pole(0, this.white(), .0015) * p.wtDrift * 600;
     const pitch1 = p.wtPitchDepth1 * drumExp(t, p.wtPitchTime1);
     const pitch2 = p.wtPitchDepth2 * drumExp(t, p.wtPitchTime2);
     const second = p.wtMod === 2 ? 130.81 : this.hz;

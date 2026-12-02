@@ -50,7 +50,8 @@ export const SNARE_CONTROLS = {
   snareBasicFeedback: control("FM feedback offset", [-1, 1, 0]),
   snareModWave: { ...control("Modulator waveform", [0, 3, 0]), options: modulatorWaves },
   snareNoiseColor: control("Noise color", [-1, 1, 0]),
-  snareBasicNoiseDecay: control("Noise decay", [.008, 1.5, .16], "time"),
+  // Shorter than the body, the steep noise envelope would barely be heard.
+  snareBasicNoiseDecay: control("Noise decay", [.008, 1.5, .21], "time"),
   snareDigitalSweepTime: control("Sweep time offset", [-1, 1, 0]),
   snareModeFrequency: control("Resonant mode frequency", [-24, 24, 0], "st"),
   snareModeDensity: control("Mode density", [0, 1, .4]),

@@ -83,7 +83,9 @@ class PhaseSpectralOscillator extends AudioWorkletProcessor {
     let coefficients;
     if (this.engine === 'wavetable') {
       const position = Math.max(0,Math.min(1,p.shape[0]+this.position*p.wtSpread[0]*.5));
-      coefficients = phaseSpectrum(Math.round(p.wavetable[0]), Math.pow(position,Math.pow(2,p.wtMorphSkew[0]*2)), !this.enhanced&&p.wtWarpMode[0]<.5?p.wtWarp[0]:0, p.wtFormant[0], p.brightness[0]);
+      // Warp always bends the waveform in time (below). Rotating only the
+      // partials' phases, as the legacy path did, changes no audible timbre.
+      coefficients = phaseSpectrum(Math.round(p.wavetable[0]), Math.pow(position,Math.pow(2,p.wtMorphSkew[0]*2)), 0, p.wtFormant[0], p.brightness[0]);
       if(p.wtBlur[0]>0){
         const radius=Math.ceil(p.wtBlur[0]*8),real=coefficients.real.slice(),imag=coefficients.imag.slice();
         for(let n=1;n<real.length;n++){let a=0,b=0,w=0;for(let j=Math.max(1,n-radius);j<=Math.min(real.length-1,n+radius);j++){const g=Math.exp(-Math.pow((j-n)/Math.max(.5,radius*.5),2));a+=real[j]*g;b+=imag[j]*g;w+=g;}coefficients.real[n]=real[n]*(1-p.wtBlur[0])+a/w*p.wtBlur[0];coefficients.imag[n]=imag[n]*(1-p.wtBlur[0])+b/w*p.wtBlur[0];}
@@ -105,7 +107,7 @@ class PhaseSpectralOscillator extends AudioWorkletProcessor {
       im[n] = -b / 2; im[size - n] = b / 2;
     }
     this.fft(re,im,1);
-    if(this.engine==='wavetable'&&(this.enhanced||p.wtWarpMode[0]>.5)&&Math.abs(p.wtWarp[0])>0){
+    if(this.engine==='wavetable'&&Math.abs(p.wtWarp[0])>0){
       const source=re.slice(),amount=Math.abs(p.wtWarp[0]),mode=Math.round(p.wtWarpMode[0]);
       for(let i=0;i<size;i++){
         const phase=p.wtWarp[0]<0?1-i/size:i/size;let warped=phase;

@@ -45,6 +45,13 @@ const hatRideBands = [
   [229, 397, 521, 877, 1291, 1709],
   [263, 493, 739, 1049, 1289, 1949],
 ];
+// High-pass corner per machine (Hz, before Tone). Hats sit high and steep,
+// cymbals lower, the ride keeps its bell; cowbells and Carbon stay low.
+const hatHighpass = [4600, 6200, 4300, 5600, 5200, 5600, 2200, 3600, 3600, 2800, 540, 540, 540];
+// Two high-pass stages (steeper) for the hats, Alloy and the metallic cymbal.
+const hatSteep = [1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+// Output trim per machine: keeps loudness after the brighter metal network.
+const hatTrim = [3.16, 6.92, 2.85, 5.82, 5.56, 6.84, 1.66, 1.35, 3.47, 1.07, 1, 1, 1];
 const hatOscKeys = ["hatOsc1", "hatOsc2", "hatOsc3", "hatOsc4", "hatOsc5", "hatOsc6"];
 const hatLabLevels = ["hatLevel1", "hatLevel2", "hatLevel3", "hatLevel4", "hatLevel5", "hatLevel6"];
 const hatDescriptorBanks = ${JSON.stringify(descriptorBanks)};
@@ -86,7 +93,12 @@ class PhaseHatVoice extends AudioWorkletProcessor {
     this.noiseLow = 0;
     this.noiseDark = 0;
     this.darkPole = drumPole(1900);
+    // Tilt filter for the HH BASIC transient: splits the noise at 7 kHz, so
+    // Transient brightness stays audible above the steep output high-pass.
+    this.transientLow = 0;
+    this.transientPole = drumPole(7000);
     this.highpass = 0;
+    this.highpass2 = 0;
     this.lowpass = 0;
     this.beatPhase = 0;
     this.feedback = 0;
@@ -148,7 +160,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
     const tilt = p.hatSpectralTilt ?? p.hatPartialTilt ?? 0;
     const hf = 10800 * 2 ** (.52 * tilt - damping * (.52 + Math.min(t, 1.5)));
     this.lowPole = drumPole(hf);
-    this.highPole = drumPole((machine === 10 || machine === 11 || machine === 12 ? 540 : 2380) * 2 ** (.65 * tone));
+    this.highPole = drumPole(hatHighpass[machine] * 2 ** (.65 * tone));
     this.noisePole = drumPole(5800 * 2 ** (p.hatNoiseColor ?? 0));
     this.washMotion = (p.hatWashMotion ?? 0) * .28;
     this.beatStep = (machine === 9 ? 4.8 + this.washMotion * 14 : p.hatBeating ?? 0) * drumSeconds;
@@ -190,6 +202,15 @@ class PhaseHatVoice extends AudioWorkletProcessor {
   envelope(age) {
     const level = drumEnvelope(age);
     return this.p.hatEnvelopeMode < .5 ? .5 + .5 * level : level;
+  }
+
+  // Network voices: band-limited squares with their full series of odd
+  // harmonics, like the six square oscillators of classic metal circuits.
+  // The ring products fill the top octaves that make a hat or cymbal bright.
+  squareOscillator(i) {
+    const value = phaseEngineWave(3, this.phase[i], this.step[i]);
+    this.phase[i] = phaseEngineFract(this.phase[i] + this.step[i]);
+    return .76 * value * this.level[i];
   }
 
   metalOscillator(i) {
@@ -238,11 +259,19 @@ class PhaseHatVoice extends AudioWorkletProcessor {
       + p.hatExcitationTick * noise * drumEnvelope(this.age[0] * 15) * body;
   }
 
+  // Brightness 0 keeps the former transient; ±1 tilts it by about ±12 dB
+  // around 7 kHz (bright: more air, dark: more 5–7 kHz).
+  transientTilt(noise, brightness) {
+    this.transientLow += this.transientPole * (noise - this.transientLow);
+    const high = noise - this.transientLow;
+    return noise - .825 * this.noiseDark + .6 * brightness * (high - this.transientLow);
+  }
+
   network(body, noise) {
     const p = this.p;
     const m = this.machine;
     const o = this.osc;
-    for (let i = 0; i < 6; i++) o[i] = this.metalOscillator(i);
+    for (let i = 0; i < 6; i++) o[i] = this.squareOscillator(i);
     const sum = (o[0] + o[1] + o[2] + o[3] + o[4] + o[5]) * .21;
     const ring = (o[0] * o[3] - o[1] * o[4] + o[2] * o[5]) * .39;
     const hiss = noise - .65 * this.noiseDark;
@@ -260,7 +289,7 @@ class PhaseHatVoice extends AudioWorkletProcessor {
       }
       case 4:
         return hatLerp(sum + ring * .36, hiss, hatOffset(.15, p.hatOscNoiseMix)) * body
-          + transient * .45 * hatLerp(hiss, noise - this.noiseDark, .5 + .5 * p.hatTransientBrightness);
+          + transient * .45 * this.transientTilt(noise, p.hatTransientBrightness);
       case 5:
         return (.9 * sum + .65 * ring + hiss * p.hatNoiseLayer) * body + transient * ring * .4;
       case 7:
@@ -305,10 +334,15 @@ class PhaseHatVoice extends AudioWorkletProcessor {
       : m === 10 || m === 11 ? this.cowbell(body, noise) : this.network(body, noise);
     this.beatPhase = phaseEngineFract(this.beatPhase + this.beatStep);
     this.highpass += this.highPole * (value - this.highpass);
-    const high = value - (m >= 10 ? .73 : .91) * this.highpass;
+    let high = value - (m >= 10 ? .73 : .91) * this.highpass;
+    if (hatSteep[m]) {
+      // A second stage for a steeper low cut.
+      this.highpass2 += this.highPole * (high - this.highpass2);
+      high -= this.highpass2;
+    }
     this.lowpass += this.lowPole * (high - this.lowpass);
     const tilt = p.hatSpectralTilt ?? p.hatPartialTilt ?? 0;
-    value = this.lowpass + (high - this.lowpass) * (.16 + .14 * tilt);
+    value = (this.lowpass + (high - this.lowpass) * (.16 + .14 * tilt)) * hatTrim[m];
     const drive = p.hatOverdrive;
     if (drive > 0 && m !== 6 && m !== 12) value += .13 * drive * value * value / (1 + value * value);
     value = drumDrive(value * (1 + .8 * this.punch), Math.min(1, drive + .68 * this.punch));

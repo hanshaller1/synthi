@@ -1347,7 +1347,8 @@ export class SynthEngine {
         add(p.wave2, true);
       }
       if (p.engine === "wavetable") {
-        if (this.combAvailable && (enhanced || SPECTRAL_KEYS.some(routed))) {
+        // Warp needs the worklet: it bends the waveform in time.
+        if (this.combAvailable && (enhanced || SPECTRAL_KEYS.some(routed) || Math.abs(p.wtWarp) > 0)) {
           const first = addSpectral(.8, -p.detune / 2);
           bind("detune", first.osc.detune, -.5);
           if (p.detune > .05 || routed("detune")) {

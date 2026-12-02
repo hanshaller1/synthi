@@ -354,7 +354,7 @@ export const MACHINE_TERMS: Record<string, string> = {
   "timing jitter": "Zufällige Abweichung im Timing der Clap-Schläge für natürlicheres Klatschen.",
   "tone": "Klangfarbe: negativ dunkler, positiv heller.",
   "transient": "Stärke des Transienten am Anschlag; das Vorzeichen bestimmt seine Polarität.",
-  "transient brightness": "Helligkeit des Transienten.",
+  "transient brightness": "Färbung des Anschlagrauschens beim HH Basic: negativ dunkler und dichter (5–7 kHz), positiv heller und luftiger (über 7 kHz). 0 entspricht dem Grundklang.",
   "transient decay": "Ausklingzeit des Transienten.",
   "transient duration": "Länge des Transienten.",
   "transient length": "Länge des Transienten.",
@@ -503,7 +503,7 @@ export const ID_TERMS: Record<string, string> = {
   "physical:brightness": "Helligkeit der Anregung.",
   stringDecay: "Ausklingzeit der Saite.",
   bodySize: "Größe des Resonanzkörpers.",
-  pluckPosition: "Anschlagposition auf der Saite: nahe am Steg heller, in der Mitte weicher.",
+  pluckPosition: "Anschlagposition auf der Saite: nahe am Steg heller, in der Mitte weicher. Beim Continuous bow ist es die Bogenposition, von nahe am Steg bis über dem Griffbrett.",
   dispersion: "Steifigkeit, die hohe Teiltöne leicht verstimmt (wie bei Klaviersaiten).",
   pickHardness: "Härte der Anregung.",
   pickupPosition: "Position des Tonabnehmers entlang der Saite.",
@@ -512,9 +512,9 @@ export const ID_TERMS: Record<string, string> = {
   stringCoupling: "Kopplung von drei leicht verstimmten Saiten für Chorus- und Schwebungseffekte.",
   bodyFrequency: "Resonanzfrequenz des Korpus; Auto leitet sie aus Body ab.",
   bodyQ: "Güte der Korpusresonanz; Auto leitet sie aus Body ab.",
-  bowMode: "Initial excitation regt einmal an, Continuous bow streicht die Saite dauerhaft.",
-  bowPressure: "Bogendruck.",
-  bowSpeed: "Bogengeschwindigkeit.",
+  bowMode: "Initial excitation regt einmal an, Continuous bow streicht die Saite dauerhaft und hält den Ton, solange die Note gedrückt ist.",
+  bowPressure: "Bogendruck: wenig Druck klingt luftig und obertonarm, viel Druck kratziger und obertonreicher.",
+  bowSpeed: "Bogengeschwindigkeit: mehr Geschwindigkeit gibt mehr Lautstärke und Energie.",
 };
 /** Labels of the FM operator parameters, keyed by field. */
 export const FM_FIELD_TERMS: Record<string, string> = {

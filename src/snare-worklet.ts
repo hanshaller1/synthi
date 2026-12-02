@@ -329,7 +329,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     this.hardNoiseLow += c.noisePole * (noise - .61 * this.noiseLow - this.hardNoiseLow);
     const wires = this.hardNoiseLow;
     const tick = (.62 * snareSine(2700 * t) + .50 * (noise - this.noiseLow)) * snareEnv(this.snapAge);
-    return .71 * membrane * body + p.snareTick * tick + 1.26 * p.snareNoiseLevel * wires * this.noiseEnvelope(t);
+    return .71 * membrane * body + 1.6 * p.snareTick * tick + 1.26 * p.snareNoiseLevel * wires * this.noiseEnvelope(t);
   }
 
   acoustic(body, noise, t) {
@@ -358,7 +358,7 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     const white = noise - .76 * this.noiseLow;
     const tick = (.66 * snareSine((hard ? 2880 : 2070) * t) + white * .3) * snareEnv(this.snapAge);
     const wires = this.color(white, p.snareNoiseColor ?? 0) * this.noiseEnvelope(t);
-    return shell + .69 * p.snareTick * tick + .69 * p.snareNoiseLevel * wires;
+    return shell + (hard ? 1.4 : .69) * p.snareTick * tick + .69 * p.snareNoiseLevel * wires;
   }
 
   // TPT state-variable band-pass at unity peak gain; state selects a path.

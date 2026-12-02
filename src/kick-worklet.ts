@@ -152,7 +152,8 @@ class PhaseKickVoice extends AudioWorkletProcessor {
     const transientRatio = drumRatio(p.kickTransientPitch);
     const snapPhase = transientRatio * (265 * t + 2.5 * (1 - drumExp(t, .0022)));
     const snap = Math.sin(drumTau * snapPhase) * drumExp(t, drumTime(.0057, p.kickSnapDecay));
-    return body + .72 * p.kickSnap * snap + .42 * p.kickTick * drumTick(t, .005, 2040 * transientRatio);
+    // Tick: audible at the attack at its maximum (about -16 dB A-weighted).
+    return body + .72 * p.kickSnap * snap + 1.2 * p.kickTick * drumTick(t, .005, 2040 * transientRatio);
   }
 
   classic(base, t, noise) {

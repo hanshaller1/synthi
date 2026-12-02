@@ -35,8 +35,26 @@ class PhaseSamplePlayer extends AudioWorkletProcessor {
     this.loopStart=phaseSampleClamp(this.start+Math.min(p.sampleLoopStart,p.sampleLoopEnd-.01)*(this.end-this.start),this.start,this.end-1);
     this.loopEnd=phaseSampleClamp(this.start+Math.max(p.sampleLoopEnd,p.sampleLoopStart+.01)*(this.end-this.start),this.loopStart+1,this.end);
     this.cursor=this.start;this.elapsed=0;
-    // Pre-roll the four overlap windows so stretching starts at full window sum.
-    if(p.sampleStretchMode>=.5){const rate=p.frequency/(440*Math.pow(2,(p.sampleRoot-69)/12))*Math.pow(2,(p.pitch+p.sampleFine)/1200)*this.o.sampleRate/sampleRate,scan=this.o.sampleRate/sampleRate/Math.max(.25,p.sampleStretch);for(let j=3;j>=1;j--){const age=j*this.window/4;this.grains.push({position:this.start+age*(rate-scan),age});}}
+    // Pre-roll the four overlap windows so stretching starts at full window
+    // sum. They read in phase from the start, so they add up coherently.
+    if(p.sampleStretchMode>=.5)for(let j=3;j>=1;j--)this.grains.push({position:this.start,age:j*this.window/4});
+  }
+  // WSOLA: start a new grain near the nominal position where it best matches
+  // the continuation of the grain that is playing, so overlapping grains add
+  // in phase. Without this the fundamental can cancel (an octave jump).
+  aligned(target,rate,p){
+    const last=this.grains[this.grains.length-1],data=this.channels[0];
+    if(!last||!data)return target;
+    const step=Math.max(1,rate*2),points=48,range=Math.min(this.window*rate*.25+2,768);
+    let best=target,score=-Infinity;
+    for(let offset=-range;offset<=range;offset+=3){
+      const candidate=target+offset;if(candidate<this.start)continue;
+      let dot=0,energy=1e-12;
+      for(let k=0;k<points;k++){const a=this.read(data,last.position+k*step,p),b=this.read(data,candidate+k*step,p);dot+=a*b;energy+=b*b;}
+      const value=dot/Math.sqrt(energy);
+      if(value>score){score=value;best=candidate;}
+    }
+    return best;
   }
   point(data,position){
     const x=phaseSampleClamp(position,0,this.length-1),i=Math.floor(x),t=x-i;
@@ -72,7 +90,7 @@ class PhaseSamplePlayer extends AudioWorkletProcessor {
       if(!this.started){this.initialize(p);this.started=true;}
       const ratio=p.frequency/(440*Math.pow(2,(p.sampleRoot-69)/12))*Math.pow(2,(p.pitch+p.sampleFine)/1200),rate=phaseSampleClamp(ratio,.001,256)*this.o.sampleRate/sampleRate;
       const stretched=p.sampleStretchMode>=.5;
-      if(stretched&&this.hop<=0&&!this.done){this.grains.push({position:this.cursor,age:0});this.hop=this.window/4;}
+      if(stretched&&this.hop<=0&&!this.done){this.grains.push({position:this.aligned(this.cursor,rate,p),age:0});this.hop=this.window/4;}
       let sum=0;if(stretched)for(const g of this.grains)sum+=phaseSampleWindow[g.age];
       for(let ch=0;ch<output.length;ch++){
         const data=this.channels[Math.min(ch,this.channels.length-1)];let value=0;
