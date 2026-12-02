@@ -372,7 +372,8 @@ body, #root { overflow: hidden; }
 .mod-curve-grid { margin-top: 9px; }
 .mod-envelope .adsr-envelope-graph { height: 100px; }
 .mod-scope-hint { font: 10px/1.6 Inter,sans-serif; color: var(--muted); margin: 0 0 12px; }
-.expanded-modulation .matrix-row,.expanded-modulation .matrix-heading { grid-template-columns: 150px 16px minmax(210px,1fr) 115px 145px 28px; gap: 8px; }
+.expanded-modulation { --matrix-columns: minmax(100px, .75fr) 16px minmax(145px, 1fr) minmax(125px, 1.15fr) minmax(85px, .6fr) minmax(110px, .75fr) 28px; }
+.expanded-modulation .matrix-row,.expanded-modulation .matrix-heading { grid-template-columns: var(--matrix-columns); gap: 8px; }
 .expanded-modulation .matrix-module { overflow: visible; flex: 0 0 auto; }
 
 /* The expanded page scrolls as a whole; the former four-column rule must not
@@ -391,7 +392,7 @@ body, #root { overflow: hidden; }
 .studio-viewport .modulation-layout.expanded-modulation .mod-source-grid > .module + .module { border-left: 1px solid var(--panel-line) !important; }
 .studio-viewport .modulation-layout.expanded-modulation .matrix-module { border-left: 0 !important; }
 .studio-viewport .modulation-layout.expanded-modulation .matrix-row,
-.studio-viewport .modulation-layout.expanded-modulation .matrix-heading { grid-template-columns: 150px 16px minmax(210px,1fr) 115px 145px 28px; gap: 8px; }
+.studio-viewport .modulation-layout.expanded-modulation .matrix-heading { grid-template-columns: var(--matrix-columns); gap: 8px; }
 
 /* Shared modulation overlays: no layout changes and no simulated motion. */
 .modulation-overlay { pointer-events: none; opacity: 0; overflow: visible; }

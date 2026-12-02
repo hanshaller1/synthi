@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Fragment, useState } from "react";
 import { SlidersHorizontal, Waves, X } from "lucide-react";
 import {
   EnvelopeGraph,
@@ -10,7 +11,7 @@ import {
   percent,
 } from "./components";
 import { MOD_TARGETS } from "./model";
-import type { MidiTarget, ModSource, ModTarget, Param, Patch } from "./model";
+import type { MidiTarget, ModSource, ModTarget, Modulation, Param, Patch } from "./model";
 import {
   MOD_SOURCES,
   LFO_FIELDS,
@@ -20,9 +21,7 @@ import {
 import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
-import { visibleFmTarget } from "./fm-config";
-import { visibleDrumTarget } from "./engine-config";
-import { visibleElektronTarget } from "./elektron-config";
+import { modulationTargetCategories } from "./machine-modulation-targets";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
 type Props = {
@@ -34,6 +33,39 @@ type Props = {
   onLearn: (id: MidiTarget) => void;
   onCheckpoint: () => void;
 };
+function MatrixDestination({ route, index, destinations, valid, onChange }: {
+  route: Modulation;
+  index: number;
+  destinations: ReturnType<typeof modulationTargetCategories>;
+  valid: (id: ModTarget) => boolean;
+  onChange: (id: ModTarget) => void;
+}) {
+  const [draft, setDraft] = useState<{ route: Modulation; category: string }>();
+  const assigned = destinations.byTarget.get(route.target);
+  const chosen = draft?.route === route
+    ? destinations.categories.find(({ label }) => label === draft.category)
+    : undefined;
+  const category = chosen ?? assigned;
+  const waitingForTarget = category && category !== assigned;
+  return <>
+    <Select label={`Route ${index + 1} category`} value={category?.label ?? ""}
+      onChange={(label) => setDraft(label === assigned?.label ? undefined : { route, category: label })}>
+      {!category && <option value="" disabled>Inaktiv</option>}
+      {destinations.categories.map(({ label }) => <option value={label} key={label}>{label}</option>)}
+    </Select>
+    <Select label={`Route ${index + 1} target`} value={waitingForTarget ? "" : route.target}
+      onChange={(id) => { setDraft(undefined); onChange(id as ModTarget); }}>
+      {!category && <option value={route.target} disabled>{MOD_TARGETS[route.target].label} · Inaktiv</option>}
+      {waitingForTarget && <option value="" disabled>Parameter auswählen</option>}
+      {category?.sections.map(({ label, targets }) => {
+        const options = targets.map(({ id, label: name, trigger }) => (
+          <option value={id} key={id} disabled={!valid(id)}>{name}{trigger ? " · Anschlag" : ""}</option>
+        ));
+        return label ? <optgroup label={label} key={label}>{options}</optgroup> : <Fragment key="parameters">{options}</Fragment>;
+      })}
+    </Select>
+  </>;
+}
 export default function ModulationEditor({
   patch,
   locks,
@@ -44,6 +76,7 @@ export default function ModulationEditor({
   onCheckpoint,
 }: Props) {
   const p = setParameters(patch, locks);
+  const destinations = modulationTargetCategories(p);
   const control = (id: Param, label?: string): ReactNode => {
     const m = PARAMETER_REGISTRY[id],
       value = getParameter(p, id),
@@ -273,7 +306,8 @@ export default function ModulationEditor({
         <div className="matrix-heading">
           <span>SOURCE</span>
           <span />
-          <span>DESTINATION</span>
+          <span>CATEGORY</span>
+          <span>PARAMETER</span>
           <span>CURVE</span>
           <span>AMOUNT</span>
           <span />
@@ -304,33 +338,12 @@ export default function ModulationEditor({
               )}
             </Select>
             <span className="route-arrow">→</span>
-            <Select
-              label={`Route ${i + 1} target`}
-              value={r.target}
-              onChange={(v) => change(i, "target", v)}
-            >
-              {[...new Set(Object.values(MOD_TARGETS).map((t) => t.group))].map(
-                (group) => (
-                  <optgroup key={group} label={group}>
-                    {Object.entries(MOD_TARGETS)
-                      .filter(
-                        ([id, m]) => m.group === group && visibleFmTarget(id) &&
-                        (id === r.target || visibleDrumTarget(id, patch, locks) && visibleElektronTarget(id, patch, locks)),
-                      )
-                      .map(([id, m]) => (
-                        <option
-                          key={id}
-                          value={id}
-                          disabled={!valid(i, "target", id)}
-                        >
-                          {m.label}
-                          {m.trigger ? " · Anschlag" : ""}
-                        </option>
-                      ))}
-                  </optgroup>
-                ),
-              )}
-            </Select>
+            <MatrixDestination route={r} index={i} destinations={destinations}
+              valid={(id) => valid(i, "target", id)} onChange={(id) => {
+                if (id === r.target || !valid(i, "target", id)) return;
+                onCheckpoint();
+                change(i, "target", id);
+              }} />
             <Select
               label={`Route ${i + 1} curve`}
               value={r.curve ?? "linear"}

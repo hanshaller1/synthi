@@ -1,5 +1,5 @@
 import type { Engine, Numbers, Patch } from "./model";
-import { KICK_DISCRETE, isKickParameter } from "./kick-config";
+import { KICK_DISCRETE, KICK_MACHINES, isKickParameter } from "./kick-config";
 import type { KickParam } from "./kick-config";
 import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter } from "./snare-config";
 import type { SnareParam } from "./snare-config";
@@ -97,16 +97,21 @@ export type DrumEngine = "kicks" | "snare" | "hats";
 export const isDrumEngine = (engine: Engine): engine is DrumEngine =>
   engine === "kicks" || engine === "snare" || engine === "hats";
 export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numbers>) {
-  if (isKickParameter(id)) return patch.engine === "kicks";
+  if (isKickParameter(id)) {
+    if (patch.engine !== "kicks") return false;
+    if (id === "kickMachine") return true;
+    const machine = KICK_MACHINES[locks?.kickMachine ?? patch.kickMachine];
+    return !!machine && (machine.original.includes(id) || machine.advanced.includes(id));
+  }
   if (isSnareParameter(id)) {
     if (patch.engine !== "snare") return false;
-    if (id === "snareMachine" || patch.mods.some((r) => r.target === "snareMachine" && r.amount)) return true;
+    if (id === "snareMachine") return true;
     const machine = SNARE_MACHINES[locks?.snareMachine ?? patch.snareMachine];
     return !!machine && (machine.original.includes(id) || machine.advanced.includes(id));
   }
   if (isHatParameter(id)) {
     if (patch.engine !== "hats") return false;
-    if (id === "hatMachine" || patch.mods.some((r) => r.target === "hatMachine" && r.amount)) return true;
+    if (id === "hatMachine") return true;
     const machine = HAT_MACHINES[locks?.hatMachine ?? patch.hatMachine];
     return !!machine && (machine.original.includes(id) || machine.advanced.includes(id));
   }

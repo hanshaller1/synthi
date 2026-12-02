@@ -152,7 +152,7 @@ class PhaseKickVoice extends AudioWorkletProcessor {
     const transientRatio = drumRatio(p.kickTransientPitch);
     const snapPhase = transientRatio * (265 * t + 2.5 * (1 - drumExp(t, .0022)));
     const snap = Math.sin(drumTau * snapPhase) * drumExp(t, drumTime(.0057, p.kickSnapDecay));
-    return body + .72 * p.kickSnap * snap + .42 * p.drumTick * drumTick(t, .005, 2040 * transientRatio);
+    return body + .72 * p.kickSnap * snap + .42 * p.kickTick * drumTick(t, .005, 2040 * transientRatio);
   }
 
   classic(base, t, noise) {
@@ -198,7 +198,7 @@ class PhaseKickVoice extends AudioWorkletProcessor {
     const offset = p.kickPlasticRingMix;
     const ring = offset < 0 ? baseline * (1 + offset) : baseline + (1 - baseline) * offset;
     return body * (1 + ring * p.kickPlasticMod * (mod - 1))
-      + .53 * p.drumTick * drumTick(t, drumTime(.0065, p.kickTickDuration), 2730);
+      + .53 * p.kickTick * drumTick(t, drumTime(.0065, p.kickTickDuration), 2730);
   }
 
   silky(base, t, noise) {
@@ -220,7 +220,7 @@ class PhaseKickVoice extends AudioWorkletProcessor {
     const step = hz * drumSeconds * (1 + p.kickWaveSkew * Math.cos(drumTau * this.phase));
     const body = kickWave(p.kickPhaseWave % 6, phase, Math.min(.49, step));
     this.advance(hz);
-    return body + .62 * p.drumTick * drumTick(t, drumTime(.006, p.kickTickDecay), 3160);
+    return body + .62 * p.kickTick * drumTick(t, drumTime(.006, p.kickTickDecay), 3160);
   }
 
   acoustic(base, t, noise) {

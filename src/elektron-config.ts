@@ -43,10 +43,6 @@ export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numb
   if (!isElektronEngine(engine)) return false;
   const select = engine === "tonal" ? "tonalMachine" : engine === "utility" ? "utilityMachine" : undefined;
   if (id === select) return true;
-  if (select && p.mods.some((r) => r.target === select && r.amount)) {
-    const choices = engine === "tonal" ? TONAL_MACHINES : UTILITY_MACHINES;
-    return choices.some((machine) => keysFor(machine).includes(id));
-  }
   const machine = select && locks?.[select] !== undefined
     ? (engine === "tonal" ? TONAL_MACHINES : UTILITY_MACHINES)[locks[select]!]
     : elektronMachine(p);
