@@ -124,7 +124,7 @@ const snareRecipes = [
   { snareTune: -2, snareBodyDecay: .32, snareHold: .012, snareImpact: .73, snareNoiseLevel: .71 },
   { snareTune: 1, snareDecay: .17, snareSweepDepth: 17, snareTick: .61, snareNoiseLevel: .24, snareOverdrive: .1 },
   { snareRimTune1: 0, snareRimTune2: 16, snareOscBalance: .39, snareDecay: .16, snareTick: .3, snareNoiseLevel: .18 },
-  { snareClapSpacing: 57, snareClapBalance: 40, snarePunch: .53, snareDecay: .34, snareClapBodyEnv: .18 },
+  { snareClapSpacing: 52, snareClapBalance: 18, snarePunch: .42, snareDecay: .3, snareClapBody: .3, snareClapBodyEnv: .07, snareClapJitter: .25 },
 ] satisfies readonly Partial<Patch>[];
 
 export function makeSnareSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {

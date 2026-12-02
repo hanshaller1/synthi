@@ -140,9 +140,12 @@ function snareModel(p: Patch): HitModel {
     default: {
       const spacing = .004 + .020 * p.snareClapSpacing / 127, hits = Math.round(p.snareClapHits) + 2;
       const gap = Math.min(.046, spacing * (1 + .68 * p.snareClapHitSpacing));
-      layers = Array.from({ length: hits }, (_, i): Layer => ({ kind: "noise", level: .9 - i * .06, decay: .004 + .014 * p.snareClapSpacing / 127, start: i * gap }));
+      const burst = .003 + .019 * p.snareClapSpacing / 127, air = Math.min(1, (127 - p.snareClapBalance) / 63);
+      layers = Array.from({ length: hits }, (_, i): Layer => ({ kind: "noise", level: .9 * air, decay: burst * 1.5, start: i * gap }));
       const tail = (hits - 1) * gap;
-      layers.push(noise(p.snareDecay, (127 - p.snareClapBalance) / 127, tail), { kind: "body", level: p.snareClapBody * p.snareClapBalance / 127 + .15, decay: p.snareClapBodyEnv, start: tail });
+      // The body thumps with every hand, see clap() in snare-worklet.ts.
+      layers.push(noise(p.snareDecay, .55 * air, tail),
+        { kind: "body", level: .5 * Math.min(1, p.snareClapBalance / 64), decay: Math.min(p.snareClapBodyEnv, tail + burst), start: 0 });
       const gate = snareGate(p);
       return { length: snareDuration(p), layers: gate ? gated(layers, (_, i) => i === hits) : layers,
         caption: `${name} · ${hits} hits · ${formatTime(p.snareDecay)}${gate ? gateText : ""}` };

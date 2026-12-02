@@ -21,6 +21,8 @@ const snareImpactDuration = ${snareImpactDuration};
 const snareSnapDuration = ${snareSnapDuration};
 const snareTail = ${snareTail};
 const snareClapMaxGap = ${snareClapMaxGap};
+// Clap: a hand-cavity resonance, unity gain at its centre (Q).
+const snareClapQ = 1.6;
 const snareRegister = [1.46, 1.53, 1.34, 1.46, 1.28, 1.49, 1.49, 2.85, 3.04, 2.13];
 const snareModeRatios = [1.48, 2.13, 2.85, 3.73, 4.86];
 const snareModeWeights = [.36, .29, .20, .14, .10];
@@ -110,7 +112,13 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       this.clapJitter = 0;
       this.clapBodyAge = 0;
       this.clapTailAge = 0;
-      this.clapLow = 0;
+      // Per hand: level and resonance vary a little, as with real claps.
+      this.clapLevels = new Float64Array(7).fill(1);
+      this.clapTunes = new Float64Array(7).fill(1);
+      this.clapBand = new Float64Array(4);
+      this.clapG = 0;
+      this.clapAir = 0;
+      this.clapSeed = (this.seed ^ 1356235951) || 4471;
       this.side = 0;
       this.sideIn = 0;
       this.sideDc = 0;
@@ -214,10 +222,14 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
         const character = p.snareClapBody;
         const spacing = p.snareClapSpacing / 127;
         c.clapSpacing = .004 + .020 * spacing;
-        c.clapBurst = .004 + .014 * spacing;
+        // Each hand stays audible across most of the gap (saw-shaped bursts).
+        c.clapBurst = .003 + .019 * spacing;
         c.clapCrunch = Math.max(0, (p.snareClapSpacing - 64) / 63);
         c.clapPunch = p.snarePunch * drumExp(t, .044);
-        c.clapPole = snarePole(phaseEngineClamp(3900 * base / 279, 660, 14600));
+        // Resonance of the clapping hands: about 1.2 kHz at C3. It follows Tune
+        // and the note; noise color makes it darker or brighter.
+        c.clapCenter = phaseEngineClamp(base * 4.3 * 2 ** (.8 * p.snareNoiseColor), 300, 9000);
+        c.clapAirPole = snarePole(phaseEngineClamp(c.clapCenter * 2.4, 1500, 14000));
         c.clapBody = snareDecayStep(p.snareClapBodyEnv);
         pitch = base * drumRatio(p.snareClapBodyPitch);
         c.second = snareStep(pitch * (1.34 + 3.2 * character));
@@ -349,6 +361,18 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
     return shell + .69 * p.snareTick * tick + .69 * p.snareNoiseLevel * wires;
   }
 
+  // TPT state-variable band-pass at unity peak gain; state selects a path.
+  clapFilter(state, input, g) {
+    const k = 1 / snareClapQ, z = this.clapBand;
+    const a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    const v3 = input - z[state + 1];
+    const v1 = a1 * z[state] + a2 * v3;
+    const v2 = z[state + 1] + a2 * z[state] + a3 * v3;
+    z[state] = 2 * v1 - z[state];
+    z[state + 1] = 2 * v2 - z[state + 1];
+    return k * v1;
+  }
+
   clap(noise) {
     const p = this.p;
     const c = this.control;
@@ -358,39 +382,55 @@ class PhaseSnareVoice extends AudioWorkletProcessor {
       * (1 + .34 * this.clapJitter * p.snareClapJitter));
     let burst = 0;
     let spread = 0;
+    let tuned = 0;
     const lastAge = this.clapAges[this.clapIndex];
     for (let i = 0; i <= this.clapIndex; i++) {
       const age = this.clapAges[i];
       if (age < c.clapBurst) {
-        const hit = snareEnv(age / c.clapBurst) * drumSmooth(Math.min(1, age / .0007));
+        const hit = (1 - age / c.clapBurst) ** 1.6 * drumSmooth(Math.min(1, age / .0004)) * this.clapLevels[i];
         burst += hit;
         spread += hit * (i % 2 ? .72 : -.72);
+        tuned += hit * this.clapTunes[i];
       }
       this.clapAges[i] += drumSeconds;
     }
-    const tail = last ? drumSmooth(Math.min(1, lastAge / .002)) * this.envelope(this.clapTailAge) : 0;
-    const color = this.color(noise, p.snareNoiseColor);
-    this.clapLow += c.clapPole * (color - this.clapLow);
-    const filtered = (this.clapLow - .68 * this.noiseLow) * (1 + .82 * c.clapCrunch);
-    const grain = drumDrive(filtered, c.clapCrunch * .72);
-    const air = grain * (.93 * burst + .7 * tail);
+    const tail = last ? drumSmooth(Math.min(1, lastAge / .003)) * this.envelope(this.clapTailAge) : 0;
+    // The noise is shaped before the resonance, so every hand rings briefly.
+    const tune = burst > 1e-6 ? tuned / burst : 1;
+    const target = Math.tan(Math.PI * Math.min(drumMaxHz, c.clapCenter * tune) * drumSeconds);
+    this.clapG = this.frames ? this.clapG + .05 * (target - this.clapG) : target;
+    const excite = noise * (.95 * burst + .55 * tail);
+    const band = this.clapFilter(0, excite, this.clapG);
+    this.clapAir += c.clapAirPole * (excite - this.clapAir);
+    const hands = (2.2 * band + .22 * (excite - this.clapAir)) * (1 + .82 * c.clapCrunch);
+    const grain = drumDrive(hands, c.clapCrunch * .72);
+    // Body: a short palm thump with every hand, faint in the tail.
     const op = snareSine(this.second + this.feedback * c.clapFeedback);
     this.feedback = op;
     const body = snareSine(this.phase + op * c.clapIndex * snareEnv(this.clapBodyAge * 1.9))
-      * snareEnv(this.clapBodyAge);
+      * snareEnv(this.clapBodyAge) * Math.min(1, burst + .12 * tail);
     this.second = snareAdvance(this.second, c.second);
     const airLevel = Math.min(1, (127 - p.snareClapBalance) / 63);
     const bodyLevel = Math.min(1, p.snareClapBalance / 64);
-    this.side = p.snareClapStereo * airLevel * (grain * .93 * spread + .27 * (noise - this.clapLow) * tail);
+    // Stereo: the hands alternate sides; the tail adds decorrelated room noise.
+    this.clapSeed = drumRandom(this.clapSeed);
+    const room = this.clapFilter(2, drumWhite(this.clapSeed) * .55 * tail, this.clapG);
+    const share = burst > 1e-6 ? spread / (burst + .55 * tail) : 0;
+    this.side = p.snareClapStereo * airLevel * (grain * share + 1.1 * room);
     this.clapBodyAge += c.clapBody;
     if (last) this.clapTailAge += c.body;
     this.clapProgress += drumSeconds / gap;
     if (!last && this.clapProgress >= 1) {
       this.clapIndex++;
       this.clapProgress = 0;
-      this.clapJitter = drumWhite(drumRandom(this.seed));
+      this.clapSeed = drumRandom(this.clapSeed);
+      this.clapJitter = drumWhite(this.clapSeed);
+      this.clapSeed = drumRandom(this.clapSeed);
+      const variance = drumWhite(this.clapSeed);
+      this.clapLevels[this.clapIndex] = 1 - .1 * Math.abs(variance) - .12 * p.snareClapJitter * Math.abs(this.clapJitter);
+      this.clapTunes[this.clapIndex] = 2 ** ((.05 + .1 * p.snareClapJitter) * variance);
     }
-    return snarePunch(air * airLevel + .72 * body * bodyLevel, c.clapPunch);
+    return snarePunch(grain * airLevel + .5 * body * bodyLevel, c.clapPunch);
   }
 
   // Envelopes set by the decay controls. Gate holds them at half level until
