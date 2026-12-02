@@ -11,7 +11,7 @@ import {
   UnlockKeyhole,
   History,
 } from "lucide-react";
-import { IconButton, Select, Modal, PanelHeader } from "./components";
+import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
 import {
   CHORDS,
   MAX_STEPS,
@@ -485,19 +485,12 @@ export default function Sequencer(p: Props) {
               )}
               <label>
                 LENGTH
-                <input
+                <NumberInput
                   aria-label="Pattern length"
-                  type="number"
-                  min="1"
+                  min={1}
                   max={MAX_STEPS}
                   value={pattern.length}
-                  onChange={(e) =>
-                    p.onPattern(track, {
-                      length: Math.round(
-                        Math.min(MAX_STEPS, Math.max(1, +e.target.value || 1)),
-                      ),
-                    })
-                  }
+                  onChange={(length) => p.onPattern(track, { length })}
                 />
               </label>
               <Select

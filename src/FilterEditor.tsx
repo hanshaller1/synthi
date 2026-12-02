@@ -1,4 +1,5 @@
 import { MULTIMODE_FILTERS, PARAMS } from "./model";
+import { PanelHelp } from "./HelpDialog";
 import type { ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { Disclosure, EnvelopeGraph, Select, formatHz, formatTime, percent } from "./components";
@@ -31,7 +32,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
     </Select>
   );
   return <section className="module filter-module" data-filter={p.filterType}>
-    <div className="module-title"><h3><SlidersHorizontal size={14} /> Filter</h3><span className="module-index">03</span></div>
+    <div className="module-title"><h3><SlidersHorizontal size={14} /> Filter</h3><PanelHelp panel="filter" patch={p} /></div>
     <div className="synth-select-grid">
       <Select label="Main Filter-Typ" value={p.filterType} onChange={(v) => { onCheckpoint(); onPatch({ filterType: v as FilterType }); }}>
         <option value="lowpass">LP 12 dB</option>

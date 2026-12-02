@@ -1288,3 +1288,34 @@
     font-size: 9px;
   }
 }
+
+/* The header divider continues the rack sidebar's right border: the brand
+   fills exactly the rack column minus the header padding and gap. */
+.studio-viewport {
+  --rack-width: 200px;
+  --topbar-pad: 20px;
+  --topbar-gap: 18px;
+}
+@media (max-width: 1150px) {
+  .studio-viewport {
+    --rack-width: 165px;
+    --topbar-pad: 14px;
+    --topbar-gap: 10px;
+  }
+}
+.studio-viewport .studio-body {
+  grid-template-columns: var(--rack-width) minmax(0, 1fr);
+}
+.studio-viewport .topbar {
+  padding-left: var(--topbar-pad);
+  column-gap: var(--topbar-gap);
+}
+.studio-viewport .topbar > .brand {
+  flex: 0 0 auto;
+  width: calc(var(--rack-width) - 1px - var(--topbar-pad) - var(--topbar-gap));
+  min-width: 0;
+}
+.studio-viewport .topbar-divider {
+  flex: 0 0 1px;
+  margin: 0;
+}

@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { PanelHelp } from "./HelpDialog";
 import ModulationEditor from "./ModulationEditor";
 import { MOD_SOURCES } from "./modulation-spec";
 import { getParameter, setParameters } from "./parameters";
@@ -266,7 +267,7 @@ export default function Instrument(props: Props) {
                 <h3>
                   <Radio size={14} /> Amplifier
                 </h3>
-                <span className="module-index">04</span>
+                <PanelHelp panel="amp" patch={p} />
               </div>
               <EnvelopeGraph
                 kind="amp"

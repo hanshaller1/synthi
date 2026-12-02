@@ -445,3 +445,93 @@
   .section-tabs button { height: 24px; }
 }
 .section-tabs button { padding: 0 3px; letter-spacing: 0; }
+
+/* Panel help: the ? in the title of Machine, Filter and Amplifier. */
+.panel-help {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid #50594a;
+  border-radius: 50%;
+  background: transparent;
+  color: #9aa690;
+  font: 600 10px/1 var(--mono);
+  cursor: pointer;
+}
+.panel-help:hover,
+.panel-help:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.help-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.help-dialog .help-lead {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #c3cab9;
+}
+.help-dialog .help-lead b { color: var(--accent); font-weight: 500; }
+.help-section h3 {
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #454b41;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  color: #cfd4c4;
+}
+.help-section .help-intro {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #a0ac95;
+}
+.help-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 22px;
+  margin: 0;
+}
+.help-items > div {
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px dashed #3d413b;
+}
+.help-items dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 11px;
+}
+.help-items dt b {
+  font-weight: 600;
+  color: #dee1d8;
+}
+.help-items dt span {
+  font-size: 10px;
+  color: #8f9a86;
+}
+.help-items dd {
+  margin: 3px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #a7b19d;
+}
+.help-items dd small {
+  display: block;
+  margin-top: 2px;
+  font: 9px/1.5 var(--mono);
+  color: #7f8a76;
+}
+@media (max-width: 760px) {
+  .help-items { grid-template-columns: minmax(0, 1fr); }
+}

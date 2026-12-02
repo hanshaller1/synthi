@@ -1200,7 +1200,6 @@ export default function App() {
           <span>
             PHASE<small>SOUND IN MOTION</small>
           </span>
-          <span className="brand-version">01</span>
         </a>
         <div className="topbar-divider" />
         <button className="project-switch" onClick={() => setModal("project")}>
@@ -1366,7 +1365,6 @@ export default function App() {
         <aside className="rack-sidebar">
           <div className="rack-heading">
             <span className="eyebrow">INSTRUMENT RACK</span>
-            <span>{String(TRACK_COUNT).padStart(2, "0")}</span>
           </div>
           <InstrumentRack tracks={project.tracks} selected={track} engine={audioReady ? engineRef.current : undefined}
             onSelect={selectTrack} onSwitch={(index, key) => {
@@ -2233,7 +2231,8 @@ export default function App() {
               <p>
                 <kbd>Shift</kbd> + Regler ziehen: fein einstellen
               </p>
-              <p>Doppelklick oder Enter auf einen Drehregler öffnet die numerische Eingabe.</p>
+              <p>Doppelklick auf einen Drehregler setzt ihn auf den Standardwert. Ein Klick auf den angezeigten Wert oder Enter öffnet die numerische Eingabe.</p>
+              <p>Das <b>?</b> im Titel von Klangquelle, Filter und Amplifier erklärt das Panel und alle Einstellungen der gewählten Machine.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>

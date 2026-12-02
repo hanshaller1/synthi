@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
-import { Disclosure, IconButton, Select } from "./components";
+import { Disclosure, IconButton, NumberInput, Select } from "./components";
 import { MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
 import type { ScaleConfig, Condition, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, newNoteId } from "./sequence";
@@ -504,9 +504,9 @@ export default function PianoRoll(p: Props) {
           <label>
             Länge <StepValueInput key={first.id} label="Notendauer in Steps" min={MIN_NOTE_LENGTH} max={256} value={first.duration} onCommit={(duration) => editSelected({ duration })} />
           </label>
-          <label>Velocity <input aria-label="Noten-Velocity" type="number" min="1" max="100" value={Math.round(first.velocity * 100)} onChange={(e) => editSelected({ velocity: clamp(+e.target.value / 100, .01, 1) })} /></label>
-          <label>Chance % <input aria-label="Noten-Wahrscheinlichkeit" type="number" min="0" max="100" value={Math.round(first.probability * 100)} onChange={(e) => editSelected({ probability: clamp(+e.target.value / 100, 0, 1), group: undefined })} /></label>
-          <label>Micro <input aria-label="Noten-Microtiming in Steps" type="number" min="-3.6" max="3.6" step=".01" value={+first.micro.toFixed(3)} onChange={(e) => editSelected({ micro: clamp(+e.target.value, -3.6, 3.6) })} /></label>
+          <label>Velocity <NumberInput aria-label="Noten-Velocity" min={1} max={100} value={Math.round(first.velocity * 100)} onChange={(v) => editSelected({ velocity: clamp(v / 100, .01, 1) })} /></label>
+          <label>Chance % <NumberInput aria-label="Noten-Wahrscheinlichkeit" min={0} max={100} value={Math.round(first.probability * 100)} onChange={(v) => editSelected({ probability: clamp(v / 100, 0, 1), group: undefined })} /></label>
+          <label>Micro <NumberInput aria-label="Noten-Microtiming in Steps" min={-3.6} max={3.6} step={.01} value={+first.micro.toFixed(2)} onChange={(micro) => editSelected({ micro })} /></label>
           <label>Bedingung <Select label="Noten-Bedingung" value={first.condition} onChange={(v) => editSelected({ condition: v as Condition, group: undefined })}>{["always", "1:2", "2:2", "1:4", "fill", "!fill"].map((v) => <option key={v} value={v}>{v}</option>)}</Select></label>
         </>}
       </div>

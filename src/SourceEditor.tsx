@@ -1,4 +1,5 @@
 import EngineExtensions from "./EngineExtensions";
+import { PanelHelp } from "./HelpDialog";
 import { MachineCharacter, MachineSource } from "./MachineEditor";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
@@ -369,7 +370,7 @@ export default function SourceEditor({
             <AudioLines size={14} />
             {p.engine === "fm" ? "Oscillator" : p.engine === "subtractive" ? "Oscillators" : ENGINES.find((e) => e.id === p.engine)?.label}
           </h3>
-          <span className="module-index">01</span>
+          <PanelHelp panel="source" patch={p} />
         </div>
         {machine ? <MachineSource {...machineEditor} /> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
         <div className={`source-visuals ${dual ? "source-dual" : ""}`}>
@@ -435,7 +436,6 @@ export default function SourceEditor({
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
           <h3><SlidersHorizontal size={14} /> Character</h3>
-          <span className="module-index">02</span>
         </div>
         <div className="character-content">
           {machine && <MachineCharacter {...machineEditor} />}

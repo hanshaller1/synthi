@@ -17,6 +17,44 @@ export const formatTime = (v: number) =>
 export const formatHz = (v: number) =>
   v >= 1000 ? `${(v / 1000).toFixed(2)} kHz` : `${Math.round(v)} Hz`;
 export const percent = (v: number) => `${Math.round(v * 100)}%`;
+/** Numeric field that keeps the typed text until Enter or blur, so the whole
+ * number can be deleted and retyped (e.g. 16 → 32) without being clamped
+ * after every keystroke. Spinner clicks and arrow keys apply immediately;
+ * an empty or invalid entry restores the value, Escape discards the draft. */
+export function NumberInput({ value, min, max, step = 1, onChange, ...input }:
+  Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max" | "step" | "type" | "onChange" | "onBlur" | "onKeyDown"> & {
+  value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  const shown = String(+value.toFixed(6));
+  const apply = (text: string) => {
+    const parsed = Number(text.trim().replace(",", "."));
+    if (!text.trim() || !Number.isFinite(parsed)) return;
+    const next = clamp(+(Math.round(parsed / step) * step).toFixed(6), min, max);
+    if (next !== value) onChange(next);
+  };
+  return <input {...input} type="number" min={min} max={max} step={step} value={draft ?? shown}
+    onChange={(e) => {
+      const native = e.nativeEvent as InputEvent;
+      // Steps from the spinner or arrow keys carry no text input type.
+      if (!native.inputType) { setDraft(null); apply(e.currentTarget.value); return; }
+      setDraft(e.currentTarget.value);
+    }}
+    onBlur={() => {
+      const text = draft;
+      setDraft(null);
+      if (cancelled.current) { cancelled.current = false; return; }
+      if (text !== null) apply(text);
+    }}
+    onKeyDown={(e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelled.current = e.key === "Escape";
+      e.currentTarget.blur();
+    }} />;
+}
 export function TempoInput({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   const [text, setText] = useState(String(value));
   const editing = useRef(false);
@@ -260,10 +298,16 @@ export function Knob({
   };
   const name = description ?? label;
   const menu = useParameterMenu({ label: name, target: parameterId, learn: onLearn, reset });
-  const title = `${name}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Wert eingeben${menu.hint}`;
+  const title = `${name}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Standardwert · Klick auf den Wert oder Enter: Wert eingeben${menu.hint}`;
   const angle = -135 + normalized * 270;
   return (
-    <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId} onDoubleClick={beginEntry}>
+    <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId}
+      onDoubleClick={(e) => {
+        // The value readout opens the numeric entry on a single click.
+        if (text !== null || (e.target as Element).closest(".knob-value")) return;
+        e.preventDefault();
+        reset();
+      }}>
       <div
         ref={dial}
         className="knob"
@@ -354,7 +398,7 @@ export function Knob({
         {locked && <i className="lock-dot" />}
       </span>
       <div className="knob-value">
-        {text === null ? <output>{format(value)}</output> : <span className="knob-entry">
+        {text === null ? <output className="knob-readout" title={`${name}: Wert eingeben`} onClick={beginEntry}>{format(value)}</output> : <span className="knob-entry">
           <input
             aria-label={unit ? `${name} (${unit})` : name}
             inputMode="decimal"

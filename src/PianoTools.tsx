@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dices } from "lucide-react";
-import { IconButton, Modal, Select } from "./components";
-import { SCALES, clamp } from "./model";
+import { IconButton, Modal, NumberInput, Select } from "./components";
+import { SCALES } from "./model";
 import type { Pattern, PianoNote } from "./model";
 import { generateNotes, humanizeNotes, transformNotes } from "./piano-tools";
 import type { GenerateOptions, Transform } from "./piano-tools";
@@ -39,7 +39,7 @@ export default function PianoTools({ pattern, selection, page, onClose, onApply 
       setPreview(result); setError(""); return result;
     } catch (e) { setError((e as Error).message); setPreview(null); return null; }
   };
-  const number = (label: string, key: "from" | "to" | "grid" | "pulses" | "cycle" | "octave" | "octaves", min: number, max: number, step = 1) => <label>{label}<input type="number" min={min} max={max} step={step} value={options[key]} onChange={(e) => configure({ [key]: clamp(Math.round(+e.target.value / step) * step, min, max) })} /></label>;
+  const number = (label: string, key: "from" | "to" | "grid" | "pulses" | "cycle" | "octave" | "octaves", min: number, max: number, step = 1) => <label>{label}<NumberInput aria-label={label} min={min} max={max} step={step} value={options[key]} onChange={(value) => configure({ [key]: value })} /></label>;
   const slider = (label: string, value: number, change: (value: number) => void, max = 1) => <label>{label}<input type="range" min="0" max={max} step=".01" value={value} onChange={(e) => { change(+e.target.value); invalidate(); }} /><output>{Math.round(value * 100)}%</output></label>;
   return <Modal title="Piano-Roll-Werkzeuge" subtitle="Eine Anwendung = ein Undo-Schritt. Die Vorschau verändert dein Pattern erst nach Übernehmen." onClose={onClose} wide>
     <div className="piano-tools-dialog">
@@ -53,7 +53,7 @@ export default function PianoTools({ pattern, selection, page, onClose, onApply 
           <label>Raster<Select label="Generator-Raster" value={options.grid} onChange={(v) => configure({ grid: +v })}>{[.125,.25,.5,1,2,4].map((v) => <option key={v} value={v}>{v} Steps</option>)}</Select></label>
           {(options.kind !== "arpeggio" || !source.length) && number("Oktave", "octave", -1, 8)}{options.kind !== "euclidean" && number("Oktavumfang", "octaves", 1, 3)}
           {options.kind === "melody" && slider("Dichte", options.density, (density) => configure({ density }))}
-          {options.kind === "euclidean" && <>{number("Pulse", "pulses", 0, options.cycle)}<label>Zyklus<input type="number" min="1" max="32" value={options.cycle} onChange={(e) => { const cycle = clamp(Math.round(+e.target.value), 1, 32); configure({ cycle, pulses: Math.min(cycle, options.pulses) }); }} /></label></>}
+          {options.kind === "euclidean" && <>{number("Pulse", "pulses", 0, options.cycle)}<label>Zyklus<NumberInput aria-label="Zyklus" min={1} max={32} value={options.cycle} onChange={(cycle) => configure({ cycle, pulses: Math.min(cycle, options.pulses) })} /></label></>}
           {options.kind === "arpeggio" && <label>Richtung<Select label="Arpeggio-Richtung" value={options.order} onChange={(v) => configure({ order: v as GenerateOptions["order"] })}><option value="up">Aufwärts</option><option value="down">Abwärts</option><option value="updown">Auf / Ab</option><option value="random">Zufall</option></Select></label>}
           {slider("Gate", options.gate, (gate) => configure({ gate }))}{slider("Velocity", options.velocity, (velocity) => configure({ velocity: Math.max(.01, velocity) }))}
           <label>Einfügen<Select label="Generierte Noten einfügen" value={replace ? "replace" : "add"} onChange={(v) => { setReplace(v === "replace"); invalidate(); }}><option value="replace">Noten im Bereich ersetzen</option><option value="add">Zu Noten hinzufügen</option></Select></label>

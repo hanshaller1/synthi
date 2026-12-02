@@ -476,3 +476,5 @@ body, #root { overflow: hidden; }
 .parameter-menu .small-button { font-size: 10px; min-height: 23px; }
 .parameter-menu .small-button.on { color: var(--accent); }
 .parameter-menu-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.knob-readout { cursor: text; }
+.knob-readout:hover { color: var(--accent); }
