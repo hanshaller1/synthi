@@ -1,8 +1,41 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { CSSProperties } from "react";
+import { ChevronRight, Layers, Scissors } from "lucide-react";
 import type { SynthEngine } from "./audio";
-import { ENGINES, TRACK_COUNT } from "./model";
-import type { Track } from "./model";
+import { ENGINES, TRACK_COUNT, audibleTracks, isFreeTrack, relationSources, relationTargets } from "./model";
+import type { RelationKind, Track } from "./model";
+
+const trackList = (ids: number[]) => ids.map((id) => `T${String(id + 1).padStart(2, "0")}`).join(", ");
+const RELATION_TEXT: Record<RelationKind, { out: string; in: string }> = {
+  layer: { out: "Layer-Master: spielt {} mit", in: "Layer-Slave: wird von {} mitgespielt" },
+  choke: { out: "Choke: schneidet {} ab", in: "Gechoked: wird von {} abgeschnitten" },
+};
+/** Mini icons for a track's relations: filled when the track drives the
+ * relation (master, choker), outlined when it receives it (slave, choked). */
+function RelationBadges({ tracks, index }: { tracks: Track[]; index: number }) {
+  const badges = (["layer", "choke"] as const).flatMap((kind) => {
+    const Icon = kind === "layer" ? Layers : Scissors;
+    const targets = relationTargets(tracks, index, kind, false);
+    const sources = relationSources(tracks, index, kind, false);
+    const activeSources = relationSources(tracks, index, kind);
+    return [
+      targets.length > 0 && { kind, direction: "out" as const, ids: targets, on: tracks[index].relations[kind].on, Icon },
+      sources.length > 0 && { kind, direction: "in" as const, ids: sources, on: activeSources.length > 0, Icon },
+    ].filter((badge) => !!badge);
+  });
+  if (!badges.length) return null;
+  return <span className="rack-relations">
+    {badges.map(({ kind, direction, ids, on, Icon }) => {
+      const text = RELATION_TEXT[kind][direction].replace("{}", trackList(ids)) + (on ? "" : " · aus");
+      return <span key={kind + direction} role="img" aria-label={text} title={text}
+        className={`rack-relation ${kind} ${direction} ${on ? "" : "off"}`}>
+        {direction === "in" && <ChevronRight size={7} strokeWidth={3} aria-hidden="true" />}
+        <Icon size={9} strokeWidth={2.4} aria-hidden="true" />
+        {direction === "out" && <ChevronRight size={7} strokeWidth={3} aria-hidden="true" />}
+      </span>;
+    })}
+  </span>;
+}
 
 type Props = {
   tracks: Track[];
@@ -65,14 +98,15 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
     };
   }, [engine]);
 
-  const anySolo = tracks.some((track) => track.solo);
+  const audible = useMemo(() => audibleTracks(tracks), [tracks]);
+  const free = useMemo(() => tracks.map((_, i) => isFreeTrack(tracks, i)), [tracks]);
   return <div className="rack-tracks" ref={root} onKeyDown={(event) => {
     if (event.code === "Space") event.stopPropagation();
   }}>
     {tracks.map((track, i) => {
-      const label = `Track ${i + 1} · ${track.name}`;
-      const dimmed = track.mute || anySolo && !track.solo;
-      return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""}`}
+      const label = `Track ${i + 1} · ${track.name}${free[i] ? " · frei" : ""}`;
+      const dimmed = !audible[i];
+      return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""}`}
         style={{ "--track-color": track.color } as CSSProperties}>
         <button type="button" className="rack-track-select" aria-label={label}
           aria-pressed={selected === i} title={label} onClick={() => onSelect(i)}>
@@ -80,6 +114,7 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
             <span className="rack-number">{String(i + 1).padStart(2, "0")}</span>
             <span>{ENGINES.find((entry) => entry.id === track.patch.engine)?.short}</span>
             <span className="rack-track-mode">{track.mode === "piano" ? "PIANO" : "STEP"}</span>
+            {free[i] && <span className="rack-free-tag" title="Freier Track: keine Trigs oder Noten, unverändertes Init-Preset, keine Track Relations">FREI</span>}
             <i ref={(node) => { lights.current[i] = node; }} title="Audioaktivität" aria-hidden="true" />
           </span>
           <strong>{track.name}</strong>
@@ -89,6 +124,7 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
           <button type="button" aria-pressed={track.solo} aria-label={`Solo · ${label}`} title="Solo" onClick={() => onSwitch(i, "solo")}>S</button>
         </div>
         <div className="rack-track-level">
+          <RelationBadges tracks={tracks} index={i} />
           <span className="rack-track-meter" title="Live-Pegel nach Track-Effekten" aria-hidden="true">
             <span ref={(node) => { bars.current[i] = node; }} />
           </span>

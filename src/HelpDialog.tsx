@@ -13,11 +13,11 @@ import { ENGINES } from "./model";
 import type { Param, Patch } from "./model";
 import {
   AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL,
-  MACHINE_TERMS, VOICE_TERMS, machineTermKey,
+  MACHINE_TERMS, RELATION_HELP, VOICE_TERMS, machineTermKey,
 } from "./help-content";
 import type { HelpItem, HelpSection } from "./help-content";
 
-type Panel = "source" | "filter" | "amp";
+type Panel = "source" | "filter" | "amp" | "relations";
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -103,12 +103,16 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
   </section>)}</>;
 }
 
-const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier" };
+const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", relations: "Track Relations" };
 
 function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "filter") return <>
     <p className="help-lead">Das Filter formt die Klangfarbe jeder Stimme: Es entfernt oder betont Frequenzbereiche und kann sich mit einer eigenen Hüllkurve über die Zeit öffnen und schließen. Die Reihenfolge ist Base-Width → Main Filter → Amplifier.</p>
     <HelpList sections={[...FILTER_HELP, { title: "Bedienung", items: CONTROL_HELP }]} />
+  </>;
+  if (panel === "relations") return <>
+    <p className="help-lead">Track Relations verbinden Tracks miteinander: Layering stapelt mehrere Machines oder Presets zu einem Sound, Choke lässt einen Track andere sofort verstummen. Die Einstellungen gehören zum Track, nicht zum Preset, und werden mit dem Projekt gespeichert.</p>
+    <HelpList sections={RELATION_HELP} />
   </>;
   if (panel === "amp") return <>
     <p className="help-lead">Der Amplifier bestimmt Lautstärkeverlauf, Pegel, Stereoposition und Transponierung des Tracks. Er sitzt am Ende der Stimme, nach Klangquelle und Filter.</p>

@@ -1,0 +1,190 @@
+/* Instrument rack: free track slots and track relation badges. */
+
+/* A free slot is hollow and dashed. A muted track stays a solid card that is
+   faded and hatched, so the two states never look alike. */
+.rack-track.is-free,
+.studio-viewport .rack-track.is-free {
+  border-style: dashed;
+  border-color: #555952;
+  background: transparent;
+}
+.rack-track.is-free:hover { background: #ffffff07; }
+.studio-viewport .rack-track.is-free.selected {
+  border-color: var(--track-color);
+  background: color-mix(in srgb, var(--track-color) 6%, transparent);
+  box-shadow: none;
+}
+.studio-viewport .rack-track.is-free strong { color: #8e9489; font-weight: 400; font-style: italic; }
+.studio-viewport .rack-track.is-free.selected strong { color: #c3c7bd; font-weight: 500; }
+.rack-track.is-free .rack-number { color: color-mix(in srgb, var(--track-color) 50%, #6b6f68); }
+.rack-track.is-free .rack-track-level output { color: #70756c; }
+.rack-free-tag {
+  padding: 1px 3px;
+  border: 1px dashed #7a8074;
+  border-radius: 2px;
+  color: #c6ccbf;
+  font: 7px/1 var(--mono);
+  letter-spacing: .8px;
+}
+.studio-viewport .rack-track.has-mute {
+  background-image: repeating-linear-gradient(135deg, #ffffff0c 0 2px, transparent 2px 7px);
+}
+.studio-viewport .rack-track.has-mute:not(.selected) { background-color: #242624; }
+.studio-viewport .rack-track.is-free.has-mute:not(.selected) { background-color: transparent; }
+
+.rack-relations { display: flex; flex: 0 0 auto; gap: 2px; }
+.rack-relation {
+  --relation: #8fc4c8;
+  display: inline-flex;
+  align-items: center;
+  height: 11px;
+  padding: 0 2px;
+  border: 1px solid var(--relation);
+  border-radius: 3px;
+  color: var(--relation);
+  background: color-mix(in srgb, var(--relation) 10%, transparent);
+}
+.rack-relation.choke { --relation: #e69c88; }
+.rack-relation.out { background: var(--relation); color: #1c1e1c; }
+.rack-relation.off { --relation: #7d8279; border-style: dashed; }
+.rack-relation.out.off { background: transparent; color: var(--relation); }
+.rack-relation svg { flex: none; }
+
+/* Relations tab of the synthesizer panel. */
+.relations-grid { --layer: #8fc4c8; --choke: #e69c88; --relation-off: #7d8279; }
+.studio-viewport .relations-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.08fr); }
+.studio-viewport .relations-grid > .module { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.studio-viewport .relations-grid > .module > .module-title { margin-bottom: 2px; }
+.relation-module.layer { --relation: var(--layer); }
+.relation-module.choke { --relation: var(--choke); }
+.relation-module .module-title h3 svg { color: var(--relation); }
+.relation-title-actions { display: flex; align-items: center; gap: 8px; }
+.relation-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--relation);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--relation) 14%, transparent);
+  color: var(--relation);
+  font: 600 8px/1 var(--mono);
+  letter-spacing: .8px;
+  cursor: pointer;
+}
+.relation-switch i { width: 6px; height: 6px; border-radius: 50%; background: var(--relation); box-shadow: 0 0 6px var(--relation); }
+.relation-switch[aria-pressed="false"] { border-color: var(--relation-off); border-style: dashed; background: transparent; color: var(--relation-off); }
+.relation-switch[aria-pressed="false"] i { background: transparent; border: 1px solid var(--relation-off); box-shadow: none; }
+.relation-lead, .relation-note { margin: 0; font-size: 11px; line-height: 1.45; }
+.relation-lead { color: #b4baae; }
+.relation-note { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--panel-line); color: #8a9085; font-size: 10px; }
+.relation-label {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: #8e9589;
+  font: 8px var(--mono);
+  letter-spacing: .9px;
+  text-transform: uppercase;
+}
+.relation-label output { color: var(--relation); }
+.relation-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.relation-track {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px 0 5px;
+  border: 1px solid var(--panel-line);
+  border-left: 2px solid var(--track-color);
+  border-radius: 3px;
+  background: var(--surface-low);
+  color: #b3b9ad;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.relation-track b { color: var(--track-color); font: 600 9px var(--mono); }
+.relation-track span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.relation-track small { color: #7c8278; font: 7px var(--mono); letter-spacing: .5px; }
+.relation-track:hover { border-color: color-mix(in srgb, var(--track-color) 55%, var(--panel-line)); border-left-color: var(--track-color); color: var(--text); }
+.relation-track[aria-pressed="true"] {
+  border-color: var(--relation);
+  border-left-color: var(--track-color);
+  background: color-mix(in srgb, var(--relation) 22%, var(--surface-low));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--relation) 35%, transparent);
+}
+.relation-track[aria-pressed="true"] small { color: var(--relation); }
+.relation-module.is-off .relation-track[aria-pressed="true"] { --relation: var(--relation-off); border-style: dashed; border-left-style: solid; }
+.relation-track.is-free:not([aria-pressed="true"]) { border-style: dashed; border-left-style: solid; background: transparent; color: #8e9489; }
+.relation-track.is-self { border-style: dashed; border-left-style: solid; background: transparent; color: #747a70; cursor: default; font-style: italic; }
+.relation-sources { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; align-items: center; }
+.relation-track.compact { width: auto; max-width: 160px; }
+.relation-track.compact.off { border-style: dashed; border-left-style: solid; opacity: .7; }
+.relation-empty { color: #767c72; font-size: 10px; font-style: italic; }
+
+.relation-kind { display: inline-flex; border: 1px solid var(--panel-line); border-radius: 4px; overflow: hidden; }
+.relation-kind button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  background: var(--surface-low);
+  color: #959b90;
+  font: 9px var(--mono);
+  letter-spacing: .4px;
+  cursor: pointer;
+}
+.relation-kind button + button { border-left: 1px solid var(--panel-line); }
+.relation-kind button.layer { --relation: var(--layer); }
+.relation-kind button.choke { --relation: var(--choke); }
+.relation-kind button[aria-pressed="true"] { background: color-mix(in srgb, var(--relation) 20%, var(--surface-low)); color: var(--relation); }
+.relation-matrix {
+  display: grid;
+  grid-template-columns: 24px repeat(var(--tracks), minmax(0, 1fr));
+  grid-auto-rows: 19px;
+  gap: 2px;
+}
+.matrix-row { display: contents; }
+.matrix-head {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--track-color);
+  font: 8px/1 var(--mono);
+}
+button.matrix-head { cursor: pointer; }
+button.matrix-head:hover { background: color-mix(in srgb, var(--track-color) 18%, transparent); }
+.matrix-head.current, .matrix-row.current > .matrix-head { background: color-mix(in srgb, var(--track-color) 24%, transparent); color: var(--text); }
+.matrix-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #393c37;
+  border-radius: 2px;
+  background: var(--surface-low);
+  cursor: pointer;
+}
+.matrix-row.current .matrix-cell:not(.self), .matrix-cell.current { background: #30342f; }
+.matrix-cell:hover { border-color: #6c7268; }
+.matrix-cell.self { border-color: transparent; background: repeating-linear-gradient(135deg, #ffffff0a 0 2px, transparent 2px 5px); cursor: default; }
+.relation-matrix[data-kind="layer"] .matrix-cell[aria-pressed="true"] { border-color: var(--layer); }
+.relation-matrix[data-kind="choke"] .matrix-cell[aria-pressed="true"] { border-color: var(--choke); }
+.matrix-cell i, .relation-legend i { display: block; width: 5px; height: 5px; border-radius: 1px; }
+.matrix-cell i.layer, .relation-legend i.layer { background: var(--layer); }
+.matrix-cell i.choke, .relation-legend i.choke { background: var(--choke); transform: rotate(45deg); }
+.matrix-cell i.off, .relation-legend i.off { background: transparent; border: 1px dashed var(--relation-off); }
+.relation-legend { display: flex; gap: 12px; color: #8e9589; font: 8px var(--mono); letter-spacing: .5px; }
+.relation-legend span { display: inline-flex; align-items: center; gap: 5px; }

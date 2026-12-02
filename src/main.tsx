@@ -9,6 +9,7 @@ import "./panels.css";
 import "./synthesis.css";
 import "./piano.css";
 import "./desktop.css";
+import "./relations.css";
 
 class StartupBoundary extends Component<
   { children: ReactNode },

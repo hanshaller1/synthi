@@ -498,7 +498,48 @@ export type Track = {
   solo: boolean;
   mode: EditorMode;
   patterns: Pattern[];
+  relations: TrackRelations;
 };
+/** Track relations: a trig of a track can also play other tracks (layer) or
+ * cut the sound of other tracks at once (choke). Both work for step and piano
+ * roll tracks, live notes included. */
+export type RelationKind = "layer" | "choke";
+/** `on` bypasses the relation without losing its target tracks. */
+export type TrackRelation = { on: boolean; tracks: number[] };
+export type TrackRelations = Record<RelationKind, TrackRelation>;
+export const RELATION_KINDS: RelationKind[] = ["layer", "choke"];
+export const makeRelations = (): TrackRelations => ({
+  layer: { on: true, tracks: [] },
+  choke: { on: true, tracks: [] },
+});
+/** Target tracks of `track`'s relation; `active` leaves out a bypassed one. */
+export function relationTargets(tracks: Track[], track: number, kind: RelationKind, active = true): number[] {
+  const relation = tracks[track]?.relations?.[kind];
+  if (!relation || (active && !relation.on)) return [];
+  return relation.tracks.filter((target) => target !== track && target >= 0 && target < tracks.length);
+}
+/** Tracks whose relation of `kind` targets `track`. */
+export function relationSources(tracks: Track[], track: number, kind: RelationKind, active = true): number[] {
+  return tracks.flatMap((_, source) => relationTargets(tracks, source, kind, active).includes(track) ? [source] : []);
+}
+/** The tracks a trig of `track` plays: the track itself, then the tracks it
+ * layers and theirs in turn, each once. A muted track neither sounds nor
+ * passes its trigs on. */
+export function layeredTracks(tracks: Track[], track: number): number[] {
+  const order = [track];
+  if (tracks[track]?.mute) return order;
+  for (let i = 0; i < order.length; i++)
+    for (const target of relationTargets(tracks, order[i], "layer"))
+      if (!order.includes(target) && !tracks[target].mute) order.push(target);
+  return order;
+}
+/** Which tracks sound. Solo (or the piano roll preview of one track) includes
+ * the tracks the soloed track layers, so a stack is heard as one sound. */
+export function audibleTracks(tracks: Track[], preview: number | null = null): boolean[] {
+  const focus = preview !== null ? [preview] : tracks.flatMap((track, i) => track.solo ? [i] : []);
+  const group = focus.length ? new Set(focus.flatMap((i) => layeredTracks(tracks, i))) : null;
+  return tracks.map((track, i) => !track.mute && (!group || group.has(i)));
+}
 export const HEAT_MODES = [
   "Clean boost",
   "Saturation",
@@ -1035,6 +1076,35 @@ const INIT_PRESET = makePatch({
   mods: [],
 });
 export const PRESETS: Patch[] = [INIT_PRESET, ...PROGRAMMED_PRESETS];
+/** JSON with sorted keys: patches compare by content, not key order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v: unknown) => isRecord(v) && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v);
+}
+let initSignatures: Set<string> | undefined;
+const initPatches = new WeakMap<Patch, boolean>();
+/** The unchanged init sound, as created or after a save and reload. */
+export function isInitPatch(patch: Patch): boolean {
+  let known = initPatches.get(patch);
+  if (known === undefined) {
+    initSignatures ??= new Set([canonical(INIT_PRESET), canonical(sanitizePatch(clone(INIT_PRESET)))]);
+    known = initSignatures.has(canonical(patch));
+    initPatches.set(patch, known);
+  }
+  return known;
+}
+const patternHasContent = (pattern: Pattern) =>
+  pattern.steps.some((step) => step.on) || pattern.notes.length > 0 ||
+  !!pattern.pianoBackup && (pattern.pianoBackup.steps.some((step) => step.on) || pattern.pianoBackup.notes.length > 0);
+/** A track slot nobody has used yet: no trigs or notes in any pattern, the
+ * unchanged init sound and no track relation, as source or as target. */
+export function isFreeTrack(tracks: Track[], index: number): boolean {
+  const track = tracks[index];
+  return !!track && track.name === INIT_PRESET.name && isInitPatch(track.patch) &&
+    !track.patterns.some(patternHasContent) &&
+    !RELATION_KINDS.some((kind) => relationTargets(tracks, index, kind, false).length ||
+      relationSources(tracks, index, kind, false).length);
+}
 
 export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Project {
   const patches = [
@@ -1076,6 +1146,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
         solo: false,
         mode: "step",
         patterns: Array.from({ length: 8 }, makePattern),
+        relations: makeRelations(),
       };
     },
   );
@@ -1386,6 +1457,19 @@ export function normalizeTrackSampleLocks(track: Track, previous?: Track): Track
   return patch === track.patch && patterns.every((pattern, i) => pattern === track.patterns[i])
     ? track : { ...track, patch, patterns };
 }
+function sanitizeRelations(value: unknown, track: number, count: number): TrackRelations {
+  const relations = makeRelations();
+  if (!isRecord(value)) return relations;
+  for (const kind of RELATION_KINDS) {
+    const item = value[kind];
+    if (!isRecord(item)) continue;
+    relations[kind].on = item.on !== false;
+    if (Array.isArray(item.tracks))
+      relations[kind].tracks = [...new Set(item.tracks.filter((target): target is number =>
+        Number.isInteger(target) && target !== track && target >= 0 && target < count))].sort((a, b) => a - b);
+  }
+  return relations;
+}
 export function sanitizeProject(value: unknown): Project {
   if (
     !isRecord(value) ||
@@ -1462,6 +1546,7 @@ export function sanitizeProject(value: unknown): Project {
     base.mute = v.mute === true;
     base.solo = v.solo === true;
     base.mode = v.mode === "piano" ? "piano" : "step";
+    base.relations = sanitizeRelations(v.relations, i, (value.tracks as unknown[]).length);
     if (Array.isArray(v.patterns))
       base.patterns = base.patterns.map((pat, j) => {
         const item = (v.patterns as unknown[])[j];

@@ -178,6 +178,19 @@ Das Keyboard zeigt vier Oktaven mit 49 Tasten. Ein Button in seinen Controls hal
 
 Bestehende Projekte mit vier oder acht Tracks werden beim Laden auf zwölf Tracks mit zusätzlichen leeren Patterns erweitert. Neue Projektdateien verwenden Version 2 und speichern auch Editortyp, Piano-Roll-Noten und gegebenenfalls das Original einer Migration; Version-1-Projekte bleiben importierbar. Bestehende Presets erhalten fehlende LFO-Modi, Klangparameter und FX-Einstellungen. Ältere Steps erhalten die bisherige Standardlänge; ältere Projekte starten mit neutralen Master-FX. Die nun serielle Track-FX-Kette kann den Klang bestehender Patches gegenüber der früheren parallelen Anordnung verändern.
 
+## Instrument Rack und Track Relations
+
+Das Rack links zeigt immer alle zwölf Tracks mit festen Nummern. **Freie Tracks** – ohne Trigs oder Noten in einem der acht Patterns, mit unverändertem Init-Preset und ohne Track Relation – erscheinen hohl mit gestricheltem Rahmen, kursivem Namen und dem Hinweis **FREI**. Gemutete Tracks bleiben dagegen geschlossene Karten, die abgeblendet und schraffiert sind; Tracks, die nur wegen eines Solos stumm sind, werden lediglich abgeblendet. Sobald ein Track einen Trig, eine Note, einen anderen Sound oder eine Relation erhält, ist er nicht mehr frei. „New empty project“ legt zwölf freie Tracks an. Freie Tracks kosten praktisch keine Rechenleistung: Stimmen, Engine-Worklets und Effekte entstehen erst beim Spielen.
+
+**Track Relations** stehen im Synthesizer-Register **Relations** und gehören zum Track, nicht zum Preset:
+
+- **Layering:** Jeder Trig des Master-Tracks spielt die gewählten Slave-Tracks mit – gleiche Note, Velocity und Länge, auch Retrigs, Microtiming, Chance und Conditions so, wie sie beim Master ausgelöst werden. Jeder Slave klingt mit eigenem Sound, Level und eigenen Effekten; Parameter-Locks bleiben beim Master. Slaves geben den Trig an ihre eigenen Layer weiter, jeder Track spielt pro Trig höchstens einmal. Ihr eigenes Pattern spielen Slaves weiterhin. Keyboard und MIDI auf dem Master spielen den ganzen Stack.
+- **Choke:** Jeder Trig des Tracks schneidet die gewählten Tracks innerhalb weniger Millisekunden klickfrei ab, sample-genau zum Trig – etwa eine geschlossene Hi-Hat, die die offene beendet. Für eine Choke-Gruppe die Tracks gegenseitig eintragen. Noten, die exakt mit dem Trig starten, klingen weiter; Hall- und Delay-Fahnen des Ziels klingen aus. Ein gelayerter Trig chokt die Choke-Ziele des Slaves ebenfalls.
+- Beide Relations wirken für Step-Sequencer- und Piano-Roll-Tracks, im Haupttransport, in der Piano-Roll-Track-Wiedergabe, beim Live-Spiel und im WAV-Export. Choke ist auch in der Piano Roll sinnvoll, etwa für dort programmierte Hi-Hats oder einen Bass, der eine Fläche abreißt.
+- **Mute** stoppt die Trigs eines Tracks und damit auch seine Relations: Mute auf dem Master stummt den ganzen Stack, ein gemuteter Slave fällt nur selbst weg, gemutete Tracks choken nicht. **Solo** auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen ihre Relations weiter aus, so klingt ein solo gehörter Slave wie im Mix.
+- **AN/AUS** schaltet eine Relation ab, ohne ihre Ziele zu vergessen. Die **Übersicht** zeigt alle Relations als Matrix (Zeilen lösen aus, Spalten sind Ziele); ein Klick in eine Zelle schaltet die gewählte Relation um, ein Klick auf die Zeilennummer wählt den Track.
+- **Rack-Icons:** Ebenen-Symbol für Layering, Schere für Choke. Gefüllt mit Pfeil nach rechts: der Track ist Layer-Master bzw. chokt andere. Umrandet mit Pfeil davor: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks.
+
 ## Modulation und Track Effects
 
 Der gemeinsame Parameterkatalog verbindet Klangerzeugung, Filter, Amp, LFOs und alle Regler der 20 Track-FX-Varianten mit Matrix, Parameter-Locks und MIDI Learn. Individuelle IDs folgen `fx.<slot>.<variante>.<parameter>` und `lfo.<1–3>.<feld>`. Gemeinsame FX-Werte wie Delay-Mix oder Feedback sind kanonische Aliase; die variantenspezifischen Alias-Routen wirken ausschließlich bei der betreffenden Variante. Neue FX-Regler werden aus `FX_CONTROLS` automatisch registriert.
@@ -364,7 +377,8 @@ Die Anwendung wurde als Produktions-Bundle kompiliert; es wurden keine Tests ang
 - `src/filter-config.ts`: Filterparameter, neutrale Defaults, Envelope-Kurven und Kompatibilität.
 - `src/filter-dsp.ts`: geteilte DSP-/Frequenzgangberechnung; `advanced-filter-worklet.ts` bettet sie samplegenau ein.
 - `src/FilterEditor.tsx`: gemeinsame Filteroberfläche, Envelope- und Frequenzgang-Vorschau.
-- `src/HelpDialog.tsx`, `src/help-content.ts`: Hilfe-Dialoge (?) für Klangquelle, Filter und Amplifier mit Texten zu jeder Einstellung.
+- `src/HelpDialog.tsx`, `src/help-content.ts`: Hilfe-Dialoge (?) für Klangquelle, Filter, Amplifier und Track Relations mit Texten zu jeder Einstellung.
+- `src/TrackRelations.tsx`, `src/relations.css`: Relations-Register (Layering, Choke, Matrix) sowie die Darstellung freier Tracks und der Relation-Icons im Rack.
 - `src/audio.ts`: Stimmen, Synthese, Filter/Envelopes/FX, Transport und Offline-Rendering.
 - `src/midi.ts`: Web-MIDI-Verbindungen, Nachrichten und Ausgabe.
 - `src/storage.ts`: IndexedDB sowie Dateiimport/-export.
