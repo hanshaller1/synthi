@@ -22,7 +22,7 @@
 }
 .studio-viewport .audio-button {
   height: 34px;
-  inline-size: 116px;
+  inline-size: 120px;
   flex-shrink: 0;
   justify-content: center;
   white-space: nowrap;
@@ -1318,4 +1318,21 @@
 .studio-viewport .topbar-divider {
   flex: 0 0 1px;
   margin: 0;
+}
+
+/* TAP sits on the header's centre line like the transport buttons. */
+.studio-viewport .tempo-control > button {
+  margin-top: 0;
+}
+/* P-LOCK lines up with the menus of the step editor row. */
+.studio-viewport .step-editor > .lock-mode {
+  align-self: flex-end;
+  height: var(--step-control-height, 25px);
+}
+/* Audio Start keeps its status dot: 120 px fit icon, label and dot. */
+.studio-viewport .audio-button {
+  padding-inline: 8px;
+}
+.studio-viewport .audio-button i {
+  flex-shrink: 0;
 }
