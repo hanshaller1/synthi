@@ -7,13 +7,15 @@ const fxClamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fxHalfband=new Float64Array(63);let fxFirSum=0;
 for(let i=0;i<63;i++){const t=i-31,w=.42-.5*Math.cos(2*Math.PI*i/62)+.08*Math.cos(4*Math.PI*i/62);fxHalfband[i]=t===0?.5:i%2?0:Math.sin(Math.PI*t/2)/(Math.PI*t)*w;fxFirSum+=fxHalfband[i];}
 for(let i=0;i<63;i++)fxHalfband[i]/=fxFirSum;
+// The buffer is allocated on the first written sample: a rack builds all four
+// stages, but a delay that never runs keeps its 16 s lines unallocated.
 class PhaseFxLine {
-  constructor(seconds){let size=1;while(size<seconds*sampleRate+8)size*=2;this.data=new Float32Array(size);this.mask=size-1;this.at=0;this.written=0;}
+  constructor(seconds){let size=1;while(size<seconds*sampleRate+8)size*=2;this.data=null;this.mask=size-1;this.at=0;this.written=0;}
   read(seconds){const delay=fxClamp(seconds*sampleRate,1,this.mask-3),n=Math.floor(delay),t=delay-n;if(n+1>this.written)return 0;const a=this.data[(this.at-n)&this.mask],b=this.data[(this.at-n-1)&this.mask];return a+(b-a)*t;}
-  write(value){this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
+  write(value){if(!this.data)this.data=new Float32Array(this.mask+1);this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
   reset(){this.at=0;this.written=0;}
   // Equivalent to writing n zeros: used while the effect is idle.
-  skip(n){const size=this.data.length;if(n>=size)this.data.fill(0);else{const end=this.at+n;if(end<=size)this.data.fill(0,this.at,end);else{this.data.fill(0,this.at);this.data.fill(0,0,end-size);}}this.at=(this.at+n)&this.mask;this.written=Math.min(this.mask+1,this.written+n);}
+  skip(n){if(!this.data){this.at=(this.at+n)&this.mask;return;}const size=this.mask+1;if(n>=size)this.data.fill(0);else{const end=this.at+n;if(end<=size)this.data.fill(0,this.at,end);else{this.data.fill(0,this.at);this.data.fill(0,0,end-size);}}this.at=(this.at+n)&this.mask;this.written=Math.min(this.mask+1,this.written+n);}
 }
 class PhaseFxModel {
   constructor(slot,mode,stages=4){
