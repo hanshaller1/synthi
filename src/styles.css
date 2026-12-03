@@ -1734,6 +1734,8 @@ h1 > i {
   display: grid;
   grid-template-columns: repeat(16, minmax(0, 1fr));
   gap: 4px;
+  /* Dragging across the steps sets them; it must not select text. */
+  user-select: none;
 }
 .step {
   position: relative;

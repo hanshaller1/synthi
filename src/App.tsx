@@ -2278,6 +2278,7 @@ export default function App() {
             <section>
               <h3>Sequence & lock</h3>
               <p>Ein Klick schaltet den Step an oder aus. <kbd>Strg</kbd> + Klick wählt den Step aus.</p>
+              <p>Auf einen Step klicken, gedrückt halten und nach links oder rechts ziehen: Alle überstrichenen Steps der Spur werden wie der erste an- bzw. ausgeschaltet.</p>
               <p>
                 <kbd>Shift</kbd> + Klick oder Rechtsklick: Step und Parameter-Locks direkt bearbeiten. Lock-Werte mit dem Maus-Slider oder als Zahl einstellen.
               </p>

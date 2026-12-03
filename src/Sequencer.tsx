@@ -136,6 +136,66 @@ export default function Sequencer(p: Props) {
       flushSwitches();
     };
   }, [flushSwitches]);
+  // Press on a step and drag sideways: every step passed in that row takes
+  // the new state of the first one. The row is hit by x only, so the pointer
+  // may drift up or down; a fast drag still fills the steps in between.
+  const paint = useRef<{
+    track: number;
+    row: HTMLElement;
+    start: HTMLElement;
+    on: boolean;
+    x: number;
+    pointer: number;
+    active: boolean;
+    done: Set<number>;
+    select: () => void;
+  } | null>(null);
+  // Set after a drag, so the click that may follow does not toggle again.
+  const painted = useRef(false);
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const drag = paint.current;
+      if (!drag || event.pointerId !== drag.pointer) return;
+      const x = event.clientX;
+      if (!drag.active) {
+        const box = drag.start.getBoundingClientRect();
+        if (drag.start.isConnected && x >= box.left && x < box.right) return;
+        drag.active = true;
+        drag.select();
+      }
+      const low = Math.min(drag.x, x), high = Math.max(drag.x, x);
+      drag.x = x;
+      const { project: current, onStep } = latest.current;
+      const pat = current.tracks[drag.track].patterns[current.activePattern];
+      for (const button of drag.row.querySelectorAll<HTMLElement>("button[data-step]")) {
+        const box = button.getBoundingClientRect();
+        if (box.left > high || box.right <= low) continue;
+        const index = Number(button.dataset.step);
+        if (index >= pat.length || drag.done.has(index)) continue;
+        drag.done.add(index);
+        if (pat.steps[index].on !== drag.on) onStep(drag.track, index, { on: drag.on });
+      }
+    };
+    const end = (event: Event) => {
+      const drag = paint.current;
+      if (!drag || (event instanceof PointerEvent && event.pointerId !== drag.pointer)) return;
+      paint.current = null;
+      if (!drag.active) return;
+      painted.current = true;
+      setTimeout(() => { painted.current = false; });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("blur", end);
+      paint.current = null;
+    };
+  }, []);
   const trackSwitches = (ti: number) => {
     const t = project.tracks[ti];
     return (
@@ -751,7 +811,7 @@ export default function Sequencer(p: Props) {
                                 p.setStep(index);
                               };
                               const duration = stepLengthLabel(span, pat.division);
-                              const instructions = "Klick: Trig umschalten · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks";
+                              const instructions = "Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks";
                               return (
                                 <button
                                   key={index}
@@ -762,7 +822,27 @@ export default function Sequencer(p: Props) {
                                   aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
                                   aria-pressed={s.on}
                                   title={s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
+                                  data-step={index}
+                                  onPointerDown={(e) => {
+                                    painted.current = false;
+                                    if (e.button !== 0 || !e.isPrimary || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || index >= pat.length) return;
+                                    paint.current = {
+                                      track: ti,
+                                      row: e.currentTarget.parentElement as HTMLElement,
+                                      start: e.currentTarget,
+                                      on: !s.on,
+                                      x: e.clientX,
+                                      pointer: e.pointerId,
+                                      active: false,
+                                      done: new Set(),
+                                      select: selectStep,
+                                    };
+                                  }}
                                   onClick={(e) => {
+                                    if (painted.current) {
+                                      painted.current = false;
+                                      return;
+                                    }
                                     selectStep();
                                     if (e.ctrlKey) return;
                                     if (e.shiftKey) setEditorOpen(true);
