@@ -2,14 +2,14 @@ import { PARAMS } from "./model";
 import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
 import { fxDsp } from "./fx-dsp";
 import type { FxSlot, Patch } from "./model";
-const controls=Object.entries(FX_SLOT_MODES).flatMap(([slot,modes])=>modes.flatMap(mode=>FX_CONTROLS[mode].map(c=>({name:`fx.${slot}.${mode}.${c.key}`,defaultValue:c.param?PARAMS[c.param][2]:c.default,minValue:c.min,maxValue:c.max,automationRate:c.event?"k-rate":"a-rate"}))));
+const controls=Object.entries(FX_SLOT_MODES).flatMap(([slot,modes])=>modes.flatMap(mode=>FX_CONTROLS[mode].map(c=>({name:`fx.${slot}.${mode}.${c.key}`,defaultValue:c.param?PARAMS[c.param][2]:c.default,minValue:c.min,maxValue:c.max,automationRate:c.event&&!c.sampleAccurate?"k-rate":"a-rate"}))));
 export const fxProcessor=fxDsp+`
 const phaseFxModes=${JSON.stringify(FX_SLOT_MODES)};
 const phaseFxControls=${JSON.stringify(Object.fromEntries(Object.entries(FX_CONTROLS).map(([id,c])=>[id,c.map(v=>v.key)])))};
 const phaseFxDescriptors=${JSON.stringify(controls)};
 const phaseFxEvents=${JSON.stringify(Object.fromEntries(Object.entries(FX_CONTROLS).map(([id,c])=>[id,Object.fromEntries(c.map(v=>[v.key,!!v.event]))])))};
 class PhaseTrackEffect extends AudioWorkletProcessor {
-  static get parameterDescriptors(){return [{name:'algorithm',defaultValue:0,minValue:0,maxValue:4,automationRate:'k-rate'},{name:'bypass',defaultValue:1,minValue:0,maxValue:1,automationRate:'k-rate'},{name:'tempo',defaultValue:118,minValue:20,maxValue:400,automationRate:'a-rate'},...phaseFxDescriptors.filter(d=>d.name.startsWith('fx.'+this.slot+'.'))];}
+  static get parameterDescriptors(){return [{name:'algorithm',defaultValue:0,minValue:0,maxValue:${Math.max(...Object.values(FX_SLOT_MODES).map(modes=>modes.length))-1},automationRate:'k-rate'},{name:'bypass',defaultValue:1,minValue:0,maxValue:1,automationRate:'k-rate'},{name:'tempo',defaultValue:118,minValue:20,maxValue:400,automationRate:'a-rate'},...phaseFxDescriptors.filter(d=>d.name.startsWith('fx.'+this.slot+'.'))];}
   constructor(options){
     super();this.slot=options.processorOptions.slot;this.structure='';this.valueSets={};this.arrays={};this.parameterNames={};
     for(const mode of phaseFxModes[this.slot]){this.valueSets[mode]={};this.arrays[mode]=[];this.parameterNames[mode]=phaseFxControls[mode].map(key=>'fx.'+this.slot+'.'+mode+'.'+key);}

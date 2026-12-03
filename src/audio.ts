@@ -2724,6 +2724,8 @@ function effectTail(patch: Patch,tempo:number) {
     const id=(key:string)=>`fx.delayMode.${mode}.${key}`;
     if(upper(id("mix"))<=0)continue;
     const seconds=upper(id("sync"))>=.5?60/tempo*upper(id("division")):upper(id("time"));
+    // A held repeat loops for as long as its gate: the tail renders one more slice.
+    if(mode==="repeat"){delay=Math.max(delay,Math.min(FX_DELAY_LIMIT_SECONDS,seconds)+upper(id("fade"))+.01);continue;}
     const right=mode==="pingpong"?(upper(id("sync"))>=.5?60/tempo*upper(id("rightDivision")):upper(id("rightTime"))):mode==="digital"?Math.abs(upper(id("stereoOffset"))):0;
     const time=Math.min(FX_DELAY_LIMIT_SECONDS,Math.max(seconds+(mode==="digital"?right:0),right)+.006);
     delay=Math.max(delay,delayTail(time,Math.min(.92,upper(id("feedback"))))+(mode==="multitap"?Math.min(FX_DELAY_LIMIT_SECONDS,time*upper(id("spacing"))*2):0));

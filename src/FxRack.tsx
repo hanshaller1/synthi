@@ -223,7 +223,31 @@ export function EffectVisual({
         )}
       />
     ));
-  else if (["digital", "tape", "pingpong", "multitap", "dub"].includes(mode)) {
+  else if (mode === "repeat") {
+    // The first slice plays through while it is recorded, then repeats.
+    const seconds = delayTiming(mode, v, tempo).actual[0],
+      active = live ? (v.__gate ?? 0) > 0 : v.gate >= 0.5;
+    art = (
+      <>
+        {Array.from({ length: 8 }, (_, i) => {
+          const x = 8 + i * 28,
+            level = i ? (1 - v.decay) ** (i - 1) : 1,
+            y = 76 - level * 56;
+          return (
+            <path
+              key={i}
+              opacity={i ? 0.95 : 0.45}
+              strokeDasharray={i ? undefined : "3 2"}
+              d={`M${x} 77V${y}H${x + 24}V77`}
+            />
+          );
+        })}
+        <text x="8" y="12">
+          {seconds.toFixed(3)} s · {active ? "Repeat aktiv" : "Gate aus"}
+        </text>
+      </>
+    );
+  } else if (["digital", "tape", "pingpong", "multitap", "dub"].includes(mode)) {
     const timing = delayTiming(mode, v, tempo),
       seconds = timing.actual[0],
       right = timing.actual[1],

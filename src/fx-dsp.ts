@@ -21,7 +21,7 @@ class PhaseFxModel {
   constructor(slot,mode,stages=4){
     this.slot=slot;this.mode=mode;this.stages=stages;this.incoming=[0,0];this.alphaValues=new Float64Array(32);this.alphaHz=new Float64Array(32).fill(NaN);this.filterCoefficients=Array.from({length:16},()=>[NaN,0]);this.dry=[0,0];this.phase=0;this.age=0;this.env=0;this.gate=0;this.hold=0;this.samples=0;
     this.low=new Float64Array(16);this.high=new Float64Array(4);this.dc=new Float64Array(4);this.held=new Float64Array(2);this.crushCount=0;this.prevInput=new Float64Array(2);
-    this.lines=[];this.allpass=Array.from({length:16},()=>[0,0,0,0]);this.filters=Array.from({length:4},()=>[0,0]);this.returned=[0,0];this.coef={};this.last='';this.probe=0;
+    this.repeatClear();this.lines=[];this.allpass=Array.from({length:16},()=>[0,0,0,0]);this.filters=Array.from({length:4},()=>[0,0]);this.returned=[0,0];this.coef={};this.last='';this.probe=0;
     if(slot==='saturationMode'){this.osIn=[new Float64Array(32),new Float64Array(32)];this.osOut=[new Float64Array(64),new Float64Array(64)];}
     if(slot==='delayMode')this.lines=[new PhaseFxLine(fxDelayLimit),new PhaseFxLine(fxDelayLimit)];
     if(slot==='modulationMode')this.lines=[new PhaseFxLine(.12),new PhaseFxLine(.12)];
@@ -30,7 +30,7 @@ class PhaseFxModel {
   reset(mode,stages){this.mode=mode;this.stages=stages;this.phase=0;this.age=0;this.env=0;this.gate=0;this.hold=0;this.crushCount=0;this.samples=0;
     if(this.osIn)for(const array of [...this.osIn,...this.osOut])array.fill(0);
     for(const coefficients of this.filterCoefficients)coefficients[0]=NaN;
-    for(const array of [this.low,this.high,this.dc,this.held,this.prevInput])array.fill(0);for(const state of [...this.allpass,...this.filters])state.fill(0);this.dubG=0;for(const line of [...this.lines,...(this.pre??[]),...(this.diff??[])])line.reset();if(this.early)this.early.reset();if(this.network)this.network.fill(0);
+    for(const array of [this.low,this.high,this.dc,this.held,this.prevInput])array.fill(0);for(const state of [...this.allpass,...this.filters])state.fill(0);this.dubG=0;this.repeatClear();for(const line of [...this.lines,...(this.pre??[]),...(this.diff??[])])line.reset();if(this.early)this.early.reset();if(this.network)this.network.fill(0);
   }
   alpha(hz){return 1-Math.exp(-2*Math.PI*fxClamp(hz,10,sampleRate*.45)/sampleRate);}
   cachedAlpha(hz,index){if(!Number.isFinite(this.alphaHz[index])||this.samples%8===0&&this.alphaHz[index]!==hz){this.alphaHz[index]=hz;this.alphaValues[index]=this.alpha(hz);}return this.alphaValues[index];}
@@ -99,7 +99,41 @@ class PhaseFxModel {
     return out;
   }
   dubBand(x,ch){const state=this.filters[ch],g=this.dubG,k=this.dubK,bp=this.dubA*(state[0]+g*(x-state[1])),lp=state[1]+g*bp;state[0]=2*bp-state[0];state[1]=2*lp-state[1];return bp*k;}
+  repeatClear(){this.rpOn=false;this.rpBlend=0;this.rpPos=0;this.rpLen=0;this.rpStart=0;this.rpSkip=0;this.rpHeld=0;this.rpGain=1;this.rpFade=1;}
+  repeatSeconds(v,tempo){return fxClamp(v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time,.001,fxDelayLimit);}
+  // The lines always record the input. When the gate opens (sample accurate,
+  // e.g. on a locked step) the last slice of the input repeats at once, each
+  // pass faded in and out and lowered by the decay, crossfaded against the
+  // live input over the same edge time; closing the gate fades back.
+  repeatGate(v,tempo){
+    const on=v.gate>=.5;
+    if(on&&!this.rpOn){
+      const line=this.lines[0];
+      this.rpOn=true;this.rpPos=0;this.rpGain=1;this.rpHeld=0;
+      this.rpLen=Math.max(32,Math.min(line.mask-8,Math.round(this.repeatSeconds(v,tempo)*sampleRate)));
+      this.rpStart=(line.at-this.rpLen)&line.mask;
+      // Samples from before the lines were last cleared are not part of it.
+      this.rpSkip=this.rpLen-Math.min(this.rpLen,line.written);
+      this.rpFade=Math.max(1,Math.min(this.rpLen/2,Math.round(v.fade*sampleRate)));
+    }else if(!on&&this.rpOn)this.rpOn=false;
+  }
+  repeat(left,right,v,tempo){
+    this.repeatGate(v,tempo);
+    const out=this.returned,x=this.lines[0],y=this.lines[1];
+    // Recording continues while the slice plays, until it would overwrite it.
+    if(!this.rpOn&&this.rpBlend<=0||this.rpHeld++<x.mask-this.rpLen-8){x.write(left);y.write(right);}
+    if(!this.rpOn&&this.rpBlend<=0){out[0]=left;out[1]=right;this.gate=0;return out;}
+    const len=this.rpLen,k=this.rpPos,f=this.rpFade,at=(this.rpStart+k)&x.mask;
+    const w=k<this.rpSkip?0:Math.min(1,(k+1)/f,(len-k)/f)*this.rpGain,a=x.data[at]*w,b=y.data[at]*w;
+    if(++this.rpPos>=len){this.rpPos=0;this.rpGain*=1-fxClamp(v.decay,0,1);}
+    this.rpBlend=this.rpOn?Math.min(1,this.rpBlend+1/f):Math.max(0,this.rpBlend-1/f);
+    const blend=this.rpBlend;
+    out[0]=left+(a-left)*blend;out[1]=right+(b-right)*blend;
+    const m=Math.max(Math.abs(a),Math.abs(b));if(m>this.probe)this.probe=m;
+    this.gate=blend;this.phase=this.rpPos/len;return out;
+  }
   delay(left,right,v,tempo){
+    if(this.mode==='repeat')return this.repeat(left,right,v,tempo);
     const time=v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time;
     const flutter=Math.sin(this.age*2*Math.PI*6.3+Math.sin(this.age*2*Math.PI*.7))*(v.flutter??0)*.00035;
     const motion=this.mode==='tape'?Math.sin(this.age*2*Math.PI*.8)*v.wow*.002+flutter:this.mode==='dub'?Math.sin(this.age*2*Math.PI*.31)*v.modDepth*.004:0;
@@ -163,6 +197,8 @@ class PhaseFxModel {
   // and all reads stayed below -120 dB for this long, every line holds only
   // silence and the model may idle without changing its output.
   reach(v,tempo){
+    // A held or fading repeat plays its slice whatever the input: never idle.
+    if(this.slot==='delayMode'&&this.mode==='repeat')return this.rpOn||this.rpBlend>0?Infinity:Math.ceil(this.repeatSeconds(v,tempo)*sampleRate)+64;
     if(this.slot==='delayMode'){
       // Mirrors the read positions of delay(): both lines, motion and taps.
       const time=v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time;
@@ -181,6 +217,9 @@ class PhaseFxModel {
     for(const line of [...this.lines,...(this.pre??[]),...(this.diff??[])])line.skip(n);if(this.early)this.early.skip(n);
     if(this.slot==='modulationMode'){const rate=v.sync>=.5?tempo/60/Math.max(1/24,v.division):v.rate;this.phase=(this.phase+rate*dt)%1;this.age+=dt;}
     if(this.slot==='delayMode'){this.age+=dt;this.env*=Math.pow(1-.00015,n);}
+    // The gate can open in a skipped silent block: the slice it repeats then
+    // holds only the silence the skipped samples recorded.
+    if(this.slot==='delayMode'&&this.mode==='repeat'){this.repeatGate(v,tempo);if(this.rpOn)this.rpBlend=1;}
     if(this.slot==='reverbMode'){this.env*=Math.pow(.99,n);if(this.mode==='gated'){this.hold=Math.max(0,this.hold-dt);this.gate*=Math.pow(1-Math.min(1,1/(sampleRate*v.release)),n);}}
   }
   process(a,b,v,tempo){this.samples++;this.dry[0]=a;this.dry[1]=b;if(this.slot==='saturationMode')return this.sat(a,b,v);if(this.slot==='modulationMode')return this.modulation(a,b,v,tempo);if(this.slot==='delayMode')return this.delay(a,b,v,tempo);return this.reverb(a,b,v);}

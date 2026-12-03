@@ -12,6 +12,9 @@ export type FxControl = {
   step?: number;
   options?: readonly { value: number; label: string }[];
   event?: boolean;
+  /** An event control read per sample (a-rate), e.g. a gate that must open
+   * exactly on a step; other event controls change per render block. */
+  sampleAccurate?: boolean;
 };
 const control = (
   key: string,
@@ -153,7 +156,7 @@ export const LEGACY_FX_KEYS=Object.fromEntries(Object.entries(FX_CONTROLS).map((
 export const FX_SLOT_MODES = {
   saturationMode: ["soft","hard","fold","crush","diode"],
   modulationMode: ["chorus","flanger","vibrato","phaser","tremolo"],
-  delayMode: ["digital","tape","pingpong","multitap","dub"],
+  delayMode: ["digital","tape","pingpong","multitap","dub","repeat"],
   reverbMode: ["room","hall","plate","spring","gated"],
 } as const;
 const select = (key: string,label: string,options: readonly {value:number;label:string}[],fallback: number): FxControl => ({key,label,min:Math.min(...options.map(o=>o.value)),max:Math.max(...options.map(o=>o.value)),default:fallback,options,event:true});
@@ -175,7 +178,16 @@ FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.options=[{value:0,label:"Sine"},{v
 FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.max=3;
 FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.event=true;
 FX_CONTROLS.tremolo.push(phase(),...clock());
+// Beat repeat: while the gate is open, the slice of input that preceded its
+// opening repeats. Not part of the original native rack (LEGACY_FX_KEYS is
+// taken before this).
+FX_CONTROLS.repeat=[time(),control("mix","Mix",0,1,1,"percent"),{...toggle("gate","Repeat"),sampleAccurate:true},control("decay","Decay per repeat",0,1,0,"percent"),control("fade","Edge fade",.0005,.03,.003,"time",undefined,true)];
 for(const mode of FX_SLOT_MODES.delayMode) FX_CONTROLS[mode].push(...clock());
+FX_CONTROLS.repeat.find(c=>c.key==="sync")!.default=1;
+FX_CONTROLS.repeat.find(c=>c.key==="division")!.default=.25;
+// The slice length is taken where the gate opens: a step that locks both
+// must already see its own length, so these are read per sample as well.
+for(const c of FX_CONTROLS.repeat)if(["time","sync","division","fade"].includes(c.key))Object.assign(c,{event:true,sampleAccurate:true});
 FX_CONTROLS.digital.push(control("highpass","High pass",20,3000,20,"hz",undefined,true),control("ducking","Ducking",0,1,0,"percent"),control("stereoOffset","Stereo offset",-.05,.05,0,"time"));
 FX_CONTROLS.tape.find(c=>c.key==="wow")!.label="Wow";
 FX_CONTROLS.tape.push(control("flutter","Flutter",0,1,0,"percent"),control("saturation","Saturation",0,1,0,"percent"));

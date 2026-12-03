@@ -493,7 +493,9 @@ class FxStage {
   update(p: Patch, at: number, scheduled = false, shareable = false) {
     const mode = p[this.slot];
     const v = fxValues(p, mode);
-    const enabled = p.fxEnabled[this.slot];
+    // Beat repeat exists only in the worklet rack; without it the slot passes
+    // the signal through.
+    const enabled = p.fxEnabled[this.slot] && mode !== "repeat";
     const mix = enabled ? v.mix : 0;
     const key = enabled && shareable && this.sharing ? sharedFxKey(this.slot, mode, v) : undefined;
     const insert = enabled && key === undefined;

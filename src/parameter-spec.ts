@@ -15,7 +15,7 @@ for(let i=1;i<=3;i++)for(const [key,value] of Object.entries(LFO_FIELDS)) {
 }
 for(const [slot,modes] of Object.entries(FX_SLOT_MODES)) {
   dynamic[`fx.${slot}.bypass`]={label:`${slot.replace("Mode","")} · Bypass`,group:"Track FX · Switching",min:0,max:1,default:1,scale:"linear",scope:"fx",trigger:true,slot:slot as FxSlot,key:"bypass",options:[{value:0,label:"On"},{value:1,label:"Bypass"}]};
-  dynamic[`fx.${slot}.mode`]={label:`${slot.replace("Mode","")} · Algorithm`,group:"Track FX · Switching",min:0,max:4,default:0,scale:"linear",scope:"fx",trigger:true,slot:slot as FxSlot,key:"mode",options:modes.map((label,value)=>({label,value}))};
+  dynamic[`fx.${slot}.mode`]={label:`${slot.replace("Mode","")} · Algorithm`,group:"Track FX · Switching",min:0,max:modes.length-1,default:0,scale:"linear",scope:"fx",trigger:true,slot:slot as FxSlot,key:"mode",options:modes.map((label,value)=>({label,value}))};
   for(const mode of modes)for(const control of FX_CONTROLS[mode])dynamic[`fx.${slot}.${mode}.${control.key}`]={label:`${mode} · ${control.label}`,group:`Track FX · ${slot.replace("Mode","")} · ${mode}`,min:control.min,max:control.max,default:control.default,scale:control.log?"log":"linear",scope:"fx",trigger:control.event??false,options:control.options,canonical:control.param,slot:slot as FxSlot,variant:mode,key:control.key};
 }
 export const DYNAMIC_META=dynamic as Record<DynamicParam,ParameterMeta>;

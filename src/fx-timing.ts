@@ -21,7 +21,9 @@ export function delayTiming(
   const requested =
     mode === "multitap"
       ? [left, left * v.spacing, left * v.spacing * 2]
-      : [left, right];
+      : mode === "repeat"
+        ? [left]
+        : [left, right];
   const actual = requested.map((t) =>
     Math.max(0.001, Math.min(FX_DELAY_LIMIT_SECONDS, t)),
   );

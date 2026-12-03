@@ -354,6 +354,11 @@ export const FX_OPTIONS = {
       description: "Drei versetzte Stereo-Taps",
     },
     { id: "dub", label: "Dub", description: "Resonantes Bandpass-Feedback" },
+    {
+      id: "repeat",
+      label: "Beat repeat",
+      description: "Wiederholt ab Gate-Beginn ein Stück des Signals (Stutter)",
+    },
   ],
   reverbMode: [
     {
