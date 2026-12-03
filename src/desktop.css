@@ -453,7 +453,10 @@ body, #root { overflow: hidden; }
 .modulation-poly-count { position: absolute; pointer-events: none; font: 7px/1 var(--mono); color: #b9cfca; }
 .modulation-poly-count[hidden] { display: none; }
 .knob-poly-count { bottom: 0; left: 0; width: 100%; text-align: center; }
-.parameter-slider { position: relative; display: inline-grid; align-items: center; flex: 1; min-width: 0; width: 100%; vertical-align: middle; }
+/* One explicit column: without it the range input keeps its default 129 px
+ * inside a wider span, and the modulation overlay (sized to the span) runs
+ * past the end of the slider. */
+.parameter-slider { position: relative; display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; flex: 1; min-width: 0; width: 100%; vertical-align: middle; }
 .parameter-slider > input[type="range"] { width: 100%; min-width: 0 !important; margin: 0; }
 .parameter-slider > .slider-modulation { position: absolute; left: 4px; top: calc(50% - 7px); width: calc(100% - 8px); height: 14px; }
 .slider-modulation :is(.modulation-range,.modulation-live-band,.modulation-point) { vector-effect: non-scaling-stroke; }
