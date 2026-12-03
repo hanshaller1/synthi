@@ -216,7 +216,12 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .master-space .master-section-title h3 { font-size: 13px; }
 
 .studio-viewport .master-grid .master-space svg.space-echo-art,
-.studio-viewport .master-grid .master-space svg.space-hall-art { height: 45px; min-height: 45px; flex: 0 0 45px; margin: 8px 0; background: var(--surface-low); border: 1px solid var(--panel-line); border-radius: 3px; }
+.studio-viewport .master-grid .master-space svg.space-hall-art { margin: 8px 0; padding: 7px; background: var(--surface-low); border: 1px solid var(--panel-line); border-radius: 4px; }
+/* As tall as the other Master FX graphics (100 px). In a short window echo
+ * and hall share what the column leaves besides its ~380 px of titles and
+ * knobs, down to 56 px each, instead of making the column scroll. */
+.studio-viewport .master-grid > .master-space:not(.master-output) { container-type: size; }
+.studio-viewport .master-grid .master-space:not(.master-output) svg:is(.space-echo-art, .space-hall-art) { height: clamp(56px, calc(50cqh - 190px), 100px); min-height: 0; flex: 0 0 auto; }
 /* Controls sit right under their graphs; the live displays take the rest. */
 /* The displays only take the room the controls leave; in a short window
  * they step aside instead of making the column scroll. */
@@ -226,8 +231,13 @@ body, #root { overflow: hidden; }
 /* A rule between the effect's controls and its display, as between echo and hall. */
 .studio-viewport .master-grid .master-scope > .master-scope-title { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--panel-line); }
 .studio-viewport .master-grid .master-scope-canvas { min-height: 0; }
-@container (max-height: 110px) {
+@container (max-height: 90px) {
   .studio-viewport .master-grid .master-scope > * { display: none; }
+}
+/* The drive meter stacks four rows under a difference readout: below about
+ * 110 px its rows would overlap. */
+@container (max-height: 110px) {
+  .studio-viewport .master-grid .master-heat .master-scope > * { display: none; }
 }
 
 /* A single oscillator-sized control across every synthesis / modulation / FX module.

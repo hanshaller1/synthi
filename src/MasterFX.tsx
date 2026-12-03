@@ -12,6 +12,33 @@ import type { MasterFx } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
+
+/** Seconds the echo and hall graphics show: the longest echo time and the
+ * longest hall decay fit. */
+const ECHO_SPAN = 2, HALL_SPAN = 5;
+/** The ping-pong echo's repeats within ECHO_SPAN: the n-th sounds n delay
+ * times after the input with feedback^(n-1), alternately left and right. */
+function echoTaps(time: number, feedback: number) {
+  const taps: { x: number; level: number; left: boolean }[] = [];
+  for (let n = 1; n * time <= ECHO_SPAN && feedback ** (n - 1) >= 0.02; n++)
+    taps.push({ x: (n * time / ECHO_SPAN) * 600, level: feedback ** (n - 1), left: n % 2 === 1 });
+  return taps;
+}
+/** The hall's impulse response as the convolution reverb builds it (see
+ * impulse() in effects.ts): a 29 ms fade-in, then exp(-4 t / decay) until the
+ * decay time. Fixed pseudo-random heights give it the texture of noise. */
+function hallResponse(decay: number) {
+  const envelope = (t: number) => Math.min(1, t * 35) * Math.exp((-4 * t) / decay);
+  const x = (t: number) => (t / HALL_SPAN) * 600, steps = Math.max(2, Math.round(x(decay) / 3));
+  let noise = "", top = "", bottom = "";
+  for (let i = 0; i <= steps; i++) {
+    const t = (decay * i) / steps, e = envelope(t) * 50, grain = 0.35 + 0.65 * ((Math.sin((i + 1) * 12.9898) * 43758.5453) % 1 + 1) % 1;
+    noise += `M${x(t).toFixed(1)} ${(60 - e * grain).toFixed(1)}V${(60 + e * grain).toFixed(1)}`;
+    top += `${i ? "L" : "M"}${x(t).toFixed(1)} ${(60 - e).toFixed(1)}`;
+    bottom += `${i ? "L" : "M"}${x(t).toFixed(1)} ${(60 + e).toFixed(1)}`;
+  }
+  return { noise, outline: `${top}V60${bottom}V60` };
+}
 export default function MasterFX({
   value: p,
   onChange,
@@ -92,8 +119,7 @@ export default function MasterFX({
               {toggle("driveEnabled", "Heat / Drive")}
             </div>
             <p className="master-description">
-              Acht eigene Drive-Kennlinien, inspiriert vom Konzept des Analog
-              Heat MK II.
+              Acht Drive-Kennlinien nach dem Analog Heat MK II.
             </p>
             <div className="heat-mode-select">
               <Select
@@ -293,17 +319,16 @@ export default function MasterFX({
                 {toggle("delayEnabled", "Ping-pong echo")}
               </div>
               <svg
-                className="space-echo-art"
-                viewBox="0 0 300 100"
+                className={`space-echo-art ${p.delayEnabled ? "" : "off"}`}
+                viewBox="0 0 600 120"
+                preserveAspectRatio="none"
                 role="img"
-                aria-label="Stereo-Echo"
+                aria-label={`Ping-pong-Echo über ${ECHO_SPAN} s: Wiederholungen alle ${formatTime(p.delayTime)}, Feedback ${percent(p.feedback)}, oben links, unten rechts`}
               >
-                {Array.from({ length: 7 }, (_, i) => (
-                  <path
-                    key={i}
-                    d={`M${25 + i * 40} 80V${80 - 65 * 0.78 ** i}H${34 + i * 40}V80`}
-                    opacity={1 - i * 0.1}
-                  />
+                <path className="fx-grid" d="M0 60H600M150 0V120M300 0V120M450 0V120" />
+                <path className="space-dry" d="M2 10V110" />
+                {echoTaps(p.delayTime, p.feedback).map(({ x, level, left }, i) => (
+                  <path key={i} className="space-tap" d={`M${x.toFixed(1)} 60V${(left ? 60 - level * 50 : 60 + level * 50).toFixed(1)}`} />
                 ))}
               </svg>
               <div className="master-knobs">
@@ -318,18 +343,20 @@ export default function MasterFX({
                 {toggle("reverbEnabled", "Wide hall")}
               </div>
               <svg
-                className="space-hall-art"
-                viewBox="0 0 300 100"
+                className={`space-hall-art ${p.reverbEnabled ? "" : "off"}`}
+                viewBox="0 0 600 120"
+                preserveAspectRatio="none"
                 role="img"
-                aria-label="Hallraum"
+                aria-label={`Hall-Ausklang über ${HALL_SPAN} s: Decay ${formatTime(p.reverbSize)}`}
               >
-                {[0, 1, 2, 3].map((i) => (
-                  <path
-                    key={i}
-                    d={`M${20 + i * 20} 85V${10 + i * 12}H${280 - i * 20}V85`}
-                    opacity={1 - i * 0.2}
-                  />
-                ))}
+                <path className="fx-grid" d="M0 60H600M120 0V120M240 0V120M360 0V120M480 0V120" />
+                {(() => {
+                  const hall = hallResponse(p.reverbSize);
+                  return <>
+                    <path className="space-noise" d={hall.noise} />
+                    <path d={hall.outline} />
+                  </>;
+                })()}
               </svg>
               <div className="master-knobs">
                 {knob("reverbSize", "Decay", 0.2, 5, formatTime, true)}

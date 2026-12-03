@@ -7,8 +7,8 @@ import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, InputHTMLAttributes } from "react";
-import { ChevronDown, Dices, X } from "lucide-react";
+import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent } from "react";
+import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
 
@@ -106,10 +106,18 @@ export function PanelHeader({ context, actions }: { context: ReactNode; actions:
   );
 }
 /** The dice in a panel title: new random values for every control in it. */
-export function RandomButton({ label, onClick }: { label: string; onClick: () => void }) {
+export function RandomButton({ label, onClick }: { label: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void }) {
   return (
     <button type="button" className="panel-random" aria-label={label} title={label} onClick={onClick}>
       <Dices size={12} aria-hidden="true" />
+    </button>
+  );
+}
+/** Before the dice: every control of the panel back to its default value. */
+export function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="panel-random panel-reset" aria-label={label} title={label} onClick={onClick}>
+      <RotateCcw size={12} aria-hidden="true" />
     </button>
   );
 }

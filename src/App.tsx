@@ -3,7 +3,7 @@ import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
 import InstrumentRack from "./InstrumentRack";
 import TrackRelations from "./TrackRelations";
 import { parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters";
-import { randomPanelValues } from "./panel-random";
+import { defaultPanelValues, randomPanelValues } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
 import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
@@ -1023,12 +1023,12 @@ export default function App() {
       "Sound variiert. Mit Undo lässt sich der vorherige Klang wiederherstellen.",
     );
   };
-  /** Random values for one panel; while a step is locked they become its locks. */
-  const randomizePanel = (panel: RandomPanel) => {
+  /** Random or default values for panels; while a step is locked they become
+   * its locks. */
+  const setPanelValues = (draw: (patch: Patch) => Record<string, number | string | boolean>) => {
     const step = lockMode && project.tracks[track].mode === "step"
       ? project.tracks[track].patterns[project.activePattern].steps[selectedStep] : undefined;
-    const values = randomPanelValues(step ? setParameters(patch, step.locks) : patch, panel,
-      { comb: typeof AudioWorkletNode !== "undefined" });
+    const values = draw(step ? setParameters(patch, step.locks) : patch);
     checkpoint();
     if (!step) {
       changePatch(values as Partial<Patch>);
@@ -1040,6 +1040,9 @@ export default function App() {
     if (Object.keys(locks).length < Object.keys(values).length)
       notify("Auswahlfelder wie Wellenform oder Filtertyp lassen sich nicht locken und bleiben unverändert.");
   };
+  const randomizePanel = (panels: RandomPanel[]) =>
+    setPanelValues((p) => randomPanelValues(p, panels, { comb: typeof AudioWorkletNode !== "undefined" }));
+  const resetPanel = (panel: RandomPanel) => setPanelValues((p) => defaultPanelValues(p, [panel]));
   const uploadSample = async (file: File, slot?: TwinSlot) => {
     const which = track;
     if (file.size > 15 * 1024 * 1024) {
@@ -1628,6 +1631,7 @@ export default function App() {
               onSave={openSavePreset}
               onRandom={randomizePatch}
               onRandomPanel={randomizePanel}
+              onResetPanel={resetPanel}
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
               relationCount={RELATION_KINDS.reduce((sum, kind) => sum + relationTargets(project.tracks, track, kind, false).length + relationSources(project.tracks, track, kind, false).length, 0)}

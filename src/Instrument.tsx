@@ -27,12 +27,13 @@ import {
   Select,
   PanelHeader,
   RandomButton,
+  ResetButton,
   formatTime,
   percent,
 } from "./components";
 import { ENGINES, PARAMS } from "./model";
 import { modulationTargetCategories, targetName } from "./machine-modulation-targets";
-import { RANDOM_PANEL_LABELS } from "./panel-random";
+import { RANDOM_PANEL_LABELS, panelHasControls } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import type {
   MidiTarget,
@@ -56,8 +57,10 @@ type Props = {
   onLibrary: () => void;
   onSave: () => void;
   onRandom: () => void;
-  /** New random values for every control of one panel. */
-  onRandomPanel: (panel: RandomPanel) => void;
+  /** New random values for every control of the panels. */
+  onRandomPanel: (panels: RandomPanel[]) => void;
+  /** Every control of the panel back to its default value. */
+  onResetPanel: (panel: RandomPanel) => void;
   onPreset: (offset: number) => void;
   onSample: (file: File, slot?: TwinSlot) => void;
   /** Content of the track relations tab and the number of its relations. */
@@ -163,8 +166,17 @@ export default function Instrument(props: Props) {
       onLearn={() => props.onLearn(key)}
     />
   );
+  // Reset, then random, in the panel's title. Shift + random in the source
+  // column also draws the Character column.
   const random = (panel: RandomPanel) => (
-    <RandomButton label={`${RANDOM_PANEL_LABELS[panel]}: alle Regler zufällig setzen`} onClick={() => props.onRandomPanel(panel)} />
+    <>
+      <ResetButton label={`${RANDOM_PANEL_LABELS[panel]}: alle Regler auf Standardwerte zurücksetzen`} onClick={() => props.onResetPanel(panel)} />
+      <RandomButton
+        label={panel === "source"
+          ? `${RANDOM_PANEL_LABELS[panel]}: alle Regler zufällig setzen · Shift + Klick: auch Character`
+          : `${RANDOM_PANEL_LABELS[panel]}: alle Regler zufällig setzen`}
+        onClick={(event) => props.onRandomPanel(panel === "source" && event.shiftKey ? ["source", "character"] : [panel])} />
+    </>
   );
   const ampAdsr = (
     <div className="knob-grid envelope-knobs">
@@ -281,6 +293,7 @@ export default function Instrument(props: Props) {
               onSample={props.onSample}
               knob={knob}
               random={random("source")}
+              characterTools={panelHasControls(setParameters(p, props.locks), "character") ? random("character") : null}
             />
             <FilterEditor patch={p} locks={props.locks} sampleRate={props.sampleRate} onPatch={onPatch} onParam={onParam} onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} knob={knob} random={random("filter")} />
             <section className="module amp-module">

@@ -4,7 +4,7 @@ import { Modal } from "./components";
 import { controlDef, controlFormat } from "./machine-ui";
 import type { Cell } from "./machine-ui";
 import { TWIN_SAMPLE_SECTIONS, machineSelectors, machineSpec } from "./machine-layouts";
-import { modulationTargetCategories } from "./machine-modulation-targets";
+import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
 import type { Target } from "./machine-modulation-targets";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import { isDrumEngine } from "./engine-config";
@@ -17,7 +17,7 @@ import {
 } from "./help-content";
 import type { HelpItem, HelpSection } from "./help-content";
 
-type Panel = "source" | "filter" | "amp" | "relations" | "modulation";
+type Panel = "source" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation";
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -69,11 +69,8 @@ function machineSections(p: Patch): Section[] {
       detail: machine ? controlDetail(id as Param) : undefined,
     };
   };
-  // Machines and most engines: the first section is the source column;
-  // FM shows its three operators there.
-  const inSource = (label: string | undefined, index: number) => p.engine === "fm" ? /^Operator \d/.test(label ?? "") : index === 0;
   const sections: Section[] = source.sections.map((s, i) => ({
-    title: inSource(s.label, i) ? s.label === "Machine" || !s.label ? "Machine" : s.label : `Character · ${s.label ?? source.short}`,
+    title: isSourceColumnSection(p, s.label, i) ? s.label === "Machine" || !s.label ? "Machine" : s.label : `Character · ${s.label ?? source.short}`,
     items: s.targets.map(item),
   }));
   if (hasElektronVoiceExtras(p)) sections.push({
@@ -103,16 +100,16 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
   </section>)}</>;
 }
 
-const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", relations: "Track Relations", modulation: "Modulation" };
+const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation" };
 
 function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "filter") return <>
     <p className="help-lead">Das Filter formt die Klangfarbe jeder Stimme: Es entfernt oder betont Frequenzbereiche und kann sich mit einer eigenen Hüllkurve über die Zeit öffnen und schließen. Die Reihenfolge ist Base-Width → Main Filter → Amplifier.</p>
     <HelpList sections={[...FILTER_HELP, { title: "Bedienung", items: CONTROL_HELP }]} />
   </>;
-  if (panel === "relations") return <>
-    <p className="help-lead">Track Relations verbinden Tracks miteinander: Layering stapelt mehrere Machines oder Presets zu einem Sound, Choke lässt einen Track andere sofort verstummen. Die Einstellungen gehören zum Track, nicht zum Preset, und werden mit dem Projekt gespeichert.</p>
-    <HelpList sections={RELATION_HELP} />
+  if (panel === "layer" || panel === "choke" || panel === "duck") return <>
+    <p className="help-lead">{RELATION_HELP[panel].lead}</p>
+    <HelpList sections={RELATION_HELP[panel].sections} />
   </>;
   if (panel === "modulation") return <>
     <p className="help-lead">Modulation bewegt Parameter über die Zeit oder mit dem Spiel: LFOs, Hüllkurven, Macros, Zufall und Spielhilfen wirken über Routen auf die Regler des Tracks.</p>

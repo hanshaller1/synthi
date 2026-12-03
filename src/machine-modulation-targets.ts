@@ -148,6 +148,12 @@ function machineCategory(p: Patch): TargetCategory | undefined {
   ], name || engine);
 }
 
+/** Whether a section of the engine's category sits in the source column
+ * (machine or synth): the first one, for FM the three operators. The others
+ * make up the Character column. `index` counts the category's sections. */
+export const isSourceColumnSection = (p: Patch, label: string | undefined, index: number) =>
+  p.engine === "fm" ? /^Operator \d/.test(label ?? "") : index === 0;
+
 /* ------------------------------------------------------------ shared modules */
 function globalCategory(p: Patch): TargetCategory {
   const voice = !isElektronEngine(p.engine) || hasElektronVoiceExtras(p);

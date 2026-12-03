@@ -84,13 +84,16 @@ export type SequenceNote = {
  * condition, applied at the grid point; `slide`: they glide over the step. */
 export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean; locks?: Partial<Numbers>; slide?: boolean };
 export type ChanceState = Map<string, { cycle: number; trigger: boolean }>;
-/** A note pulled ahead of its grid point has already applied its locks to the
- * track (effects, pan, track LFOs). The grid point keeps those locks instead
- * of writing the base patch back; the next grid point returns to it. */
-export function earlyLocks(notes: readonly { offset: number; locks: Partial<Numbers> }[]): Partial<Numbers> | undefined {
-  let first: { offset: number; locks: Partial<Numbers> } | undefined;
-  for (const n of notes) if (n.offset < 0 && Object.keys(n.locks).length && (!first || n.offset < first.offset)) first = n;
-  return first?.locks;
+/** Notes pulled ahead of their grid point have already written their locks to
+ * the track (effects, pan, track LFOs), each in turn. The grid point keeps the
+ * bus as the last of them left it instead of writing the base patch back; the
+ * next grid point returns to it. Only notes that trigger are passed in. Notes
+ * at the same time play in nominal order, then in list order. */
+export function earlyLocks(notes: readonly { offset: number; nominalOffset: number; locks: Partial<Numbers> }[]): Partial<Numbers> | undefined {
+  let last: { offset: number; nominalOffset: number; locks: Partial<Numbers> } | undefined;
+  for (const n of notes)
+    if (n.offset < 0 && (!last || n.offset > last.offset || n.offset === last.offset && n.nominalOffset >= last.nominalOffset)) last = n;
+  return last && Object.keys(last.locks).length ? last.locks : undefined;
 }
 /** Offsets and durations use the track's grid unit; both playback paths use this. */
 export function sequenceFrame(track: Track, pattern: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState): SequenceFrame {

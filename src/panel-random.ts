@@ -1,26 +1,30 @@
-import { modulationTargetCategories } from "./machine-modulation-targets";
+import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
 import { ENGINE_DISCRETE, sampleSliceSelection } from "./engine-config";
 import { FILTER_DISCRETE } from "./filter-config";
 import { TARGET_CHOICES } from "./modulation";
-import { PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { PARAMETER_REGISTRY, getParameter, setParameters } from "./parameters";
+import { makePatch } from "./model";
 import type { ModTarget, Numbers, Param, Patch } from "./model";
 
-/** The panels with a random button. "source" is the machine or synth column
- * together with its Character column and the voice block (noise, unison). */
-export type RandomPanel = "source" | "filter" | "amp" | "lfo1" | "lfo2" | "lfo3" | "env1" | "env2";
+/** The panels with random and reset buttons. "source" is the machine or synth
+ * column with the voice block below it (noise, unison, drift, glide);
+ * "character" is the Character column beside it. */
+export type RandomPanel = "source" | "character" | "filter" | "amp" | "lfo1" | "lfo2" | "lfo3" | "env1" | "env2";
 export const RANDOM_PANEL_LABELS: Record<RandomPanel, string> = {
-  source: "Synthese", filter: "Filter", amp: "Amplifier",
+  source: "Synthese", character: "Character", filter: "Filter", amp: "Amplifier",
   lfo1: "LFO 1", lfo2: "LFO 2", lfo3: "LFO 3", env1: "Mod envelope 1", env2: "Mod envelope 2",
 };
 // Catalog categories (see machine-modulation-targets.ts) of the other panels.
-const CATEGORIES: Record<Exclude<RandomPanel, "source">, string> = {
+const CATEGORIES: Record<Exclude<RandomPanel, "source" | "character">, string> = {
   filter: "Filter", amp: "Amplifier", lfo1: "LFO 1", lfo2: "LFO 2", lfo3: "LFO 3",
   env1: "Mod envelope 1", env2: "Mod envelope 2",
 };
 const NOT_SOURCE = new Set([...Object.values(CATEGORIES), "Macros / Random"]);
+/** The voice block's category: it sits in the source column. */
+const VOICE = "Global";
 
-/** Never drawn: the engine and machine choice (an LKTRN machine, a drum
- * machine) stay as chosen, and so do the samples a sound plays and their
+/** Never drawn or reset: the engine and machine choice (an LKTRN machine, a
+ * drum machine) stay as chosen, and so do the samples a sound plays and their
  * root note, which only tells at which pitch the recording sits. */
 const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickMachine", "snareMachine", "hatMachine",
   "sampleId", "grainSampleId", "twSample1", "twSample2", "sampleRoot"]);
@@ -51,11 +55,17 @@ for (const i of [1, 2]) RANGES[`modEnv${i}Attack`] = () => time(4);
 
 function panelTargets(p: Patch, panel: RandomPanel): ModTarget[] {
   const { categories } = modulationTargetCategories(p);
-  const chosen = panel === "source"
-    ? categories.filter((c) => !NOT_SOURCE.has(c.label) && !c.label.startsWith("Track FX"))
-    : categories.filter((c) => c.label === CATEGORIES[panel]);
-  return chosen.flatMap((c) => c.sections.flatMap((s) => s.targets.map((t) => t.id)));
+  const ids = (sections: { targets: { id: ModTarget }[] }[]) => sections.flatMap((s) => s.targets.map((t) => t.id));
+  if (panel !== "source" && panel !== "character")
+    return ids(categories.filter((c) => c.label === CATEGORIES[panel]).flatMap((c) => c.sections));
+  // The engine's own category: its first section (FM: the operators) is the
+  // source column, the others the Character column.
+  const engine = categories.filter((c) => !NOT_SOURCE.has(c.label) && c.label !== VOICE && !c.label.startsWith("Track FX"));
+  const sections = engine.flatMap((c) => c.sections.filter((s, i) => isSourceColumnSection(p, s.label, i) === (panel === "source")));
+  return ids(panel === "source" ? [...sections, ...categories.filter((c) => c.label === VOICE).flatMap((c) => c.sections)] : sections);
 }
+/** Whether the panel shows a control that random and reset change. */
+export const panelHasControls = (patch: Patch, panel: RandomPanel) => panelTargets(patch, panel).some((id) => !KEPT.has(id));
 
 type Value = number | string | boolean;
 function randomValue(id: string, p: Patch, comb: boolean): Value | undefined {
@@ -79,20 +89,36 @@ function applied(p: Patch, values: Record<string, Value>): Patch {
   return setParameters({ ...p, ...others }, numbers);
 }
 
-/** New values for every parameter the panel shows. A drawn mode can show
- * other controls (comb filter, tempo sync, unison voices): those are drawn
- * on the next pass, so every control in the finished panel gets a value. */
-export function randomPanelValues(patch: Patch, panel: RandomPanel, { comb }: { comb: boolean }): Record<string, Value> {
+/** A value for every parameter the panels show. A new mode can show other
+ * controls (comb filter, tempo sync, unison voices): those get theirs on the
+ * next pass, so every control in the finished panels has one. */
+function panelValues(patch: Patch, panels: readonly RandomPanel[], value: (id: string, current: Patch) => Value | undefined) {
   const values: Record<string, Value> = {};
   let current = patch;
   for (let pass = 0; pass < 4; pass++) {
-    const fresh = panelTargets(current, panel).filter((id) => !Object.hasOwn(values, id) && !KEPT.has(id));
+    const fresh = [...new Set(panels.flatMap((panel) => panelTargets(current, panel)))]
+      .filter((id) => !Object.hasOwn(values, id) && !KEPT.has(id));
     if (!fresh.length) break;
     for (const id of fresh) {
-      const value = randomValue(id, current, comb);
-      if (value !== undefined) values[id] = value;
+      const next = value(id, current);
+      if (next !== undefined) values[id] = next;
     }
     current = applied(patch, values);
+  }
+  if (values.multimodeType !== undefined) values.filterVersion = 2;
+  if (values.excitation === "bow") values.engineVersion = 2;
+  return { values, current };
+}
+
+/** New random values for every parameter the panels show. */
+export function randomPanelValues(patch: Patch, panels: readonly RandomPanel[], { comb }: { comb: boolean }): Record<string, Value> {
+  const { values, current } = panelValues(patch, panels, (id, p) => randomValue(id, p, comb));
+  // A knob a later choice hid again keeps its value, so random (and reset,
+  // which sees the same controls) only changes what the finished panels show.
+  const shown = new Set<string>(panels.flatMap((panel) => panelTargets(current, panel)));
+  for (const id of Object.keys(values)) {
+    const meta = PARAMETER_REGISTRY[id as Param];
+    if (meta && !meta.options && !shown.has(id)) delete values[id];
   }
   // Playback regions keep their start before their end.
   for (const [start, end] of [["sampleStart", "sampleEnd"], ["sampleLoopStart", "sampleLoopEnd"]] as const)
@@ -103,7 +129,20 @@ export function randomPanelValues(patch: Patch, panel: RandomPanel, { comb }: { 
     }
   if ("sampleSlices" in values || "sampleSlice" in values)
     Object.assign(values, sampleSliceSelection(current.sampleSlices, Math.floor(Math.random() * current.sampleSlices)));
-  if (values.multimodeType !== undefined) values.filterVersion = 2;
-  if (values.excitation === "bow") values.engineVersion = 2;
+  return values;
+}
+
+const DEFAULT_PATCH = makePatch();
+/** The default of every parameter the panels show, as a double click on a
+ * control sets it; choices (waveform, filter model, LFO shape, mode and sync)
+ * as a new sound has them, which differ per LFO. */
+export function defaultPanelValues(patch: Patch, panels: readonly RandomPanel[]): Record<string, Value> {
+  const { values, current } = panelValues(patch, panels, (id) => {
+    if (Object.hasOwn(TARGET_CHOICES, id)) return DEFAULT_PATCH[id as keyof Patch] as Value;
+    const meta = PARAMETER_REGISTRY[id as Param];
+    return meta?.options ? getParameter(DEFAULT_PATCH, id) : meta?.default;
+  });
+  if ("sampleSlices" in values || "sampleSlice" in values)
+    Object.assign(values, sampleSliceSelection(current.sampleSlices, current.sampleSlice));
   return values;
 }

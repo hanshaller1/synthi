@@ -616,7 +616,9 @@ export const AMP_HELP: readonly HelpSection[] = [
   ] },
 ];
 
-export const RELATION_HELP: readonly HelpSection[] = [
+/** Help per track relation: each ? explains its own relation. */
+export const RELATION_HELP: Record<"layer" | "choke" | "duck", { lead: string; sections: readonly HelpSection[] }> = {
+  layer: { lead: "Layering stapelt mehrere Tracks zu einem Sound: Ein Trig des Tracks spielt die gewählten Tracks mit, jeden mit seiner eigenen Machine oder seinem eigenen Preset. Die Einstellung gehört zum Track, nicht zum Preset, und wird mit dem Projekt gespeichert.", sections: [
   { title: "Layering", intro: "Ein Trig des Master-Tracks löst die gewählten Slave-Tracks mit aus.", items: [
     { name: "Was mitkommt", text: "Note, Velocity und Länge (Gate) des Trigs, auch Retrigs, Microtiming, Chance und Conditions, so wie sie beim Master ausgelöst werden. Jeder Slave klingt mit seinem eigenen Sound, Level und seinen eigenen Effekten." },
     { name: "Parameter-Locks", text: "Bleiben beim Master. Ein Slave spielt seinen eigenen Sound, als hätte er einen Trig ohne Locks." },
@@ -624,6 +626,14 @@ export const RELATION_HELP: readonly HelpSection[] = [
     { name: "Eigene Pattern", text: "Slaves spielen ihr eigenes Pattern weiterhin; die gelayerten Trigs kommen hinzu." },
     { name: "Live", text: "Das Keyboard und MIDI-Noten auf einem Master spielen den ganzen Stack; beim Loslassen enden alle Layer der Note." },
   ] },
+  { title: "Mute, Solo und Anzeige", items: [
+    { name: "Mute", text: "Ein gemuteter Master löst keine Layer aus und stummt damit den ganzen Stack; ein gemuteter Slave fällt nur selbst weg." },
+    { name: "Solo", text: "Solo auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen ihre Layer weiter aus – ein solo gehörter Slave klingt deshalb so wie im Mix." },
+    { name: "AN / AUS", text: "Schaltet das Layering des Tracks ab, ohne die Ziele zu vergessen – praktisch für A/B-Vergleiche." },
+    { name: "Rack-Icon", text: "Gefüllt: der Track ist Layer-Master. Umrandet: der Track ist Layer-Slave. Gestrichelt: das Layering ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
+  ] },
+  ] },
+  choke: { lead: "Choke lässt einen Track andere sofort verstummen, etwa eine geschlossene Hi-Hat die offene. Die Einstellung gehört zum Track, nicht zum Preset, und wird mit dem Projekt gespeichert.", sections: [
   { title: "Choke", intro: "Ein Trig des Tracks schneidet die gewählten Tracks innerhalb weniger Millisekunden ab, klickfrei und sample-genau zum Trig.", items: [
     { name: "Typischer Einsatz", text: "Geschlossene Hi-Hat schneidet die offene ab. Für eine Choke-Gruppe, in der jeder jeden beendet, die Tracks gegenseitig eintragen." },
     { name: "Gleichzeitige Noten", text: "Noten, die exakt mit dem Trig starten, klingen weiter. So löschen sich gegenseitig chokende Tracks auf einem gemeinsamen Step nicht aus." },
@@ -631,6 +641,14 @@ export const RELATION_HELP: readonly HelpSection[] = [
     { name: "Effekte", text: "Es werden nur die Stimmen beendet. Hall- und Delay-Fahnen des Ziel-Tracks klingen aus." },
     { name: "Mit Layering", text: "Ein gelayerter Trig ist ein echter Trig des Slaves: Er chokt dessen Choke-Ziele ebenfalls." },
   ] },
+  { title: "Mute, Solo und Anzeige", items: [
+    { name: "Mute", text: "Ein gemuteter Track chokt nicht." },
+    { name: "Solo", text: "Tracks, die nur wegen eines Solos stumm sind, choken weiter – ein solo gehörter Ziel-Track wird deshalb so abgeschnitten wie im Mix." },
+    { name: "AN / AUS", text: "Schaltet den Choke des Tracks ab, ohne die Ziele zu vergessen – praktisch für A/B-Vergleiche." },
+    { name: "Rack-Icon", text: "Gefüllt: der Track chokt andere. Umrandet: der Track wird gechoked. Gestrichelt: der Choke ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
+  ] },
+  ] },
+  duck: { lead: "Ducking senkt andere Tracks bei jedem Trig kurz ab und lässt sie über die Release-Zeit zurückkommen, etwa eine Kick, die Bass und Pad Platz macht. Die Einstellung gehört zum Track, nicht zum Preset, und wird mit dem Projekt gespeichert.", sections: [
   { title: "Ducking", intro: "Ein hörbarer Trig des Tracks senkt die gewählten Tracks innerhalb von 2 ms ab und lässt sie über die Release-Zeit zurückkommen – Sidechain-Pumpen ohne Kompressor.", items: [
     { name: "Depth", text: "Wie weit der Pegel fällt, in dB angezeigt. 100 % schaltet die Ziele für den Moment des Trigs stumm." },
     { name: "Release", text: "Zeit, bis die Ziele fast wieder ihren vollen Pegel erreicht haben (30 ms bis 1,5 s)." },
@@ -638,12 +656,13 @@ export const RELATION_HELP: readonly HelpSection[] = [
     { name: "Mehrere Auslöser", text: "Ducken zwei Tracks dasselbe Ziel im selben Moment, gilt die tiefere Absenkung und die längere Release-Zeit." },
   ] },
   { title: "Mute, Solo und Anzeige", items: [
-    { name: "Mute", text: "Ein gemuteter Track löst nichts aus: kein Layering, kein Choke, kein Ducking. Mute auf dem Master stummt damit den ganzen Stack; ein gemuteter Slave fällt nur selbst weg." },
-    { name: "Solo", text: "Solo auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen Layering und Choke weiter aus – ein solo gehörter Slave klingt deshalb so wie im Mix. Ducking lösen nur hörbare Tracks aus." },
-    { name: "AN / AUS", text: "Schaltet eine Relation des Tracks ab, ohne die Ziele zu vergessen – praktisch für A/B-Vergleiche." },
-    { name: "Rack-Icons", text: "Gefüllte Icons: der Track ist Layer-Master bzw. chokt andere. Umrandete Icons: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
+    { name: "Mute", text: "Ein gemuteter Track duckt nicht." },
+    { name: "Solo", text: "Ducking lösen nur hörbare Tracks aus: Ein Track, der wegen eines Solos stumm ist, duckt nicht." },
+    { name: "AN / AUS", text: "Schaltet das Ducking des Tracks ab, ohne die Ziele und Einstellungen zu vergessen – praktisch für A/B-Vergleiche." },
+    { name: "Rack-Icon", text: "Gefüllt: der Track duckt andere. Umrandet: der Track wird geduckt. Gestrichelt: das Ducking ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
   ] },
-];
+  ] },
+};
 
 export const MODULATION_HELP: readonly HelpSection[] = [
   { title: "Aufbau", intro: "Eine Route verbindet eine Quelle mit einem Ziel; ein Track hat höchstens 24 Routen. Alle Listen dieser Seite zeigen dieselben Routen, eine Änderung wirkt überall.", items: [

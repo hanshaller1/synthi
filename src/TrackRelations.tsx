@@ -91,7 +91,7 @@ function RelationModule(props: Props & { kind: RelationKind; free: boolean[] }) 
           onClick={() => onChange(index, kind, { ...relation, on: !relation.on })}>
           <i aria-hidden="true" />{relation.on ? "AN" : "AUS"}
         </button>
-        {kind === "layer" && <PanelHelp panel="relations" patch={patch} />}
+        <PanelHelp panel={kind} patch={patch} />
       </div>
     </div>
     <p className="relation-lead">{copy.lead}</p>

@@ -29,8 +29,10 @@ type Props = {
   onParam: (p: Param, v: number) => void;
   onSample: (f: File, slot?: TwinSlot) => void;
   knob: KnobFn;
-  /** The panel's random button. */
+  /** The source column's reset and random buttons. */
   random: ReactNode;
+  /** The Character column's reset and random buttons, if it has controls. */
+  characterTools: ReactNode;
 };
 const ADDITIVE_SPECTRA = [
   { id: "sine", name: "Pure sine", harmonics: 1, shape: 0, brightness: 0.5, spectralTilt: 0, spectralPeak: 4, spectralResonance: 0, inharmonicity: 0 },
@@ -136,6 +138,7 @@ export default function SourceEditor({
   onCheckpoint,
   onLearn,
   random,
+  characterTools,
 }: Props) {
   const [fmOp, setFmOp] = useState<FmOperator>(1);
   const [fmEnv, setFmEnv] = useState<FmOperator>(2);
@@ -442,6 +445,7 @@ export default function SourceEditor({
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
           <h3><SlidersHorizontal size={14} /> Character</h3>
+          {characterTools && <div className="module-actions">{characterTools}</div>}
         </div>
         <div className="character-content">
           {machine && <MachineCharacter {...machineEditor} />}
