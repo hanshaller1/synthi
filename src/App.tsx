@@ -2281,6 +2281,7 @@ export default function App() {
               <p>
                 <kbd>Shift</kbd> + Klick oder Rechtsklick: Step und Parameter-Locks direkt bearbeiten. Lock-Werte mit dem Maus-Slider oder als Zahl einstellen.
               </p>
+              <p><kbd>Shift</kbd> halten und mehrere <b>M</b>- oder <b>S</b>-Tasten im Sequencer anklicken: Sie werden vorgemerkt (gestrichelt) und beim Loslassen von Shift alle zugleich umgeschaltet.</p>
               <p>
                 <b>P-LOCK aktivieren</b>, zu <b>Synthesizer</b> wechseln und
                 einen Regler bewegen: Der Wert gilt nur für diesen Step.

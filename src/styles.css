@@ -1850,6 +1850,18 @@ h1 > i {
   border-color: #b4ac62;
   background: #b4ac6220;
 }
+/* Queued with Shift + click; switches when Shift is released. */
+.track-switches > button.pending {
+  outline: 1px dashed #e3c59a;
+  outline-offset: 1px;
+  animation: switch-pending 1s steps(2, jump-none) infinite;
+}
+@keyframes switch-pending {
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-switches > button.pending { animation: none; }
+}
 .muted-track .steps {
   opacity: 0.3;
 }

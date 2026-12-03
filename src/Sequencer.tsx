@@ -29,7 +29,7 @@ import type {
   Project,
   Step,
 } from "./model";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import PianoRoll from "./PianoRoll";
 import { LockControls } from "./ParameterLocks";
@@ -37,6 +37,11 @@ import type { TrackPlaybackState } from "./track-playback";
 
 /** One bar in sixty-fourth notes: the width of a step-sequencer page. */
 const BAR_UNITS = 64;
+
+type TrackSwitch = "mute" | "solo";
+/** Track indices whose mute or solo is queued with Shift + click. */
+type QueuedSwitches = Record<TrackSwitch, number[]>;
+const NO_SWITCHES: QueuedSwitches = { mute: [], solo: [] };
 
 type Props = {
   project: Project;
@@ -94,6 +99,71 @@ export default function Sequencer(p: Props) {
       : project.tracks.filter((t) => t.mode === editor);
   const [editorOpen, setEditorOpen] = useState(false);
   const closeEditor = useCallback(() => setEditorOpen(false), []);
+  // Window listeners read the current props through this ref.
+  const latest = useRef(p);
+  latest.current = p;
+  // Shift + click on M or S only queues the switch (a second click takes it
+  // back); releasing Shift flips every queued switch at once. A plain click
+  // flips at once, together with anything still queued.
+  const [queued, setQueued] = useState<QueuedSwitches>(NO_SWITCHES);
+  const queuedRef = useRef(queued);
+  const flushSwitches = useCallback(() => {
+    const switches = queuedRef.current;
+    if (switches === NO_SWITCHES) return;
+    queuedRef.current = NO_SWITCHES;
+    setQueued(NO_SWITCHES);
+    const { project: current, onTrack } = latest.current;
+    for (const ti of switches.mute) onTrack(ti, { mute: !current.tracks[ti].mute });
+    for (const ti of switches.solo) onTrack(ti, { solo: !current.tracks[ti].solo });
+  }, []);
+  const clickSwitch = (event: React.MouseEvent, ti: number, key: TrackSwitch) => {
+    const list = queuedRef.current[key];
+    const next = { ...queuedRef.current, [key]: list.includes(ti) ? list.filter((i) => i !== ti) : [...list, ti] };
+    queuedRef.current = next;
+    setQueued(next);
+    if (!event.shiftKey) flushSwitches();
+  };
+  useEffect(() => {
+    const keyup = (event: KeyboardEvent) => {
+      if (event.key === "Shift") flushSwitches();
+    };
+    // Shift may be released in another window.
+    window.addEventListener("keyup", keyup);
+    window.addEventListener("blur", flushSwitches);
+    return () => {
+      window.removeEventListener("keyup", keyup);
+      window.removeEventListener("blur", flushSwitches);
+      flushSwitches();
+    };
+  }, [flushSwitches]);
+  const trackSwitches = (ti: number) => {
+    const t = project.tracks[ti];
+    return (
+      <div className="track-switches">
+        {(["mute", "solo"] as const).map((key) => {
+          const pending = queued[key].includes(ti);
+          const name = key === "mute" ? "Mute" : "Solo";
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`${t[key] ? (key === "mute" ? "active" : "solo") : ""}${pending ? " pending" : ""}`}
+              onMouseDown={(e) => {
+                // Shift + click must not extend the text selection.
+                if (e.shiftKey) e.preventDefault();
+              }}
+              onClick={(e) => clickSwitch(e, ti, key)}
+              aria-label={`Track ${ti + 1} ${key}`}
+              aria-pressed={t[key]}
+              title={`${name}${pending ? " · vorgemerkt" : ""} · Shift + Klick: mehrere vormerken, beim Loslassen von Shift alle umschalten`}
+            >
+              {key === "mute" ? "M" : "S"}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
   // One shared 1/64-note scale; never normalize each track independently.
   const timelines = project.tracks.map((t) => {
     const pat = t.patterns[project.activePattern];
@@ -419,28 +489,7 @@ export default function Sequencer(p: Props) {
                     </option>
                   ))}
                 </Select>
-                <div className="track-switches">
-                  <button
-                    aria-label={`Track ${track + 1} mute`}
-                    aria-pressed={project.tracks[track].mute}
-                    className={project.tracks[track].mute ? "active" : ""}
-                    onClick={() =>
-                      p.onTrack(track, { mute: !project.tracks[track].mute })
-                    }
-                  >
-                    M
-                  </button>
-                  <button
-                    aria-label={`Track ${track + 1} solo`}
-                    aria-pressed={project.tracks[track].solo}
-                    className={project.tracks[track].solo ? "solo" : ""}
-                    onClick={() =>
-                      p.onTrack(track, { solo: !project.tracks[track].solo })
-                    }
-                  >
-                    S
-                  </button>
-                </div>
+                {trackSwitches(track)}
               </div>
             )}
             <fieldset className="pattern-settings" disabled={!canEdit}>
@@ -738,24 +787,7 @@ export default function Sequencer(p: Props) {
                             })}
                         </div>
                       )}
-                      <div className="track-switches">
-                        <button
-                          className={t.mute ? "active" : ""}
-                          onClick={() => p.onTrack(ti, { mute: !t.mute })}
-                          aria-label={`Track ${ti + 1} mute`}
-                          aria-pressed={t.mute}
-                        >
-                          M
-                        </button>
-                        <button
-                          className={t.solo ? "solo" : ""}
-                          onClick={() => p.onTrack(ti, { solo: !t.solo })}
-                          aria-label={`Track ${ti + 1} solo`}
-                          aria-pressed={t.solo}
-                        >
-                          S
-                        </button>
-                      </div>
+                      {trackSwitches(ti)}
                     </div>
                   );
                 })}
