@@ -92,7 +92,12 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
     const dots=[...root.querySelectorAll<SVGElement>(".modulation-point")];
     const set=(node:Element,name:string,v:string)=>{if(node.getAttribute(name)!==v)node.setAttribute(name,v);};
     const position=(v:number)=>parameterPosition(v,{min,max,log,power});
+    // Slider strokes keep their width (non-scaling-stroke), and Chrome then
+    // measures dashes in screen pixels, ignoring pathLength: a dashed segment
+    // lands in the wrong place and repeats on wide sliders. Draw the segment
+    // itself there; only the knob arc uses dashes.
     const arc=(node:SVGPathElement,low:number,high:number)=>{
+      if(kind!=="knob"){set(node,"d",`M${low*100} 7H${Math.max(low,high)*100}`);return;}
       set(node,"stroke-dasharray",`${Math.max(0,high-low)*100} 100`);set(node,"stroke-dashoffset",String(-low*100));
     };
     let tip: HTMLDivElement | undefined;
