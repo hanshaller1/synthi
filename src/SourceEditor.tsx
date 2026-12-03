@@ -445,7 +445,10 @@ export default function SourceEditor({
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">
           <h3><SlidersHorizontal size={14} /> Character</h3>
-          {characterTools && <div className="module-actions">{characterTools}</div>}
+          <div className="module-actions">
+            {characterTools}
+            <PanelHelp panel="character" patch={p} />
+          </div>
         </div>
         <div className="character-content">
           {machine && <MachineCharacter {...machineEditor} />}

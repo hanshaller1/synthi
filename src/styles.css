@@ -1870,6 +1870,15 @@ h1 > i {
   background: color-mix(in srgb, var(--step-color) 8%, transparent);
   z-index: -1;
 }
+/* Dragging a note trig's velocity: the bar shows it clearly, the duration
+ * label gives way to the value. */
+.step.velocity-drag {
+  cursor: ns-resize;
+}
+.step.enabled.velocity-drag > b {
+  background: color-mix(in srgb, var(--step-color) 34%, transparent);
+  border-top: 1px solid var(--step-color);
+}
 .step.beat-start:not(.enabled) {
   border-left-color: #8b9281;
 }

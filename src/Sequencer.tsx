@@ -40,6 +40,9 @@ import type { TrackPlaybackState } from "./track-playback";
 
 /** One bar in sixty-fourth notes: the width of a step-sequencer page. */
 const BAR_UNITS = 64;
+/** Pixels of vertical drag on a note trig for its whole velocity range, and
+ * the movement after which a drag counts as vertical. */
+const VELOCITY_DRAG = 150, VELOCITY_THRESHOLD = 4;
 
 type TrackSwitch = "mute" | "solo";
 /** Track indices whose mute or solo is queued with Shift + click. */
@@ -148,23 +151,54 @@ export default function Sequencer(p: Props) {
   // Press on a step and drag sideways: every step passed in that row takes
   // the new state of the first one. The row is hit by x only, so the pointer
   // may drift up or down; a fast drag still fills the steps in between.
+  // Dragging a note trig up or down before leaving it sideways sets its
+  // velocity instead (VELOCITY_DRAG pixels for the full range, Shift: fine).
   const paint = useRef<{
     track: number;
+    index: number;
     row: HTMLElement;
     start: HTMLElement;
     on: boolean;
     x: number;
+    y: number;
     pointer: number;
     active: boolean;
+    /** Whether the step is a note trig, whose velocity a vertical drag sets. */
+    note: boolean;
+    /** The velocity while dragging it, unrounded. */
+    velocity?: number;
     done: Set<number>;
     select: () => void;
   } | null>(null);
   // Set after a drag, so the click that may follow does not toggle again.
   const painted = useRef(false);
+  /** The step whose velocity is being dragged: it shows the value. */
+  const [velocityStep, setVelocityStep] = useState<{ track: number; index: number } | null>(null);
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const drag = paint.current;
       if (!drag || event.pointerId !== drag.pointer) return;
+      const { project: current, onStep } = latest.current;
+      const pat = current.tracks[drag.track].patterns[current.activePattern];
+      if (drag.velocity === undefined && !drag.active && drag.note) {
+        const box = drag.start.getBoundingClientRect(), dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+        if (drag.start.isConnected && event.clientX >= box.left && event.clientX < box.right &&
+            Math.abs(dy) >= VELOCITY_THRESHOLD && Math.abs(dy) > Math.abs(dx) * 1.5) {
+          drag.velocity = pat.steps[drag.index].velocity;
+          drag.select();
+          try { drag.start.setPointerCapture(drag.pointer); } catch { /* The pointer is already gone. */ }
+          setVelocityStep({ track: drag.track, index: drag.index });
+        }
+      }
+      if (drag.velocity !== undefined) {
+        // Up raises the velocity; the change counts from the press.
+        const step = (event.clientY - drag.y) / (event.shiftKey ? VELOCITY_DRAG * 5 : VELOCITY_DRAG);
+        drag.y = event.clientY;
+        drag.velocity = Math.min(1, Math.max(.01, drag.velocity - step));
+        const velocity = Math.round(drag.velocity * 100) / 100;
+        if (pat.steps[drag.index].velocity !== velocity) onStep(drag.track, drag.index, { velocity });
+        return;
+      }
       const x = event.clientX;
       if (!drag.active) {
         const box = drag.start.getBoundingClientRect();
@@ -174,8 +208,6 @@ export default function Sequencer(p: Props) {
       }
       const low = Math.min(drag.x, x), high = Math.max(drag.x, x);
       drag.x = x;
-      const { project: current, onStep } = latest.current;
-      const pat = current.tracks[drag.track].patterns[current.activePattern];
       for (const button of drag.row.querySelectorAll<HTMLElement>("button[data-step]")) {
         const box = button.getBoundingClientRect();
         if (box.left > high || box.right <= low) continue;
@@ -189,7 +221,8 @@ export default function Sequencer(p: Props) {
       const drag = paint.current;
       if (!drag || (event instanceof PointerEvent && event.pointerId !== drag.pointer)) return;
       paint.current = null;
-      if (!drag.active) return;
+      if (drag.velocity !== undefined) setVelocityStep(null);
+      else if (!drag.active) return;
       painted.current = true;
       setTimeout(() => { painted.current = false; });
     };
@@ -887,14 +920,16 @@ export default function Sequencer(p: Props) {
                                 p.setStep(index);
                               };
                               const duration = stepLengthLabel(span, pat.division);
-                              const instructions = "Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks";
+                              const note = s.on && !s.trigless && index < pat.length;
+                              const dragging = velocityStep?.track === ti && velocityStep.index === index;
+                              const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks`;
                               return (
                                 <button
                                   key={index}
                                   style={{
                                     gridColumn: `${start - startUnit + 1} / span ${end - start}`,
                                   }}
-                                  className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""}`}
+                                  className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${dragging ? "velocity-drag" : ""}`}
                                   aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
                                   aria-pressed={s.on}
                                   title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
@@ -905,12 +940,15 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                                     if (e.button !== 0 || !e.isPrimary || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || index >= pat.length) return;
                                     paint.current = {
                                       track: ti,
+                                      index,
                                       row: e.currentTarget.parentElement as HTMLElement,
                                       start: e.currentTarget,
                                       on: !s.on,
                                       x: e.clientX,
+                                      y: e.clientY,
                                       pointer: e.pointerId,
                                       active: false,
+                                      note,
                                       done: new Set(),
                                       select: selectStep,
                                     };
@@ -939,7 +977,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                                   </>}
                                   {s.on && !s.trigless && <>
                                     <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
-                                    <span className="step-duration">{duration}</span>
+                                    <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
                                     {hasLock && <i className="step-lock" />}
                                     {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
                                     {s.retrig > 1 && <em>{"ı".repeat(s.retrig)}</em>}

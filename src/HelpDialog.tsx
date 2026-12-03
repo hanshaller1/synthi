@@ -17,7 +17,7 @@ import {
 } from "./help-content";
 import type { HelpItem, HelpSection } from "./help-content";
 
-type Panel = "source" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation";
+type Panel = "source" | "character" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation";
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -49,7 +49,9 @@ function controlDetail(id: Param): string | undefined {
   return `${format(def.range[0])} … ${format(def.range[1])}`;
 }
 
-function machineSections(p: Patch): Section[] {
+/** The sections of one column of the sound source: the machine or synth
+ * column with the voice block, or the Character column. */
+function machineSections(p: Patch, column: "source" | "character"): Section[] {
   const source = modulationTargetCategories(p).categories[0];
   const machine = isMachine(p);
   const shorts = new Map<string, string>();
@@ -69,11 +71,11 @@ function machineSections(p: Patch): Section[] {
       detail: machine ? controlDetail(id as Param) : undefined,
     };
   };
-  const sections: Section[] = source.sections.map((s, i) => ({
-    title: isSourceColumnSection(p, s.label, i) ? s.label === "Machine" || !s.label ? "Machine" : s.label : `Character · ${s.label ?? source.short}`,
+  const sections: Section[] = source.sections.flatMap((s, i) => isSourceColumnSection(p, s.label, i) !== (column === "source") ? [] : [{
+    title: column === "character" ? s.label ?? source.short : s.label === "Machine" || !s.label ? "Machine" : s.label,
     items: s.targets.map(item),
-  }));
-  if (hasElektronVoiceExtras(p)) sections.push({
+  }]);
+  if (column === "source" && hasElektronVoiceExtras(p)) sections.push({
     title: "Voice",
     intro: "Der Block unter den Machine-Reglern wirkt in jeder Engine.",
     items: VOICE_TERMS,
@@ -100,7 +102,7 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
   </section>)}</>;
 }
 
-const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation" };
+const TITLES: Record<Panel, string> = { source: "Machine", character: "Character", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation" };
 
 function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "filter") return <>
@@ -119,13 +121,23 @@ function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
     <p className="help-lead">Der Amplifier bestimmt Lautstärkeverlauf, Pegel, Stereoposition und Transponierung des Tracks. Er sitzt am Ende der Stimme, nach Klangquelle und Filter.</p>
     <HelpList sections={[...AMP_HELP, { title: "Bedienung", items: CONTROL_HELP }]} />
   </>;
+  if (panel === "character") {
+    const sections = machineSections(patch, "character");
+    return <>
+      <p className="help-lead">Das Character-Panel enthält die weiteren Einstellungen der gewählten Engine bzw. Machine, teils in Tabs oder aufklappbaren Abschnitten. Die Liste folgt ihrer Reihenfolge und zeigt nur, was bei der aktuellen Auswahl sichtbar ist. Die Klangquelle links hat ihre eigene Hilfe.</p>
+      <HelpList sections={[
+        ...(sections.length ? sections : [{ title: "Character", intro: "Bei dieser Auswahl hat das Character-Panel keine Regler.", items: [] }]),
+        { title: "Bedienung", items: CONTROL_HELP },
+      ]} />
+    </>;
+  }
   const intro = machineIntro(patch);
   return <>
     <p className="help-lead">{intro.text}</p>
     {intro.machine && <p className="help-lead"><b>{intro.name}:</b> {intro.machine}</p>}
     <HelpList sections={[
-      { title: "Panel", intro: `${MACHINE_PANEL[patch.engine]} Die Engine wählst du im Synthesizer-Kopf. Weitere Einstellungen stehen im Character-Panel, teils in Tabs oder aufklappbaren Abschnitten; die Liste unten folgt ihrer Reihenfolge und zeigt nur, was bei der aktuellen Auswahl sichtbar ist.`, items: [] },
-      ...machineSections(patch),
+      { title: "Panel", intro: `${MACHINE_PANEL[patch.engine]} Die Engine wählst du im Synthesizer-Kopf. Weitere Einstellungen stehen im Character-Panel, das sein eigenes ? hat. Die Liste unten folgt der Reihenfolge des Panels und zeigt nur, was bei der aktuellen Auswahl sichtbar ist.`, items: [] },
+      ...machineSections(patch, "source"),
       { title: "Bedienung", items: CONTROL_HELP },
     ]} />
   </>;
@@ -136,7 +148,7 @@ export function PanelHelp({ panel, patch }: { panel: Panel; patch: Patch }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const title = TITLES[panel];
-  const intro = panel === "source" ? machineIntro(patch) : undefined;
+  const intro = panel === "source" || panel === "character" ? machineIntro(patch) : undefined;
   return <>
     <button type="button" className="panel-help" aria-label={`Hilfe: ${title}`} title={`Hilfe: ${title}`} onClick={() => setOpen(true)}>?</button>
     {open && createPortal(
