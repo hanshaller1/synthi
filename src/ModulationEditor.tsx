@@ -408,6 +408,25 @@ export default function ModulationEditor({
               (l.fade ?? 0) +
               (l.fadeOut ?? 0) +
               2 / Math.max(0.02, rate);
+          const selects = [
+            "shape",
+            "mode",
+            "sync",
+            "polarity",
+            ...(l.sync ? ["division"] : []),
+            ...((l.shape === "random" || l.shape === "smooth") && l.mode !== "free" && l.mode !== "hold" ? ["randomRepeat"] : []),
+          ] as LfoField[];
+          const knobs = [
+            ...(l.sync ? [] : ["rate"]),
+            "depth",
+            "phase",
+            "delay",
+            "fade",
+            "fadeOut",
+            "skew",
+            "slew",
+            "pulseWidth",
+          ] as LfoField[];
           return (
             <section key={index} className="module lfo-module">
               <div className="module-title">
@@ -421,52 +440,41 @@ export default function ModulationEditor({
                     : `${l.rate.toFixed(2)} Hz`}
                 </span>
               </div>
-              <svg
-                className="waveform lfo-waveform"
-                viewBox="0 0 240 70"
-                role="img"
-                aria-label={`LFO ${index + 1}: ${l.mode.toUpperCase()}, Start Phase ${l.phase ?? 0} Grad, Fade In ${l.fade ?? 0} Sekunden, Fade Out ${l.fadeOut ?? 0} Sekunden`}
-              >
-                <path
-                  d={Array.from(
-                    { length: 241 },
-                    (_, i) =>
-                      `${i ? "L" : "M"}${i},${35 - lfoPreviewValue(l, tempo, 0, (i / 240) * span, index, span - (l.fadeOut ?? 0) - 1 / Math.max(0.02, rate)) * l.depth * 27}`,
-                  ).join(" ")}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                />
-                <line
-                  x1="0"
-                  x2="240"
-                  y1="35"
-                  y2="35"
-                  stroke="currentColor"
-                  opacity=".2"
-                />
-              </svg>
-              <div className="mod-select-grid">
-                {(["shape", "mode", "sync", "polarity", ...(l.sync ? ["division"] : []), ...((l.shape === "random" || l.shape === "smooth") && l.mode !== "free" && l.mode !== "hold" ? ["randomRepeat"] : [])] as LfoField[]).map(
-                  (key) => control(lfoId(index, key), LFO_FIELDS[key].label),
-                )}
+              {/* A narrow waveform on the left, the selects beside it in rows of three. */}
+              <div className="lfo-head">
+                <svg
+                  className="waveform lfo-waveform"
+                  viewBox="0 0 240 70"
+                  role="img"
+                  aria-label={`LFO ${index + 1}: ${l.mode.toUpperCase()}, Start Phase ${l.phase ?? 0} Grad, Fade In ${l.fade ?? 0} Sekunden, Fade Out ${l.fadeOut ?? 0} Sekunden`}
+                >
+                  <path
+                    d={Array.from(
+                      { length: 241 },
+                      (_, i) =>
+                        `${i ? "L" : "M"}${i},${35 - lfoPreviewValue(l, tempo, 0, (i / 240) * span, index, span - (l.fadeOut ?? 0) - 1 / Math.max(0.02, rate)) * l.depth * 27}`,
+                    ).join(" ")}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  />
+                  <line
+                    x1="0"
+                    x2="240"
+                    y1="35"
+                    y2="35"
+                    stroke="currentColor"
+                    opacity=".2"
+                  />
+                </svg>
+                <div className="mod-select-grid">
+                  {selects.map((key) => control(lfoId(index, key), LFO_FIELDS[key].label))}
+                </div>
               </div>
-              <div className="knob-grid mod-knob-grid">
-                {(
-                  [
-                    ...(l.sync ? [] : ["rate"]),
-                    "depth",
-                    "phase",
-                    "delay",
-                    "fade",
-                    "fadeOut",
-                    "skew",
-                    "slew",
-                    "pulseWidth",
-                  ] as LfoField[]
-                ).map((key) =>
-                  control(lfoId(index, key), LFO_FIELDS[key].label),
-                )}
+              {/* Nine knobs (free-running rate shown) go four over five, so
+                  Pulse width never sits alone in a third row. */}
+              <div className={`knob-grid mod-knob-grid${knobs.length > 8 ? " lfo-knobs-four-five" : ""}`}>
+                {knobs.map((key) => control(lfoId(index, key), LFO_FIELDS[key].label))}
               </div>
               {routes("compact", [`lfo${index + 1}` as ModSource], "+ Ziel")}
             </section>

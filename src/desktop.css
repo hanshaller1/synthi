@@ -139,6 +139,19 @@ body, #root { overflow: hidden; }
 .studio-viewport .modulation-layout .lfo-module .waveform { min-height: 70px; height: 90px; flex: 0 0 90px; margin: 0 0 14px; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); padding: 8px; color: #b5c49e; }
 .studio-viewport .modulation-layout .lfo-module .knob { width: 48px; height: 48px; }
 .studio-viewport .modulation-layout .lfo-module .knob-label { font-size: 11px; }
+/* LFO head: a narrower waveform on the left, the selects beside it in two
+   rows of at most three. The waveform takes the height of both rows. */
+.studio-viewport .modulation-layout .lfo-head { display: grid; grid-template-columns: minmax(96px, .8fr) minmax(0, 2.2fr); gap: 10px; align-items: stretch; flex-shrink: 0; }
+.studio-viewport .modulation-layout .lfo-head > .waveform { width: 100%; height: auto; min-height: 70px; flex: none; margin: 0; }
+.studio-viewport .modulation-layout .lfo-head > .mod-select-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start; }
+.studio-viewport .modulation-layout .lfo-head .mod-field > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Narrow padding so "triangle" or "Unipolar" still fit at 1280 px. */
+.studio-viewport .modulation-layout .lfo-head .select-wrap select { padding: 5px 16px 5px 5px; text-overflow: ellipsis; }
+.studio-viewport .modulation-layout .lfo-head .select-wrap > svg { right: 4px; }
+/* Nine knobs: four in the first row, five in the second (20 = 4 × 5 tracks). */
+.studio-viewport .instrument .knob-grid.lfo-knobs-four-five { grid-template-columns: repeat(20, minmax(0, 1fr)); }
+.studio-viewport .instrument .knob-grid.lfo-knobs-four-five > .knob-control { grid-column: auto / span 5; }
+.studio-viewport .instrument .knob-grid.lfo-knobs-four-five > .knob-control:nth-child(n + 5) { grid-column: auto / span 4; }
 .studio-viewport .modulation-layout .matrix-heading,
 .studio-viewport .modulation-layout .matrix-row { grid-template-columns: minmax(85px, 1fr) 10px minmax(90px, 1.1fr) minmax(75px, .9fr) 22px; }
 .studio-viewport .modulation-layout .matrix-row { display: grid; flex-shrink: 0; margin-bottom: 9px; }

@@ -382,7 +382,7 @@
 .studio-viewport .twin-sample .upload { flex: 0 0 30px; height: 28px; padding: 0; justify-content: center; }
 
 /* Voice block: noise, unison voices and spread in four compact rows. */
-.voice-block { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid #4a5245; flex-shrink: 0; }
+.voice-block { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid #4a5245; flex-shrink: 0; }
 .voice-range { display: grid; grid-template-columns: 48px minmax(0, 1fr) 42px; align-items: center; gap: 8px; min-height: 22px; color: #a5b298; font: 9px var(--mono); letter-spacing: .5px; }
 .voice-range output { text-align: right; color: #a8b29c; font: 9px var(--mono); }
 .voice-range .parameter-slider { min-width: 0; }
