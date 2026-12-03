@@ -402,6 +402,30 @@ export default function Sequencer(p: Props) {
           ))}
         </Select>
       </label>
+      <div className="step-trig-kind" role="group" aria-label="Trig-Art">
+        TRIG
+        <span>
+          <button
+            type="button"
+            className={`small-button ${step.trigless ? "on" : ""}`}
+            aria-pressed={step.trigless}
+            title="Lock-Trig: spielt keine Note. Die Parameter-Locks des Steps wirken an seiner Position bis zum nächsten Step auf Track-FX und auf noch klingende Stimmen."
+            onClick={() => change(step.trigless ? { trigless: false, slide: false } : { trigless: true, on: true })}
+          >
+            LOCK
+          </button>
+          <button
+            type="button"
+            className={`small-button ${step.slide ? "on" : ""}`}
+            aria-pressed={step.slide}
+            disabled={!step.trigless}
+            title="Slide (nur Lock-Trigs): Die gelockten Werte gleiten über die Länge des Steps vom vorherigen Wert zum Ziel."
+            onClick={() => change({ slide: !step.slide })}
+          >
+            SLIDE
+          </button>
+        </span>
+      </div>
       <button
         className={`lock-mode ${p.lockMode ? "active" : ""}`}
         onClick={() => p.setLockMode(!p.lockMode)}
@@ -818,10 +842,11 @@ export default function Sequencer(p: Props) {
                                   style={{
                                     gridColumn: `${start - startUnit + 1} / span ${end - start}`,
                                   }}
-                                  className={`step ${s.on ? "enabled" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""}`}
-                                  aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
+                                  className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""}`}
+                                  aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
                                   aria-pressed={s.on}
-                                  title={s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
+                                  title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
+${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
                                   data-step={index}
                                   onPointerDown={(e) => {
                                     painted.current = false;
@@ -854,7 +879,13 @@ export default function Sequencer(p: Props) {
                                     setEditorOpen(true);
                                   }}
                                 >
-                                  {s.on && <>
+                                  {s.on && s.trigless && <>
+                                    <span className="step-note">{s.slide ? "SLIDE" : "LOCK"}</span>
+                                    <span className="step-duration">{duration}</span>
+                                    {hasLock && <i className="step-lock" />}
+                                    {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
+                                  </>}
+                                  {s.on && !s.trigless && <>
                                     <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
                                     <span className="step-duration">{duration}</span>
                                     {hasLock && <i className="step-lock" />}

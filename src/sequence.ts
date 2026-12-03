@@ -13,7 +13,7 @@ export const makeNote = (start = 0, note = 60, duration = 1): PianoNote => ({
 export function stepsToNotes(pattern: Pattern): PianoNote[] {
   return patternTimeline(pattern, true).flatMap(({ index, span }) => {
     const s = pattern.steps[index];
-    if (!s.on) return [];
+    if (!s.on || s.trigless) return [];
     return Array.from({ length: s.retrig }, (_, r) => CHORDS[s.chord].map((offset, c): PianoNote => ({
       id: `step-${index}-${r}-${c}`, group: `step-${index}`,
       start: index + r * span / s.retrig,
@@ -44,7 +44,7 @@ export function matchesSteps(pattern: Pattern) {
 export function notesToSteps(pattern: Pattern): { steps?: Step[]; reason?: string } {
   if (matchesSteps(pattern)) return { steps: clone(pattern.steps) };
   if (pattern.direction !== "forward") return { reason: "Bearbeitete Piano-Roll-Noten mit dieser Abspielrichtung lassen sich nicht verlustfrei zurückwandeln." };
-  const steps = pattern.steps.map((s) => ({ ...clone(s), on: false, span: 1 }));
+  const steps = pattern.steps.map((s) => ({ ...clone(s), on: false, span: 1, trigless: false, slide: false }));
   const groups = new Map<number, PianoNote[]>();
   for (const n of pattern.notes) {
     if (Math.abs(n.start - Math.round(n.start)) > 1e-8)
@@ -80,7 +80,9 @@ export type SequenceNote = {
   note: number; velocity: number; offset: number; duration: number;
   locks: Partial<Numbers>;
 };
-export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean };
+/** `locks`: the locks of a lock trig (trigless step) that passed its
+ * condition, applied at the grid point; `slide`: they glide over the step. */
+export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean; locks?: Partial<Numbers>; slide?: boolean };
 export type ChanceState = Map<string, { cycle: number; trigger: boolean }>;
 /** A note pulled ahead of its grid point has already applied its locks to the
  * track (effects, pan, track LFOs). The grid point keeps those locks instead
@@ -96,6 +98,10 @@ export function sequenceFrame(track: Track, pattern: Pattern, position: number, 
     const { index, span, advance, cycle, trigger } = playbackStep(pattern, position);
     const s = pattern.steps[index], offset = swingOffset(position + s.micro * span, pattern.division, swing) + s.micro * span;
     const notes: SequenceNote[] = [];
+    if (trigger && s.trigless) {
+      const locks = Object.keys(s.locks).length && shouldTrigger(s, cycle, fill) ? s.locks : undefined;
+      return { index, cycle, advance, offset, notes, trigger, locks, slide: !!locks && s.slide };
+    }
     if (trigger && shouldTrigger(s, cycle, fill))
       for (let r = 0; r < s.retrig; r++) for (const off of CHORDS[s.chord])
         notes.push({ note: clamp(s.note + off, 0, 127), velocity: s.velocity,
@@ -125,7 +131,7 @@ export type MigrationReport = { dropped: number; timing: number; lengths: number
 export function migrateToSteps(pattern: Pattern, swing: Swing = {amount:0,resolution:16}): { steps: Step[]; report: MigrationReport } {
   const exact = notesToSteps(pattern), report: MigrationReport = { dropped: 0, timing: 0, lengths: 0, expression: 0 };
   if (exact.steps) return { steps: exact.steps, report };
-  const steps = pattern.steps.map((s) => ({ ...clone(s), on: false, span: 1 }));
+  const steps = pattern.steps.map((s) => ({ ...clone(s), on: false, span: 1, trigless: false, slide: false }));
   const buckets = new Map<number, PianoNote[]>();
   for (const n of pattern.notes) {
     const slot = clamp(Math.round(n.start + n.micro), 0, MAX_STEPS - 1);

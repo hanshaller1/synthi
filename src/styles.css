@@ -1822,6 +1822,32 @@ h1 > i {
 .step.outside {
   opacity: 0.25;
 }
+/* Lock trig: an outlined step without the velocity fill of a note. */
+.step.enabled.trigless {
+  background: color-mix(in srgb, var(--step-color) 12%, #262b25);
+  border-style: dashed;
+}
+.step.enabled.trigless:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--step-color) 22%, #262b25);
+}
+.step-trig-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font: 5px var(--mono);
+  color: #8f9d85;
+  letter-spacing: 0.7px;
+  flex: 1;
+  min-width: 0;
+}
+.step-trig-kind > span {
+  display: flex;
+  gap: 4px;
+}
+.step-trig-kind button:disabled {
+  opacity: 0.4;
+}
 .step-lock {
   position: absolute;
   right: 3px;

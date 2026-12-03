@@ -554,6 +554,9 @@
 .studio-viewport .step-editor-label {
   display: none;
 }
+.studio-viewport .step-editor > .step-trig-kind {
+  font-size: 9px;
+}
 .studio-viewport .step-editor > label > output {
   font-size: 9px;
 }
@@ -578,6 +581,9 @@
   min-height: 54px;
   max-width: none;
   width: 100%;
+}
+.studio-viewport .modal .step-editor > .step-trig-kind {
+  min-height: 54px;
 }
 .studio-viewport .modal .step-editor .lock-mode {
   align-self: end;

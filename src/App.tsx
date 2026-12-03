@@ -581,7 +581,7 @@ export default function App() {
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === p.activePattern ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
             const head = headsRef.current[which], entry = stepAtPosition(pat, (head < 0 ? selectedStep : head) % pat.length);
-            changeStep(which, entry.index, { on: true, note, velocity });
+            changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity });
             if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
           }
         }

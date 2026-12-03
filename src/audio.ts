@@ -10,14 +10,14 @@ import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { EngineSource } from "./engine-worklet";
-import { DRUM_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
+import { DRUM_DISCRETE, ENGINE_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection } from "./engine-config";
 import { kickDuration } from "./kick-config";
 import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
 import { ELEKTRON_DISCRETE, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
-import { FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
+import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
 import { FmSource } from "./fm-worklet";
 import { FM_KEYS, FM_TARGETS, migrateFmLocks } from "./fm-config";
 import { earlyLocks, sequenceFrame } from "./sequence";
@@ -146,6 +146,31 @@ function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   byVersion.set(version, policy);
   return policy;
 }
+/** Parameters a slide moves gradually: continuous numbers, never choices,
+ * whole-number settings or values sampled only when a note starts. */
+const SLIDE_STEPPED = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, ...DRUM_DISCRETE, ...ELEKTRON_DISCRETE]);
+const slides = (id: string) => {
+  const meta = PARAMETER_REGISTRY[id as Param];
+  return !!meta && !meta.options && !meta.trigger && !SLIDE_STEPPED.has(id) && !/^fm\d(Wave|Mode)$/.test(id);
+};
+/** The parameters whose values differ between two patches. */
+function patchDifferences(a: Patch, b: Patch) {
+  return Object.keys(PARAMS).filter((id) => getParameter(a, id) !== getParameter(b, id));
+}
+/** `to`, with the sliding parameters at `x` (0…1) of the way from `from`;
+ * log-scaled ones move evenly in octaves or decades. */
+function slidePatch(from: Patch, to: Patch, keys: readonly string[], x: number): Patch {
+  const values: Partial<Numbers> = {};
+  for (const id of keys) {
+    if (!slides(id)) continue;
+    const a = getParameter(from, id), b = getParameter(to, id);
+    values[id as Param] = PARAMETER_REGISTRY[id as Param].scale === "log" && a > 0 && b > 0 ? a * (b / a) ** x : a + (b - a) * x;
+  }
+  return setParameters(to, values);
+}
+/** Slide sub-steps: at least 12 ms apart, at most 16 per step. */
+const slideSteps = (seconds: number) => Math.max(1, Math.min(16, Math.floor(seconds / .012)));
+
 /** Voice limits, including voices in their release phase. */
 export const MAX_TRACK_VOICES = 8;
 export const MAX_VOICES = 24;
@@ -671,6 +696,88 @@ export class SynthEngine {
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
     b.scheduleEffects(patch, when);
+  }
+  /** Voices a lock trig changed, per track, with the patch last applied. */
+  private stepLocked = new Map<number, Map<Voice, Patch>>();
+  /** What the last grid point applied to each track: where a slide starts. */
+  private headPatches = new Map<number, Patch>();
+  /** A grid point of a track: until the next one, the track (effects, pan,
+   * track LFOs) takes `patch`, the base patch or the locks of a lock trig or
+   * of a note pulled ahead. A lock trig (`lockTrig`) also moves the voices
+   * still sounding, each to its own trig patch with these locks, so a voice
+   * keeps the locks it was triggered with; the next grid point returns them.
+   * With `slideUntil` the values glide there over the step instead. The
+   * sequencer and the WAV export both call this. */
+  scheduleHead(track: number, patch: Patch, at: number, lockTrig?: { locks: Partial<Numbers>; slideUntil?: number }) {
+    const from = this.headPatches.get(track) ?? patch, until = lockTrig?.slideUntil;
+    const count = until !== undefined && until > at ? slideSteps(until - at) : 0;
+    const time = (i: number) => at + (until! - at) * (i - 1) / count;
+    if (count) {
+      const keys = patchDifferences(from, patch);
+      for (let i = 1; i <= count; i++) this.scheduleTrack(track, slidePatch(from, patch, keys, i / count), time(i));
+    } else this.scheduleTrack(track, patch, at);
+    this.headPatches.set(track, patch);
+    const locked = this.stepLocked.get(track) ?? new Map<Voice, Patch>();
+    if (!lockTrig && !locked.size) return;
+    this.stepLocked.set(track, locked);
+    if (this.filtersReady && patch.voiceMode === "para") {
+      const bus = this.buses[track], steps = count || 1;
+      const keys = patchDifferences(from, patch);
+      for (let i = 1, previous = from; i <= steps; i++) {
+        const next = count ? slidePatch(from, patch, keys, i / count) : patch, t = count ? time(i) : at;
+        bus.paraFilter.update(next, previous, t);
+        bus.paraFilter.frequency.cancelScheduledValues(t);
+        bus.paraFilter.frequency.setTargetAtTime(next.cutoff, t, .025);
+        bus.paraFilter.Q.cancelScheduledValues(t);
+        bus.paraFilter.Q.setTargetAtTime(next.resonance, t, .025);
+        previous = next;
+      }
+    }
+    for (const voice of this.voices) {
+      if (voice.track !== track || voice.time > at || voice.end <= at || !lockTrig && !locked.has(voice)) continue;
+      const current = locked.get(voice) ?? voice.basePatch;
+      const target = lockTrig ? lockedPatch(voice.basePatch, lockTrig.locks) : voice.basePatch;
+      const keys = patchDifferences(current, target);
+      if (keys.length) {
+        if (count) for (let i = 1, previous = current; i <= count; i++) {
+          const next = slidePatch(current, target, keys, i / count);
+          this.lockVoice(voice, next, previous, keys, time(i));
+          previous = next;
+        }
+        else this.lockVoice(voice, target, current, keys, at);
+      }
+      if (lockTrig) locked.set(voice, target); else locked.delete(voice);
+    }
+  }
+  /** Applies a lock trig's values to one sounding voice at `t`, like a live
+   * edit (see updateTrack), without changing the track or the voice's own
+   * trig patch. `keys`: the parameters that may differ. */
+  private lockVoice(voice: Voice, next: Patch, previous: Patch, keys: readonly string[], t: number) {
+    const held = voice.time <= t && voice.releaseAt > t;
+    if (held) {
+      voice.updateFilter(next, previous, t);
+      if (voice.patch.voiceMode !== "para" && previous.cutoff !== next.cutoff) {
+        voice.filter.frequency.cancelScheduledValues(t);
+        voice.filter.frequency.setTargetAtTime(next.cutoff, t, 0.025);
+      }
+      if (voice.patch.voiceMode !== "para" && previous.resonance !== next.resonance) {
+        voice.filter.Q.cancelScheduledValues(t);
+        voice.filter.Q.setTargetAtTime(next.resonance, t, 0.025);
+      }
+    }
+    if (previous.level !== next.level) voice.updateLevel(next.level, t);
+    if (voice.patch.modVersion === 2 && previous.pan !== next.pan) { voice.panner.pan.cancelScheduledValues(t); voice.panner.pan.setTargetAtTime(next.pan, t, .02); }
+    if (held) { voice.updateFm(next, previous, t); voice.updateBases(next, previous, t); }
+    if (voice.modulator || voice.control || voice.modulationPatch.mods.length) {
+      const edits = Object.fromEntries(keys.filter((id) => !PARAMETER_REGISTRY[id as Param].trigger && (voice.releaseAt > t || PARAMETER_REGISTRY[id as Param].scope !== "voice" || id === "level" || id === "pan"))
+        .map((id) => [id, getParameter(next, id)]));
+      if (!Object.keys(edits).length) return;
+      const base = setParameters(voice.modulationPatch, edits);
+      if (!voice.modulator) voice.updateNative?.(base, t);
+      if (voice.modulator) { voice.extendModulation?.(base); voice.modulator.update(base, t); }
+      else voice.control?.update(base, t);
+      voice.modulationPatch = base;
+    }
   }
   scheduleLfoParameters(track:number,patch:Patch,when:number){this.lfoClocks.get(track)?.update(patch,when,true);}
   private builtin(id: string) {
@@ -2393,8 +2500,8 @@ export class SynthEngine {
   panic(track?: number) {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.panic(this.context.currentTime);}
     const now = this.context.currentTime;
-    if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); }
-    else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); }
+    if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); this.stepLocked.clear(); this.headPatches.clear(); }
+    else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); this.stepLocked.delete(track); this.headPatches.delete(track); }
     // Planned ducking of the stopped tracks ends; they return to full level.
     for (const [target] of this.duckTimes) {
       if (track !== undefined && target !== track) continue;
@@ -2481,7 +2588,9 @@ type ScheduledNote = {
    * switching an effect off) are not undone by notes planned before them. */
   locks?: Partial<Numbers>;
 };
-type PendingEvent = { at: number; nominalAt?:number; track: number; patch: Patch; configure?: boolean; locks?: Partial<Numbers>; note?: ScheduledNote; head?: StepEvent };
+/** `lockTrig`: the grid point's locks belong to a lock trig, `slide`: they
+ * glide until this time. `grid`: a grid point in the WAV export. */
+type PendingEvent = { at: number; nominalAt?:number; track: number; patch: Patch; configure?: boolean; locks?: Partial<Numbers>; lockTrig?: boolean; slide?: number; grid?: boolean; note?: ScheduledNote; head?: StepEvent };
 export class Transport {
   private timer: number | undefined;
   private tick = 0;
@@ -2631,7 +2740,8 @@ export class Transport {
         cursor.position += frame.advance;
         cursor.next += 32 / pattern.division * frame.advance;
         // The playhead follows the grid; microtiming belongs to notes, not the clock.
-        this.pending.push({ at: baseTime, track: track.id, patch: track.patch, configure: frame.trigger, locks: earlyLocks(frame.notes),
+        this.pending.push({ at: baseTime, track: track.id, patch: track.patch, configure: frame.trigger, locks: frame.locks ?? earlyLocks(frame.notes),
+          lockTrig: !!frame.locks, slide: frame.slide ? baseTime + duration * frame.advance : undefined,
           head: { track: track.id, step: frame.index, cycle: frame.cycle, time: baseTime } });
         const frames = this.positions.get(track.id) ?? [];
         frames.push({ step: track.mode === "piano" && pattern.direction !== "random" ? stepIndex(position, pattern.length, pattern.direction) : frame.index,
@@ -2657,7 +2767,8 @@ export class Transport {
       const at = Math.max(now, event.at);
       if (event.head) {
         this.uiQueue.push(event.head);
-        if (event.configure) this.engine.scheduleTrack(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at);
+        if (event.configure) this.engine.scheduleHead(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at,
+          event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
       }
       // Mute stops a track's trigs. A track that is silent only because another
       // track is soloed still plays its layers and chokes, see play().
@@ -2764,7 +2875,11 @@ export async function renderProject(
     while (tick < ticks) {
       const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance);
       const unit = quarter * 4 / pat.division, baseTime = tick * quarter / 8;
-      if (frame.trigger) { const locks = earlyLocks(frame.notes); events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch }); }
+      if (frame.trigger) {
+        const locks = frame.locks ?? earlyLocks(frame.notes);
+        events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch, grid: true, locks,
+          lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
+      }
       position += frame.advance;
       tick += 32 / pat.division * frame.advance;
       for (const n of frame.notes) {
@@ -2841,7 +2956,8 @@ export async function renderProject(
     // to later notes before any offline voice generates its future grain plan.
     for(const event of events)engine.scheduleLfoParameters(event.track,event.patch,event.at);
     for (const event of events) {
-      engine.scheduleTrack(event.track, event.patch, event.at);
+      if (event.grid) engine.scheduleHead(event.track, event.patch, event.at, event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
+      else engine.scheduleTrack(event.track, event.patch, event.at);
       const n = event.note;
       if (n) engine.trigger(n.track, n.note, n.velocity, n.patch, n.at, n.gate);
     }

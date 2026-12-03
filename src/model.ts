@@ -438,6 +438,12 @@ export type Step = {
   retrig: number;
   condition: Condition;
   locks: Partial<Numbers>;
+  /** Lock trig: an enabled step that plays no note. At its grid point its
+   * locks apply to the track and to the voices still sounding, until the
+   * next step. */
+  trigless: boolean;
+  /** Trigless only: the locked values glide there over the step. */
+  slide: boolean;
 };
 export const CHORDS: Record<Step["chord"], number[]> = {
   single: [0],
@@ -828,6 +834,8 @@ export const makeStep = (): Step => ({
   retrig: 1,
   condition: "always",
   locks: {},
+  trigless: false,
+  slide: false,
 });
 export const makePattern = (): Pattern => ({
   swingMode: "global", swing: 0.12, swingResolution: 16,
@@ -1430,6 +1438,8 @@ function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
     s.probability = num(q.probability, 0, 1, 1);
     s.micro = num(q.micro, -0.45, 0.45, 0);
     s.retrig = Math.round(num(q.retrig, 1, 8, 1));
+    s.trigless = q.trigless === true;
+    s.slide = s.trigless && q.slide === true;
     if (typeof q.chord === "string" && Object.hasOwn(CHORDS, q.chord))
       s.chord = q.chord as Step["chord"];
     if (
