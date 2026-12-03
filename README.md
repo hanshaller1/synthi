@@ -314,8 +314,10 @@ Das dritte Hauptregister bearbeitet den gesamten Stereo-Bus. **MASTER FX ON / BY
 - **Equalizer:** umschaltbar zwischen 2-Band (Low-/High-Shelf), 3-Band (Low-Shelf, Mitten-Bell, High-Shelf) und 8-Band (63 Hz bis 8 kHz). Jeder Modus behält seine eigenen Gain-Werte; Doppelklick auf einen Fader setzt ihn auf 0 dB.
 - **Dynamics / Stereo:** Glue-Kompressor mit Threshold, Ratio, Attack, Release und Makeup. Stereo-Breite von Mono (0 %) über unverändertes Stereo (100 %) bis erweiterte Seitenanteile (200 %).
 - **Space:** separat schaltbares Ping-pong-Delay und Stereo-Hall.
+- **Output · Mono-Bass:** legt alles unterhalb der Trennfrequenz (40–300 Hz, Linkwitz-Riley-Weiche) in die Mitte, auch den Bass aus Echo und Hall.
+- **Output · Limiter:** True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. **Gain** hebt den Pegel vor dem Limiter an (Standard +3 dB), **Ceiling** begrenzt die Spitzen in dBTP (Standard −1), **Release** bestimmt die Rückstellzeit. Ohne AudioWorklet arbeitet stattdessen der frühere Kompressor-Limiter mit festen Werten.
 
-Signalweg: Track-Summe → Drive → EQ → Kompressor → Stereo-Breite → Delay → Hall → Master-Pegel → Limiter. Master-Einstellungen werden mit dem Projekt gespeichert und beim WAV-Export berücksichtigt.
+Signalweg: Track-Summe → Drive → EQ → Kompressor → Stereo-Breite → Delay → Hall → Mono-Bass → Master-Pegel → Limiter. Master-Einstellungen werden mit dem Projekt gespeichert und beim WAV-Export berücksichtigt.
 
 ## MIDI und Keyboard
 

@@ -4,6 +4,7 @@ import {
   SlidersHorizontal,
   Waves,
   AudioLines,
+  Gauge,
 } from "lucide-react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
 import { HEAT_MODES, makeMasterFx } from "./model";
@@ -29,7 +30,8 @@ export default function MasterFX({
       | "eqEnabled"
       | "compressorEnabled"
       | "delayEnabled"
-      | "reverbEnabled",
+      | "reverbEnabled"
+      | "monoBassEnabled",
     label: string,
   ) => (
     <button
@@ -334,6 +336,38 @@ export default function MasterFX({
                 {knob("reverb", "Mix", 0, 1)}
               </div>
             </section>
+        </section>
+        <section className="module master-module master-space master-output">
+          <div className="module-title">
+            <h3><Gauge size={12} aria-hidden="true" /> Output</h3>
+          </div>
+            <section>
+              <div className="master-section-title">
+                <h3>Mono-Bass</h3>
+                {toggle("monoBassEnabled", "Mono-Bass")}
+              </div>
+              <p className="master-description">
+                Legt alles unter der Trennfrequenz in die Mitte, auch den Bass
+                aus Echo und Hall.
+              </p>
+              <div className="master-knobs">
+                {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
+              </div>
+            </section>
+            <section>
+              <div className="master-section-title">
+                <h3>Limiter</h3>
+                <span className="tag">TRUE PEAK</span>
+              </div>
+              <p className="master-description">
+                Bleibt auch bei BYPASS ALL aktiv und schützt den Ausgang.
+              </p>
+              <div className="master-knobs">
+                {knob("limiterGain", "Gain", 0, 12, db)}
+                {knob("limiterCeiling", "Ceiling", -12, 0, (v) => `${v.toFixed(1)} dBTP`)}
+                {knob("limiterRelease", "Release", 0.01, 1, formatTime, true)}
+              </div>
+            </section>
             <MasterScope title="Ausgang · Limiter" note="nach dem Limiter · dBFS">
               <LevelMeters taps={taps} label="Ausgangspegel links und rechts nach dem Limiter und dessen Gain Reduction"
                 rows={[
@@ -345,7 +379,7 @@ export default function MasterFX({
         </section>
       </div>
       <footer className="master-chain">
-        DRIVE → EQ → COMPRESSOR → STEREO → DELAY → REVERB → MASTER → LIMITER
+        DRIVE → EQ → COMPRESSOR → STEREO → DELAY → REVERB → MONO BASS → MASTER → LIMITER
       </footer>
     </section>
   );

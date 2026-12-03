@@ -159,7 +159,7 @@ body, #root { overflow: hidden; }
 .studio-viewport .modulation-layout .module-note { display: block; margin-top: auto; padding-top: 16px; background: transparent; }
 
 /* Four columns retain the audio-chain order; Space stacks echo and reverb. */
-.studio-viewport .master-editor.master-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); padding: 0; gap: 0; overflow: hidden; }
+.studio-viewport .master-editor.master-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); padding: 0; gap: 0; overflow: hidden; }
 .studio-viewport .master-grid > .master-module {
   display: flex;
   flex-direction: column;

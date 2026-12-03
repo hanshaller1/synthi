@@ -586,6 +586,14 @@ export type MasterFx = {
   reverbEnabled: boolean;
   reverb: number;
   reverbSize: number;
+  /** Below the crossover both channels carry their sum. */
+  monoBassEnabled: boolean;
+  monoBassFrequency: number;
+  /** Output limiter: input gain (dB), true-peak ceiling (dBTP) and release
+   * (s). It protects the output and stays on when Master FX are bypassed. */
+  limiterGain: number;
+  limiterCeiling: number;
+  limiterRelease: number;
 };
 export const makeMasterFx = (): MasterFx => ({
   enabled: true,
@@ -616,6 +624,12 @@ export const makeMasterFx = (): MasterFx => ({
   reverbEnabled: false,
   reverb: 0.15,
   reverbSize: 2.5,
+  monoBassEnabled: false,
+  monoBassFrequency: 120,
+  // The former limiter added about 3.4 dB of automatic makeup gain.
+  limiterGain: 3,
+  limiterCeiling: -1,
+  limiterRelease: 0.12,
 });
 export const STEP_SPANS = [0.5, 1, 1.5, 2, 3, 4, 6, 8];
 export function stepLengthLabel(span: number, division: number) {
@@ -1506,6 +1520,7 @@ export function sanitizeProject(value: unknown): Project {
       "compressorEnabled",
       "delayEnabled",
       "reverbEnabled",
+      "monoBassEnabled",
     ] as const)
       if (typeof m[key] === "boolean") p.masterFx[key] = m[key];
     const ranges = {
@@ -1527,6 +1542,10 @@ export function sanitizeProject(value: unknown): Project {
       feedback: [0, 0.85],
       reverb: [0, 1],
       reverbSize: [0.2, 5],
+      monoBassFrequency: [40, 300],
+      limiterGain: [0, 12],
+      limiterCeiling: [-12, 0],
+      limiterRelease: [0.01, 1],
     };
     for (const [key, range] of Object.entries(ranges))
       Object.assign(p.masterFx, {

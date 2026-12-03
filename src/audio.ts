@@ -24,6 +24,7 @@ import { earlyLocks, sequenceFrame } from "./sequence";
 import type { ChanceState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { MasterProcessor } from "./master-audio";
+import { MasterLimiter } from "./master-limiter";
 import { MasterTaps } from "./master-taps";
 import {
   TRACK_COUNT,
@@ -335,7 +336,7 @@ export class SynthEngine {
   readonly context: Context;
   readonly analyser: AnalyserNode;
   readonly master: GainNode;
-  private limiter: DynamicsCompressorNode;
+  private limiter: MasterLimiter;
   private mixInput: GainNode;
   private masterProcessor: MasterProcessor;
   private sharedFx: SharedFxPool;
@@ -390,18 +391,12 @@ export class SynthEngine {
       this.mixInput,
       this.master,
     );
-    const limiter = context.createDynamicsCompressor();
-    this.limiter = limiter;
-    limiter.threshold.value = -8;
-    limiter.knee.value = 6;
-    limiter.ratio.value = 16;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.15;
+    this.limiter = new MasterLimiter(context);
     this.analyser = context.createAnalyser();
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.8;
-    this.master.connect(limiter);
-    limiter.connect(this.analyser);
+    this.master.connect(this.limiter.input);
+    this.limiter.output.connect(this.analyser);
     this.analyser.connect(context.destination);
     this.defaultSample = builtInSample(context);
     this.noise = context.createBuffer(
@@ -551,7 +546,7 @@ export class SynthEngine {
   acquireMasterTaps(): { taps: MasterTaps; release: () => void } | undefined {
     if (this.disposed || "startRendering" in this.context) return undefined;
     const taps = this.masterTaps ??= new MasterTaps(this.context, {
-      input: this.mixInput, output: this.limiter, limiter: this.limiter, ...this.masterProcessor.points,
+      input: this.mixInput, output: this.limiter.output, limiter: this.limiter, ...this.masterProcessor.points,
     });
     if (this.masterTapUsers++ === 0) taps.connect();
     let released = false;
@@ -579,6 +574,7 @@ export class SynthEngine {
     }
     this.tempo = project.tempo;
     this.masterProcessor.update(project.masterFx);
+    this.limiter.update(project.masterFx);
     this.master.gain.setTargetAtTime(
       project.master,
       this.context.currentTime,
@@ -753,6 +749,7 @@ export class SynthEngine {
       throw new Error("Laufende Spektral- und Drive-Modulation benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
     if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){
+      this.limiter.upgrade();
       if(!this.clockSink){this.clockSink=this.context.createGain();this.clockSink.gain.value=0;this.clockSink.channelCount=1;this.clockSink.channelCountMode="explicit";this.clockSink.channelInterpretation="discrete";this.clockSink.connect(this.mixInput);}
       for(const t of project.tracks){
         if(!this.lfoClocks.has(t.id)){
@@ -2422,7 +2419,7 @@ export class SynthEngine {
     for(const clock of this.lfoClocks.values())clock.dispose();this.lfoClocks.clear();this.clockSink?.disconnect();
     this.mixInput.disconnect();
     this.master.disconnect();
-    this.limiter.disconnect();
+    this.limiter.dispose();
     this.analyser.disconnect();
   }
 }

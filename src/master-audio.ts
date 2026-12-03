@@ -44,6 +44,12 @@ export class MasterProcessor {
   private compressor: DynamicsCompressorNode;
   private makeup: GainNode;
   private matrix: GainNode[];
+  private spaceOut: GainNode;
+  private monoDry: GainNode;
+  private monoWet: GainNode;
+  private bassHigh: BiquadFilterNode[];
+  private bassSum: GainNode;
+  private bassLow: BiquadFilterNode[];
   private space: EffectRack;
   private spacePatch: Patch;
   private curveKey = "";
@@ -53,6 +59,9 @@ export class MasterProcessor {
    * mix while the drive is switched on. */
   private driving = false;
   private driveTimer?: number;
+  /** Likewise the mono-bass crossover. */
+  private monoBass = false;
+  private monoTimer?: number;
   constructor(
     private c: Context,
     private input: AudioNode,
@@ -109,7 +118,34 @@ export class MasterProcessor {
     const spaceInput = gain();
     merge.connect(spaceInput);
     this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: this.compressor };
-    this.space = new EffectRack(c, spaceInput, output);
+    // Mono bass after delay and reverb, so their low end is centred as well:
+    // a Linkwitz-Riley crossover (two Butterworth sections each),
+    // L' = HP(L) + LP((L+R)/2), R' = HP(R) + LP((L+R)/2); the bands sum flat.
+    const butterworth = (type: BiquadFilterType) => Array.from({ length: 2 }, () => {
+      const filter = node(c.createBiquadFilter());
+      filter.type = type;
+      // Web Audio reads Q of low- and highpass filters in dB: Butterworth's
+      // 1/sqrt(2) is -3.01 dB.
+      filter.Q.value = 20 * Math.log10(Math.SQRT1_2);
+      return filter;
+    });
+    this.spaceOut = gain();
+    this.monoDry = gain();
+    this.monoWet = gain();
+    this.monoWet.gain.value = 0;
+    this.bassHigh = butterworth("highpass");
+    this.bassLow = butterworth("lowpass");
+    // A one-channel node down-mixes the stereo pair to (L+R)/2; the wet sum
+    // up-mixes the mono band back to both channels.
+    this.bassSum = gain();
+    this.bassSum.channelCount = 1;
+    this.bassSum.channelCountMode = "explicit";
+    this.bassSum.channelInterpretation = "speakers";
+    this.spaceOut.connect(this.monoDry).connect(output);
+    this.bassHigh[0].connect(this.bassHigh[1]).connect(this.monoWet);
+    this.bassSum.connect(this.bassLow[0]).connect(this.bassLow[1]).connect(this.monoWet);
+    this.monoWet.connect(output);
+    this.space = new EffectRack(c, spaceInput, this.spaceOut);
     this.spacePatch = makePatch({
       fxEnabled: {
         saturationMode: false,
@@ -179,6 +215,11 @@ export class MasterProcessor {
       0.5 - width * 0.5,
       0.5 + width * 0.5,
     ].forEach((value, i) => set(this.matrix[i].gain, value));
+    const mono = p.enabled && p.monoBassEnabled;
+    set(this.monoDry.gain, mono ? 0 : 1);
+    set(this.monoWet.gain, mono ? 1 : 0);
+    for (const filter of [...this.bassHigh, ...this.bassLow]) set(filter.frequency, p.monoBassFrequency);
+    this.routeMonoBass(mono);
     const old = this.spacePatch;
     this.spacePatch = {
       ...old,
@@ -211,8 +252,30 @@ export class MasterProcessor {
     if (this.c instanceof AudioContext) this.driveTimer = window.setTimeout(detach, 250);
     else detach();
   }
+  private routeMonoBass(active: boolean) {
+    if (this.monoTimer !== undefined) { window.clearTimeout(this.monoTimer); this.monoTimer = undefined; }
+    if (active) {
+      if (!this.monoBass) {
+        this.spaceOut.connect(this.bassHigh[0]);
+        this.spaceOut.connect(this.bassSum);
+        this.monoBass = true;
+      }
+      return;
+    }
+    if (!this.monoBass) return;
+    const detach = () => {
+      this.monoTimer = undefined;
+      for (const target of [this.bassHigh[0], this.bassSum])
+        try { this.spaceOut.disconnect(target); } catch { /* Already detached. */ }
+      this.monoBass = false;
+    };
+    // The crossover fades out with the 20 ms time constant first.
+    if (this.c instanceof AudioContext) this.monoTimer = window.setTimeout(detach, 250);
+    else detach();
+  }
   dispose() {
     if (this.driveTimer !== undefined) window.clearTimeout(this.driveTimer);
+    if (this.monoTimer !== undefined) window.clearTimeout(this.monoTimer);
     this.space.disposeEffects();
     this.nodes.forEach((node) => node.disconnect());
   }

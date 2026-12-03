@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { SynthEngine } from "./audio";
-import type { MasterTaps, StereoTap } from "./master-taps";
+import type { GainReduction, MasterTaps, StereoTap } from "./master-taps";
 
 /* Live displays of the Master FX panel. One shared clock draws every canvas
  * at 30 frames per second while the panel is mounted; requestAnimationFrame
@@ -150,7 +150,7 @@ type MeterRow = { label: string; tap: (taps: MasterTaps) => StereoTap; channel: 
 export function LevelMeters({ taps, rows, reduction, difference, label }: {
   taps?: MasterTaps;
   rows: MeterRow[];
-  reduction?: { label: string; node: (taps: MasterTaps) => DynamicsCompressorNode; range: number };
+  reduction?: { label: string; node: (taps: MasterTaps) => GainReduction; range: number };
   /** Shows the RMS of the rows after the split minus the rows before it. */
   difference?: number;
   label: string;

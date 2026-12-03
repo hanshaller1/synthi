@@ -1,7 +1,7 @@
 /** Analysis taps on the master bus for the Master FX displays. They are
  * created on first use, connected only while a display reads them and never
- * built for an offline render. Gain reduction comes from the compressors'
- * own `reduction` value, so it needs no extra nodes. */
+ * built for an offline render. Gain reduction comes from the compressor's
+ * and the limiter's own `reduction` value, so it needs no extra nodes. */
 export type StereoTap = { source: AudioNode; splitter: ChannelSplitterNode; channels: [AnalyserNode, AnalyserNode] };
 export type SpectrumTap = { source: AudioNode; analyser: AnalyserNode };
 export type MasterTapPoints = {
@@ -16,8 +16,10 @@ export type MasterTapPoints = {
   /** After the output limiter: what is heard. */
   output: AudioNode;
   compressor: DynamicsCompressorNode;
-  limiter: DynamicsCompressorNode;
+  limiter: GainReduction;
 };
+/** Anything that reports its current gain reduction in dB (0 or below). */
+export type GainReduction = { readonly reduction: number };
 export class MasterTaps {
   readonly input: StereoTap;
   readonly drive: StereoTap;
@@ -26,7 +28,7 @@ export class MasterTaps {
   readonly preEq: SpectrumTap;
   readonly postEq: SpectrumTap;
   readonly compressor: DynamicsCompressorNode;
-  readonly limiter: DynamicsCompressorNode;
+  readonly limiter: GainReduction;
   private connected = false;
   constructor(readonly context: BaseAudioContext, points: MasterTapPoints) {
     const stereo = (source: AudioNode): StereoTap => {
