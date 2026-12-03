@@ -45,18 +45,21 @@
   background: color-mix(in srgb, var(--relation) 10%, transparent);
 }
 .rack-relation.choke { --relation: #e69c88; }
+.rack-relation.duck { --relation: #c9b26f; }
 .rack-relation.out { background: var(--relation); color: #1c1e1c; }
 .rack-relation.off { --relation: #7d8279; border-style: dashed; }
 .rack-relation.out.off { background: transparent; color: var(--relation); }
 .rack-relation svg { flex: none; }
 
 /* Relations tab of the synthesizer panel. */
-.relations-grid { --layer: #8fc4c8; --choke: #e69c88; --relation-off: #7d8279; }
-.studio-viewport .relations-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.08fr); }
+.relations-grid { --layer: #8fc4c8; --choke: #e69c88; --duck: #c9b26f; --relation-off: #7d8279; }
+.studio-viewport .relations-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.08fr); }
 .studio-viewport .relations-grid > .module { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .studio-viewport .relations-grid > .module > .module-title { margin-bottom: 2px; }
 .relation-module.layer { --relation: var(--layer); }
 .relation-module.choke { --relation: var(--choke); }
+.relation-module.duck { --relation: var(--duck); }
+.relation-knobs { display: flex; justify-content: space-around; padding: 2px 0 4px; }
 .relation-module .module-title h3 svg { color: var(--relation); }
 .relation-title-actions { display: flex; align-items: center; gap: 8px; }
 .relation-switch {
@@ -133,7 +136,7 @@
   align-items: center;
   gap: 4px;
   height: 20px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 0;
   background: var(--surface-low);
   color: #959b90;
@@ -144,6 +147,7 @@
 .relation-kind button + button { border-left: 1px solid var(--panel-line); }
 .relation-kind button.layer { --relation: var(--layer); }
 .relation-kind button.choke { --relation: var(--choke); }
+.relation-kind button.duck { --relation: var(--duck); }
 .relation-kind button[aria-pressed="true"] { background: color-mix(in srgb, var(--relation) 20%, var(--surface-low)); color: var(--relation); }
 .relation-matrix {
   display: grid;
@@ -182,9 +186,11 @@ button.matrix-head:hover { background: color-mix(in srgb, var(--track-color) 18%
 .matrix-cell.self { border-color: transparent; background: repeating-linear-gradient(135deg, #ffffff0a 0 2px, transparent 2px 5px); cursor: default; }
 .relation-matrix[data-kind="layer"] .matrix-cell[aria-pressed="true"] { border-color: var(--layer); }
 .relation-matrix[data-kind="choke"] .matrix-cell[aria-pressed="true"] { border-color: var(--choke); }
+.relation-matrix[data-kind="duck"] .matrix-cell[aria-pressed="true"] { border-color: var(--duck); }
 .matrix-cell i, .relation-legend i { display: block; width: 5px; height: 5px; border-radius: 1px; }
 .matrix-cell i.layer, .relation-legend i.layer { background: var(--layer); }
 .matrix-cell i.choke, .relation-legend i.choke { background: var(--choke); transform: rotate(45deg); }
+.matrix-cell i.duck, .relation-legend i.duck { background: var(--duck); border-radius: 50%; }
 .matrix-cell i.off, .relation-legend i.off { background: transparent; border: 1px dashed var(--relation-off); }
 .relation-legend { display: flex; gap: 12px; color: #8e9589; font: 8px var(--mono); letter-spacing: .5px; }
 .relation-legend span { display: inline-flex; align-items: center; gap: 5px; }

@@ -194,10 +194,11 @@ Das Rack links zeigt immer alle zwölf Tracks mit festen Nummern. **Freie Tracks
 
 - **Layering:** Jeder Trig des Master-Tracks spielt die gewählten Slave-Tracks mit – gleiche Note, Velocity und Länge, auch Retrigs, Microtiming, Chance und Conditions so, wie sie beim Master ausgelöst werden. Jeder Slave klingt mit eigenem Sound, Level und eigenen Effekten; Parameter-Locks bleiben beim Master. Slaves geben den Trig an ihre eigenen Layer weiter, jeder Track spielt pro Trig höchstens einmal. Ihr eigenes Pattern spielen Slaves weiterhin. Keyboard und MIDI auf dem Master spielen den ganzen Stack.
 - **Choke:** Jeder Trig des Tracks schneidet die gewählten Tracks innerhalb weniger Millisekunden klickfrei ab, sample-genau zum Trig – etwa eine geschlossene Hi-Hat, die die offene beendet. Für eine Choke-Gruppe die Tracks gegenseitig eintragen. Noten, die exakt mit dem Trig starten, klingen weiter; Hall- und Delay-Fahnen des Ziels klingen aus. Ein gelayerter Trig chokt die Choke-Ziele des Slaves ebenfalls.
-- Beide Relations wirken für Step-Sequencer- und Piano-Roll-Tracks, im Haupttransport, in der Piano-Roll-Track-Wiedergabe, beim Live-Spiel und im WAV-Export. Choke ist auch in der Piano Roll sinnvoll, etwa für dort programmierte Hi-Hats oder einen Bass, der eine Fläche abreißt.
-- **Mute** stoppt die Trigs eines Tracks und damit auch seine Relations: Mute auf dem Master stummt den ganzen Stack, ein gemuteter Slave fällt nur selbst weg, gemutete Tracks choken nicht. **Solo** auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen ihre Relations weiter aus, so klingt ein solo gehörter Slave wie im Mix.
+- **Ducking:** Jeder hörbare Trig des Tracks senkt die gewählten Tracks innerhalb von 2 ms um **Depth** ab und lässt sie über **Release** (30 ms bis 1,5 s) zurückkommen – etwa eine Kick, die Bass und Pad Platz macht. Die Absenkung wirkt nach den Insert-Effekten und auf die geteilten Hall-/Delay-Sends der Ziele. Ducken mehrere Tracks gleichzeitig, gilt die tiefere Absenkung.
+- Alle Relations wirken für Step-Sequencer- und Piano-Roll-Tracks, im Haupttransport, in der Piano-Roll-Track-Wiedergabe, beim Live-Spiel und im WAV-Export. Choke ist auch in der Piano Roll sinnvoll, etwa für dort programmierte Hi-Hats oder einen Bass, der eine Fläche abreißt.
+- **Mute** stoppt die Trigs eines Tracks und damit auch seine Relations: Mute auf dem Master stummt den ganzen Stack, ein gemuteter Slave fällt nur selbst weg, gemutete Tracks choken und ducken nicht. **Solo** auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen Layering und Choke weiter aus, so klingt ein solo gehörter Slave wie im Mix; Ducking lösen nur hörbare Tracks aus.
 - **AN/AUS** schaltet eine Relation ab, ohne ihre Ziele zu vergessen. Die **Übersicht** zeigt alle Relations als Matrix (Zeilen lösen aus, Spalten sind Ziele); ein Klick in eine Zelle schaltet die gewählte Relation um, ein Klick auf die Zeilennummer wählt den Track.
-- **Rack-Icons:** Ebenen-Symbol für Layering, Schere für Choke. Gefüllt mit Pfeil nach rechts: der Track ist Layer-Master bzw. chokt andere. Umrandet mit Pfeil davor: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks.
+- **Rack-Icons:** Ebenen-Symbol für Layering, Schere für Choke, fallende Linie für Ducking. Gefüllt mit Pfeil nach rechts: der Track ist Layer-Master bzw. chokt andere. Umrandet mit Pfeil davor: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks.
 
 ## Modulation und Track Effects
 
@@ -388,7 +389,7 @@ Die Anwendung wurde als Produktions-Bundle kompiliert; es wurden keine Tests ang
 - `src/filter-dsp.ts`: geteilte DSP-/Frequenzgangberechnung; `advanced-filter-worklet.ts` bettet sie samplegenau ein.
 - `src/FilterEditor.tsx`: gemeinsame Filteroberfläche, Envelope- und Frequenzgang-Vorschau.
 - `src/HelpDialog.tsx`, `src/help-content.ts`: Hilfe-Dialoge (?) für Klangquelle, Filter, Amplifier und Track Relations mit Texten zu jeder Einstellung.
-- `src/TrackRelations.tsx`, `src/relations.css`: Relations-Register (Layering, Choke, Matrix) sowie die Darstellung freier Tracks und der Relation-Icons im Rack.
+- `src/TrackRelations.tsx`, `src/relations.css`: Relations-Register (Layering, Choke, Ducking, Matrix) sowie die Darstellung freier Tracks und der Relation-Icons im Rack.
 - `src/audio.ts`: Stimmen, Synthese, Filter/Envelopes/FX, Transport und Offline-Rendering.
 - `src/midi.ts`: Web-MIDI-Verbindungen, Nachrichten und Ausgabe.
 - `src/storage.ts`: IndexedDB sowie Dateiimport/-export.

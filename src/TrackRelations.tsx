@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
-import { Layers, Network, Scissors } from "lucide-react";
+import { Layers, Network, Scissors, TrendingDown } from "lucide-react";
 import { PanelHelp } from "./HelpDialog";
-import { ENGINES, RELATION_KINDS, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
-import type { Patch, RelationKind, Track, TrackRelation } from "./model";
+import { Knob, formatTime } from "./components";
+import { DUCK_DEPTH, DUCK_RELEASE, ENGINES, RELATION_KINDS, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
+import type { DuckRelation, Patch, RelationKind, Track, TrackRelation } from "./model";
 
 type Props = {
   tracks: Track[];
@@ -11,6 +12,9 @@ type Props = {
   patch: Patch;
   onChange: (track: number, kind: RelationKind, relation: TrackRelation) => void;
   onSelect: (track: number) => void;
+  /** Continuous edits (ducking depth and release) checkpoint once on grab. */
+  onCheckpoint: () => void;
+  onTune: (track: number, relation: DuckRelation) => void;
 };
 
 const number = (id: number) => String(id + 1).padStart(2, "0");
@@ -31,8 +35,18 @@ const COPY: Record<RelationKind, { title: string; lead: string; targets: string;
     none: "Kein Track schneidet diesen ab.",
     note: "Gilt für Step-Sequencer, Piano Roll und Live-Spiel. Noten, die gleichzeitig mit dem Trig starten, klingen weiter; Hall- und Delay-Fahnen bleiben erhalten. Gemutete Tracks choken nicht.",
   },
+  duck: {
+    title: "Ducking",
+    lead: "Jeder Trig dieses Tracks senkt die gewählten Tracks kurz ab und lässt sie über die Release-Zeit zurückkommen – etwa eine Kick, die Bass und Pad Platz macht.",
+    targets: "Duckt",
+    sources: "Wird geduckt von",
+    none: "Kein Track duckt diesen.",
+    note: "Gilt für Step-Sequencer, Piano Roll und Live-Spiel. Die Absenkung wirkt nach den Insert-Effekten und auf die geteilten Hall-/Delay-Sends. Nur hörbare Trigs ducken: gemutete Tracks und Tracks außerhalb eines Solos nicht.",
+  },
 };
-const ICONS = { layer: Layers, choke: Scissors };
+const ICONS = { layer: Layers, choke: Scissors, duck: TrendingDown };
+/** Names in the matrix switch, which has to fit three into a narrow column. */
+const SHORT: Record<RelationKind, string> = { layer: "Layer", choke: "Choke", duck: "Duck" };
 
 function TrackChip({ track, index, className = "", ...rest }: { track: Track; index: number; className?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const engine = ENGINES.find((entry) => entry.id === track.patch.engine)?.short;
@@ -44,7 +58,23 @@ function TrackChip({ track, index, className = "", ...rest }: { track: Track; in
   </button>;
 }
 
-function RelationModule({ kind, tracks, index, patch, free, onChange, onSelect }: Props & { kind: RelationKind; free: boolean[] }) {
+/** Depth and release of the ducking. They belong to the relation, not to a
+ * sound, so they are no modulation targets. */
+function DuckSettings({ relation, onEdit, onChange }: {
+  relation: DuckRelation;
+  onEdit: () => void;
+  onChange: (settings: Partial<DuckRelation>) => void;
+}) {
+  return <div className="knob-grid relation-knobs">
+    <Knob modulation={false} label="Depth" value={relation.depth} min={DUCK_DEPTH[0]} max={DUCK_DEPTH[1]} defaultValue={DUCK_DEPTH[2]}
+      format={(v) => v >= .999 ? "−∞ dB" : `${(20 * Math.log10(1 - v)).toFixed(1)} dB`} onEdit={onEdit} onChange={(depth) => onChange({ depth })} />
+    <Knob modulation={false} label="Release" value={relation.release} min={DUCK_RELEASE[0]} max={DUCK_RELEASE[1]} defaultValue={DUCK_RELEASE[2]}
+      format={formatTime} log onEdit={onEdit} onChange={(release) => onChange({ release })} />
+  </div>;
+}
+
+function RelationModule(props: Props & { kind: RelationKind; free: boolean[] }) {
+  const { kind, tracks, index, patch, free, onChange, onSelect } = props;
   const relation = tracks[index].relations[kind], copy = COPY[kind], Icon = ICONS[kind];
   const sources = relationSources(tracks, index, kind, false);
   const toggle = (target: number) => onChange(index, kind, {
@@ -65,6 +95,8 @@ function RelationModule({ kind, tracks, index, patch, free, onChange, onSelect }
       </div>
     </div>
     <p className="relation-lead">{copy.lead}</p>
+    {kind === "duck" && <DuckSettings relation={tracks[index].relations.duck} onEdit={props.onCheckpoint}
+      onChange={(settings) => props.onTune(index, { ...tracks[index].relations.duck, ...settings })} />}
     <div className="relation-label"><span>{copy.targets}</span><output>{relation.tracks.length ? `${relation.tracks.length} Track${relation.tracks.length > 1 ? "s" : ""}` : "–"}</output></div>
     <div className="relation-targets" role="group" aria-label={`${copy.title}: ${copy.targets}`}>
       {tracks.map((track, target) => target === index
@@ -103,12 +135,12 @@ function RelationMatrix({ tracks, index, onChange, onSelect }: Props) {
         {RELATION_KINDS.map((option) => {
           const Icon = ICONS[option];
           return <button key={option} type="button" aria-pressed={kind === option} className={option} onClick={() => setKind(option)}>
-            <Icon size={11} /> {COPY[option].title}
+            <Icon size={11} /> {SHORT[option]}
           </button>;
         })}
       </div>
     </div>
-    <p className="relation-lead">Zeilen lösen aus, Spalten sind die Ziele. Ein Klick in eine Zelle schaltet {kind === "layer" ? "Layering" : "Choke"} zwischen den beiden Tracks um; ein Klick auf eine Zeilennummer wählt den Track.</p>
+    <p className="relation-lead">Zeilen lösen aus, Spalten sind die Ziele. Ein Klick in eine Zelle schaltet {COPY[kind].title} zwischen den beiden Tracks um; ein Klick auf eine Zeilennummer wählt den Track.</p>
     <div className="relation-matrix" data-kind={kind} role="group" aria-label="Track Relations Matrix" style={{ "--tracks": tracks.length } as CSSProperties}>
       <span className="matrix-corner" aria-hidden="true" />
       {tracks.map((track, target) => <span key={target} className={`matrix-head ${target === index ? "current" : ""}`}
@@ -130,7 +162,7 @@ function RelationMatrix({ tracks, index, onChange, onSelect }: Props) {
       </div>)}
     </div>
     <div className="relation-legend" aria-hidden="true">
-      <span><i className="layer" /> Layer</span><span><i className="choke" /> Choke</span><span><i className="layer off" /> ausgeschaltet</span>
+      <span><i className="layer" /> Layer</span><span><i className="choke" /> Choke</span><span><i className="duck" /> Ducking</span><span><i className="layer off" /> ausgeschaltet</span>
     </div>
   </section>;
 }

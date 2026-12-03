@@ -631,9 +631,15 @@ export const RELATION_HELP: readonly HelpSection[] = [
     { name: "Effekte", text: "Es werden nur die Stimmen beendet. Hall- und Delay-Fahnen des Ziel-Tracks klingen aus." },
     { name: "Mit Layering", text: "Ein gelayerter Trig ist ein echter Trig des Slaves: Er chokt dessen Choke-Ziele ebenfalls." },
   ] },
+  { title: "Ducking", intro: "Ein hörbarer Trig des Tracks senkt die gewählten Tracks innerhalb von 2 ms ab und lässt sie über die Release-Zeit zurückkommen – Sidechain-Pumpen ohne Kompressor.", items: [
+    { name: "Depth", text: "Wie weit der Pegel fällt, in dB angezeigt. 100 % schaltet die Ziele für den Moment des Trigs stumm." },
+    { name: "Release", text: "Zeit, bis die Ziele fast wieder ihren vollen Pegel erreicht haben (30 ms bis 1,5 s)." },
+    { name: "Wo es wirkt", text: "Nach den Insert-Effekten des Ziel-Tracks und auf seinen geteilten Hall-/Delay-Sends, also wie ein Sidechain-Kompressor am Ende des Kanals. Hall- und Delay-Fahnen, die schon im geteilten Effekt sind, klingen weiter." },
+    { name: "Mehrere Auslöser", text: "Ducken zwei Tracks dasselbe Ziel im selben Moment, gilt die tiefere Absenkung und die längere Release-Zeit." },
+  ] },
   { title: "Mute, Solo und Anzeige", items: [
-    { name: "Mute", text: "Ein gemuteter Track löst nichts aus: kein Layering, kein Choke. Mute auf dem Master stummt damit den ganzen Stack; ein gemuteter Slave fällt nur selbst weg." },
-    { name: "Solo", text: "Solo auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen ihre Relations weiter aus – ein solo gehörter Slave klingt deshalb so wie im Mix." },
+    { name: "Mute", text: "Ein gemuteter Track löst nichts aus: kein Layering, kein Choke, kein Ducking. Mute auf dem Master stummt damit den ganzen Stack; ein gemuteter Slave fällt nur selbst weg." },
+    { name: "Solo", text: "Solo auf einem Master schließt seine Layer ein. Tracks, die nur wegen eines Solos stumm sind, lösen Layering und Choke weiter aus – ein solo gehörter Slave klingt deshalb so wie im Mix. Ducking lösen nur hörbare Tracks aus." },
     { name: "AN / AUS", text: "Schaltet eine Relation des Tracks ab, ohne die Ziele zu vergessen – praktisch für A/B-Vergleiche." },
     { name: "Rack-Icons", text: "Gefüllte Icons: der Track ist Layer-Master bzw. chokt andere. Umrandete Icons: der Track ist Layer-Slave bzw. wird gechoked. Gestrichelt: die Relation ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
   ] },

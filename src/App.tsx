@@ -1617,7 +1617,9 @@ export default function App() {
                 onChange={(which, kind, relation) => {
                   checkpoint();
                   changeTrack(which, { relations: { ...projectRef.current.tracks[which].relations, [kind]: relation } });
-                }} />}
+                }}
+                onCheckpoint={checkpoint}
+                onTune={(which, duck) => changeTrack(which, { relations: { ...projectRef.current.tracks[which].relations, duck } })} />}
             />
           )}
           {view === "master" && (

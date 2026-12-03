@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { ChevronRight, Layers, Scissors } from "lucide-react";
+import { ChevronRight, Layers, Scissors, TrendingDown } from "lucide-react";
 import type { SynthEngine } from "./audio";
-import { ENGINES, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
+import { ENGINES, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
 import type { RelationKind, Track } from "./model";
 
 const trackList = (ids: number[]) => ids.map((id) => `T${String(id + 1).padStart(2, "0")}`).join(", ");
 const RELATION_TEXT: Record<RelationKind, { out: string; in: string }> = {
   layer: { out: "Layer-Master: spielt {} mit", in: "Layer-Slave: wird von {} mitgespielt" },
   choke: { out: "Choke: schneidet {} ab", in: "Gechoked: wird von {} abgeschnitten" },
+  duck: { out: "Ducking: senkt {} ab", in: "Geduckt: wird von {} abgesenkt" },
 };
+const RELATION_ICONS = { layer: Layers, choke: Scissors, duck: TrendingDown };
 /** Mini icons for a track's relations: filled when the track drives the
  * relation (master, choker), outlined when it receives it (slave, choked). */
 function RelationBadges({ tracks, index }: { tracks: Track[]; index: number }) {
-  const badges = (["layer", "choke"] as const).flatMap((kind) => {
-    const Icon = kind === "layer" ? Layers : Scissors;
+  const badges = RELATION_KINDS.flatMap((kind) => {
+    const Icon = RELATION_ICONS[kind];
     const targets = relationTargets(tracks, index, kind, false);
     const sources = relationSources(tracks, index, kind, false);
     const activeSources = relationSources(tracks, index, kind);

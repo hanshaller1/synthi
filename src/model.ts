@@ -507,17 +507,24 @@ export type Track = {
 export const TRACK_LABEL_MAX = 40;
 /** The name a track shows: the user's name, else its preset name. */
 export const trackTitle = (track: Pick<Track, "label" | "name">) => track.label || track.name;
-/** Track relations: a trig of a track can also play other tracks (layer) or
- * cut the sound of other tracks at once (choke). Both work for step and piano
- * roll tracks, live notes included. */
-export type RelationKind = "layer" | "choke";
+/** Track relations: a trig of a track can also play other tracks (layer),
+ * cut the sound of other tracks at once (choke) or lower their level for a
+ * moment (duck, sidechain style). All work for step and piano roll tracks,
+ * live notes included. */
+export type RelationKind = "layer" | "choke" | "duck";
 /** `on` bypasses the relation without losing its target tracks. */
 export type TrackRelation = { on: boolean; tracks: number[] };
-export type TrackRelations = Record<RelationKind, TrackRelation>;
-export const RELATION_KINDS: RelationKind[] = ["layer", "choke"];
+/** Ducking lowers its targets by `depth` (0–1 of their level) and lets them
+ * return within `release` seconds. */
+export type DuckRelation = TrackRelation & { depth: number; release: number };
+export type TrackRelations = { layer: TrackRelation; choke: TrackRelation; duck: DuckRelation };
+export const RELATION_KINDS: RelationKind[] = ["layer", "choke", "duck"];
+export const DUCK_DEPTH = [0, 1, 0.6] as const;
+export const DUCK_RELEASE = [0.03, 1.5, 0.25] as const;
 export const makeRelations = (): TrackRelations => ({
   layer: { on: true, tracks: [] },
   choke: { on: true, tracks: [] },
+  duck: { on: true, tracks: [], depth: DUCK_DEPTH[2], release: DUCK_RELEASE[2] },
 });
 /** Target tracks of `track`'s relation; `active` leaves out a bypassed one. */
 export function relationTargets(tracks: Track[], track: number, kind: RelationKind, active = true): number[] {
@@ -1492,6 +1499,10 @@ function sanitizeRelations(value: unknown, track: number, count: number): TrackR
     if (Array.isArray(item.tracks))
       relations[kind].tracks = [...new Set(item.tracks.filter((target): target is number =>
         Number.isInteger(target) && target !== track && target >= 0 && target < count))].sort((a, b) => a - b);
+  }
+  if (isRecord(value.duck)) {
+    relations.duck.depth = num(value.duck.depth, DUCK_DEPTH[0], DUCK_DEPTH[1], DUCK_DEPTH[2]);
+    relations.duck.release = num(value.duck.release, DUCK_RELEASE[0], DUCK_RELEASE[1], DUCK_RELEASE[2]);
   }
   return relations;
 }

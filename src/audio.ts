@@ -113,6 +113,9 @@ type Bus = EffectRack & {
   level: GainNode;
   /** Mute/solo gain of the bus. It also gates the bus's shared FX sends. */
   levelControl: ConstantSourceNode;
+  /** Ducking by other tracks: scales the mute/solo gain, so it acts after
+   * the insert effects and on the shared FX sends alike. */
+  duck: GainNode;
   pan: StereoPannerNode;
   paraStart: number;
   paraPatch: Patch | null;
@@ -428,7 +431,8 @@ export class SynthEngine {
       levelControl = c.createConstantSource(),
       pan = c.createStereoPanner();
     level.gain.value = 0;
-    levelControl.connect(level.gain);
+    const duck = c.createGain();
+    levelControl.connect(duck).connect(level.gain);
     levelControl.start();
     const paraFilter = new VoiceFilter(c),
       paraAmp = c.createGain();
@@ -448,8 +452,9 @@ export class SynthEngine {
       meter = { splitter, channels };
     }
     const signalEnd = (slot: FxSlot) => this.trackSignalEnd(track, slot);
-    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: levelControl, signalEnd }), {
+    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }), {
       input,
+      duck,
       meter,
       paraFilter,
       paraAmp,
@@ -882,6 +887,34 @@ export class SynthEngine {
         if (voice.track === target && !voice.stolen && voice.time < edge && voice.end > at) this.cutVoice(voice, at);
     }
   }
+  /** Upcoming duck instants per target track, kept to reschedule the gain
+   * when a trig arrives out of time order. */
+  private duckTimes = new Map<number, { at: number; floor: number; release: number }[]>();
+  /** A sounding trig of `track` lowers the tracks it ducks within 2 ms and
+   * lets them return over the relation's release. */
+  private duck(track: number, at: number) {
+    const tracks = this.project?.tracks, relation = tracks?.[track]?.relations?.duck;
+    if (!tracks || !relation || relation.depth <= 0) return;
+    const now = this.context.currentTime, floor = 1 - relation.depth;
+    for (const target of relationTargets(tracks, track, "duck")) {
+      const list = (this.duckTimes.get(target) ?? []).filter((d) => d.at + d.release > now);
+      const same = list.find((d) => Math.abs(d.at - at) < 1e-6);
+      if (same) {
+        // A chord or a second ducking track at the same instant: the deepest wins.
+        if (floor >= same.floor && relation.release <= same.release) continue;
+        same.floor = Math.min(same.floor, floor);
+        same.release = Math.max(same.release, relation.release);
+      } else list.push({ at, floor, release: relation.release });
+      list.sort((a, b) => a.at - b.at);
+      this.duckTimes.set(target, list);
+      const gain = this.buses[target].duck.gain;
+      gain.cancelScheduledValues(at);
+      for (const d of list) if (d.at >= at) {
+        gain.setTargetAtTime(d.floor, d.at, .002);
+        gain.setTargetAtTime(1, d.at + .012, d.release / 4);
+      }
+    }
+  }
   /** A voice planned before an already known choke of its track ends there. */
   private applyChoke(voice: Voice) {
     if (voice.stolen) return;
@@ -895,6 +928,7 @@ export class SynthEngine {
     const start = this.startTime(when);
     this.choke(track, start);
     if (!this.audible[track]) return undefined;
+    this.duck(track, start);
     if (configure) this.scheduleTrack(track, patch, when);
     const voice = this.noteOn(track, note, velocity, patch, start, duration);
     this.applyChoke(voice);
@@ -2361,6 +2395,14 @@ export class SynthEngine {
     const now = this.context.currentTime;
     if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); }
     else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); }
+    // Planned ducking of the stopped tracks ends; they return to full level.
+    for (const [target] of this.duckTimes) {
+      if (track !== undefined && target !== track) continue;
+      this.duckTimes.delete(target);
+      const gain = this.buses[target].duck.gain;
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(1, now, .01);
+    }
     this.monoHeld = this.monoHeld.map((notes, i) =>
       track === undefined || i === track ? [] : notes,
     );
@@ -2409,6 +2451,7 @@ export class SynthEngine {
       b.level.disconnect();
       b.levelControl.stop();
       b.levelControl.disconnect();
+      b.duck.disconnect();
       b.pan.disconnect();
       b.meter?.splitter.disconnect();
       b.meter?.channels.forEach((channel) => channel.disconnect());
