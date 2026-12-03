@@ -771,6 +771,52 @@
   margin: 15px 0;
   width: 100%;
 }
+/* Live displays under the controls of each Master FX stage. */
+.master-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+}
+.master-space > .master-scope {
+  grid-column: 1 / -1;
+}
+.master-scope-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font: 9px var(--mono);
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.master-scope-title > span:first-child {
+  color: #a3ab98;
+  text-transform: uppercase;
+}
+.master-scope-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spectrum-key {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  margin: 0 4px 2px 0;
+  vertical-align: middle;
+}
+.spectrum-key.pre { background: rgba(164, 189, 158, 0.7); }
+.spectrum-key.post { height: 6px; background: rgba(198, 181, 140, 0.45); border-top: 1px solid #c6b58c; }
+.master-scope-canvas {
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 100px;
+  background: var(--surface-low, #242724);
+  border: 1px solid var(--panel-line, #454943);
+  border-radius: 3px;
+}
 .master-bypassed .master-editor {
   opacity: 0.65;
 }

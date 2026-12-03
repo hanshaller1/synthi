@@ -9,13 +9,19 @@ import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./comp
 import { HEAT_MODES, makeMasterFx } from "./model";
 import type { MasterFx } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
+import type { SynthEngine } from "./audio";
+import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
 export default function MasterFX({
   value: p,
   onChange,
+  engine,
 }: {
   value: MasterFx;
   onChange: (value: MasterFx) => void;
+  /** Present while audio runs; the live displays read the master chain. */
+  engine?: SynthEngine;
 }) {
+  const taps = useMasterTaps(engine);
   const change = (v: Partial<MasterFx>) => onChange({ ...p, ...v });
   const toggle = (
     key:
@@ -127,6 +133,15 @@ export default function MasterFX({
               {knob("mix", "Dry / Wet", 0, 1)}
               {knob("output", "Output", -18, 6, db)}
             </div>
+            <MasterScope title="Pegel" note="vor / nach Drive · dBFS">
+              <LevelMeters taps={taps} difference={2} label="Pegel vor und nach Heat / Drive, links und rechts"
+                rows={[
+                  { label: "IN L", tap: (t) => t.input, channel: 0 },
+                  { label: "IN R", tap: (t) => t.input, channel: 1 },
+                  { label: "OUT L", tap: (t) => t.drive, channel: 0 },
+                  { label: "OUT R", tap: (t) => t.drive, channel: 1 },
+                ]} />
+            </MasterScope>
         </section>
         <section className="module master-module master-eq">
             <div className="module-title">
@@ -219,6 +234,9 @@ export default function MasterFX({
                 </label>
               ))}
             </div>
+            <MasterScope title="Spektrum" note={<><i className="spectrum-key pre" />vor · <i className="spectrum-key post" />nach EQ</>}>
+              <Spectrum taps={taps} />
+            </MasterScope>
         </section>
         <section className="module master-module master-dynamics">
             <div className="module-title">
@@ -259,6 +277,9 @@ export default function MasterFX({
               {knob("makeup", "Makeup", -6, 12, db)}
               {knob("width", "Stereo width", 0, 2)}
             </div>
+            <MasterScope title="Stereobild · Gain Reduction" note="Korrelation −1 … +1">
+              <StereoDynamics taps={taps} />
+            </MasterScope>
         </section>
         <section className="module master-module master-space">
           <div className="module-title">
@@ -313,6 +334,14 @@ export default function MasterFX({
                 {knob("reverb", "Mix", 0, 1)}
               </div>
             </section>
+            <MasterScope title="Ausgang · Limiter" note="nach dem Limiter · dBFS">
+              <LevelMeters taps={taps} label="Ausgangspegel links und rechts nach dem Limiter und dessen Gain Reduction"
+                rows={[
+                  { label: "OUT L", tap: (t) => t.output, channel: 0 },
+                  { label: "OUT R", tap: (t) => t.output, channel: 1 },
+                ]}
+                reduction={{ label: "LIM", node: (t) => t.limiter, range: 12 }} />
+            </MasterScope>
         </section>
       </div>
       <footer className="master-chain">

@@ -648,6 +648,25 @@ select {
 .master-heading .eyebrow {
   font-size: 7px;
 }
+/* Heading, scope and meter of the sidebar lead to the Master FX panel. */
+.master-output-link {
+  cursor: pointer;
+}
+.master-output-link > button.master-heading {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.master-output-link:hover .master-heading,
+.master-output-link > button.master-heading:focus-visible {
+  color: var(--accent);
+}
+.master-output-link:hover .scope {
+  border-color: #4f554b;
+}
 .scope {
   height: 66px;
   display: block;

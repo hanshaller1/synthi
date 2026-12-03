@@ -47,6 +47,8 @@ export class MasterProcessor {
   private space: EffectRack;
   private spacePatch: Patch;
   private curveKey = "";
+  /** Where the Master FX displays listen, in signal order. */
+  readonly points: { drive: AudioNode; eq: AudioNode; stereo: AudioNode; compressor: DynamicsCompressorNode };
   /** The drive chain (oversampled WaveShaper and filters) only receives the
    * mix while the drive is switched on. */
   private driving = false;
@@ -106,6 +108,7 @@ export class MasterProcessor {
     this.matrix[3].connect(merge, 0, 1);
     const spaceInput = gain();
     merge.connect(spaceInput);
+    this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: this.compressor };
     this.space = new EffectRack(c, spaceInput, output);
     this.spacePatch = makePatch({
       fxEnabled: {

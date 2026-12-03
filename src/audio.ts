@@ -24,6 +24,7 @@ import { sequenceFrame } from "./sequence";
 import type { ChanceState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { MasterProcessor } from "./master-audio";
+import { MasterTaps } from "./master-taps";
 import {
   TRACK_COUNT,
   LOCK_PARAMS,
@@ -537,6 +538,27 @@ export class SynthEngine {
       released = true;
       if (--this.meterUsers > 0 || this.disposed) return;
       for (const bus of this.buses) if (bus.meter) try { bus.pan.disconnect(bus.meter.splitter); } catch { /* Not connected. */ }
+    };
+  }
+  private masterTaps?: MasterTaps;
+  private masterTapUsers = 0;
+  /** Master FX displays: analysers along the master chain, connected while
+   * at least one display reads them. None during an offline render. */
+  acquireMasterTaps(): { taps: MasterTaps; release: () => void } | undefined {
+    if (this.disposed || "startRendering" in this.context) return undefined;
+    const taps = this.masterTaps ??= new MasterTaps(this.context, {
+      input: this.mixInput, output: this.limiter, limiter: this.limiter, ...this.masterProcessor.points,
+    });
+    if (this.masterTapUsers++ === 0) taps.connect();
+    let released = false;
+    return {
+      taps,
+      release: () => {
+        if (released) return;
+        released = true;
+        if (--this.masterTapUsers > 0 || this.disposed) return;
+        taps.disconnect();
+      },
     };
   }
   /** Running effect graphs: per-track insert stages and shared send instances. */
@@ -2360,6 +2382,7 @@ export class SynthEngine {
       b.meter?.channels.forEach((channel) => channel.disconnect());
     }
     this.sharedFx.dispose();
+    this.masterTaps?.dispose();
     this.masterProcessor.dispose();
     for(const clock of this.lfoClocks.values())clock.dispose();this.lfoClocks.clear();this.clockSink?.disconnect();
     this.mixInput.disconnect();

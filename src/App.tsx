@@ -1399,14 +1399,18 @@ export default function App() {
               changeTrack(index, { label });
             }} />
           <div className="sidebar-bottom">
-            <div className="master-heading">
-              <span className="eyebrow">MASTER OUTPUT</span>
-              <Headphones size={13} />
+            {/* Heading, scope and meter open the Master FX panel; the volume
+                slider below stays outside, so dragging it never switches views. */}
+            <div className="master-output-link" title="Master FX öffnen" onClick={() => setView("master")}>
+              <button type="button" className="master-heading" aria-label="Master Output: Master FX öffnen">
+                <span className="eyebrow">MASTER OUTPUT</span>
+                <Headphones size={13} aria-hidden="true" />
+              </button>
+              <Scope analyser={engineRef.current?.analyser} active={audioReady} />
+              <LevelMeter
+                analyser={audioReady ? engineRef.current?.analyser : undefined}
+              />
             </div>
-            <Scope analyser={engineRef.current?.analyser} active={audioReady} />
-            <LevelMeter
-              analyser={audioReady ? engineRef.current?.analyser : undefined}
-            />
             <label className="master-volume">
               <Volume2 size={14} />
               <input
@@ -1576,6 +1580,7 @@ export default function App() {
           )}
           {view === "master" && (
             <MasterFX
+              engine={audioReady ? engineRef.current ?? undefined : undefined}
               value={project.masterFx}
               onChange={(masterFx) =>
                 updateProject((p) => ({ ...p, masterFx }))
