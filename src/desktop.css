@@ -393,19 +393,27 @@ body, #root { overflow: hidden; }
 .studio-viewport .modulation-layout.expanded-modulation .matrix-row,
 .studio-viewport .modulation-layout.expanded-modulation .matrix-heading { grid-template-columns: var(--matrix-columns); gap: 8px; }
 
-/* Targets beside their source: each module lists the routes of its source in
-   two-line rows (target / curve + amount), so all of it stays in one column. */
+/* Targets beside their source: each module lists the routes of its source,
+   one row per route (area, parameter, curve, amount knob, delete). The macro
+   module puts the source select on its own line above. */
 .studio-viewport .modulation-layout .mod-routes { display: grid; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--panel-line); }
 .studio-viewport .modulation-layout .mod-routes-title { display: flex; justify-content: space-between; font: 9px var(--mono); letter-spacing: .6px; color: var(--muted); }
-.studio-viewport .modulation-layout .mod-route { display: grid; gap: 5px; padding: 6px; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); }
-.studio-viewport .modulation-layout .mod-route-target { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) 24px; gap: 5px; align-items: center; }
-.studio-viewport .modulation-layout .mod-route-controls { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 6px; align-items: center; }
-.studio-viewport .modulation-layout .mod-route .select-wrap { display: flex; min-width: 0; }
-.studio-viewport .modulation-layout .mod-route .select-wrap select { font-size: 10px; padding: 5px 18px 5px 5px; text-overflow: ellipsis; }
-.studio-viewport .modulation-layout .mod-route .select-wrap > svg { right: 5px; }
-.studio-viewport .modulation-layout .mod-route .icon-button { width: 24px; height: 24px; }
-.studio-viewport .modulation-layout .mod-route .mod-amount { min-width: 0; gap: 6px; }
-.studio-viewport .modulation-layout .mod-route .mod-amount output { width: 34px; font-size: 10px; text-align: right; }
+.studio-viewport .modulation-layout .mod-route-row { --studio-knob-size: 26px; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr) 44px 34px 22px; gap: 5px 4px; align-items: center; padding: 4px 5px; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); }
+.studio-viewport .modulation-layout .mod-route-row > .mod-route-source { grid-column: 1 / -1; }
+.studio-viewport .modulation-layout .mod-route-row .select-wrap { display: flex; min-width: 0; }
+.studio-viewport .modulation-layout .mod-route-row .select-wrap select { font-size: 10px; padding: 5px 16px 5px 5px; text-overflow: ellipsis; }
+.studio-viewport .modulation-layout .mod-route-row .select-wrap > svg { right: 4px; }
+.studio-viewport .modulation-layout .mod-route-row .icon-button { width: 22px; height: 22px; }
+/* Amount: a small dial with its value below, no label (named for screen readers). */
+.studio-viewport .modulation-layout .mod-route-row .knob-control { flex: none; }
+.studio-viewport .modulation-layout .mod-route-row .knob-ring { stroke-width: 4; }
+.studio-viewport .modulation-layout .mod-route-row .knob-cap i::before { top: 1px; height: 5px; }
+.studio-viewport .modulation-layout .mod-route-row .knob-control > .knob-label { display: none; }
+.studio-viewport .modulation-layout .mod-route-row .knob-value { min-height: 0; }
+.studio-viewport .modulation-layout .mod-route-row .knob-control output { margin-top: 1px; font-size: 9px; }
+.studio-viewport .modulation-layout .mod-route-row .knob-entry > input { width: 34px; padding: 1px; }
+.studio-viewport .modulation-layout .mod-route-row .knob-entry > span { display: none; }
+.studio-viewport .modulation-layout .mod-route-row > .mod-route-hint { grid-column: span 2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .studio-viewport .modulation-layout .mod-route-hint { margin: 0; font: 10px/1.5 Inter, sans-serif; color: var(--muted); }
 .studio-viewport .modulation-layout .mod-route-add { padding: 6px; border: 1px dashed #54624c; border-radius: 3px; color: #97a68b; font: 10px var(--mono); }
 .studio-viewport .modulation-layout .mod-route-add:hover,

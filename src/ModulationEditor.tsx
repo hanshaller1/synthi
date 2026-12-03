@@ -44,14 +44,18 @@ const MACRO_SOURCES: readonly ModSource[] = ["macro1", "macro2", "macro3", "macr
 const MODULE_SOURCES = new Set<ModSource>(["lfo1", "lfo2", "lfo3", "modEnv1", "modEnv2", ...MACRO_SOURCES]);
 const OTHER_SOURCES = ALL_SOURCES.filter((source) => !MODULE_SOURCES.has(source));
 type RouteEntry = { route: Modulation; index: number };
+type Curve = NonNullable<Modulation["curve"]>;
 const formatAmount = (amount: number) => `${amount > 0 ? "+" : ""}${Math.round(amount * 100)}%`;
+/** Short curve names for the one-line rows beside a source. */
+const CURVE_SHORT: Record<Curve, string> = { linear: "lin", exponential: "exp", logarithmic: "log" };
 
-function SourceSelect({ label, value, sources, valid, onChange }: {
+function SourceSelect({ label, value, sources, valid, onChange, className }: {
   label: string;
   value: ModSource;
   sources: readonly ModSource[];
   valid?: (source: ModSource) => boolean;
   onChange: (source: ModSource) => void;
+  className?: string;
 }) {
   const groups = [...new Set(sources.map((source) => MOD_SOURCES[source].group))];
   const option = (source: ModSource) => (
@@ -60,7 +64,7 @@ function SourceSelect({ label, value, sources, valid, onChange }: {
     </option>
   );
   return (
-    <Select label={label} value={value} onChange={(v) => onChange(v as ModSource)}>
+    <Select label={label} value={value} onChange={(v) => onChange(v as ModSource)} className={className}>
       {groups.length > 1
         ? groups.map((group) => (
             <optgroup key={group} label={group}>
@@ -105,9 +109,10 @@ function RouteList({
   const [draft, setDraft] = useState<ModSource | null>(null);
   const wide = layout === "wide", choose = wide || sources.length > 1;
   const name = (index: number) => `Route ${index + 1}`;
-  const source = ({ route, index }: RouteEntry) => (
+  const source = ({ route, index }: RouteEntry, className?: string) => (
     <SourceSelect
       label={`${name(index)} source`}
+      className={className}
       value={route.source}
       sources={sources}
       valid={(id) => validEdit(index, { source: id })}
@@ -135,15 +140,32 @@ function RouteList({
       onChange={(value) => {
         if (value === (route.curve ?? "linear")) return;
         onCheckpoint();
-        onEdit(index, { curve: value as NonNullable<Modulation["curve"]> });
+        onEdit(index, { curve: value as Curve });
       }}
     >
       {MOD_CURVES.map((option) => (
-        <option key={option} value={option}>
-          {option}
+        <option key={option} value={option} title={option}>
+          {wide ? option : CURVE_SHORT[option]}
         </option>
       ))}
     </Select>
+  );
+  // One knob gesture (drag, keys, entry, reset) is one undo step.
+  const amountKnob = ({ route, index }: RouteEntry) => (
+    <Knob
+      modulation={false}
+      label="Amount"
+      description={`${name(index)} amount`}
+      value={route.amount}
+      min={-1}
+      max={1}
+      step={0.01}
+      defaultValue={0}
+      units={{ unit: "%", factor: 100 }}
+      format={formatAmount}
+      onEdit={onCheckpoint}
+      onChange={(amount) => onEdit(index, { amount })}
+    />
   );
   const amount = ({ route, index }: RouteEntry) => (
     <label className="mod-amount">
@@ -182,7 +204,15 @@ function RouteList({
         }}
       />
     );
-    const pick = <SourceSelect label="Neue Route source" value={draftSource} sources={sources} onChange={setDraft} />;
+    const pick = (
+      <SourceSelect
+        label="Neue Route source"
+        className={wide ? undefined : "mod-route-source"}
+        value={draftSource}
+        sources={sources}
+        onChange={setDraft}
+      />
+    );
     const cancel = (
       <IconButton label="Neue Route verwerfen" onClick={() => setDraft(null)}>
         <X size={13} />
@@ -198,13 +228,13 @@ function RouteList({
         {cancel}
       </div>
     ) : (
-      <div className="mod-route mod-route-draft" key="draft">
+      <div className="mod-route-row mod-route-draft" key="draft">
         {choose && pick}
-        <div className="mod-route-target">
-          {picker}
-          {cancel}
-        </div>
-        <p className="mod-route-hint">Bereich und Parameter wählen, Start mit 25 %.</p>
+        {picker}
+        <span className="mod-route-hint" title="Bereich und Parameter wählen; die Route startet mit 25 %.">
+          Start 25 %
+        </span>
+        {cancel}
       </div>
     );
   }
@@ -250,16 +280,12 @@ function RouteList({
         {entries.length > 0 && <span>{entries.length}</span>}
       </div>
       {entries.map((entry) => (
-        <div key={entry.index} className="mod-route">
-          {choose && source(entry)}
-          <div className="mod-route-target">
-            {target(entry)}
-            {remove(entry)}
-          </div>
-          <div className="mod-route-controls">
-            {curve(entry)}
-            {amount(entry)}
-          </div>
+        <div key={entry.index} className="mod-route-row">
+          {choose && source(entry, "mod-route-source")}
+          {target(entry)}
+          {curve(entry)}
+          {amountKnob(entry)}
+          {remove(entry)}
         </div>
       ))}
       {draftRow}
