@@ -639,6 +639,27 @@ export const RELATION_HELP: readonly HelpSection[] = [
   ] },
 ];
 
+export const MODULATION_HELP: readonly HelpSection[] = [
+  { title: "Aufbau", intro: "Eine Route verbindet eine Quelle mit einem Ziel; ein Track hat höchstens 24 Routen. Alle Listen dieser Seite zeigen dieselben Routen, eine Änderung wirkt überall.", items: [
+    { name: "Ziele", text: "Unter LFO 1–3, Mod envelope 1/2 und Macros / Random stehen die Routen dieser Quellen, direkt bei ihren Reglern. „+ Ziel“ öffnet eine neue Zeile; die Route entsteht, sobald ein Parameter gewählt ist, und startet mit 25 % Amount." },
+    { name: "Weitere Quellen", text: "Velocity, Key tracking, Mod wheel, Aftertouch / Pressure, Pitch bend, Amp- und Filter-Hüllkurve sowie Random per note haben auf dieser Seite keine eigenen Regler; ihre Routen stehen in diesem Block." },
+    { name: "Alle Routen", text: "Die komplette Matrix in ihrer Reihenfolge, zum Aufklappen. Hier lässt sich auch die Quelle einer Route wechseln." },
+    { name: "Rechtsklick auf einen Regler", text: "Zeigt die Routen, die diesen Parameter modulieren, mit Kurve, Amount und Löschen, und fügt neue Quellen hinzu." },
+  ] },
+  { title: "Route", items: [
+    { name: "Bereich · Parameter", text: "Das Ziel, gruppiert wie die Panels. Ziele mit „Anschlag“ schalten erst beim nächsten Note-On oder Step um." },
+    { name: "Kurve", text: "Kennlinie der Route: linear, exponential oder logarithmic." },
+    { name: "Amount", text: "Stärke und Richtung der Modulation von −100 % bis +100 %." },
+  ] },
+  { title: "Verhalten", items: [
+    { name: "Stimmen und Track-FX", text: "Stimmenparameter folgen ihrer eigenen Note. Track-FX folgen der zuletzt gehaltenen Note, danach ihrem Release; die LFOs laufen durch den Effekt-Ausklang weiter." },
+    { name: "Neue Ziele", text: "Neue Stimmen-Ziele greifen ab der nächsten Note." },
+    { name: "Rückkopplung", text: "Rückkopplungen zwischen Modulationsgeneratoren sind gesperrt; solche Quellen und Ziele sind in den Menüs ausgegraut." },
+    { name: "Regler-Ring", text: "Theoretischer Modulationsbereich einschließlich abhängiger Generatoren und möglicher FX-Umschaltungen; Phasenkorrelationen können den tatsächlich erreichten Bereich einschränken." },
+    { name: "Punkt", text: "Zuletzt gemeldeter DSP-Wert, ohne Live-Daten der Basiswert." },
+  ] },
+];
+
 /** Folds operator, oscillator, slot and voice numbers of a machine control's
  * full name into a MACHINE_TERMS key; `who` names the numbered part. */
 export function machineTermKey(label: string): { key: string; who?: string } {

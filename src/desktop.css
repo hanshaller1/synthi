@@ -371,7 +371,6 @@ body, #root { overflow: hidden; }
 .mod-field select,.fx-choice select { min-width: 0; width: 100%; }
 .mod-curve-grid { margin-top: 9px; }
 .mod-envelope .adsr-envelope-graph { height: 100px; }
-.mod-scope-hint { font: 10px/1.6 Inter,sans-serif; color: var(--muted); margin: 0 0 12px; }
 .expanded-modulation { --matrix-columns: minmax(100px, .75fr) 16px minmax(145px, 1fr) minmax(125px, 1.15fr) minmax(85px, .6fr) minmax(110px, .75fr) 28px; }
 .expanded-modulation .matrix-row,.expanded-modulation .matrix-heading { grid-template-columns: var(--matrix-columns); gap: 8px; }
 .expanded-modulation .matrix-module { overflow: visible; flex: 0 0 auto; }
@@ -393,6 +392,29 @@ body, #root { overflow: hidden; }
 .studio-viewport .modulation-layout.expanded-modulation .matrix-module { border-left: 0 !important; }
 .studio-viewport .modulation-layout.expanded-modulation .matrix-row,
 .studio-viewport .modulation-layout.expanded-modulation .matrix-heading { grid-template-columns: var(--matrix-columns); gap: 8px; }
+
+/* Targets beside their source: each module lists the routes of its source in
+   two-line rows (target / curve + amount), so all of it stays in one column. */
+.studio-viewport .modulation-layout .mod-routes { display: grid; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--panel-line); }
+.studio-viewport .modulation-layout .mod-routes-title { display: flex; justify-content: space-between; font: 9px var(--mono); letter-spacing: .6px; color: var(--muted); }
+.studio-viewport .modulation-layout .mod-route { display: grid; gap: 5px; padding: 6px; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); }
+.studio-viewport .modulation-layout .mod-route-target { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) 24px; gap: 5px; align-items: center; }
+.studio-viewport .modulation-layout .mod-route-controls { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 6px; align-items: center; }
+.studio-viewport .modulation-layout .mod-route .select-wrap { display: flex; min-width: 0; }
+.studio-viewport .modulation-layout .mod-route .select-wrap select { font-size: 10px; padding: 5px 18px 5px 5px; text-overflow: ellipsis; }
+.studio-viewport .modulation-layout .mod-route .select-wrap > svg { right: 5px; }
+.studio-viewport .modulation-layout .mod-route .icon-button { width: 24px; height: 24px; }
+.studio-viewport .modulation-layout .mod-route .mod-amount { min-width: 0; gap: 6px; }
+.studio-viewport .modulation-layout .mod-route .mod-amount output { width: 34px; font-size: 10px; text-align: right; }
+.studio-viewport .modulation-layout .mod-route-hint { margin: 0; font: 10px/1.5 Inter, sans-serif; color: var(--muted); }
+.studio-viewport .modulation-layout .mod-route-add { padding: 6px; border: 1px dashed #54624c; border-radius: 3px; color: #97a68b; font: 10px var(--mono); }
+.studio-viewport .modulation-layout .mod-route-add:hover,
+.studio-viewport .modulation-layout .mod-route-add:focus-visible { color: var(--accent); border-color: var(--accent); }
+.studio-viewport .modulation-layout .matrix-row > .mod-route-hint { font-size: 10px; }
+.studio-viewport .modulation-layout .matrix-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 0; color: inherit; }
+.studio-viewport .modulation-layout .matrix-toggle:hover,
+.studio-viewport .modulation-layout .matrix-toggle:focus-visible { color: var(--accent); }
+.studio-viewport .modulation-layout .matrix-title-actions { display: inline-flex; align-items: center; gap: 10px; }
 
 /* Shared modulation overlays: no layout changes and no simulated motion. */
 .modulation-overlay { pointer-events: none; opacity: 0; overflow: visible; }
@@ -463,7 +485,7 @@ body, #root { overflow: hidden; }
 .parameter-menu p { font: 10px/1.5 var(--mono); color: var(--muted); margin: 0; }
 .parameter-menu form { display: grid; gap: 7px; }
 .parameter-menu form label { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 4px; font: 10px var(--mono); }
-.parameter-menu :is(select, input) {
+.parameter-menu :is(select, input[type="text"]) {
   width: 100%;
   min-width: 0;
   padding: 4px;
@@ -476,5 +498,19 @@ body, #root { overflow: hidden; }
 .parameter-menu .small-button { font-size: 10px; min-height: 23px; }
 .parameter-menu .small-button.on { color: var(--accent); }
 .parameter-menu-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Existing routes on the control; the menu is portaled to body, so only
+   global variables are available here. */
+.parameter-menu.has-routes { width: 270px; }
+.parameter-menu-routes { display: grid; gap: 6px; }
+.parameter-menu-heading { font: 9px var(--mono); letter-spacing: .5px; color: var(--muted); }
+.parameter-menu-route { display: grid; gap: 4px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 3px; background: #1d201d; }
+.parameter-menu-route-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+.parameter-menu-route-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parameter-menu-remove { display: grid; place-items: center; flex: 0 0 20px; width: 20px; height: 20px; padding: 0; border-radius: 3px; color: var(--muted); }
+.parameter-menu-remove:hover,
+.parameter-menu-remove:focus-visible { color: var(--text); background: #353635; }
+.parameter-menu-route-controls { display: grid; grid-template-columns: 84px minmax(0, 1fr) 36px; align-items: center; gap: 6px; }
+.parameter-menu-route-controls input[type="range"] { width: 100%; }
+.parameter-menu-route-controls output { font: 10px var(--mono); text-align: right; color: #bdc4b2; }
 .knob-readout { cursor: text; }
 .knob-readout:hover { color: var(--accent); }

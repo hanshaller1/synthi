@@ -13,11 +13,11 @@ import { ENGINES } from "./model";
 import type { Param, Patch } from "./model";
 import {
   AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL,
-  MACHINE_TERMS, RELATION_HELP, VOICE_TERMS, machineTermKey,
+  MACHINE_TERMS, MODULATION_HELP, RELATION_HELP, VOICE_TERMS, machineTermKey,
 } from "./help-content";
 import type { HelpItem, HelpSection } from "./help-content";
 
-type Panel = "source" | "filter" | "amp" | "relations";
+type Panel = "source" | "filter" | "amp" | "relations" | "modulation";
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -103,7 +103,7 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
   </section>)}</>;
 }
 
-const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", relations: "Track Relations" };
+const TITLES: Record<Panel, string> = { source: "Machine", filter: "Filter", amp: "Amplifier", relations: "Track Relations", modulation: "Modulation" };
 
 function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "filter") return <>
@@ -113,6 +113,10 @@ function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "relations") return <>
     <p className="help-lead">Track Relations verbinden Tracks miteinander: Layering stapelt mehrere Machines oder Presets zu einem Sound, Choke lässt einen Track andere sofort verstummen. Die Einstellungen gehören zum Track, nicht zum Preset, und werden mit dem Projekt gespeichert.</p>
     <HelpList sections={RELATION_HELP} />
+  </>;
+  if (panel === "modulation") return <>
+    <p className="help-lead">Modulation bewegt Parameter über die Zeit oder mit dem Spiel: LFOs, Hüllkurven, Macros, Zufall und Spielhilfen wirken über Routen auf die Regler des Tracks.</p>
+    <HelpList sections={MODULATION_HELP} />
   </>;
   if (panel === "amp") return <>
     <p className="help-lead">Der Amplifier bestimmt Lautstärkeverlauf, Pegel, Stereoposition und Transponierung des Tracks. Er sitzt am Ende der Stimme, nach Klangquelle und Filter.</p>

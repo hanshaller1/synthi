@@ -1175,11 +1175,22 @@ export default function App() {
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
-    <ParameterMenuProvider track={track} mods={patch.mods} onRoute={(target, source, amount) => {
+    <ParameterMenuProvider track={track} mods={patch.mods} onCheckpoint={checkpoint} onRoute={(target, source, amount) => {
       const mods = appendModulation(projectRef.current.tracks[track].patch.mods, target, source, amount);
       if (!mods) return;
       checkpoint();
       changePatch({ mods }, track);
+    }} onRouteEdit={(index, expected, edit) => {
+      // Index plus source/target: routes may share both, and the list can
+      // have changed since the menu was drawn. The menu checkpoints edits.
+      const mods = projectRef.current.tracks[track].patch.mods, route = mods[index];
+      if (!route || route.source !== expected.source || route.target !== expected.target) return;
+      changePatch({ mods: mods.map((r, i) => (i === index ? { ...r, ...edit } : r)) }, track);
+    }} onRouteRemove={(index, expected) => {
+      const mods = projectRef.current.tracks[track].patch.mods, route = mods[index];
+      if (!route || route.source !== expected.source || route.target !== expected.target) return;
+      checkpoint();
+      changePatch({ mods: mods.filter((_, i) => i !== index) }, track);
     }}>
     <div className="app-shell studio-viewport">
       {migration && <Modal title={`Track ${migration.track + 1} in Step-Sequencer migrieren?`} subtitle="Vorschau für alle acht Patterns dieses Tracks" onClose={closeMigration}>

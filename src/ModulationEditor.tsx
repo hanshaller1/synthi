@@ -1,5 +1,6 @@
+import { useState } from "react";
 import type { ReactNode } from "react";
-import { SlidersHorizontal, Waves, X } from "lucide-react";
+import { ChevronDown, ChevronRight, SlidersHorizontal, Waves, X } from "lucide-react";
 import {
   EnvelopeGraph,
   IconButton,
@@ -9,7 +10,7 @@ import {
   formatTime,
   percent,
 } from "./components";
-import type { MidiTarget, ModSource, ModTarget, Param, Patch } from "./model";
+import type { MidiTarget, ModSource, ModTarget, Modulation, Param, Patch } from "./model";
 import {
   MOD_SOURCES,
   LFO_FIELDS,
@@ -20,7 +21,9 @@ import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
 import { modulationTargetCategories } from "./machine-modulation-targets";
+import type { TargetCatalog } from "./machine-modulation-targets";
 import { TargetPicker } from "./target-picker";
+import { PanelHelp } from "./HelpDialog";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
 type Props = {
@@ -32,6 +35,239 @@ type Props = {
   onLearn: (id: MidiTarget) => void;
   onCheckpoint: () => void;
 };
+const MAX_ROUTES = 24;
+/** Amount of a route added on this page, as in the parameter menu. */
+const NEW_ROUTE_AMOUNT = 0.25;
+const ALL_SOURCES = Object.keys(MOD_SOURCES) as ModSource[];
+const MACRO_SOURCES: readonly ModSource[] = ["macro1", "macro2", "macro3", "macro4", "smoothRandom"];
+/** Sources with their own module on this page; the others share one block. */
+const MODULE_SOURCES = new Set<ModSource>(["lfo1", "lfo2", "lfo3", "modEnv1", "modEnv2", ...MACRO_SOURCES]);
+const OTHER_SOURCES = ALL_SOURCES.filter((source) => !MODULE_SOURCES.has(source));
+type RouteEntry = { route: Modulation; index: number };
+const formatAmount = (amount: number) => `${amount > 0 ? "+" : ""}${Math.round(amount * 100)}%`;
+
+function SourceSelect({ label, value, sources, valid, onChange }: {
+  label: string;
+  value: ModSource;
+  sources: readonly ModSource[];
+  valid?: (source: ModSource) => boolean;
+  onChange: (source: ModSource) => void;
+}) {
+  const groups = [...new Set(sources.map((source) => MOD_SOURCES[source].group))];
+  const option = (source: ModSource) => (
+    <option key={source} value={source} disabled={valid ? !valid(source) : false}>
+      {MOD_SOURCES[source].label}
+    </option>
+  );
+  return (
+    <Select label={label} value={value} onChange={(v) => onChange(v as ModSource)}>
+      {groups.length > 1
+        ? groups.map((group) => (
+            <optgroup key={group} label={group}>
+              {sources.filter((source) => MOD_SOURCES[source].group === group).map(option)}
+            </optgroup>
+          ))
+        : sources.map(option)}
+    </Select>
+  );
+}
+
+/** Routes of some sources, edited in place. Every list on the page is a view
+ * of the same patch.mods; rows keep their index into it. A new route exists
+ * only once its parameter is chosen, so no placeholder route is created. */
+function RouteList({
+  layout,
+  sources,
+  entries,
+  catalog,
+  full,
+  addLabel,
+  validEdit,
+  validNew,
+  onEdit,
+  onRemove,
+  onAdd,
+  onCheckpoint,
+}: {
+  layout: "compact" | "wide";
+  sources: readonly ModSource[];
+  entries: RouteEntry[];
+  catalog: TargetCatalog;
+  full: boolean;
+  addLabel: string;
+  validEdit: (index: number, edit: Partial<Modulation>) => boolean;
+  validNew: (source: ModSource, target: ModTarget) => boolean;
+  onEdit: (index: number, edit: Partial<Modulation>) => void;
+  onRemove: (index: number) => void;
+  onAdd: (source: ModSource, target: ModTarget) => void;
+  onCheckpoint: () => void;
+}) {
+  const [draft, setDraft] = useState<ModSource | null>(null);
+  const wide = layout === "wide", choose = wide || sources.length > 1;
+  const name = (index: number) => `Route ${index + 1}`;
+  const source = ({ route, index }: RouteEntry) => (
+    <SourceSelect
+      label={`${name(index)} source`}
+      value={route.source}
+      sources={sources}
+      valid={(id) => validEdit(index, { source: id })}
+      onChange={(id) => {
+        if (id !== route.source && validEdit(index, { source: id })) onEdit(index, { source: id });
+      }}
+    />
+  );
+  const target = ({ route, index }: RouteEntry) => (
+    <TargetPicker
+      catalog={catalog}
+      value={route.target}
+      categoryLabel={`${name(index)} category`}
+      targetLabel={`${name(index)} target`}
+      valid={(id) => validEdit(index, { target: id })}
+      onChange={(id) => {
+        if (id !== route.target && validEdit(index, { target: id })) onEdit(index, { target: id });
+      }}
+    />
+  );
+  const curve = ({ route, index }: RouteEntry) => (
+    <Select
+      label={`${name(index)} curve`}
+      value={route.curve ?? "linear"}
+      onChange={(value) => {
+        if (value === (route.curve ?? "linear")) return;
+        onCheckpoint();
+        onEdit(index, { curve: value as NonNullable<Modulation["curve"]> });
+      }}
+    >
+      {MOD_CURVES.map((option) => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </Select>
+  );
+  const amount = ({ route, index }: RouteEntry) => (
+    <label className="mod-amount">
+      <input
+        type="range"
+        min="-1"
+        max="1"
+        step=".01"
+        aria-label={`${name(index)} amount`}
+        value={route.amount}
+        onPointerDown={onCheckpoint}
+        onChange={(e) => onEdit(index, { amount: +e.target.value })}
+      />
+      <output>{formatAmount(route.amount)}</output>
+    </label>
+  );
+  const remove = ({ index }: RouteEntry) => (
+    <IconButton label={`${name(index)} löschen`} onClick={() => onRemove(index)}>
+      <X size={13} />
+    </IconButton>
+  );
+  const draftSource = !full && draft && sources.includes(draft) ? draft : null;
+  let draftRow: ReactNode = null;
+  if (draftSource) {
+    const picker = (
+      <TargetPicker
+        catalog={catalog}
+        value={undefined}
+        categoryLabel="Neue Route category"
+        targetLabel="Neue Route target"
+        valid={(id) => validNew(draftSource, id)}
+        onChange={(id) => {
+          if (!validNew(draftSource, id)) return;
+          onAdd(draftSource, id);
+          setDraft(null);
+        }}
+      />
+    );
+    const pick = <SourceSelect label="Neue Route source" value={draftSource} sources={sources} onChange={setDraft} />;
+    const cancel = (
+      <IconButton label="Neue Route verwerfen" onClick={() => setDraft(null)}>
+        <X size={13} />
+      </IconButton>
+    );
+    draftRow = wide ? (
+      <div className="matrix-row mod-route-draft" key="draft">
+        {pick}
+        <span className="route-arrow">→</span>
+        {picker}
+        <span />
+        <span className="mod-route-hint">Parameter wählen</span>
+        {cancel}
+      </div>
+    ) : (
+      <div className="mod-route mod-route-draft" key="draft">
+        {choose && pick}
+        <div className="mod-route-target">
+          {picker}
+          {cancel}
+        </div>
+        <p className="mod-route-hint">Bereich und Parameter wählen, Start mit 25 %.</p>
+      </div>
+    );
+  }
+  const footer = full ? (
+    <p className="mod-route-hint">Modulationsmatrix voll ({MAX_ROUTES} Routen).</p>
+  ) : !draftSource ? (
+    <button type="button" className={wide ? "add-route" : "mod-route-add"} onClick={() => setDraft(sources[0])}>
+      {addLabel}
+    </button>
+  ) : null;
+  if (wide)
+    return (
+      <>
+        {(entries.length > 0 || draftSource) && (
+          <div className="matrix-heading">
+            <span>SOURCE</span>
+            <span />
+            <span>CATEGORY</span>
+            <span>PARAMETER</span>
+            <span>CURVE</span>
+            <span>AMOUNT</span>
+            <span />
+          </div>
+        )}
+        {entries.map((entry) => (
+          <div key={entry.index} className="matrix-row">
+            {source(entry)}
+            <span className="route-arrow">→</span>
+            {target(entry)}
+            {curve(entry)}
+            {amount(entry)}
+            {remove(entry)}
+          </div>
+        ))}
+        {draftRow}
+        {footer}
+      </>
+    );
+  return (
+    <div className="mod-routes">
+      <div className="mod-routes-title">
+        <span>Ziele</span>
+        {entries.length > 0 && <span>{entries.length}</span>}
+      </div>
+      {entries.map((entry) => (
+        <div key={entry.index} className="mod-route">
+          {choose && source(entry)}
+          <div className="mod-route-target">
+            {target(entry)}
+            {remove(entry)}
+          </div>
+          <div className="mod-route-controls">
+            {curve(entry)}
+            {amount(entry)}
+          </div>
+        </div>
+      ))}
+      {draftRow}
+      {footer}
+    </div>
+  );
+}
+
 export default function ModulationEditor({
   patch,
   locks,
@@ -41,6 +277,7 @@ export default function ModulationEditor({
   onLearn,
   onCheckpoint,
 }: Props) {
+  const [overview, setOverview] = useState(false);
   const p = setParameters(patch, locks);
   const destinations = modulationTargetCategories(p);
   const control = (id: Param, label?: string): ReactNode => {
@@ -103,14 +340,38 @@ export default function ModulationEditor({
       />
     );
   };
-  const change = (i: number, key: string, value: string | number) => {
-    const mods = p.mods.map((r, j) => (j === i ? { ...r, [key]: value } : r));
-    if (validModulationRoutes(mods).length === mods.length) onPatch({ mods });
+  const edited = (index: number, edit: Partial<Modulation>) =>
+    p.mods.map((r, j) => (j === index ? { ...r, ...edit } : r));
+  const validEdit = (index: number, edit: Partial<Modulation>) => {
+    const mods = edited(index, edit);
+    return validModulationRoutes(mods).length === mods.length;
   };
-  const valid = (i: number, key: "source" | "target", value: string) =>
-    validModulationRoutes(
-      p.mods.map((r, j) => (j === i ? { ...r, [key]: value } : r)),
-    ).length === p.mods.length;
+  const validNew = (source: ModSource, target: ModTarget) =>
+    appendModulation(p.mods, target, source, NEW_ROUTE_AMOUNT) !== null;
+  // Adding or removing a route and changing its source or target are
+  // checkpointed by the instrument's onPatch; curve and amount edits
+  // checkpoint themselves.
+  const routes = (layout: "compact" | "wide", sources: readonly ModSource[], addLabel: string) => (
+    <RouteList
+      layout={layout}
+      sources={sources}
+      entries={p.mods.flatMap((route, index) => (sources.includes(route.source) ? [{ route, index }] : []))}
+      catalog={destinations}
+      full={p.mods.length >= MAX_ROUTES}
+      addLabel={addLabel}
+      validEdit={validEdit}
+      validNew={validNew}
+      onEdit={(index, edit) => {
+        if (validEdit(index, edit)) onPatch({ mods: edited(index, edit) });
+      }}
+      onRemove={(index) => onPatch({ mods: p.mods.filter((_, j) => j !== index) })}
+      onAdd={(source, target) => {
+        const mods = appendModulation(p.mods, target, source, NEW_ROUTE_AMOUNT);
+        if (mods) onPatch({ mods });
+      }}
+      onCheckpoint={onCheckpoint}
+    />
+  );
   return (
     <div className="modulation-layout expanded-modulation">
       <div className="lfo-grid">
@@ -181,6 +442,7 @@ export default function ModulationEditor({
                   control(lfoId(index, key), LFO_FIELDS[key].label),
                 )}
               </div>
+              {routes("compact", [`lfo${index + 1}` as ModSource], "+ Ziel")}
             </section>
           );
         })}
@@ -222,6 +484,7 @@ export default function ModulationEditor({
                   ),
                 )}
               </div>
+              {routes("compact", [prefix as ModSource], "+ Ziel")}
             </section>
           );
         })}
@@ -248,118 +511,37 @@ export default function ModulationEditor({
               ),
             )}
           </div>
+          {routes("compact", MACRO_SOURCES, "+ Ziel")}
         </section>
       </div>
+      <section className="module matrix-module mod-other-module">
+        <div className="module-title">
+          <h3>Weitere Quellen</h3>
+          <span className="module-index">EXPRESSION · ENVELOPES · RANDOM</span>
+        </div>
+        {routes("wide", OTHER_SOURCES, "+ Route")}
+      </section>
       <section className="module matrix-module">
         <div className="module-title">
           <h3>
-            <SlidersHorizontal size={14} /> Modulation matrix
+            <button
+              type="button"
+              className="matrix-toggle"
+              aria-expanded={overview}
+              onClick={() => setOverview((open) => !open)}
+            >
+              {overview ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <SlidersHorizontal size={14} /> Alle Routen
+            </button>
           </h3>
-          <span className="module-index">{p.mods.length} / 24 ROUTES</span>
+          <span className="matrix-title-actions">
+            <span className="module-index">
+              {p.mods.length} / {MAX_ROUTES} ROUTES
+            </span>
+            <PanelHelp panel="modulation" patch={p} />
+          </span>
         </div>
-        <p className="mod-scope-hint">
-          Stimmenparameter folgen ihrer eigenen Note. Track-FX folgen der
-          zuletzt gehaltenen Note, danach ihrem Release; die LFOs laufen durch
-          den Effekt-Ausklang weiter. „Anschlag“ schaltet beim nächsten
-          Note-On/Step. Neue Stimmen-Ziele greifen ab der nächsten Note.
-          Rückkopplungen zwischen Modulationsgeneratoren sind gesperrt.
-          Regler-Ring: theoretischer Modulationsbereich einschließlich
-          abhängiger Generatoren und möglicher FX-Umschaltungen;
-          Phasenkorrelationen können den tatsächlich erreichten Bereich
-          einschränken. Punkt: zuletzt gemeldeter DSP-Wert, ohne Live-Daten der
-          Basiswert.
-        </p>
-        <div className="matrix-heading">
-          <span>SOURCE</span>
-          <span />
-          <span>CATEGORY</span>
-          <span>PARAMETER</span>
-          <span>CURVE</span>
-          <span>AMOUNT</span>
-          <span />
-        </div>
-        {p.mods.map((r, i) => (
-          <div key={i} className="matrix-row">
-            <Select
-              label={`Route ${i + 1} source`}
-              value={r.source}
-              onChange={(v) => change(i, "source", v)}
-            >
-              {[...new Set(Object.values(MOD_SOURCES).map((s) => s.group))].map(
-                (group) => (
-                  <optgroup key={group} label={group}>
-                    {Object.entries(MOD_SOURCES)
-                      .filter(([, s]) => s.group === group)
-                      .map(([id, s]) => (
-                        <option
-                          key={id}
-                          value={id}
-                          disabled={!valid(i, "source", id)}
-                        >
-                          {s.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ),
-              )}
-            </Select>
-            <span className="route-arrow">→</span>
-            <TargetPicker catalog={destinations} value={r.target} categoryLabel={`Route ${i + 1} category`} targetLabel={`Route ${i + 1} target`}
-              valid={(id) => valid(i, "target", id)} onChange={(id) => {
-                if (id === r.target || !valid(i, "target", id)) return;
-                onCheckpoint();
-                change(i, "target", id);
-              }} />
-            <Select
-              label={`Route ${i + 1} curve`}
-              value={r.curve ?? "linear"}
-              onChange={(v) => change(i, "curve", v)}
-            >
-              {MOD_CURVES.map((curve) => (
-                <option key={curve} value={curve}>
-                  {curve}
-                </option>
-              ))}
-            </Select>
-            <label className="mod-amount">
-              <input
-                type="range"
-                min="-1"
-                max="1"
-                step=".01"
-                aria-label={`Route ${i + 1} amount`}
-                value={r.amount}
-                onPointerDown={onCheckpoint}
-                onChange={(e) => change(i, "amount", +e.target.value)}
-              />
-              <output>
-                {r.amount > 0 ? "+" : ""}
-                {Math.round(r.amount * 100)}%
-              </output>
-            </label>
-            <IconButton
-              label={`Route ${i + 1} löschen`}
-              onClick={() =>
-                onPatch({ mods: p.mods.filter((_, j) => i !== j) })
-              }
-            >
-              <X size={13} />
-            </IconButton>
-          </div>
-        ))}
-        {p.mods.length < 24 && (
-          <button
-            className="add-route"
-            onClick={() => {
-              const mods = appendModulation(p.mods, "cutoff" as ModTarget, "lfo1" as ModSource, 0);
-              if (!mods) return;
-              onCheckpoint();
-              onPatch({ mods });
-            }}
-          >
-            + Modulation route
-          </button>
-        )}
+        {overview && routes("wide", ALL_SOURCES, "+ Modulation route")}
       </section>
     </div>
   );
