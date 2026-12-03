@@ -233,6 +233,12 @@ body, #root { overflow: hidden; }
 .studio-viewport .instrument .knob-grid > :nth-child(4n + 1):nth-last-child(3) { grid-column-start: 2; }
 .studio-viewport .instrument .knob-grid > :nth-child(4n + 1):nth-last-child(2) { grid-column-start: 3; }
 .studio-viewport .instrument .knob-grid > :nth-child(4n + 1):last-child { grid-column-start: 4; }
+/* A knob that would sit alone in the last row takes the last knob of the row
+   above with it: 3 + 2 instead of 4 + 1 (5, 9, 13 … knobs), both centered.
+   The LFO's nine knobs keep their own four-over-five rows. */
+.studio-viewport .instrument .knob-grid:not(.lfo-knobs-four-five) > :nth-child(4n + 1):nth-last-child(5) { grid-column-start: 2; }
+.studio-viewport .instrument .knob-grid:not(.lfo-knobs-four-five) > :nth-child(4n + 1):nth-last-child(5) ~ :nth-last-child(2) { grid-column-start: 3; }
+.studio-viewport .instrument .knob-grid:not(.lfo-knobs-four-five) > :nth-child(4n + 1):nth-last-child(5) ~ :last-child { grid-column-start: auto; }
 .studio-viewport :is(.instrument, .master-panel) .knob {
   width: var(--studio-knob-size) !important;
   height: var(--studio-knob-size) !important;

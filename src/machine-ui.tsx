@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Disclosure, IconButton, Select, formatHz, formatTime, percent } from "./components";
@@ -108,10 +108,42 @@ function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
     discrete ? 1 : undefined, short && short !== full ? full : undefined)}</>;
 }
 
-/** Four encoders per row; long menus span two cells. */
+/** Cells per row and the width of a long menu, in encoder cells. */
+const ROW_CELLS = 4;
+const cellWidth = (cell: Cell) => {
+  const def = controlDef(cellParts(cell)[0]);
+  return def?.options && def.options.length > STEPPED_LIMIT ? 2 : 1;
+};
+
+/** Rows as the grid fills them. A knob left alone in the last row takes the
+ * last knob of the row above with it (3 + 2 instead of 4 + 1). */
+function gridRows(cells: readonly Cell[]) {
+  const rows: Cell[][] = [];
+  let used = ROW_CELLS;
+  for (const cell of cells) {
+    const width = cellWidth(cell);
+    if (used + width > ROW_CELLS) { rows.push([]); used = 0; }
+    rows[rows.length - 1].push(cell);
+    used += width;
+  }
+  const last = rows[rows.length - 1], above = rows[rows.length - 2];
+  const filled = (row: Cell[]) => row.reduce((sum, cell) => sum + cellWidth(cell), 0);
+  if (above && last.length === 1 && cellWidth(last[0]) === 1 && filled(above) === ROW_CELLS && cellWidth(above[above.length - 1]) === 1)
+    last.unshift(above.pop()!);
+  return rows;
+}
+
+/** Four encoders per row; long menus span two cells. Short rows are centered
+ * by an empty lead cell that also starts their row. */
 export function ParamGrid({ cells, editor, className = "" }: { cells: readonly Cell[]; editor: MachineEditor; className?: string }) {
   return <div className={`machine-grid ${className}`}>
-    {cells.map((cell) => <MachineCell key={cellParts(cell)[0]} cell={cell} editor={editor} />)}
+    {gridRows(cells).map((row) => {
+      const free = ROW_CELLS - row.reduce((sum, cell) => sum + cellWidth(cell), 0);
+      return <Fragment key={cellParts(row[0])[0]}>
+        {free > 0 && <span className="machine-grid-lead" aria-hidden="true" style={{ gridColumn: `1 / span ${free}` }} />}
+        {row.map((cell) => <MachineCell key={cellParts(cell)[0]} cell={cell} editor={editor} />)}
+      </Fragment>;
+    })}
   </div>;
 }
 
