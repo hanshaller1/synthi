@@ -184,7 +184,11 @@ export default function Instrument(props: Props) {
               className="panel-engine"
               label="Syntheseform"
               value={p.engine}
-              onChange={(engine) => onPatch({ engine: engine as Patch["engine"] })}
+              onChange={(engine) => {
+                if (engine === p.engine) return;
+                props.onCheckpoint();
+                onPatch({ engine: engine as Patch["engine"] });
+              }}
             >
               {ENGINES.map((engine) => (
                 <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
