@@ -1,6 +1,6 @@
 import { SynthEngine, lockedPatch } from "./audio";
 import { clamp, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
-import type { Pattern, PianoNote, Project } from "./model";
+import type { Numbers, Pattern, PianoNote, Project } from "./model";
 import { effectiveSwing, swingOffset, triggerEventOrder } from "./swing";
 import type { Swing } from "./swing";
 
@@ -10,7 +10,7 @@ type Segment = {
   at: number; from: number; end: number; unit: number; cycle: number; absolute: number;
   emitted: Set<string>; chances: Map<string, boolean>;
 };
-type Event = { at: number; nominalAt?:number; gate: number; note?: PianoNote; segment: Segment; key: string };
+type Event = { at: number; nominalAt?:number; gate: number; note?: PianoNote; locks?: Partial<Numbers>; segment: Segment; key: string };
 
 /** Independent forward timeline playback. Project mute/solo values stay untouched. */
 export class TrackPlayback {
@@ -78,14 +78,12 @@ export class TrackPlayback {
     return s;
   }
   private events(s: Segment, pattern: Pattern, skipBefore = -Infinity) {
-    // Return shared bus locks to the patch at grid boundaries, as in the main transport.
-    for (let step = Math.ceil(s.from); step < s.end; step++) {
-      const key = `step:${step}`;
-      if (!s.emitted.has(key)) this.pending.push({ key, segment: s, at: s.at + (step - s.from) * s.unit, gate: 0 });
-    }
+    // Return shared bus locks to the patch at grid boundaries, as in the main
+    // transport. A grid point keeps the locks of a note pulled ahead of it.
+    const early = new Map<number, { at: number; locks: Partial<Numbers> }>();
     for (const n of pattern.notes) {
       const key = `note:${n.id}`;
-      if (s.emitted.has(key) || n.start >= s.end || n.start >= pattern.length) continue;
+      if (n.start >= s.end || n.start >= pattern.length) continue;
       const group = n.group ?? n.id;
       if (!s.chances.has(group)) s.chances.set(group, Math.random() < n.probability);
       if (!s.chances.get(group)) continue;
@@ -94,9 +92,16 @@ export class TrackPlayback {
       const end = Math.min(s.end, start + n.duration), clipped = Math.max(s.from, start);
       if (end <= clipped) continue;
       const at = s.at + (clipped - s.from) * s.unit;
+      const step = Math.floor(n.start), grid = s.at + (step - s.from) * s.unit, first = early.get(step);
+      if (at < grid && Object.keys(n.locks).length && (!first || at < first.at)) early.set(step, { at, locks: n.locks });
+      if (s.emitted.has(key)) continue;
       // A newly recorded note is already sounding live; do not echo it on this pass.
       if (at <= skipBefore) { s.emitted.add(key); continue; }
       this.pending.push({ key, segment: s, at, nominalAt:s.at+(n.start+n.micro-s.from)*s.unit, gate: (end - clipped) * s.unit, note: n });
+    }
+    for (let step = Math.ceil(s.from); step < s.end; step++) {
+      const key = `step:${step}`;
+      if (!s.emitted.has(key)) this.pending.push({ key, segment: s, at: s.at + (step - s.from) * s.unit, gate: 0, locks: early.get(step)?.locks });
     }
   }
   private sortEvents() {
@@ -179,7 +184,7 @@ export class TrackPlayback {
       event.segment.emitted.add(event.key);
       if (event.at < now - .1) continue;
       const at = Math.max(now, event.at);
-      if (!event.note) { this.engine.scheduleTrack(this.track, track.patch, at); continue; }
+      if (!event.note) { this.engine.scheduleTrack(this.track, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at); continue; }
       const n = event.note;
       if (track.mute || !shouldTrigger({ ...makeStep(), on: true, probability: 1, condition: n.condition }, event.segment.cycle, this.fill, () => 0)) continue;
       const patch = lockedPatch(track.patch, n.locks);

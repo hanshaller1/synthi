@@ -26,9 +26,12 @@ class PhaseSamplePlayer extends AudioWorkletProcessor {
     this.started=false;this.disposed=false;this.elapsed=0;this.cursor=0;this.grains=[];this.hop=0;this.window=2048;this.done=false;
     this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.channels=[];this.port.close();}else if(data.drop)phaseSampleBank.delete(data.drop);};
   }
-  initialize(p){
+  initialize(raw){
+    // Reverse plays the reversed PCM: mirror trim, slice and loop so the
+    // chosen region of the recording plays backwards, as drawn.
+    const p=this.o.reversed?{...raw,sampleStart:1-raw.sampleEnd,sampleEnd:1-raw.sampleStart,sampleLoopStart:1-raw.sampleLoopEnd,sampleLoopEnd:1-raw.sampleLoopStart}:raw;
     const n=this.length,start=Math.min(p.sampleStart,p.sampleEnd-.01)*n,end=Math.max(p.sampleEnd,p.sampleStart+.01)*n;
-    const {sampleSlices:count,sampleSlice:slice}=phaseSampleSelection(p.sampleSlices,p.sampleSlice),size=(end-start)/count;
+    const selection=phaseSampleSelection(p.sampleSlices,p.sampleSlice),count=selection.sampleSlices,slice=this.o.reversed?count-1-selection.sampleSlice:selection.sampleSlice,size=(end-start)/count;
     const velocity=p.sampleVelocityStart>=0?this.o.velocity*p.sampleVelocityStart:(1-this.o.velocity)*-p.sampleVelocityStart;
     this.start=phaseSampleClamp(start+size*slice+size*velocity*.95,0,n-2);this.end=phaseSampleClamp(start+size*(slice+1),this.start+1,n-1);
     this.loop=p.samplePlayback===3||(p.samplePlayback===0&&this.o.sampleLoop);

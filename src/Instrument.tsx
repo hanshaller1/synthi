@@ -9,6 +9,7 @@ import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
 import type { TwinSlot } from "./elektron-config";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
+import { controlEntry } from "./machine-ui";
 import {
   ChevronLeft,
   ChevronRight,
@@ -149,7 +150,7 @@ export default function Instrument(props: Props) {
       defaultValue={PARAMS[key][2]}
       onChange={(v) => onParam(key, v)}
       format={format}
-      units={knobUnits[key] ?? (isElektronParameter(key) && ELEKTRON_CONTROLS[key].unit
+      units={controlEntry(key) ?? knobUnits[key] ?? (isElektronParameter(key) && ELEKTRON_CONTROLS[key].unit
         ? elektronKnobUnits[ELEKTRON_CONTROLS[key].unit!] : undefined)}
       log={log}
       step={step}

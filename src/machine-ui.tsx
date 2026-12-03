@@ -2,12 +2,14 @@ import { Fragment, useState } from "react";
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Disclosure, IconButton, Select, formatHz, formatTime, percent } from "./components";
+import type { KnobUnits } from "./components";
 import { KICK_CONTROLS, isKickParameter } from "./kick-config";
 import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
 import { HAT_CONTROLS, isHatParameter } from "./hat-config";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
 import { oneShotDecay } from "./elektron-controls";
 import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
+import { clamp } from "./model";
 import type { MidiTarget, Param, Patch } from "./model";
 
 /** Shared building blocks for the LKTRN and DN II machine editors. */
@@ -38,6 +40,21 @@ export function controlDef(id: Param): ControlDef | undefined {
   return undefined;
 }
 
+const infinite = { text: "∞", value: 127, aliases: ["inf", "unendlich"] };
+const noteHold = { text: "Note", value: 127, aliases: ["note", "gate"] };
+const holdTime = (v: number) => .001 * 4700 ** (v / 126) - .001;
+/** Number entry for raw 0–127 controls that show a time: they take seconds
+ * (or ms) and the named end value, as their readout shows them. */
+export function controlEntry(id: Param): KnobUnits | undefined {
+  switch (id) {
+    case "ddBodyDecay": case "ddNoiseDecay": case "utNoiseDecay":
+      return { unit: "s", toUnit: oneShotDecay, fromUnit: (s) => clamp(126 * Math.log(Math.max(s, 1e-6) / .008) / Math.log(680), 0, 126), limit: infinite };
+    case "wtNoiseHold":
+      return { unit: "s", toUnit: holdTime, fromUnit: (s) => clamp(126 * Math.log(Math.max(s, 0) / .001 + 1) / Math.log(4700), 0, 126), limit: noteHold };
+  }
+  return undefined;
+}
+
 const signed = (text: string, value: number) => (value > 0.0005 ? "+" : "") + text;
 /** Musical units for every machine parameter. Raw 0–127 controls show their
  * time when the DSP maps them to a time, so the value reads as heard. */
@@ -49,7 +66,7 @@ export function controlFormat(id: Param): (v: number) => string {
     case "ddBodyDecay": case "ddNoiseDecay": case "utNoiseDecay":
       return (v) => v >= 127 ? "∞" : formatTime(oneShotDecay(v));
     case "twDecay1": case "twDecay2": return (v) => v >= def.range[1] ? "∞" : formatTime(v);
-    case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(.001 * 4700 ** (v / 126) - .001);
+    case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(holdTime(v));
     case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
     case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;
     case "dtRatioB": return (v) => {

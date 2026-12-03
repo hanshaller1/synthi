@@ -23,8 +23,8 @@ function sharedWorkletKey(slot:ShareableSlot,mode:string,v:Values,tempo:number){
 function sharedWorkletTail(slot:ShareableSlot,mode:string,v:Values,tempo:number){
   if(slot==="reverbMode")return (v.decay??2.6)+(v.predelay??0)+.3;
   // Mirrors the delay times of the worklet's delay().
-  const time=v.sync>=.5?tempo/60*Math.max(1/24,v.division):v.time;
-  const right=mode==="pingpong"?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(mode==="digital"?Math.abs(v.stereoOffset??0):0);
+  const time=v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time;
+  const right=mode==="pingpong"?(v.sync>=.5?(v.rightDivision>0?60/tempo*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(mode==="digital"?Math.abs(v.stereoOffset??0):0);
   const feedback=Math.min(.92,Math.max(0,v.feedback??0)),repeats=feedback>0?Math.ceil(Math.log(.001)/Math.log(feedback)):1;
   return Math.min(120,Math.max(time,right)*Math.max(1,repeats)+(mode==="multitap"?time*Math.max(1,v.spacing??1)*2:0)+.3);
 }

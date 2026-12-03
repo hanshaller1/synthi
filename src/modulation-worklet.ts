@@ -162,7 +162,8 @@ export class Modulator {
   constructor(private context:Context,p:Patch,ids:readonly string[],start:number,note=60,velocity=0,track=false,seed=1,clock?:Modulator,private clockOnly=false,control?:ControlPlanner){
     this.ids=[...ids];this.trackSeed=clock?.trackSeed??(clockOnly?seed:1);
     this.control=control??(clockOnly?new ControlPlanner(context,p,start,note,velocity,seed,undefined,this.trackSeed,true,true):undefined);
-    const outputs=clockOnly?1:track?32:Math.max(1,ids.length);
+    // A voice keeps a few spare outputs for targets routed while it is held (extend).
+    const outputs=clockOnly?1:track?32:Math.min(32,Math.max(1,ids.length)+4);
     this.options={numberOfInputs:clock?1:0,channelCount:7,channelCountMode:"explicit",channelInterpretation:"discrete",numberOfOutputs:outputs,outputChannelCount:Array(outputs).fill(clockOnly?7:1),processorOptions:{config:modulationConfig(p,ids),start,note,velocity,track,seed,trackSeed:this.trackSeed,clockOnly,telemetry:false,internalTelemetry:context instanceof AudioContext&&track&&!clockOnly}};
     if(!clockOnly)this.createNode();
     if(clock){this.clock=clock;this.clockNode=clock.acquire();this.clockNode.connect(this.node);}
@@ -209,11 +210,12 @@ export class Modulator {
   connect(id:string,destination:AudioParam|AudioNode){const index=this.ids.indexOf(id);if(index>=0){this.node.connect(destination as AudioParam,index);const list=this.destinations.get(id)??[];list.push(destination);this.destinations.set(id,list);}}
   extend(wanted:readonly string[]){
     const needed=wanted.filter(id=>!this.ids.includes(id)).length;
-    const available=32-this.ids.length+this.ids.filter(old=>!wanted.includes(old)&&Math.abs(this.latestDeltas[old]??Infinity)<.000001).length;
+    const capacity=this.options.numberOfOutputs??32;
+    const available=capacity-this.ids.length+this.ids.filter(old=>!wanted.includes(old)&&Math.abs(this.latestDeltas[old]??Infinity)<.000001).length;
     if(needed>available)return null;
     const added:string[]=[];
     for(const id of wanted){if(this.ids.includes(id))continue;
-      let index=this.ids.length<32?this.ids.length:this.ids.findIndex(old=>!wanted.includes(old)&&Math.abs(this.latestDeltas[old]??Infinity)<.000001);
+      let index=this.ids.length<capacity?this.ids.length:this.ids.findIndex(old=>!wanted.includes(old)&&Math.abs(this.latestDeltas[old]??Infinity)<.000001);
       if(index<0)return null;
       const old=this.ids[index];if(old){for(const destination of this.destinations.get(old)??[])this.node.disconnect(destination as AudioParam,index);this.destinations.delete(old);}
       this.ids[index]=id;added.push(id);

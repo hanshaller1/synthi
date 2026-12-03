@@ -385,6 +385,15 @@ export default function App() {
     setPlaying(false);
     setPlayheads(Array(TRACK_COUNT).fill(-1));
   }, [releaseLiveNotes]);
+  /** Like stop, but Play (or MIDI Continue) resumes at the playheads. */
+  const pause = useCallback(() => {
+    releaseLiveNotes();
+    playRequest.current++;
+    transportRef.current?.pause();
+    engineRef.current?.panic();
+    engineRef.current?.restore(projectRef.current);
+    setPlaying(false);
+  }, [releaseLiveNotes]);
   /** Releases the audio context and everything that runs on it. */
   const closeAudio = useCallback(() => {
     const context = engineRef.current?.context;
@@ -435,6 +444,12 @@ export default function App() {
               performance.now() +
                 Math.max(0, time - context.currentTime) * 1000,
             );
+        };
+        transport.onSongPosition = (sixteenths, time) => {
+          const midi = midiRef.current;
+          if (midi.clockOut && !externalRef.current)
+            midi.send([0xf2, sixteenths & 127, (sixteenths >> 7) & 127],
+              performance.now() + Math.max(0, time - context.currentTime) * 1000);
         };
         transport.onNote = (track, note, velocity, time, duration) => {
           const midi = midiRef.current,
@@ -501,7 +516,7 @@ export default function App() {
       await ensureAudio();
       if (request !== playRequest.current) return;
       transportRef.current!.fill = fill;
-      transportRef.current!.start(externalRef.current);
+      transportRef.current!.start(externalRef.current, true);
       setPlaying(true);
       if (externalRef.current) notify("Bereit für eingehende MIDI Clock.");
     } catch {
@@ -522,7 +537,7 @@ export default function App() {
   };
   const playRef = useRef(play);
   playRef.current = play;
-  const togglePlay = () => (playing ? stop() : void play());
+  const togglePlay = () => (playing ? (externalRef.current ? stop() : pause()) : void play());
   const noteOn = useCallback(
     async (
       note: number,
@@ -791,15 +806,22 @@ export default function App() {
     midi.onPressure=(value,_channel,note)=>engineRef.current?.pressure(trackRef.current,value,note);
     midi.onBend = (value) =>
       engineRef.current?.pitchBend(trackRef.current, value);
+    midi.onSongPosition = (sixteenths) => {
+      if (externalRef.current) transportRef.current?.songPosition(sixteenths);
+    };
     midi.onClock = (status) => {
       if (!externalRef.current) return;
       if (status === 0xfa || status === 0xfb) {
+        // Start plays from the top; Continue resumes where Stop left off or
+        // at a received Song Position Pointer.
         previewRef.current?.stop();
-        transportRef.current?.stop();
-        transportRef.current?.start(true);
+        const transport = transportRef.current;
+        if (status === 0xfb) transport?.pause();
+        else transport?.stop();
+        transport?.start(true, status === 0xfb);
         setPlaying(true);
       }
-      if (status === 0xfc) stop();
+      if (status === 0xfc) pause();
       if (status === 0xf8) {
         const now = performance.now(),
           times = clockTimes.current;
@@ -818,7 +840,7 @@ export default function App() {
       }
     };
     return () => midi.dispose();
-  }, [changePatch, noteOff, notify, stop, releaseLiveNotes]);
+  }, [changePatch, noteOff, notify, stop, pause, releaseLiveNotes]);
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -1259,8 +1281,8 @@ export default function App() {
             <button
               className={`play-button ${playing ? "playing" : ""}`}
               onClick={togglePlay}
-              aria-label={playing ? "Sequencer pausieren" : "Sequencer starten"}
-              title="Play / Stop · Leertaste"
+              aria-label={playing ? "Sequencer pausieren" : transportRef.current?.paused ? "Sequencer fortsetzen" : "Sequencer starten"}
+              title="Play / Pause · Stop setzt auf den Anfang zurück · Leertaste: Start / Stop"
             >
               {playing ? (
                 <Pause size={16} fill="currentColor" />

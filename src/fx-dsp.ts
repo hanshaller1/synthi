@@ -98,10 +98,10 @@ class PhaseFxModel {
   }
   dubBand(x,ch){const state=this.filters[ch],g=this.dubG,k=this.dubK,bp=this.dubA*(state[0]+g*(x-state[1])),lp=state[1]+g*bp;state[0]=2*bp-state[0];state[1]=2*lp-state[1];return bp*k;}
   delay(left,right,v,tempo){
-    const time=v.sync>=.5?tempo/60*Math.max(1/24,v.division):v.time;
+    const time=v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time;
     const flutter=Math.sin(this.age*2*Math.PI*6.3+Math.sin(this.age*2*Math.PI*.7))*(v.flutter??0)*.00035;
     const motion=this.mode==='tape'?Math.sin(this.age*2*Math.PI*.8)*v.wow*.002+flutter:this.mode==='dub'?Math.sin(this.age*2*Math.PI*.31)*v.modDepth*.004:0;
-    const rightTime=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
+    const rightTime=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?60/tempo*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
     const a=this.lines[0].read(fxClamp(time+motion,.001,fxDelayLimit)),b=this.lines[1].read(fxClamp(rightTime-motion,.001,fxDelayLimit));
     const pa=Math.abs(a),pb=Math.abs(b);if(pa>this.probe)this.probe=pa;if(pb>this.probe)this.probe=pb;
     const envTarget=Math.max(Math.abs(left),Math.abs(right));this.env+=(envTarget-this.env)*(envTarget>this.env?.01:.00015);
@@ -132,12 +132,14 @@ class PhaseFxModel {
     this.age+=1/sampleRate;return out;
   }
   reverb(left,right,v){
-    const out=this.returned,mono=(left+right)*.5;
+    const out=this.returned;
     this.env+=(Math.max(Math.abs(left),Math.abs(right))-this.env)*.01;
     const pre=v.predelay??0;this.pre[0].write(left);this.pre[1].write(right);let excitation=(this.pre[0].read(Math.max(1/sampleRate,pre))+this.pre[1].read(Math.max(1/sampleRate,pre)))*.5;
+    // Pre-delay holds back the whole wet signal: early reflections too.
+    const delayed=excitation;
     const diffusion=this.mode==='plate'?v.diffusion*.95:.65;
     for(let j=0;j<4;j++){const d=this.diff[j].read(.0031+j*.0027),y=d-excitation*diffusion;this.diff[j].write(excitation+y*diffusion);excitation=y;}
-    this.early.write(mono);let earlyL=0,earlyR=0;const taps=this.earlyTaps;for(let i=0;i<taps.length;i++){earlyL+=this.early.read(taps[i])/(i+2);earlyR+=this.early.read(taps[i]*1.07)/(i+2);}
+    this.early.write(delayed);let earlyL=0,earlyR=0;const taps=this.earlyTaps;for(let i=0;i<taps.length;i++){earlyL+=this.early.read(taps[i])/(i+2);earlyR+=this.early.read(taps[i]*1.07)/(i+2);}
     const count=this.mode==='spring'?this.springCount*2:8,decay=Math.max(.2,v.decay),tension=this.mode==='spring'?1.4-v.tension:1;
     if(this.samples%8===1)for(let i=0;i<count;i++){const seconds=(.0297+i*.00913+(i%3)*.0017)*tension;this.reverbTimes[i]=seconds;this.reverbGains[i]=Math.exp(-6.9078*seconds/decay);}
     let sum=0,probe=Math.max(this.probe,Math.abs(excitation),Math.abs(earlyL),Math.abs(earlyR));for(let i=0;i<count;i++){const x=this.lines[i].read(this.reverbTimes[i]),hz=this.mode==='plate'?3000+v.brightness*15000:v.damping??9000;this.low[i]+=this.cachedAlpha(hz,i)*(x-this.low[i]);this.network[i]=this.low[i];sum+=this.network[i];const m=Math.abs(x);if(m>probe)probe=m;}this.probe=probe;
@@ -161,8 +163,8 @@ class PhaseFxModel {
   reach(v,tempo){
     if(this.slot==='delayMode'){
       // Mirrors the read positions of delay(): both lines, motion and taps.
-      const time=v.sync>=.5?tempo/60*Math.max(1/24,v.division):v.time;
-      const right=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?tempo/60*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
+      const time=v.sync>=.5?60/tempo*Math.max(1/24,v.division):v.time;
+      const right=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?60/tempo*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
       const taps=this.mode==='multitap'?time*Math.max(1,v.spacing)*2:0;
       return Math.min(this.lines[0].mask,Math.ceil((Math.max(time,right,taps)+.01)*sampleRate));
     }

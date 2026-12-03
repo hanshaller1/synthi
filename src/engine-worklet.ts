@@ -218,7 +218,7 @@ export class EngineSource extends EventTarget {
       : p.engine === "hats" ? hatProcessorOptions(p) : undefined;
     const elektron = isElektronEngine(p.engine) ? elektronProcessorOptions(p) : undefined;
     this.keys = elektron?.keys ?? drum?.keys ?? (sample ? SAMPLE_DSP_KEYS : ENGINE_DSP_KEYS);
-    const options: Record<string, unknown> = { engine: p.engine, wave: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave), wave2: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave2), excitation: p.excitation, seed: Math.floor(Math.random() * 0x7fffffff), sampleLoop: p.sampleLoop, velocity };
+    const options: Record<string, unknown> = { engine: p.engine, wave: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave), wave2: ["sine", "triangle", "sawtooth", "square"].indexOf(p.wave2), excitation: p.excitation, seed: Math.floor(Math.random() * 0x7fffffff), sampleLoop: p.sampleLoop, reversed: p.engine === "sampler" && p.sampleReverse >= .5, velocity };
     const evicted: string[] = [];
     const retiredTwin: string[] = [];
     if (playback?.twin) {

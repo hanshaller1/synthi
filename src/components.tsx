@@ -225,7 +225,14 @@ export function entryText(shown: number, step?: number) {
   const rounded = step ? Math.round(shown / step) * step : shown;
   return String(+rounded.toFixed(Math.min(decimals, 6)));
 }
-type KnobUnits = { unit: string; factor?: number; offset?: number };
+export type KnobUnits = {
+  unit: string; factor?: number; offset?: number;
+  /** Non-linear controls (e.g. a raw 0–127 decay shown as a time): the
+   * entered unit and its inverse, instead of factor and offset. */
+  toUnit?: (value: number) => number; fromUnit?: (amount: number) => number;
+  /** An end value with a name instead of a number, such as "∞". */
+  limit?: { text: string; value: number; aliases?: readonly string[] };
+};
 export function Knob({
   label,
   value,
@@ -273,7 +280,7 @@ export function Knob({
   const dial = useRef<HTMLDivElement>(null);
   const cancel = useRef(false);
   const [text, setText] = useState<string | null>(null);
-  const { unit, factor = 1, offset = 0 } = units ?? (
+  const { unit, factor = 1, offset = 0, toUnit, fromUnit, limit } = units ?? (
     format === percent ? { unit: "%", factor: 100 } :
     format === formatHz ? { unit: "Hz" } :
     format === formatTime ? { unit: "s" } : { unit: "" }
@@ -285,13 +292,20 @@ export function Knob({
   const beginEntry = () => {
     if (text !== null) return;
     cancel.current = false;
-    entry.current = entryText(value * factor + offset, step === undefined ? undefined : step * factor);
+    entry.current = limit && value >= limit.value ? limit.text
+      : toUnit ? entryText(toUnit(value)) : entryText(value * factor + offset, step === undefined ? undefined : step * factor);
     setText(entry.current);
   };
   const commitEntry = () => {
     setText(null);
     // An unchanged entry keeps the exact value instead of its rounded text.
     if (cancel.current || !text?.trim() || text === entry.current) return;
+    if (limit && [limit.text, ...(limit.aliases ?? [])].some((name) => name.toLowerCase() === text.trim().toLowerCase())) {
+      if (value === limit.value) return;
+      onEdit?.();
+      onChange(limit.value);
+      return;
+    }
     const match = /^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?)\s*([a-z%°×]*)$/i.exec(text.trim());
     if (!match) return;
     const suffix = match[2].toLowerCase();
@@ -300,7 +314,7 @@ export function Knob({
     else if (unit === "s" && suffix === "ms") amount /= 1000;
     else if (suffix && suffix !== unit.toLowerCase()) return;
     if (!Number.isFinite(amount)) return;
-    const next = normalize((amount - offset) / factor);
+    const next = normalize(fromUnit ? fromUnit(amount) : (amount - offset) / factor);
     if (Math.abs(next - value) < 1e-9) return;
     onEdit?.();
     onChange(next);

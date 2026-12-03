@@ -14,6 +14,8 @@ export class MidiController {
   onPressure:(value:number,channel:number,note?:number)=>void=()=>{};
   onBend: (value: number, channel: number) => void = () => {};
   onClock: (status: number) => void = () => {};
+  /** Song Position Pointer, in 16th notes since the song start. */
+  onSongPosition: (sixteenths: number) => void = () => {};
   onPorts: () => void = () => {};
   get supported() {
     return "requestMIDIAccess" in navigator;
@@ -52,6 +54,10 @@ export class MidiController {
         const [status, a, b] = data;
         if (status >= 0xf8) {
           this.onClock(status);
+          return;
+        }
+        if (status === 0xf2) {
+          this.onSongPosition((b << 7) | a);
           return;
         }
         const channel = status & 15,
