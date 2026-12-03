@@ -8,7 +8,7 @@ import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, InputHTMLAttributes } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Dices, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
 
@@ -103,6 +103,14 @@ export function PanelHeader({ context, actions }: { context: ReactNode; actions:
       <div className="section-heading">{context}</div>
       <div className="panel-header-actions">{actions}</div>
     </header>
+  );
+}
+/** The dice in a panel title: new random values for every control in it. */
+export function RandomButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="panel-random" aria-label={label} title={label} onClick={onClick}>
+      <Dices size={12} aria-hidden="true" />
+    </button>
   );
 }
 export function IconButton({

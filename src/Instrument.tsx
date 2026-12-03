@@ -26,11 +26,14 @@ import {
   Knob,
   Select,
   PanelHeader,
+  RandomButton,
   formatTime,
   percent,
 } from "./components";
 import { ENGINES, PARAMS } from "./model";
 import { modulationTargetCategories, targetName } from "./machine-modulation-targets";
+import { RANDOM_PANEL_LABELS } from "./panel-random";
+import type { RandomPanel } from "./panel-random";
 import type {
   MidiTarget,
   ModSource,
@@ -53,6 +56,8 @@ type Props = {
   onLibrary: () => void;
   onSave: () => void;
   onRandom: () => void;
+  /** New random values for every control of one panel. */
+  onRandomPanel: (panel: RandomPanel) => void;
   onPreset: (offset: number) => void;
   onSample: (file: File, slot?: TwinSlot) => void;
   /** Content of the track relations tab and the number of its relations. */
@@ -157,6 +162,9 @@ export default function Instrument(props: Props) {
       locked={key in props.locks}
       onLearn={() => props.onLearn(key)}
     />
+  );
+  const random = (panel: RandomPanel) => (
+    <RandomButton label={`${RANDOM_PANEL_LABELS[panel]}: alle Regler zufällig setzen`} onClick={() => props.onRandomPanel(panel)} />
   );
   const ampAdsr = (
     <div className="knob-grid envelope-knobs">
@@ -272,14 +280,18 @@ export default function Instrument(props: Props) {
               onParam={onParam}
               onSample={props.onSample}
               knob={knob}
+              random={random("source")}
             />
-            <FilterEditor patch={p} locks={props.locks} sampleRate={props.sampleRate} onPatch={onPatch} onParam={onParam} onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} knob={knob} />
+            <FilterEditor patch={p} locks={props.locks} sampleRate={props.sampleRate} onPatch={onPatch} onParam={onParam} onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} knob={knob} random={random("filter")} />
             <section className="module amp-module">
               <div className="module-title">
                 <h3>
                   <Radio size={14} /> Amplifier
                 </h3>
-                <PanelHelp panel="amp" patch={p} />
+                <div className="module-actions">
+                  {random("amp")}
+                  <PanelHelp panel="amp" patch={p} />
+                </div>
               </div>
               <EnvelopeGraph
                 kind="amp"
@@ -331,7 +343,7 @@ export default function Instrument(props: Props) {
           </button>
         </>
       )}
-      {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
+      {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} random={random} />}
       {tab === "relations" && props.relations}
       {tab === "effects" && (
         <FxRack

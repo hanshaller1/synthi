@@ -16,12 +16,14 @@ type Props = {
   onCheckpoint: () => void;
   onLearn: (key: Param) => void;
   knob: (key: Param, label: string, format?: (v: number) => string, log?: boolean, step?: number) => ReactNode;
+  /** The panel's random button. */
+  random: ReactNode;
 };
 const signed = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`;
 const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 const octaves = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)} oct`;
 
-export default function FilterEditor({ patch, locks, sampleRate, onPatch, onParam, onCheckpoint, onLearn, knob }: Props) {
+export default function FilterEditor({ patch, locks, sampleRate, onPatch, onParam, onCheckpoint, onLearn, knob, random }: Props) {
   const p = { ...patch, ...locks };
   const comb = p.filterType === "comb", multimode = p.filterType === "multimode";
   const peak = multimode && p.multimodeType === "peak";
@@ -32,7 +34,7 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
     </Select>
   );
   return <section className="module filter-module" data-filter={p.filterType}>
-    <div className="module-title"><h3><SlidersHorizontal size={14} /> Filter</h3><PanelHelp panel="filter" patch={p} /></div>
+    <div className="module-title"><h3><SlidersHorizontal size={14} /> Filter</h3><div className="module-actions">{random}<PanelHelp panel="filter" patch={p} /></div></div>
     <div className="synth-select-grid">
       <Select label="Main Filter-Typ" value={p.filterType} onChange={(v) => { onCheckpoint(); onPatch({ filterType: v as FilterType }); }}>
         <option value="lowpass">LP 12 dB</option>

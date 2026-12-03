@@ -2,7 +2,9 @@ import { ModulationProvider } from "./modulation-ui";
 import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
 import InstrumentRack from "./InstrumentRack";
 import TrackRelations from "./TrackRelations";
-import { parameterEdits, PARAMETER_REGISTRY } from "./parameters";
+import { parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { randomPanelValues } from "./panel-random";
+import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
 import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
 import { filterPatchEdits, needsAdvancedFilter } from "./filter-config";
@@ -1004,6 +1006,23 @@ export default function App() {
       "Sound variiert. Mit Undo lässt sich der vorherige Klang wiederherstellen.",
     );
   };
+  /** Random values for one panel; while a step is locked they become its locks. */
+  const randomizePanel = (panel: RandomPanel) => {
+    const step = lockMode && project.tracks[track].mode === "step"
+      ? project.tracks[track].patterns[project.activePattern].steps[selectedStep] : undefined;
+    const values = randomPanelValues(step ? setParameters(patch, step.locks) : patch, panel,
+      { comb: typeof AudioWorkletNode !== "undefined" });
+    checkpoint();
+    if (!step) {
+      changePatch(values as Partial<Patch>);
+      return;
+    }
+    const locks = Object.fromEntries(Object.entries(values)
+      .filter(([id, value]) => typeof value === "number" && LOCK_PARAMS.includes(id as Param)));
+    changeStep(track, selectedStep, { on: true, locks: { ...step.locks, ...locks } });
+    if (Object.keys(locks).length < Object.keys(values).length)
+      notify("Auswahlfelder wie Wellenform oder Filtertyp lassen sich nicht locken und bleiben unverändert.");
+  };
   const uploadSample = async (file: File, slot?: TwinSlot) => {
     const which = track;
     if (file.size > 15 * 1024 * 1024) {
@@ -1590,6 +1609,7 @@ export default function App() {
               onLibrary={() => setModal("library")}
               onSave={openSavePreset}
               onRandom={randomizePatch}
+              onRandomPanel={randomizePanel}
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
               relationCount={RELATION_KINDS.reduce((sum, kind) => sum + relationTargets(project.tracks, track, kind, false).length + relationSources(project.tracks, track, kind, false).length, 0)}

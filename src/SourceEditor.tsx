@@ -29,6 +29,8 @@ type Props = {
   onParam: (p: Param, v: number) => void;
   onSample: (f: File, slot?: TwinSlot) => void;
   knob: KnobFn;
+  /** The panel's random button. */
+  random: ReactNode;
 };
 const ADDITIVE_SPECTRA = [
   { id: "sine", name: "Pure sine", harmonics: 1, shape: 0, brightness: 0.5, spectralTilt: 0, spectralPeak: 4, spectralResonance: 0, inharmonicity: 0 },
@@ -133,6 +135,7 @@ export default function SourceEditor({
   knob,
   onCheckpoint,
   onLearn,
+  random,
 }: Props) {
   const [fmOp, setFmOp] = useState<FmOperator>(1);
   const [fmEnv, setFmEnv] = useState<FmOperator>(2);
@@ -370,7 +373,10 @@ export default function SourceEditor({
             <AudioLines size={14} />
             {p.engine === "fm" ? "Oscillator" : p.engine === "subtractive" ? "Oscillators" : ENGINES.find((e) => e.id === p.engine)?.label}
           </h3>
-          <PanelHelp panel="source" patch={p} />
+          <div className="module-actions">
+            {random}
+            <PanelHelp panel="source" patch={p} />
+          </div>
         </div>
         {machine ? <MachineSource {...machineEditor} /> : p.engine === "fm" ? <FmOscillator patch={p} op={fmOp} setOp={setFmOp} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} /> : <>
         <div className={`source-visuals ${dual ? "source-dual" : ""}`}>

@@ -26,6 +26,7 @@ import { TargetPicker } from "./target-picker";
 import { PanelHelp } from "./HelpDialog";
 import { lfoPreviewValue } from "./lfo";
 import type { LfoField } from "./modulation-spec";
+import type { RandomPanel } from "./panel-random";
 type Props = {
   patch: Patch;
   locks: Partial<Record<Param, number>>;
@@ -34,6 +35,8 @@ type Props = {
   onParam: (id: Param, v: number) => void;
   onLearn: (id: MidiTarget) => void;
   onCheckpoint: () => void;
+  /** The random button of an LFO or mod envelope panel. */
+  random: (panel: RandomPanel) => ReactNode;
 };
 const MAX_ROUTES = 24;
 /** Amount of a route added on this page, as in the parameter menu. */
@@ -302,6 +305,7 @@ export default function ModulationEditor({
   onParam,
   onLearn,
   onCheckpoint,
+  random,
 }: Props) {
   const [overview, setOverview] = useState(false);
   const p = setParameters(patch, locks);
@@ -433,12 +437,15 @@ export default function ModulationEditor({
                 <h3>
                   <Waves size={14} /> LFO {index + 1}
                 </h3>
-                <span className="module-index">
-                  {l.sync
-                    ? (SYNC_DIVISIONS.find((d) => d.value === l.division)
-                        ?.label ?? `${l.division} beats`)
-                    : `${l.rate.toFixed(2)} Hz`}
-                </span>
+                <div className="module-actions">
+                  <span className="module-index">
+                    {l.sync
+                      ? (SYNC_DIVISIONS.find((d) => d.value === l.division)
+                          ?.label ?? `${l.division} beats`)
+                      : `${l.rate.toFixed(2)} Hz`}
+                  </span>
+                  {random(`lfo${index + 1}` as RandomPanel)}
+                </div>
               </div>
               {/* A narrow waveform on the left, the selects beside it in rows of three. */}
               <div className="lfo-head">
@@ -489,7 +496,10 @@ export default function ModulationEditor({
             <section className="module mod-envelope" key={prefix}>
               <div className="module-title">
                 <h3>Mod envelope {index}</h3>
-                <span className="module-index">ADSR</span>
+                <div className="module-actions">
+                  <span className="module-index">ADSR</span>
+                  {random(`env${index}` as RandomPanel)}
+                </div>
               </div>
               <EnvelopeGraph
                 kind="amp"

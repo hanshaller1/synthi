@@ -8,7 +8,8 @@ import type { ModSource, ModTarget, Param, Patch } from "./model";
 import { GRANULAR_SAMPLES, SAMPLER_SAMPLES } from "./catalog";
 import { DYNAMIC_META, getParameter, isDynamicParameter, setParameters } from "./parameter-spec";
 import { PARAMETER_REGISTRY, modulationValue, routeCurve } from "./parameters";
-const choices={wave:["sine","triangle","sawtooth","square"],wave2:["sine","triangle","sawtooth","square"],fmAlgorithm:FM_ALGORITHMS.map(a=>a.id),excitation:["noise","pick","bow"],filterType:["lowpass","highpass","bandpass","notch","multimode","comb"],multimodeType:MULTIMODE_FILTERS.map(m=>m.id),combPolarity:["positive","negative"],sampleId:SAMPLER_SAMPLES.map(s=>s.id),grainSampleId:GRANULAR_SAMPLES.map(s=>s.id),sampleLoop:[false,true]};
+/** Options of the parameters that are not numbers, in modulation order. */
+export const TARGET_CHOICES={wave:["sine","triangle","sawtooth","square"],wave2:["sine","triangle","sawtooth","square"],fmAlgorithm:FM_ALGORITHMS.map(a=>a.id),excitation:["noise","pick","bow"],filterType:["lowpass","highpass","bandpass","notch","multimode","comb"],multimodeType:MULTIMODE_FILTERS.map(m=>m.id),combPolarity:["positive","negative"],sampleId:SAMPLER_SAMPLES.map(s=>s.id),grainSampleId:GRANULAR_SAMPLES.map(s=>s.id),sampleLoop:[false,true]};
 export type Expression={pressure?:number;pitchbend?:number;seed?:number;stack?:Set<string>;control?:(time:number)=>{sources:Record<string,number>}};
 export function sourceValue(p:Patch,source:ModSource,time:number,start:number,note:number,velocity:number,wheel:number,tempo:number,releaseAt=Infinity,expression:Expression={}) :number {
   const current=expression.control?.(time).sources[source];if(current!==undefined)return current;
@@ -48,7 +49,7 @@ export function triggerPatch(patch:Patch,start:number,note:number,velocity:numbe
       if(isDynamicParameter(key)){const options=DYNAMIC_META[key].options;if(options)value=options.reduce((best,o)=>Math.abs(o.value-value)<Math.abs(best-value)?o.value:best,options[0].value);p=setParameters(p,{[key]:value});}
       else {if(key==="unison"||(FILTER_DISCRETE as readonly string[]).includes(key)||(ENGINE_DISCRETE as readonly string[]).includes(key))value=Math.round(value);Object.assign(p,{[key]:value});}
     }else{
-      const key=target as keyof typeof choices,options:readonly(string|boolean)[]=key==="filterType"&&!combAvailable?choices.filterType.filter(t=>t!=="comb"):key==="multimodeType"&&patch.filterVersion===1?LEGACY_MULTIMODE_TYPES:choices[key];
+      const key=target as keyof typeof TARGET_CHOICES,options:readonly(string|boolean)[]=key==="filterType"&&!combAvailable?TARGET_CHOICES.filterType.filter(t=>t!=="comb"):key==="multimodeType"&&patch.filterVersion===1?LEGACY_MULTIMODE_TYPES:TARGET_CHOICES[key];
       let index=options.indexOf(patch[key]);for(const r of patch.mods)if(r.target===target)index+=routeCurve(sourceValue(patch,r.source,start,start,note,velocity,wheel,tempo,Infinity,expression),r.curve)*r.amount*Math.max(1,(options.length-1)/2);
       Object.assign(p,{[target]:options[Math.round(clamp(index,0,options.length-1))]});
     }

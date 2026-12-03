@@ -446,7 +446,32 @@
 }
 .section-tabs button { padding: 0 3px; letter-spacing: 0; }
 
-/* Panel help: the ? in the title of Machine, Filter and Amplifier. */
+/* Panel help (?) and the panel's random dice, right in its title. */
+.module-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.panel-random {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid #50594a;
+  border-radius: 3px;
+  background: transparent;
+  color: #9aa690;
+  cursor: pointer;
+}
+.panel-random svg { width: 12px; height: 12px; }
+.panel-random:hover,
+.panel-random:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .panel-help {
   flex: 0 0 auto;
   display: grid;
