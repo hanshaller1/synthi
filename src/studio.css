@@ -509,6 +509,10 @@
 .studio-viewport .pattern-bank > button {
   font-size: 11px;
 }
+.studio-viewport .pattern-chain > button,
+.studio-viewport .pattern-chain > ol button {
+  font-size: 10px;
+}
 .studio-viewport .pattern-settings select,
 .studio-viewport .pattern-settings input {
   font-size: 11px;

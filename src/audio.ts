@@ -20,7 +20,7 @@ import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLO
 import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
 import { FmSource } from "./fm-worklet";
 import { FM_KEYS, FM_TARGETS, migrateFmLocks } from "./fm-config";
-import { earlyLocks, sequenceFrame } from "./sequence";
+import { activeChain, earlyLocks, patternTicks, playbackSegments, sequenceFrame } from "./sequence";
 import type { ChanceState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { MasterProcessor } from "./master-audio";
@@ -2580,6 +2580,10 @@ export type StepEvent = {
   cycle: number;
   time: number;
 };
+/** The pattern that plays from `time` on, and its entry in the pattern chain
+ * (-1 without chain). */
+export type PatternEvent = { pattern: number; chainPosition: number; time: number };
+type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent };
 type ScheduledNote = {
   track: number; note: number; velocity: number; patch: Patch;
   at: number; gate: number;
@@ -2598,21 +2602,33 @@ export class Transport {
   private clockNext = 0;
   private epoch = 0;
   private pending: PendingEvent[] = [];
-  private uiQueue: StepEvent[] = [];
+  private uiQueue: UiEvent[] = [];
   private positions = new Map<number, { step: number; absolute: number; time: number; duration: number; advance: number; reverse: boolean }[]>();
   fill = false;
   external = false;
   private clockPulses = 0;
   private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0 }));
   private chances: ChanceState[] = Array.from({ length: TRACK_COUNT }, () => new Map());
+  /** The pattern being planned. A switch is planned ahead of the audio. */
   private patternIndex = -1;
+  /** The pattern announced to the App (`onPattern`), which follows the audio:
+   * a project whose active pattern differs from it was switched by the user. */
+  private shown = -1;
+  /** The pattern to play after the current pass, chosen while running. */
+  private cued: number | null = null;
+  /** The playing entry of the pattern chain. */
+  private chainPosition = -1;
   /** Tick (1/32 note) at which the current pattern started. */
   private patternStart = 0;
+  /** Tick at which the current pattern's pass ends: the next switch point. */
+  private boundary = 0;
   /** External clock: the next tick not yet planned ahead of the clock. */
   private plannedTick = 0;
   /** Where a paused transport, MIDI Continue or a Song Position Pointer resumes. */
-  private resumePoint: { tick: number; patternStart: number; pattern: number } | null = null;
+  private resumePoint: { tick: number; patternStart: number; pattern: number; chainPosition: number; song: boolean } | null = null;
   onStep: (event: StepEvent) => void = () => {};
+  /** A pattern switch, when it becomes audible; at start, the first pattern. */
+  onPattern: (event: PatternEvent) => void = () => {};
   onClock: (status: number, time: number) => void = () => {};
   /** Song Position Pointer for MIDI clock out, in 16th notes. */
   onSongPosition: (sixteenths: number, time: number) => void = () => {};
@@ -2627,15 +2643,26 @@ export class Transport {
     return { step: Math.max(0, p.reverse ? p.step + 1 - progress : p.step + progress), absolute: p.absolute + progress };
   }
   get paused() { return this.resumePoint !== null; }
-  /** `resume` continues from the paused position (or a received Song
-   * Position Pointer) if the same pattern is still selected. */
+  /** `resume` continues from the paused position if the same pattern is
+   * still selected, or at a received Song Position Pointer. With the pattern
+   * chain on, playback starts at the selected pattern's entry (else at the
+   * first); MIDI Start plays the chain from its first entry. */
   start(external = false, resume = false) {
     if (this.running) return;
-    const project = this.getProject(), point = resume && this.resumePoint?.pattern === project.activePattern ? this.resumePoint : null;
+    const project = this.getProject(), chain = activeChain(project), saved = this.resumePoint;
+    const point = resume && saved && (saved.pattern === project.activePattern || (saved.song && chain)) ? saved : null;
     this.resumePoint = null;
     this.tick = point?.tick ?? 0;
     this.plannedTick = this.tick;
-    this.patternIndex = project.activePattern;
+    let pattern = point?.pattern ?? project.activePattern, position = point?.chainPosition ?? -1;
+    if (chain && !point) {
+      position = external ? 0 : chain.indexOf(pattern);
+      if (position < 0) position = 0;
+      pattern = chain[position];
+    }
+    this.patternIndex = pattern;
+    this.chainPosition = position;
+    this.cued = null;
     this.resetCursors(this.tick, point?.patternStart);
     this.next = this.engine.context.currentTime + 0.07;
     this.clockNext = this.next;
@@ -2643,6 +2670,7 @@ export class Transport {
     this.external = external;
     this.engine.resetLfoClocks(this.epoch);
     this.clockPulses = 0;
+    this.announce({ pattern, chainPosition: chain ? position : -1, time: this.next });
     if (!external && point) { this.onSongPosition(this.tick / 2, this.next); this.onClock(0xfb, this.next); }
     else if (!external) this.onClock(0xfa, this.next);
     this.timer = window.setInterval(() => {
@@ -2654,10 +2682,12 @@ export class Transport {
   /** Places every track at its first step boundary at or after `tick`,
    * counted from the pattern start. */
   private resetCursors(tick: number, patternStart = tick) {
-    const project = this.getProject();
+    const project = this.getProject(), index = this.patternIndex < 0 ? project.activePattern : this.patternIndex;
+    const length = patternTicks(project, index);
     this.patternStart = patternStart;
+    this.boundary = patternStart + length * Math.max(1, Math.ceil((tick - patternStart) / length - 1e-9));
     this.cursors = Array.from({ length: TRACK_COUNT }, (_, i) => {
-      const pattern = project.tracks[i]?.patterns[project.activePattern], every = 32 / (pattern?.division ?? 16);
+      const pattern = project.tracks[i]?.patterns[index], every = 32 / (pattern?.division ?? 16);
       const position = Math.max(0, Math.ceil((tick - patternStart) / every - 1e-9));
       return { next: patternStart + position * every, position };
     });
@@ -2666,12 +2696,68 @@ export class Transport {
     this.positions.clear();
     this.uiQueue = [];
   }
+  private announce(event: PatternEvent) {
+    this.shown = event.pattern;
+    this.onPattern(event);
+  }
+  /** Announces switches planned but not yet heard, before the queue is cleared. */
+  private announcePlanned() {
+    for (const item of this.uiQueue) if (item.kind === "pattern") this.announce(item.event);
+  }
+  /** A pattern selected without cue (outside the transport): it replaces the
+   * current one at once, as before the chain. */
+  private jump(project: Project, tick: number) {
+    this.patternIndex = this.shown = project.activePattern;
+    this.chainPosition = activeChain(project)?.indexOf(this.patternIndex) ?? -1;
+    this.cued = null;
+    this.resetCursors(tick);
+  }
+  /** Plays `pattern` once the current pattern's pass ends; null withdraws it.
+   * A pattern from the chain continues the chain from its entry. */
+  cue(pattern: number | null) {
+    this.cued = pattern;
+  }
+  /** The pattern after the current pass, if it changes or the chain moves on. */
+  private upcoming(project: Project): { pattern: number; chainPosition: number } | undefined {
+    const chain = activeChain(project);
+    let current = this.chainPosition;
+    // Locate the playing pattern in the chain; a pattern from outside the
+    // chain (cued) keeps the entry after which the chain goes on.
+    if (chain && (current < 0 || current >= chain.length || (chain[current] !== this.patternIndex && chain.includes(this.patternIndex))))
+      current = chain.indexOf(this.patternIndex);
+    if (this.cued !== null) {
+      if (!chain) return { pattern: this.cued, chainPosition: -1 };
+      for (let i = 1; i <= chain.length; i++) {
+        const position = (Math.max(-1, current) + i) % chain.length;
+        if (chain[position] === this.cued) return { pattern: this.cued, chainPosition: position };
+      }
+      return { pattern: this.cued, chainPosition: current };
+    }
+    if (!chain) return undefined;
+    const position = (current + 1) % chain.length;
+    return { pattern: chain[position], chainPosition: position };
+  }
+  /** At the end of a pattern pass: switch to the cued pattern or the next
+   * chain entry from the boundary on, with every track at its first step.
+   * Pending notes and heads of the pass before keep playing. */
+  private passEnds(project: Project, tick: number, time: number, quantum: number) {
+    const next = this.upcoming(project);
+    if (next) {
+      this.patternIndex = next.pattern;
+      this.chainPosition = next.chainPosition;
+      this.cued = null;
+      this.patternStart = this.boundary;
+      this.cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: this.boundary, position: 0 }));
+      this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
+      this.uiQueue.push({ kind: "pattern", event: { ...next, time: time + (this.boundary - tick) * quantum } });
+    }
+    this.boundary += patternTicks(project, this.patternIndex);
+  }
   private schedule() {
     const c = this.engine.context, project = this.getProject();
-    if (this.patternIndex !== project.activePattern) {
-      this.patternIndex = project.activePattern;
+    if (this.shown !== project.activePattern) {
       this.engine.panic();
-      this.resetCursors(this.tick);
+      this.jump(project, this.tick);
       this.next = Math.max(c.currentTime + 0.04, this.clockNext);
       this.epoch = this.next;
     }
@@ -2682,6 +2768,7 @@ export class Transport {
       this.next = c.currentTime + 0.04;
       this.clockNext = this.next;
       this.epoch = this.next;
+      this.announcePlanned();
       this.resetCursors(this.tick);
     }
     const early = this.earliest(project);
@@ -2697,13 +2784,15 @@ export class Transport {
   }
   /** How far notes may be pulled ahead of their grid point, in seconds. */
   private earliest(project: Project) {
-    return Math.max(0, ...project.tracks.map((track) => {
-      const pat = track.patterns[project.activePattern];
+    const current = this.patternIndex < 0 ? project.activePattern : this.patternIndex;
+    const patterns = [...new Set([current, this.upcoming(project)?.pattern ?? current])];
+    return Math.max(0, ...project.tracks.flatMap((track) => patterns.map((index) => {
+      const pat = track.patterns[index];
       const units = track.mode === "piano"
         ? Math.max(0, ...pat.notes.map((n) => -n.micro))
         : Math.max(0, ...pat.steps.slice(0, pat.length).map((s) => -s.micro * s.span));
       return units * 240 / project.tempo / pat.division;
-    }));
+    })));
   }
   /** One external clock pulse. Ticks are planned ahead from the measured
    * tempo, far enough that notes pulled ahead of the clock keep their timing. */
@@ -2722,16 +2811,23 @@ export class Transport {
    * resumes there. */
   songPosition(sixteenths: number) {
     if (this.running) return;
-    this.resumePoint = { tick: sixteenths * 2, patternStart: 0, pattern: this.getProject().activePattern };
+    const project = this.getProject(), chain = activeChain(project), tick = sixteenths * 2;
+    if (!chain) {
+      this.resumePoint = { tick, patternStart: 0, pattern: project.activePattern, chainPosition: -1, song: false };
+      return;
+    }
+    // The position within the repeating chain.
+    const total = chain.reduce((sum, pattern) => sum + patternTicks(project, pattern), 0);
+    let start = Math.floor(tick / total) * total, position = 0;
+    while (start + patternTicks(project, chain[position]) <= tick) start += patternTicks(project, chain[position++]);
+    this.resumePoint = { tick, patternStart: start, pattern: chain[position], chainPosition: position, song: true };
   }
   private scheduleTick(tick: number, time: number) {
     const project = this.getProject(), quantum = 60 / project.tempo / 8;
-    if (this.patternIndex !== project.activePattern) {
-      this.patternIndex = project.activePattern;
-      this.resetCursors(tick);
-    }
+    if (this.shown !== project.activePattern) this.jump(project, tick);
+    if (tick >= this.boundary) this.passEnds(project, tick, time, quantum);
     for (const track of project.tracks) {
-      const pattern = track.patterns[project.activePattern], cursor = this.cursors[track.id];
+      const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];
       while (cursor.next < tick + 1 - 0.00001) {
         const position = cursor.position;
         const frame = sequenceFrame(track, pattern, position, effectiveSwing(pattern, project), this.fill, this.chances[track.id]);
@@ -2766,7 +2862,7 @@ export class Transport {
       const project = this.getProject(), track = project.tracks[event.track];
       const at = Math.max(now, event.at);
       if (event.head) {
-        this.uiQueue.push(event.head);
+        this.uiQueue.push({ kind: "step", event: event.head });
         if (event.configure) this.engine.scheduleHead(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at,
           event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
       }
@@ -2777,8 +2873,12 @@ export class Transport {
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
         configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, n.gate) });
     }
-    this.uiQueue.sort((a, b) => a.time - b.time);
-    while (this.uiQueue.length && this.uiQueue[0].time <= now) this.onStep(this.uiQueue.shift()!);
+    this.uiQueue.sort((a, b) => a.event.time - b.event.time);
+    while (this.uiQueue.length && this.uiQueue[0].event.time <= now) {
+      const item = this.uiQueue.shift()!;
+      if (item.kind === "pattern") this.announce(item.event);
+      else this.onStep(item.event);
+    }
   }
   /** Stops and keeps the position: the next resuming start continues on the
    * following 16th note of the same pattern. */
@@ -2786,7 +2886,10 @@ export class Transport {
     if (!this.running) return;
     const project = this.getProject(), quantum = 60 / project.tempo / 8;
     const playing = this.external ? this.tick : this.tick - (this.next - this.engine.context.currentTime) / quantum;
-    const point = { tick: Math.max(this.patternStart, 2 * Math.ceil(playing / 2 - 1e-6)), patternStart: this.patternStart, pattern: this.patternIndex };
+    const point = { tick: Math.max(this.patternStart, 2 * Math.ceil(playing / 2 - 1e-6)), patternStart: this.patternStart,
+      pattern: this.patternIndex, chainPosition: this.chainPosition, song: false };
+    // A switch planned but not heard yet: resuming starts the new pattern.
+    this.announcePlanned();
     this.halt();
     this.resumePoint = point;
   }
@@ -2798,6 +2901,7 @@ export class Transport {
     if (this.timer !== undefined) window.clearInterval(this.timer);
     this.timer = undefined;
     this.external = false;
+    this.cued = null;
     this.tick = 0;
     this.resetCursors(0);
     this.onClock(0xfc, this.engine.context.currentTime);
@@ -2850,10 +2954,13 @@ function effectTail(patch: Patch,tempo:number) {
   // The modulation delay itself also retains a short signal tail.
   return delay+reverb+(patch.fxEnabled.modulationMode?.12:0);
 }
+/** Renders the active pattern for `bars` bars, or with `chain` the pattern
+ * chain from its first entry: for `bars` bars or, with `bars` 0, one pass. */
 export async function renderProject(
   project: Project,
   bars = 4,
   fill = false,
+  chain = false,
 ): Promise<AudioBuffer> {
   const samples = new Map<string,AudioBuffer>();
   const imported = [...new Set(project.tracks.flatMap(({patch})=>patchSamplePayloads(patch)))];
@@ -2862,33 +2969,36 @@ export async function renderProject(
     await Promise.all(imported.map(async(data)=>samples.set(data,await decodeSample(decoder,data))));
   }
   const quarter = 60 / project.tempo,
-    seconds = bars * 4 * quarter,
-    ticks = bars * 32;
+    segments = playbackSegments(project, bars * 32, chain),
+    seconds = segments[segments.length - 1].end * quarter / 8;
   const events: PendingEvent[] = [];
   const audible = audibleTracks(project.tracks);
   let end = seconds;
   for (const track of project.tracks) {
     // Muted tracks have no trigs; tracks silenced by solo still layer and choke.
     if (track.mute) continue;
-    const pat = track.patterns[project.activePattern], chance: ChanceState = new Map();
-    let tick = 0, position = 0;
-    while (tick < ticks) {
-      const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance);
-      const unit = quarter * 4 / pat.division, baseTime = tick * quarter / 8;
-      if (frame.trigger) {
-        const locks = frame.locks ?? earlyLocks(frame.notes);
-        events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch, grid: true, locks,
-          lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
-      }
-      position += frame.advance;
-      tick += 32 / pat.division * frame.advance;
-      for (const n of frame.notes) {
-        const locked = lockedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
-        // The trig also plays the tracks it layers, each with its own sound.
-        for (const id of layeredTracks(project.tracks, track.id)) {
-          const patch = id === track.id ? locked : project.tracks[id].patch;
-          events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
-            note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate } });
+    // Each pattern of a chain starts with every track at its first step.
+    for (const segment of segments) {
+      const pat = track.patterns[segment.pattern], chance: ChanceState = new Map();
+      let tick = segment.start, position = 0;
+      while (tick < segment.end) {
+        const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance);
+        const unit = quarter * 4 / pat.division, baseTime = tick * quarter / 8;
+        if (frame.trigger) {
+          const locks = frame.locks ?? earlyLocks(frame.notes);
+          events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch, grid: true, locks,
+            lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
+        }
+        position += frame.advance;
+        tick += 32 / pat.division * frame.advance;
+        for (const n of frame.notes) {
+          const locked = lockedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
+          // The trig also plays the tracks it layers, each with its own sound.
+          for (const id of layeredTracks(project.tracks, track.id)) {
+            const patch = id === track.id ? locked : project.tracks[id].patch;
+            events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
+              note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate } });
+          }
         }
       }
     }

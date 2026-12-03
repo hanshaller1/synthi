@@ -715,8 +715,14 @@ export type Project = {
   swingResolution: 8 | 16;
   masterFx: MasterFx;
   activePattern: number;
+  /** Pattern chain: pattern indices played one after another, repeating, while
+   * `chainEnabled` is on. */
+  chain: number[];
+  chainEnabled: boolean;
   tracks: Track[];
 };
+/** Most entries a pattern chain holds. */
+export const CHAIN_MAX = 64;
 export const ENGINES: {
   id: Engine;
   label: string;
@@ -1229,6 +1235,8 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     master: 0.7,
     masterFx: makeMasterFx(),
     activePattern: 0,
+    chain: [],
+    chainEnabled: false,
     tracks,
   };
 }
@@ -1592,6 +1600,9 @@ export function sanitizeProject(value: unknown): Project {
         );
   }
   p.activePattern = Math.round(num(value.activePattern, 0, 7, 0));
+  p.chain = Array.isArray(value.chain)
+    ? value.chain.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 8).slice(0, CHAIN_MAX) : [];
+  p.chainEnabled = value.chainEnabled === true;
   p.tracks = p.tracks.map((base, i) => {
     const v = (value.tracks as unknown[])[i];
     if (v === undefined && i >= 4) return base;

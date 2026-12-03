@@ -5,14 +5,17 @@ import {
   CopyPlus,
   Dices,
   Layers3,
+  ListPlus,
   LockKeyhole,
   RotateCcw,
+  X,
   Trash2,
   UnlockKeyhole,
   History,
 } from "lucide-react";
 import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
 import {
+  CHAIN_MAX,
   CHORDS,
   MAX_STEPS,
   STEP_SPANS,
@@ -74,7 +77,13 @@ type Props = {
   onStep: (track: number, index: number, patch: Partial<Step>) => void;
   onTrack: (track: number, patch: { mute?: boolean; solo?: boolean }) => void;
   onPattern: (track: number, patch: Partial<Pattern>) => void;
-  onSelectPattern: (index: number) => void;
+  /** `immediate`: switch at once instead of at the end of the playing pattern. */
+  onSelectPattern: (index: number, immediate: boolean) => void;
+  /** The pattern that follows the playing one, selected while running. */
+  cuedPattern: number | null;
+  /** The playing entry of the pattern chain, -1 when stopped or without chain. */
+  chainPosition: number;
+  onChain: (patch: { chain?: number[]; chainEnabled?: boolean }) => void;
   onDuplicatePattern: () => void;
   onCopy: () => void;
   onPaste: (editor: EditorMode) => void;
@@ -540,8 +549,11 @@ export default function Sequencer(p: Props) {
               {Array.from({ length: 8 }, (_, i) => (
                 <button
                   key={i}
-                  className={project.activePattern === i ? "selected" : ""}
-                  onClick={() => p.onSelectPattern(i)}
+                  className={`${project.activePattern === i ? "selected" : ""} ${p.cuedPattern === i ? "cued" : ""}`}
+                  title={p.playing
+                    ? `A0${i + 1} nach dem laufenden Pattern spielen. Shift + Klick wechselt sofort.`
+                    : `Pattern A0${i + 1} wählen`}
+                  onClick={(e) => p.onSelectPattern(i, e.shiftKey)}
                 >
                   A0{i + 1}
                 </button>
@@ -552,6 +564,46 @@ export default function Sequencer(p: Props) {
               >
                 <CopyPlus size={14} />
               </IconButton>
+              <div className="pattern-chain" role="group" aria-label="Pattern-Kette">
+                <button
+                  type="button"
+                  className={project.chainEnabled ? "selected" : ""}
+                  aria-pressed={project.chainEnabled}
+                  title="Pattern-Kette: Play spielt die Patterns der Kette nacheinander und wiederholt sie; gewechselt wird jeweils am Ende eines Patterns."
+                  onClick={() => p.onChain({ chainEnabled: !project.chainEnabled })}
+                >
+                  CHAIN
+                </button>
+                {project.chain.length > 0 && (
+                  <ol>
+                    {project.chain.map((entry, i) => (
+                      <li key={i}>
+                        <button
+                          type="button"
+                          className={i === p.chainPosition && entry === project.activePattern ? "playing" : ""}
+                          title={`Position ${i + 1}: A0${entry + 1}. Klicken entfernt den Eintrag.`}
+                          aria-label={`Position ${i + 1}, A0${entry + 1} entfernen`}
+                          onClick={() => p.onChain({ chain: project.chain.filter((_, j) => j !== i) })}
+                        >
+                          {entry + 1}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <IconButton
+                  label={`A0${(p.cuedPattern ?? project.activePattern) + 1} an die Kette anhängen`}
+                  disabled={project.chain.length >= CHAIN_MAX}
+                  onClick={() => p.onChain({ chain: [...project.chain, p.cuedPattern ?? project.activePattern] })}
+                >
+                  <ListPlus size={14} />
+                </IconButton>
+                {project.chain.length > 0 && (
+                  <IconButton label="Kette leeren" onClick={() => p.onChain({ chain: [] })}>
+                    <X size={14} />
+                  </IconButton>
+                )}
+              </div>
             </div>
             {editor === "piano" && (
               <div

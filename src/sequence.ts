@@ -1,5 +1,5 @@
 import { MAX_STEPS, CHORDS, STEP_SPANS, clamp, clone, makeStep, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
-import type { Numbers, Pattern, PianoNote, Step, Track } from "./model";
+import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
 
@@ -125,6 +125,31 @@ export function sequenceFrame(track: Track, pattern: Pattern, position: number, 
       nominalOffset:n.start-index+n.micro,offset: swingOffset(position + n.start - index + n.micro, pattern.division, swing) + n.start - index + n.micro, duration: n.duration, locks: n.locks });
   }
   return { index, cycle, advance: 1, offset, notes, trigger: true };
+}
+
+/** Ticks (1/32 notes) of one pass of a pattern: the longest loop among its
+ * tracks, empty and muted ones included. Shorter loops repeat within it. */
+export function patternTicks(project: Project, index: number) {
+  return Math.max(1, ...project.tracks.map((track) => {
+    const p = track.patterns[index];
+    return (p.direction === "pingpong" ? Math.max(1, p.length * 2 - 2) : p.length) * 32 / p.division;
+  }));
+}
+/** The pattern chain, if it is switched on and holds a pattern. */
+export const activeChain = (project: Project) => project.chainEnabled && project.chain.length ? project.chain : undefined;
+/** The patterns an export plays from tick 0: the active pattern, or the
+ * chain from its first entry, for `ticks` or, with `ticks` 0, one pass. */
+export function playbackSegments(project: Project, ticks: number, chain: boolean) {
+  const entries = chain ? activeChain(project) : undefined;
+  if (!entries) return [{ pattern: project.activePattern, start: 0, end: Math.max(1, ticks) }];
+  const total = ticks > 0 ? ticks : entries.reduce((sum, pattern) => sum + patternTicks(project, pattern), 0);
+  const segments: { pattern: number; start: number; end: number }[] = [];
+  for (let at = 0, i = 0; at < total; i++) {
+    const pattern = entries[i % entries.length], end = Math.min(total, at + patternTicks(project, pattern));
+    segments.push({ pattern, start: at, end });
+    at = end;
+  }
+  return segments;
 }
 
 export type MigrationReport = { dropped: number; timing: number; lengths: number; expression: number };

@@ -63,7 +63,7 @@ import {
 } from "./components";
 import Instrument from "./Instrument";
 import Sequencer from "./Sequencer";
-import { makeNote, migrateToSteps, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
 import { SynthEngine, Transport, renderProject } from "./audio";
@@ -188,6 +188,10 @@ export default function App() {
       param: MidiTarget;
     } | null>(null),
     [bindings, setBindings] = useState<Binding[]>([]);
+  /** While the sequencer runs: the pattern selected to follow the playing
+   * one, and the playing entry of the pattern chain. */
+  const [cuedPattern, setCuedPattern] = useState<number | null>(null),
+    [chainPosition, setChainPosition] = useState(-1);
   const [exportBars, setExportBars] = useState(4),
     [rendering, setRendering] = useState(false),
     [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 }),
@@ -385,6 +389,7 @@ export default function App() {
     engineRef.current?.panic();
     engineRef.current?.restore(projectRef.current);
     setPlaying(false);
+    setCuedPattern(null);
     setPlayheads(Array(TRACK_COUNT).fill(-1));
   }, [releaseLiveNotes]);
   /** Like stop, but Play (or MIDI Continue) resumes at the playheads. */
@@ -395,6 +400,7 @@ export default function App() {
     engineRef.current?.panic();
     engineRef.current?.restore(projectRef.current);
     setPlaying(false);
+    setCuedPattern(null);
   }, [releaseLiveNotes]);
   /** Releases the audio context and everything that runs on it. */
   const closeAudio = useCallback(() => {
@@ -437,6 +443,17 @@ export default function App() {
           setPlayheads((prev) =>
             prev.map((x, i) => (i === e.track ? e.step : x)),
           );
+        };
+        // The editor follows the pattern that is heard. A switch is no edit:
+        // it neither adds an undo step nor drops the redo history.
+        transport.onPattern = (e) => {
+          setChainPosition(e.chainPosition);
+          setCuedPattern((cued) => (cued === e.pattern ? null : cued));
+          if (projectRef.current.activePattern === e.pattern) return;
+          const next = { ...projectRef.current, activePattern: e.pattern };
+          projectRef.current = next;
+          setProject(next);
+          setLockMode(false);
         };
         transport.onClock = (status, time) => {
           const midi = midiRef.current;
@@ -1110,10 +1127,11 @@ export default function App() {
   const renderWav = async () => {
     setRendering(true);
     try {
-      const rendered = await renderProject(clone(project), exportBars, fill);
+      const chain = !!activeChain(project), bars = exportBars === 0 && !chain ? 4 : exportBars;
+      const rendered = await renderProject(clone(project), bars, fill, chain);
       download(
         encodeWav(rendered),
-        `${project.name.replace(/[^a-z0-9_-]/gi, "-")}-${exportBars}bars.wav`,
+        `${project.name.replace(/[^a-z0-9_-]/gi, "-")}-${chain ? "chain-" : ""}${bars ? `${bars}bars` : "once"}.wav`,
       );
       notify("Stereo-WAV exportiert · 44,1 kHz / 16 Bit.");
       setModal(null);
@@ -1658,9 +1676,24 @@ export default function App() {
               onStep={changeStep}
               onTrack={changeTrack}
               onPattern={changePattern}
-              onSelectPattern={(activePattern) => {
+              onSelectPattern={(activePattern, immediate) => {
+                const transport = transportRef.current;
+                // While running, a pattern follows at the end of the playing one.
+                if (transport?.running && !immediate) {
+                  const cued = activePattern === projectRef.current.activePattern ? null : activePattern;
+                  transport.cue(cued);
+                  setCuedPattern(cued);
+                  return;
+                }
                 setLockMode(false);
+                setCuedPattern(null);
                 updateProject((p) => ({ ...p, activePattern }));
+              }}
+              cuedPattern={cuedPattern}
+              chainPosition={playing ? chainPosition : -1}
+              onChain={(patch) => {
+                checkpoint();
+                updateProject((p) => ({ ...p, ...patch }));
               }}
               onDuplicatePattern={duplicatePattern}
               onCopy={() => {
@@ -2128,16 +2161,17 @@ export default function App() {
               <span className="eyebrow">OFFLINE AUDIO RENDER</span>
               <h3>Stereo WAV</h3>
               <p>
-                Aktuelles Pattern, hörbare Tracks und Effekte.
+                {activeChain(project) ? "Pattern-Kette ab dem ersten Eintrag" : "Aktuelles Pattern"}, hörbare Tracks und Effekte.
                 <br />
                 44,1 kHz · 16 Bit · mit Effekt-Ausklang.
               </p>
             </div>
             <Select
               label="WAV export bars"
-              value={exportBars}
+              value={exportBars === 0 && !activeChain(project) ? 4 : exportBars}
               onChange={(v) => setExportBars(+v)}
             >
+              {activeChain(project) && <option value={0}>Kette 1×</option>}
               {[1, 2, 4, 8, 16].map((n) => (
                 <option value={n} key={n}>
                   {n} {n === 1 ? "bar" : "bars"}

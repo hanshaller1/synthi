@@ -1640,6 +1640,72 @@ h1 > i {
   background: #cbb08415;
   color: #d9c395;
 }
+/* A pattern selected while running waits for the end of the playing one. */
+.pattern-bank > button.cued {
+  border-color: #b49d76;
+  border-style: dashed;
+  color: #d9c395;
+  animation: pattern-cue 0.5s steps(2, jump-none) infinite alternate;
+}
+@keyframes pattern-cue {
+  to {
+    background: #cbb08426;
+  }
+}
+.pattern-chain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid #484c46;
+  min-width: 0;
+}
+.pattern-chain > button {
+  padding: 5px 6px;
+  border: 1px solid #4c5049;
+  border-radius: 2px;
+  font: 7px var(--mono);
+  color: #899480;
+}
+.pattern-chain > button.selected {
+  border-color: #9fb08a;
+  background: #a9bf8f18;
+  color: #c5d6ae;
+}
+.pattern-chain > ol {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: 180px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.pattern-chain > ol button {
+  min-width: 13px;
+  padding: 4px 3px;
+  border: 1px solid #4c5049;
+  border-radius: 2px;
+  font: 7px var(--mono);
+  color: #a3ad99;
+}
+.pattern-chain > ol button:hover {
+  border-color: #a5776a;
+  color: #d4947d;
+  text-decoration: line-through;
+}
+.pattern-chain > ol button.playing {
+  border-color: #b49d76;
+  background: #cbb08426;
+  color: #e3cf9f;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pattern-bank > button.cued {
+    animation: none;
+  }
+}
 .pattern-settings {
   display: flex;
   align-items: center;
@@ -3187,6 +3253,10 @@ kbd {
     font-size: 6px;
     padding: 5px;
   }
+  .pattern-chain > button,
+  .pattern-chain > ol button {
+    font-size: 6px;
+  }
   .pattern-settings {
     gap: 6px;
   }
@@ -3500,6 +3570,10 @@ kbd {
   .pattern-bank > button {
     font-size: 9px;
     padding: 6px 8px;
+  }
+  .pattern-chain > button,
+  .pattern-chain > ol button {
+    font-size: 9px;
   }
   .pattern-settings > label {
     font-size: 8px;
