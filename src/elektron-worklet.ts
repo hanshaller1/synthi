@@ -1,4 +1,4 @@
-import { ELEKTRON_CONTROLS, ELEKTRON_MACHINES, ELEKTRON_TARGETS, elektronMachineIndex } from "./elektron-config";
+import { ELEKTRON_CONTROLS, ELEKTRON_MACHINE_LIST, ELEKTRON_MACHINES, ELEKTRON_TARGETS, elektronMachineIndex } from "./elektron-config";
 import { oneShotDecay } from "./elektron-controls";
 import { elektronTonalDsp } from "./elektron-tonal-dsp";
 import { elektronDigitoneDsp } from "./elektron-digitone-dsp";
@@ -189,7 +189,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
         * (this.tail ? Math.max(0, 1 - this.tail * drumSeconds / .012) : 1);
       if (!Number.isFinite(output)) output = 0;
       if (!Number.isFinite(this.side)) this.side = 0;
-      this.write(i, left, output + this.side, fade, this.machine === 10);
+      this.write(i, left, output + this.side, fade, this.dsp.ignoreDc);
       if (right) this.write(i, right, output - this.side, fade, false);
       this.frames++;
       if (this.tail && ++this.tail * drumSeconds >= .012) {
@@ -200,7 +200,9 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     return true;
   }
 }
-const elMachines = [...elTonal, ...elUtility, ...elDigitone];
+// One DSP per entry of ELEKTRON_MACHINE_LIST, in the same order as the descriptors.
+const elMachines = ${JSON.stringify(ELEKTRON_MACHINE_LIST.map(({ engine, index }) => [engine, index]))}
+  .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index] : elDigitone[engine]);
 for (let machine = 0; machine < elektronDescriptors.length; machine++) {
   class PhaseElektronMachine extends PhaseElektronVoice {
     static get machineIndex() { return machine; }

@@ -6,21 +6,27 @@ import type { Engine, Numbers, Patch } from "./model";
 export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS };
 export type ElektronParam = keyof typeof ELEKTRON_CONTROLS;
 export type ElektronEngine = "tonal" | "utility" | keyof typeof DN_MACHINES;
-export const ELEKTRON_MACHINES = [...TONAL_MACHINES, ...UTILITY_MACHINES, ...Object.values(DN_MACHINES)];
+/** Every Elektron machine in one list. A patch stores its engine and, for
+ * Tonal and Utility, the machine's position within that family, so a new
+ * machine goes at the end of its family (or gets an engine of its own). The
+ * position in this list is not saved anywhere: it only numbers the worklet
+ * processors and their DSP, which are both built from this list. */
+export const ELEKTRON_MACHINE_LIST = [
+  ...TONAL_MACHINES.map((machine, index) => ({ engine: "tonal" as ElektronEngine, index, machine })),
+  ...UTILITY_MACHINES.map((machine, index) => ({ engine: "utility" as ElektronEngine, index, machine })),
+  ...(Object.keys(DN_MACHINES) as (keyof typeof DN_MACHINES)[])
+    .map((engine) => ({ engine: engine as ElektronEngine, index: 0, machine: DN_MACHINES[engine] })),
+];
+export const ELEKTRON_MACHINES = ELEKTRON_MACHINE_LIST.map(({ machine }) => machine);
 const paramKeys = Object.keys(ELEKTRON_CONTROLS) as ElektronParam[];
 export const isElektronParameter = (id: string): id is ElektronParam => Object.hasOwn(ELEKTRON_CONTROLS, id);
 export const isElektronEngine = (id: Engine): id is ElektronEngine =>
   id === "tonal" || id === "utility" || Object.hasOwn(DN_MACHINES, id);
+const familyIndex = (p: Patch) => p.engine === "tonal" ? p.tonalMachine : p.engine === "utility" ? p.utilityMachine : 0;
+/** The machine's position in ELEKTRON_MACHINE_LIST, or -1. */
 export function elektronMachineIndex(p: Patch) {
-  switch (p.engine) {
-    case "tonal": return p.tonalMachine;
-    case "utility": return 8 + p.utilityMachine;
-    case "dnSwarmer": return 11;
-    case "dnWavetone": return 12;
-    case "dnDrum": return 13;
-    case "dnTone": return 14;
-    default: return -1;
-  }
+  const index = familyIndex(p);
+  return ELEKTRON_MACHINE_LIST.findIndex((entry) => entry.engine === p.engine && entry.index === index);
 }
 export const elektronMachine = (p: Patch) => ELEKTRON_MACHINES[elektronMachineIndex(p)];
 export const ELEKTRON_PARAMS = Object.fromEntries(paramKeys.map((key) => [key, ELEKTRON_CONTROLS[key].range])) as
@@ -114,11 +120,11 @@ export function randomizeElektronPatch(p: Patch): Partial<Patch> {
 }
 
 export function makeElektronSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
-  return ELEKTRON_MACHINES.map(({ name }, i) => make({
+  return ELEKTRON_MACHINE_LIST.map(({ engine, index, machine: { name } }) => make({
     name,
-    engine: i < 8 ? "tonal" : i < 11 ? "utility" : (Object.keys(DN_MACHINES)[i - 11] as keyof typeof DN_MACHINES),
-    tonalMachine: i < 8 ? i : 0,
-    utilityMachine: i >= 8 && i < 11 ? i - 8 : 0,
+    engine,
+    tonalMachine: engine === "tonal" ? index : 0,
+    utilityMachine: engine === "utility" ? index : 0,
     sub: 0, noise: 0, cutoff: 16000, resonance: .707, drive: 0, filterAmount: 0,
     attack: .001, decay: .4, sustain: 1, release: .08, level: .64, mods: [],
   }));

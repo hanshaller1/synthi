@@ -58,7 +58,7 @@ function elDualUpdate(t) {
   elTonalUpdate.call(this, t);
   const p = this.p;
   const c = this.c;
-  const raw = this.machine === 2;
+  const raw = this.dsp.raw;
   const mode = raw ? null : elDualModes[p.syDualMode];
   const bend = raw ? c.main : drumSweep(c.main, p.syBend, t, p.syBendTime);
   c.waveA = raw ? p.syRawWave1 % 6 : mode[0];
@@ -82,7 +82,7 @@ function elDualSample() {
   const p = this.p;
   const c = this.c;
   const phase = this.phase[0];
-  const raw = this.machine === 2;
+  const raw = this.dsp.raw;
   const skew = raw ? 0 : .113 * p.sySkew;
   const a = elAnalog(c.waveA, elFract(phase + skew * elSine(phase)), this.steps[0]);
   const ringWave = raw && p.syRawWave2 === 6
@@ -214,7 +214,7 @@ const elSwarm = {
     elTonalUpdate.call(this, t);
     const p = this.p;
     const c = this.c;
-    const dn = this.machine === 11;
+    const dn = this.dsp.digitone;
     const drift = this.pole(0, this.white(), .12);
     c.mainWave = dn ? p.dnMainWave : 2;
     c.swarmWave = dn ? p.dnSwarmWave : p.sySwarmWave;
@@ -230,14 +230,14 @@ const elSwarm = {
     }
   },
   start(frame) {
-    const dn = this.machine === 11;
+    const dn = this.dsp.digitone;
     for (let i = 0; i < 7; i++) this.phaseReset(i, dn ? this.p.dnSwarmReset : 1, frame,
       i > 0 && !dn ? this.p.syPhaseSpread * i / 6 : 0);
   },
   sample() {
     const p = this.p;
     const c = this.c;
-    const dn = this.machine === 11;
+    const dn = this.dsp.digitone;
     const env = dn ? 1 : elTonalLevel(this, this.age[0]);
     let mid = elDirectWave(c.mainWave, this.phase[0], this.steps[0]) * (1 - p.sySwarmMix);
     this.step(0);
@@ -326,7 +326,8 @@ function elToySample() {
 const elTonal = [
   { update: elToneUpdate, sample: elToneSample, done() { return this.age[0] >= 1; } },
   { update: elDualUpdate, start: elDualStart, sample: elDualSample, done() { return this.age[0] >= 1 && this.age[1] >= 1; } },
-  { update: elDualUpdate, start: elDualStart, sample: elDualSample, done() { return this.age[0] >= 1 && this.age[1] >= 1; } },
+  // SY Raw shares the dual oscillator with its own wave selection.
+  { update: elDualUpdate, start: elDualStart, sample: elDualSample, raw: true, done() { return this.age[0] >= 1 && this.age[1] >= 1; } },
   { update: elBitsUpdate, start: elBitsStart, sample: elBitsSample, done() { return this.age[0] >= 1; } },
   { update: elChipUpdate, start: elChipStart, sample: elChipSample, done() { return this.age[0] >= 1; } },
   { ...elSwarm, done() { return this.age[0] >= 1; } },

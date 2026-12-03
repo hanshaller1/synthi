@@ -254,5 +254,6 @@ const elDnTone = {
     return .93 * elMix(this.values[0], y, (p.dtMix + 64) / 127);
   },
 };
-const elDigitone = [elSwarm, elWavetone, elDnDrum, elDnTone];
+// Keyed by engine. DN II Swarmer runs the Syntakt swarm with its own controls.
+const elDigitone = { dnSwarmer: { ...elSwarm, digitone: true }, dnWavetone: elWavetone, dnDrum: elDnDrum, dnTone: elDnTone };
 `;

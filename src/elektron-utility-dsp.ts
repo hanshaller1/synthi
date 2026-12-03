@@ -168,5 +168,6 @@ const elImpulse = {
     return t >= p.utAttack + p.utWidth + p.utImpulseDecay + (p.utSecondLevel > 0 ? p.utSecondDelay : 0);
   },
 };
-const elUtility = [elTwin, elNoiseGen, elImpulse];
+// An impulse is written without DC blocking, which would add a tail to it.
+const elUtility = [elTwin, elNoiseGen, { ...elImpulse, ignoreDc: true }];
 `;
