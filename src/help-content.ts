@@ -936,7 +936,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Tone", text: "Tiefpass nach der Kennlinie, nur im Heat-Signal: nimmt die Schärfe der Verzerrung.", detail: "500 Hz – 20 kHz" },
       { name: "Low cut", text: "Hochpass vor der Kennlinie, nur im Heat-Signal: Der Bass wird nicht mitverzerrt. Bei Dry / Wet 100 % fehlt er auch im Ausgang.", detail: "20 Hz – 1 kHz" },
       { name: "Dry / Wet", text: "Mischung aus unveränderter Summe und Heat-Signal (parallele Sättigung).", detail: "0–100 %" },
-      { name: "Output", text: "Pegel nach der Stufe. Er wirkt, solange MASTER FX eingeschaltet ist – auch wenn Heat / Drive auf BYPASS steht.", detail: "−18 … +6 dB" },
+      { name: "Output", text: "Pegel nach der Stufe, um den Pegelzuwachs der Sättigung auszugleichen. Gehört zur Stufe: BYPASS nimmt ihn mit heraus, sodass der Vergleich den ganzen Effekt hörbar macht.", detail: "−18 … +6 dB" },
     ] },
     { title: "Visualisierungen", items: [
       { name: "Kennlinie", text: "Eingang waagerecht (−1 … +1), Ausgang senkrecht. Sie folgt Modus, Drive und Bias; Tone, Low cut, Dry / Wet und Output sind nicht eingerechnet." },
@@ -962,7 +962,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
   ] },
   masterDynamics: { title: "Dynamics / Stereo", lead: "Ein Glue-Kompressor hält die Summe zusammen, danach stellt die Stereobreite das Verhältnis von Mitte und Seite ein. Beide liegen vor Echo, Hall und Limiter.", sections: [
     { title: "Kompressor", items: [
-      { name: "ON / BYPASS", text: "Schaltet den Kompressor samt Makeup. Stereo width wirkt unabhängig davon, solange MASTER FX eingeschaltet ist." },
+      { name: "ON / BYPASS", text: "Schaltet die ganze Spalte: Kompressor samt Makeup und Stereo width. Nur die Stereobreite ohne Kompression: einschalten und Ratio auf 1:1 stellen." },
       { name: "Threshold", text: "Pegel, ab dem der Kompressor regelt. Er arbeitet mit einem weichen Knie von 10 dB.", detail: "−60 … 0 dB" },
       { name: "Ratio", text: "Wie stark Pegel über dem Threshold verringert werden: 4:1 lässt von 4 dB Überschuss 1 dB übrig.", detail: "1:1 – 12:1" },
       { name: "Attack", text: "Wie schnell der Kompressor auf Pegel über dem Threshold reagiert. Längere Zeiten lassen Transienten durch.", detail: "1–100 ms" },
@@ -970,7 +970,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Makeup", text: "Gleicht den Pegelverlust der Kompression aus.", detail: "−6 … +12 dB" },
     ] },
     { title: "Stereo", items: [
-      { name: "Stereo width", text: "0 % legt die Summe in Mono, 100 % lässt das Stereobild unverändert, 200 % verdoppelt den Seitenanteil.", detail: "0–200 %" },
+      { name: "Stereo width", text: "0 % legt die Summe in Mono, 100 % lässt das Stereobild unverändert, 200 % verdoppelt den Seitenanteil. Wirkt nur, wenn die Spalte eingeschaltet ist.", detail: "0–200 %" },
     ] },
     { title: "Visualisierungen", items: [
       { name: "Kennlinie", text: "Eingangspegel waagerecht (−60 … 0 dB) gegen Ausgangspegel: unter Threshold 1:1, darüber flacher nach Ratio. Gezeichnet mit hartem Knie und ohne Makeup." },

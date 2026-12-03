@@ -167,7 +167,8 @@ export class MasterProcessor {
     this.routeDrive(active);
     set(this.tone.frequency, p.tone);
     set(this.lowCut.frequency, p.lowCut);
-    set(this.trim.gain, 10 ** ((p.enabled ? p.output : 0) / 20));
+    // Output belongs to the stage: its bypass takes it out as well.
+    set(this.trim.gain, 10 ** ((active ? p.output : 0) / 20));
     const key = [p.driveMode, p.drive, p.bias].join(":");
     if (this.curveKey !== key) {
       const curve = new Float32Array(8192);
@@ -208,7 +209,9 @@ export class MasterProcessor {
       this.makeup.gain,
       10 ** ((p.enabled && p.compressorEnabled ? p.makeup : 0) / 20),
     );
-    const width = p.enabled ? p.width : 1;
+    // The Dynamics / Stereo switch bypasses the width together with the
+    // compressor, so the whole column is out.
+    const width = p.enabled && p.compressorEnabled ? p.width : 1;
     [
       0.5 + width * 0.5,
       0.5 - width * 0.5,

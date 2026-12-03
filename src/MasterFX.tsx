@@ -279,7 +279,7 @@ export default function MasterFX({
             <div className="module-title">
               <h3><AudioLines size={12} aria-hidden="true" /> Dynamics / Stereo</h3>
               <div className="module-actions">
-                {toggle("compressorEnabled", "Compressor")}
+                {toggle("compressorEnabled", "Dynamics / Stereo")}
                 <MasterHelp panel="masterDynamics" />
               </div>
             </div>
