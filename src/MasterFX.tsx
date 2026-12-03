@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import {
   Flame,
   Power,
@@ -7,6 +8,7 @@ import {
   Gauge,
 } from "lucide-react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
+import { MasterHelp } from "./HelpDialog";
 import { HEAT_MODES, makeMasterFx } from "./model";
 import type { MasterFx } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
@@ -66,10 +68,11 @@ export default function MasterFX({
       className={`master-toggle ${p[key] ? "on" : ""}`}
       aria-label={label}
       aria-pressed={p[key]}
+      title={`${label}: ${p[key] ? "ON" : "BYPASS"}`}
       onClick={() => change({ [key]: !p[key] })}
     >
       <Power size={14} aria-hidden="true" />
-      {p[key] ? "ON" : "BYPASS"}
+      <span>{p[key] ? "ON" : "BYPASS"}</span>
     </button>
   );
   const knob = (
@@ -116,7 +119,10 @@ export default function MasterFX({
         <section className="module master-module master-heat">
             <div className="module-title">
               <h3><Flame size={12} aria-hidden="true" /> Heat / Drive</h3>
-              {toggle("driveEnabled", "Heat / Drive")}
+              <div className="module-actions">
+                {toggle("driveEnabled", "Heat / Drive")}
+                <MasterHelp panel="masterHeat" />
+              </div>
             </div>
             <p className="master-description">
               Acht Drive-Kennlinien nach dem Analog Heat MK II.
@@ -174,7 +180,10 @@ export default function MasterFX({
         <section className="module master-module master-eq">
             <div className="module-title">
               <h3><SlidersHorizontal size={12} aria-hidden="true" /> Equalizer</h3>
-              {toggle("eqEnabled", "Equalizer")}
+              <div className="module-actions">
+                {toggle("eqEnabled", "Equalizer")}
+                <MasterHelp panel="masterEq" />
+              </div>
             </div>
             <div className="master-eq-controls">
               <div className="eq-band-switch">
@@ -269,7 +278,10 @@ export default function MasterFX({
         <section className="module master-module master-dynamics">
             <div className="module-title">
               <h3><AudioLines size={12} aria-hidden="true" /> Dynamics / Stereo</h3>
-              {toggle("compressorEnabled", "Compressor")}
+              <div className="module-actions">
+                {toggle("compressorEnabled", "Compressor")}
+                <MasterHelp panel="masterDynamics" />
+              </div>
             </div>
             <p className="master-description">
               Stereo-Kompression vor dem Ausgangslimiter. Breite 0 %: Mono · 100
@@ -312,6 +324,7 @@ export default function MasterFX({
         <section className="module master-module master-space">
           <div className="module-title">
             <h3><Waves size={12} aria-hidden="true" /> Space</h3>
+            <div className="module-actions"><MasterHelp panel="masterSpace" /></div>
           </div>
             <section>
               <div className="master-section-title">
@@ -358,7 +371,7 @@ export default function MasterFX({
                   </>;
                 })()}
               </svg>
-              <div className="master-knobs">
+              <div className="master-knobs" style={{ "--knobs": 2 } as CSSProperties}>
                 {knob("reverbSize", "Decay", 0.2, 5, formatTime, true)}
                 {knob("reverb", "Mix", 0, 1)}
               </div>
@@ -367,6 +380,7 @@ export default function MasterFX({
         <section className="module master-module master-space master-output">
           <div className="module-title">
             <h3><Gauge size={12} aria-hidden="true" /> Output</h3>
+            <div className="module-actions"><MasterHelp panel="masterOutput" /></div>
           </div>
             <section>
               <div className="master-section-title">
@@ -377,7 +391,7 @@ export default function MasterFX({
                 Legt alles unter der Trennfrequenz in die Mitte, auch den Bass
                 aus Echo und Hall.
               </p>
-              <div className="master-knobs">
+              <div className="master-knobs" style={{ "--knobs": 1 } as CSSProperties}>
                 {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
               </div>
             </section>

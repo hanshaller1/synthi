@@ -1,7 +1,8 @@
-import type { Engine } from "./model";
+import type { Engine, FxSlot } from "./model";
 
 /* Help texts for the panel dialogs (Klangquelle/Machine with Character,
-   Filter, Amplifier). Parameter texts are looked up by parameter ID first,
+   Filter, Amplifier, Relations, Modulation, the track effect slots and the
+   Master FX columns). Parameter texts are looked up by parameter ID first,
    then by the control's name with operator, oscillator, slot or voice numbers
    folded into {who}. */
 
@@ -547,7 +548,7 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
 ];
 
 /* ------------------------------------------------------------ filter */
-export type HelpItem = { name: string; text: string };
+export type HelpItem = { name: string; text: string; detail?: string };
 export type HelpSection = { title: string; intro?: string; items: readonly HelpItem[] };
 export const FILTER_HELP: readonly HelpSection[] = [
   { title: "Filtertyp", intro: "Das Menü oben wählt den Main Filter. Das Display zeigt den Frequenzgang bei C4 und Velocity 127: Base (ohne Hüllkurve), Peak (maximal geöffnet) und Sustain.", items: [
@@ -710,4 +711,311 @@ export const CONTROL_HELP: readonly HelpItem[] = [
   { name: "Doppelklick", text: "Setzt den Regler auf seinen Standardwert." },
   { name: "Wert anklicken", text: "Öffnet die Zahleneingabe (auch mit Enter); Enter übernimmt, Esc verwirft." },
   { name: "Rechtsklick", text: "Menü für Modulation, MIDI Learn und den Standardwert. Über den Step-Editor lassen sich Werte pro Step sperren (Parameter-Lock)." },
+];
+
+/* ------------------------------------------------------------ track effects */
+/** What each of the four serial slots does. */
+export const FX_SLOT_HELP: Record<FxSlot, string> = {
+  saturationMode: "Saturation verzerrt das Signal über eine Kennlinie und fügt Obertöne hinzu – von warmer Sättigung bis zur Bitreduktion. Danach filtert jede Variante mit ihrem Tiefpass (Tone, Post tone bzw. Post filter), entfernt Gleichanteile unter 15 Hz und gleicht den Pegel mit Output trim aus.",
+  modulationMode: "Modulation bewegt das Signal periodisch mit einem eigenen LFO: Chorus, Flanger und Vibrato über eine modulierte Verzögerung, Phaser über Allpass-Stufen, Tremolo über die Lautstärke. Rate bestimmt das Tempo des LFOs; Vibrato und Tremolo lassen sich mit BPM sync an das Songtempo binden.",
+  delayMode: "Delay wiederholt das Signal nach einer einstellbaren Zeit; Feedback führt die Wiederholungen zurück in die Verzögerung. Jede Variante lässt sich mit BPM sync auf Notenwerte des Songtempos legen. Beat repeat wiederholt stattdessen ein Stück des Eingangs, solange sein Gate offen ist.",
+  reverbMode: "Reverb erzeugt aus frühen Reflexionen und einem dichten Nachhall einen Raum, der über Decay abklingt. Jede Variante hat Low cut, High cut und Width für das Hallsignal.",
+};
+
+/** Each variant: what it does and what its graphic shows. */
+export const FX_MODE_HELP: Record<string, { text: string; visual: string }> = {
+  soft: {
+    text: "Weiche tanh-Sättigung: Kleine Pegel bleiben fast linear, Spitzen werden sanft gerundet. Bei Drive 0 bleibt das Signal unverändert.",
+    visual: "Statische Kennlinie: Eingang waagerecht (−1 … +1), Ausgang senkrecht; die gestrichelte Diagonale ist der unveränderte Verlauf. Output trim ist eingerechnet, Tone, Mix und Oversampling nicht.",
+  },
+  hard: {
+    text: "Hartes Clipping: Alles über Threshold wird abgeschnitten – kantiger und obertonreicher als Soft clip. Symmetry macht die Grenzen ungleich.",
+    visual: "Statische Kennlinie: Eingang waagerecht (−1 … +1), Ausgang senkrecht; die gestrichelte Diagonale ist der unveränderte Verlauf. Output trim ist eingerechnet, Tone und Mix nicht.",
+  },
+  fold: {
+    text: "Wavefolder: Statt abgeschnitten zu werden, faltet sich das Signal an den Grenzen zurück und erzeugt dichte, metallische Obertöne. Ein Tiefpass (Post filter) glättet das Ergebnis.",
+    visual: "Statische Kennlinie wie bei den anderen Sättigungen; die gestrichelte blaue Kurve zeigt zusätzlich den normierten Frequenzgang des Post filters (20 Hz–20 kHz). Mix ist nicht eingerechnet.",
+  },
+  crush: {
+    text: "Bit crush reduziert Auflösung und Abtastrate: Bit depth quantisiert die Amplitude, Sample rate hält jeden Wert über mehrere Samples (Sample & Hold), Jitter macht die Haltezeiten unregelmäßig.",
+    visual: "12 ms eines 440-Hz-Beispieltons: gestrichelt das Original, durchgezogen das Signal nach Sample & Hold und Quantisierung. Jitter ist angenähert, Tone und Mix sind nicht simuliert.",
+  },
+  diode: {
+    text: "Diode: asymmetrische Sättigung wie in einer Diodenschaltung – negative Halbwellen werden schwächer angefahren als positive. Pre tone filtert vor der Kennlinie, Post tone danach.",
+    visual: "Statische Kennlinie: Eingang waagerecht (−1 … +1), Ausgang senkrecht; die gestrichelte Diagonale ist der unveränderte Verlauf. Output trim ist eingerechnet, die Filter und Mix nicht.",
+  },
+  chorus: {
+    text: "Chorus mischt 2–6 leicht verstimmte Kopien des Signals: Jede Stimme liest eine kurze Verzögerung (Base delay), die der LFO mit eigener Phase bewegt. Width verteilt die Stimmen im Stereobild.",
+    visual: "Eine Linie je Stimme: ihre Verzögerung über einen LFO-Zyklus, gegeneinander versetzt wie die Stimmphasen. Live läuft die Phase mit.",
+  },
+  flanger: {
+    text: "Flanger: Eine sehr kurze, modulierte Verzögerung (Manual delay) mit Rückkopplung bildet einen wandernden Kammfilter – der typische Düsenjet-Effekt.",
+    visual: "Frequenzgang des Kammfilters bei der aktuellen Verzögerung, logarithmisch von etwa 30 Hz bis 18 kHz: Spitzen und Kerben wandern mit dem LFO, Feedback macht die Spitzen schärfer.",
+  },
+  vibrato: {
+    text: "Vibrato: Das Signal läuft durch eine periodisch schwankende Verzögerung und schwankt dadurch in der Tonhöhe. Bei Mix 100 % ist nur das vibrierende Signal zu hören, darunter mischt sich das Original dazu.",
+    visual: "Tonhöhenauslenkung über einen LFO-Zyklus um die gestrichelte Nulllinie, mit Start phase; live auch mit dem Fade in.",
+  },
+  phaser: {
+    text: "Phaser: 2, 4, 6 oder 8 Allpass-Stufen verschieben die Phase frequenzabhängig; mit dem Original gemischt entstehen Kerben, die der LFO durch das Spektrum bewegt.",
+    visual: "Frequenzgang der Allpass-Kette samt Feedback, logarithmisch von etwa 30 Hz bis 18 kHz, an der aktuellen LFO-Position.",
+  },
+  tremolo: {
+    text: "Tremolo moduliert die Lautstärke mit Sine, Square, Triangle oder Saw. Mit Stereo phase pendelt der Klang zwischen links und rechts (Auto-Pan).",
+    visual: "Lautstärkeverlauf über einen LFO-Zyklus: kräftig der linke, blass der rechte Kanal.",
+  },
+  digital: {
+    text: "Digital: saubere Wiederholungen. Tone und High pass liegen in der Rückkopplung, jede weitere Wiederholung wird also dunkler bzw. dünner.",
+    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit (links und rechts getrennt, über das Fünffache der längsten Zeit), Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback.",
+  },
+  tape: {
+    text: "Tape: Bandecho mit dunkler, gesättigter Rückkopplung und schwankender Bandgeschwindigkeit (Wow, Flutter).",
+    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; Wow und Flutter sind nicht eingezeichnet.",
+  },
+  pingpong: {
+    text: "Ping-pong: Das Eingangssignal geht als Mono-Summe nach links, jede Wiederholung springt auf die andere Seite. Der rechte Kanal kann eine eigene Zeit bzw. Division haben.",
+    visual: "Die Wiederholungen als Balken, abwechselnd links (blass) und rechts (kräftig): Abstand nach den Zeiten beider Seiten, Höhe nach Feedback. Oben stehen Zeit und Feedback.",
+  },
+  multitap: {
+    text: "Multi-tap: drei Abgriffe aus derselben Verzögerung, jeder mit eigenem Pegel und Panorama – rhythmische Echomuster aus einer Zeit.",
+    visual: "Die drei Taps als Balken: Position nach ihrer Zeit, Höhe nach Level, Helligkeit nach Pan (blass links, kräftig rechts).",
+  },
+  dub: {
+    text: "Dub: Die Rückkopplung läuft durch einen resonanten Bandpass, die Echos werden mit jeder Runde schmaler und mittiger; dazu Modulation, Sättigung und Ducking.",
+    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; der Bandpass ist nicht eingezeichnet.",
+  },
+  repeat: {
+    text: "Beat repeat (Stutter): Solange Repeat auf On steht, wiederholt der Slot das Stück Eingang, das unmittelbar vor dem Öffnen lag – Länge per Division (Standard 1/16) oder Time. Das Gate öffnet sampelgenau: Ein P-Lock „Repeat: On“ auf einem Step stottert ab genau diesem Step. Ein Track-FX-Lock gilt bis zum nächsten Step; für längere Stutter mehrere Steps locken, Lock-Trigs setzen oder Repeat in der Basis einschalten. Läuft nur im AudioWorklet-Rack.",
+    visual: "Acht Abschnitte nacheinander: gestrichelt der Abschnitt vor dem Öffnen, danach seine Wiederholungen, jede um Decay per repeat leiser. Oben stehen die Abschnittslänge und „Repeat aktiv“ bzw. „Gate aus“.",
+  },
+  room: {
+    text: "Room: Raum mit deutlichen frühen Reflexionen, deren Pegel Reflections bestimmt; Damping dunkelt den Nachhall ab.",
+    visual: "Hüllkurve des Halls über Pre-delay plus Decay: die Lücke des Pre-delays, die frühen Reflexionen als Zacken am Anfang, dann der abklingende Nachhall. Unten stehen Decay und Width.",
+  },
+  hall: {
+    text: "Hall: großer Raum; Early / late verschiebt das Gewicht von den frühen Reflexionen zum Nachhall.",
+    visual: "Hüllkurve des Halls über Pre-delay plus Decay: die Lücke des Pre-delays, die frühen Reflexionen nach Early / late, dann der abklingende Nachhall. Unten stehen Decay und Width.",
+  },
+  plate: {
+    text: "Plate: Hallplatte mit dichtem, hellem Klang ohne ausgeprägte frühe Reflexionen.",
+    visual: "Hüllkurve des Halls über Pre-delay plus Decay: die Lücke des Pre-delays, dann der dichte, abklingende Nachhall. Unten stehen Decay und Width.",
+  },
+  spring: {
+    text: "Spring: synthetische Näherung eines Federhalls mit 1–4 Federn und dem typischen drahtigen Zwitschern.",
+    visual: "Eine Hüllkurve je Feder über Decay, mit der Schwingung nach Tension. Unten stehen Decay und Width.",
+  },
+  gated: {
+    text: "Gated: Nachhall, der abrupt endet. Solange der Eingang über Threshold liegt, bleibt das Gate offen; danach hält es Hold plus Gate length und schließt in Release.",
+    visual: "Hüllkurve des Halls über Pre-delay plus Decay; live wird sie mit dem aktuellen Gate-Zustand multipliziert. Unten stehen Decay und Width.",
+  },
+};
+
+/** FX controls by key; "slot:key" and "variant:key" give the text where a key
+ * means something else. */
+export const FX_CONTROL_TERMS: Record<string, string> = {
+  drive: "Wie stark das Signal in die Kennlinie gefahren wird: mehr Drive, mehr Verzerrung und Obertöne.",
+  "fold:drive": "Verstärkt das Signal vor dem Falten bis zum Dreifachen; zusammen mit Folds bestimmt es, wie oft gefaltet wird.",
+  "crush:drive": "Verstärkt das Signal vor der Quantisierung bis zum Vierfachen; was darüber hinausgeht, wird hart begrenzt.",
+  "spring:drive": "Sättigt das Signal in den Federn: Der Hall wird rauer und dichter.",
+  warmth: "Fährt die Kennlinie zusätzlich bis zu 50 % stärker an: dichtere Sättigung, rundere Spitzen.",
+  tone: "Tiefpass nach der Verzerrung: Niedrigere Werte nehmen scharfe Höhen und Rauheit weg.",
+  "digital:tone": "Tiefpass in der Rückkopplung: Jede weitere Wiederholung wird dunkler.",
+  mix: "Verhältnis von trockenem Signal und Effekt (Dry/Wet): 0 % nur trocken, 100 % nur Effekt.",
+  "repeat:mix": "100 % ersetzt das Live-Signal durch die Wiederholungen, kleinere Werte mischen es dazu.",
+  outputTrim: "Pegelausgleich nach dem Effekt in dB, damit die Sättigung nicht nur lauter klingt.",
+  oversampling: "Rechnet die Kennlinie mit doppelter Abtastrate (Halbband-FIR); das verringert Aliasing bei hohem Drive.",
+  threshold: "Clipping-Grenze: Darüber wird das Signal abgeschnitten. Niedrigere Werte clippen früher und härter.",
+  "gated:threshold": "Pegel in dB, ab dem das Eingangssignal das Gate öffnet bzw. offen hält.",
+  symmetry: "Verschiebt die Clipping-Grenzen gegeneinander: Positive Werte senken die untere, negative die obere Grenze. Ungleiches Clipping erzeugt zusätzlich geradzahlige Obertöne.",
+  folds: "Wie oft das Signal an den Grenzen zurückgefaltet wird: Mehr Folds ergeben dichtere, hellere Obertöne.",
+  bias: "Verschiebt das Signal vor dem Falten, sodass die Faltpunkte ungleich liegen; das ändert die Obertonmischung.",
+  "diode:bias": "Verschiebt den Arbeitspunkt der Diode: Die Sättigung setzt auf einer Seite früher ein.",
+  asymmetry: "Fährt negative Halbwellen bis zu 80 % schwächer an als positive – der Klang wird unsymmetrisch und bekommt geradzahlige Obertöne.",
+  preTone: "Tiefpass vor der Kennlinie: Weniger Höhen gehen in die Verzerrung, das klingt weicher.",
+  "diode:tone": "Tiefpass nach der Kennlinie: Niedrigere Werte nehmen scharfe Höhen weg.",
+  postFilter: "Tiefpass nach dem Falten; glättet die scharfen Obertöne. Die blaue Kurve der Grafik zeigt seinen Frequenzgang.",
+  bits: "Auflösung der Amplitude: Weniger Bits ergeben gröbere Stufen und mehr Quantisierungsrauschen.",
+  sampleRate: "Rate, mit der neue Werte übernommen und dazwischen gehalten werden (Sample & Hold). Niedrige Werte erzeugen Aliasing und metallische Spiegelfrequenzen.",
+  jitter: "Macht die Haltezeiten zufällig ungleich, um bis zu ±45 %; das klingt rauer und weniger periodisch.",
+  rate: "Geschwindigkeit des Effekt-LFOs in Hz.",
+  depth: "Wie weit der LFO die Verzögerung der Stimmen bewegt: mehr Depth, stärkere Verstimmung.",
+  "flanger:depth": "Wie weit der LFO die Verzögerung um Manual delay bewegt, höchstens ±3 ms.",
+  "phaser:depth": "Wie weit der LFO die Allpass-Frequenzen verschiebt, bis zu ±1 Oktave.",
+  "tremolo:depth": "Wie tief der Pegel im LFO-Zyklus fällt: 100 % bis zur Stille, 0 % gar nicht.",
+  width: "Verteilt die Chorus-Stimmen im Stereobild: 0 % mittig, 100 % von ganz links bis ganz rechts.",
+  "pingpong:width": "Stereobreite der Echos: 100 % trennt links und rechts vollständig, 0 % legt beide in die Mitte.",
+  "multitap:width": "Skaliert die Panoramen aller Taps: 0 % legt alle in die Mitte.",
+  "reverbMode:width": "Stereobreite des Halls über Mitte/Seite: 0 % mono, 100 % volle Breite.",
+  voices: "Zahl der Chorus-Stimmen; mehr Stimmen klingen dichter.",
+  baseDelay: "Grundverzögerung jeder Stimme: kurz klingt schimmernd, lang eher wie eine Verdopplung.",
+  stereoPhase: "Versetzt den LFO des rechten Kanals gegenüber dem linken; bei 180° ist die Stereobewegung am größten.",
+  regen: "Rückkopplung des Flanger-Delays: mehr Feedback, schärfere Resonanzspitzen.",
+  manual: "Grundverzögerung des Flangers; legt fest, wo im Spektrum der Kammfilter sitzt.",
+  polarity: "Vorzeichen der Rückkopplung: Positive und Negative legen die Resonanzspitzen an verschiedene Stellen; negativ klingt hohler.",
+  cents: "Tonhöhenauslenkung des Vibratos in Cent (100 Cent = ein Halbton).",
+  phase: "Phase, mit der der Vibrato-LFO beginnt.",
+  fade: "Blendet das Vibrato über diese Zeit ein – nach dem Einschalten, einem Variantenwechsel und nach Stille, in der der Effekt geruht hat.",
+  sync: "On bindet die Zeit an das Songtempo: Statt Rate bzw. Time erscheint dann Division.",
+  division: "Notenwert bei BPM sync: gerade, punktiert (·) und triolisch (T).",
+  frequency: "Frequenz der ersten Allpass-Stufe; die weiteren liegen bei ganzzahligen Vielfachen. Bestimmt, wo die Kerben sitzen.",
+  "dub:frequency": "Mittenfrequenz des Bandpasses in der Rückkopplung; die Echos klingen um diese Frequenz herum.",
+  resonance: "Güte der Allpass-Stufen: höher macht die Kerben schmaler und ausgeprägter.",
+  "dub:resonance": "Güte des Bandpasses: höher macht die Echos schmaler und pfeifender.",
+  stages: "Zahl der Allpass-Stufen: Mehr Stufen erzeugen mehr Kerben im Spektrum und klingen dichter.",
+  "phaser:feedback": "Führt das Phaser-Signal zurück an den Eingang und verstärkt den Effekt; positive und negative Werte betonen verschiedene Bereiche.",
+  feedback: "Anteil jeder Wiederholung, der zurück in die Verzögerung geht: mehr Feedback, mehr und längere Wiederholungen.",
+  shape: "Wellenform des Tremolos: Sine, Square, Triangle oder Saw.",
+  time: "Verzögerungszeit ohne BPM sync; bei Ping-pong die linke Seite.",
+  "repeat:time": "Länge des wiederholten Abschnitts ohne BPM sync.",
+  highpass: "Hochpass in der Rückkopplung: Jede weitere Wiederholung verliert Bass.",
+  ducking: "Senkt die Echos, solange Eingangssignal anliegt, und lässt sie in den Pausen wieder aufblühen.",
+  stereoOffset: "Verschiebt die Zeit des rechten Kanals um bis zu ±50 ms gegenüber dem linken – breiter und weniger gleichförmig.",
+  age: "Alterung des Bandes: dunkelt die Rückkopplung ab (Tiefpass von 9 kHz bis 1,2 kHz) und sättigt sie.",
+  wow: "Langsame Schwankung der Bandgeschwindigkeit (0,8 Hz): Die Tonhöhe der Echos eiert.",
+  flutter: "Schnelle, unregelmäßige Schwankung der Bandgeschwindigkeit (um 6 Hz): Die Echos flattern.",
+  saturation: "Zusätzliche Sättigung der Rückkopplung: Jede Runde wird wärmer und dichter.",
+  rightDivision: "Notenwert der rechten Seite bei BPM sync; „Follow left“ übernimmt die linke Division.",
+  rightTime: "Zeit der rechten Seite ohne BPM sync; 0 (Auto) übernimmt die linke Zeit.",
+  crossFeedback: "Wie stark jede Wiederholung auf die andere Seite wechselt: 100 % echtes Ping-pong, 0 % die Echos bleiben links.",
+  spacing: "Abstand der Taps: Tap 1 liegt bei Time, Tap 2 bei Time × Spacing, Tap 3 bei Time × 2 × Spacing.",
+  modDepth: "Langsame Modulation der Verzögerung (0,31 Hz): Die Echos schweben leicht in der Tonhöhe.",
+  feedbackSaturation: "Sättigt die Rückkopplung: Hohe Feedback-Werte bleiben kontrollierter und klingen rauer.",
+  gate: "Öffnet das Gate: On wiederholt den Abschnitt vor dem Öffnen, Off kehrt zum Live-Signal zurück – am besten per P-Lock auf einzelnen Steps.",
+  "gated:gate": "Wie lange das Gate nach dem letzten lauten Signal zusätzlich offen bleibt, als Anteil der halben Decay-Zeit.",
+  "repeat:decay": "Senkt jede weitere Wiederholung um diesen Anteil ab; 0 % wiederholt gleich laut.",
+  "repeat:fade": "Blendzeit an den Kanten jeder Wiederholung und beim Wechsel vom und zum Live-Signal; kürzer klingt härter.",
+  decay: "Nachhallzeit: wie lange der Hall braucht, um 60 dB abzufallen.",
+  early: "Pegel der frühen Reflexionen: mehr Reflections lassen den Raum kleiner und näher wirken.",
+  damping: "Tiefpass im Nachhall: Niedrigere Werte lassen die Höhen schneller abklingen, der Raum klingt wärmer.",
+  predelay: "Verzögert das gesamte Hallsignal und trennt so den direkten Klang vom Raum.",
+  lowCut: "Hochpass am Hallausgang: entfernt Bass aus dem Hall, der Mix bleibt klarer.",
+  highCut: "Tiefpass am Hallausgang: dunkelt den Hall ab.",
+  earlyLate: "Gewichtung zwischen frühen Reflexionen (0 %) und Nachhall (100 %).",
+  brightness: "Höhen der Platte: Tiefpass im Nachhall von 3 bis 18 kHz.",
+  diffusion: "Wie stark die Diffusoren das Signal verwischen: höher klingt dichter und glatter.",
+  tension: "Spannung der Federn: ändert ihre Laufzeiten und damit das Zwitschern des Federhalls.",
+  springCount: "Zahl der Federn: mehr Federn klingen dichter.",
+  hold: "Mindestzeit, die das Gate nach dem letzten lauten Signal offen bleibt.",
+  release: "Zeit, in der das Gate schließt: kurz klingt abrupt, lang weicher.",
+};
+
+/** Description of one FX control of a variant. */
+export function describeFxControl(slot: FxSlot, mode: string, key: string): string {
+  const tap = /^tap(\d)(Level|Pan)$/.exec(key);
+  if (tap) return tap[2] === "Level" ? `Pegel von Tap ${tap[1]}.` : `Panorama von Tap ${tap[1]} (−1 links … +1 rechts), skaliert mit Width.`;
+  return FX_CONTROL_TERMS[`${mode}:${key}`] ?? FX_CONTROL_TERMS[`${slot}:${key}`] ?? FX_CONTROL_TERMS[key] ?? "";
+}
+
+/** The slot's own controls, above the variant's knobs. */
+export const FX_SLOT_CONTROLS: readonly HelpItem[] = [
+  { name: "BASE ON / BYPASS", text: "Schaltet den Slot im Basis-Klang ein oder aus; ein- und ausschalten blendet über wenige Millisekunden, ein ausgeschalteter Slot rechnet nicht. Das Panel wird blass, wenn der Slot aus ist – mit Live-Daten nach dem, was der DSP meldet. Rechtsklick: MIDI Learn. Per Parameter-Lock lässt sich der Bypass auch pro Step schalten." },
+  { name: "← →", text: "Verschieben den Slot in der Kette. Die vier Slots liegen seriell: Das Signal läuft von links nach rechts durch alle eingeschalteten Slots. Die Reihenfolge gehört zum Sound des Tracks und ist kein Modulationsziel." },
+  { name: "Basis: Variante", text: "Wählt die Variante des Basis-Klangs; ein Wechsel blendet über 32 ms über. Werte, die für alle Varianten des Slots gelten (unten markiert), bleiben beim Wechsel erhalten, die übrigen merkt sich jede Variante. Rechtsklick: Parameter-Menü mit MIDI Learn; die Variante ist auch als Parameter-Lock verfügbar." },
+  { name: "DSP-Status", text: "Zeigt, was der Audio-DSP gerade spielt: Variante, ON bzw. BYPASS und einen laufenden Übergang (alt → neu). Locks und Modulation können davon abweichen lassen, was die Basis-Bedienelemente zeigen. Ohne Live-Daten, etwa vor dem Audiostart, steht dort „Basisansicht · kein Live-DSP-Status“." },
+  { name: "Grafik", text: "Schematische Vorschau der Variante, siehe unten. Sie folgt den wirksamen DSP-Werten und der laufenden LFO-Phase, ohne Live-Daten den Basisparametern. Die Zeile darunter nennt, was sie vereinfacht; sie ist keine Audioanalyse." },
+  { name: "Basisparameter", text: "Die Regler darunter bearbeiten den Basiswert der gezeigten Variante. Ist im Sequencer ein Step im P-Lock-Modus gewählt, setzen sie stattdessen Locks für diesen Step." },
+];
+/** Only in the delay slot. */
+export const FX_DELAY_LIMIT_HELP: HelpItem = {
+  name: "Zeitzeile", text: "Nennt die wirksamen Grundzeiten je Kanal bzw. Tap und die Grenze von 16 s pro Kanal bzw. Tap. Divisionen, die beim aktuellen Tempo darüber lägen, sind im Menü gesperrt („Limit 16s“); gespeicherte oder durch Tempo und Modulation entstandene Überschreitungen werden begrenzt und hier angezeigt.",
+};
+
+/* ------------------------------------------------------------ master FX */
+export type MasterPanel = "masterHeat" | "masterEq" | "masterDynamics" | "masterSpace" | "masterOutput";
+const METER = "Pegel in dBFS von −48 bis +6: Der kräftige Balken ist der RMS-Pegel (grün bis −9 dB, gelb bis 0 dB, rot darüber), der blasse Balken die Spitze, der Strich das Peak-Hold, das 1,5 s stehen bleibt und rechts als Zahl steht (rot über 0 dB).";
+const LIVE = "Die Live-Anzeigen laufen, sobald Audio läuft; vorher steht dort „Audio starten für Live-Anzeige“. Sie starten den Ton nie selbst und pausieren in einem verborgenen Browser-Tab. Wird das Fenster zu niedrig, blenden sie sich aus, statt die Spalte scrollen zu lassen.";
+const BYPASS = "Schaltet nur diese Stufe. MASTER FX ON / BYPASS ALL im Kopf schaltet alle Stufen außer dem Limiter.";
+
+export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sections: readonly HelpSection[] }> = {
+  masterHeat: { title: "Heat / Drive", lead: "Die erste Stufe des Master-Busses sättigt die Summe aller Tracks, angelehnt an das Bedienkonzept des Analog Heat MK II, ohne die Hardware zu emulieren. Signalweg: Low cut → Kennlinie → Tone, dann mit dem trockenen Signal gemischt (Dry / Wet) und mit Output angepasst.", sections: [
+    { title: "Regler", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "Modus", text: "Acht Kennlinien: Clean boost (lineare Verstärkung bis zur harten Grenze), Saturation (weiche Sättigung), Enhancement (Sättigung mit zusätzlichen Obertönen), Mid drive, Rough crunch (ungleich begrenzt), Classic distortion, Round fuzz und High gain. Jede Kennlinie hat ihre eigene Drive-Spanne." },
+      { name: "Drive", text: "Wie stark die Summe in die Kennlinie gefahren wird. Bei 0 bleibt sie linear.", detail: "0–100 %" },
+      { name: "Bias", text: "Verschiebt den Arbeitspunkt der Kennlinie: Die Sättigung wird unsymmetrisch und erzeugt geradzahlige Obertöne. Der entstehende Gleichanteil wird entfernt.", detail: "−0,50 … +0,50" },
+      { name: "Tone", text: "Tiefpass nach der Kennlinie, nur im Heat-Signal: nimmt die Schärfe der Verzerrung.", detail: "500 Hz – 20 kHz" },
+      { name: "Low cut", text: "Hochpass vor der Kennlinie, nur im Heat-Signal: Der Bass wird nicht mitverzerrt. Bei Dry / Wet 100 % fehlt er auch im Ausgang.", detail: "20 Hz – 1 kHz" },
+      { name: "Dry / Wet", text: "Mischung aus unveränderter Summe und Heat-Signal (parallele Sättigung).", detail: "0–100 %" },
+      { name: "Output", text: "Pegel nach der Stufe. Er wirkt, solange MASTER FX eingeschaltet ist – auch wenn Heat / Drive auf BYPASS steht.", detail: "−18 … +6 dB" },
+    ] },
+    { title: "Visualisierungen", items: [
+      { name: "Kennlinie", text: "Eingang waagerecht (−1 … +1), Ausgang senkrecht. Sie folgt Modus, Drive und Bias; Tone, Low cut, Dry / Wet und Output sind nicht eingerechnet." },
+      { name: "Pegel", text: `IN L/R vor der Stufe, OUT L/R danach (nach Dry / Wet und Output). ${METER}` },
+      { name: "Δ RMS", text: "Mittlerer RMS-Pegel nach minus vor der Stufe. Mit Output auf etwa 0 dB bringen, damit der Vergleich mit BYPASS nicht nur lauter klingt; ohne Signal steht dort „—“." },
+      { name: "Live", text: LIVE },
+    ] },
+  ] },
+  masterEq: { title: "Equalizer", lead: "Der Equalizer formt die Klangfarbe der Summe nach Heat / Drive: Er hebt Frequenzbereiche an oder senkt sie ab.", sections: [
+    { title: "Regler", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "2 BAND", text: "Low Shelf bei 150 Hz und High Shelf bei 4 kHz – für grobe Bass- und Höhenkorrekturen." },
+      { name: "3 BAND", text: "Low Shelf bei 120 Hz, Bell bei 1 kHz und High Shelf bei 8 kHz." },
+      { name: "8 BAND", text: "Acht Bell-Bänder bei 63, 125, 250, 500 Hz, 1, 2, 4 und 8 kHz, etwas schmaler als die Bells der anderen Modi." },
+      { name: "Fader", text: "Anhebung bzw. Absenkung eines Bandes in 0,5-dB-Schritten, darüber der Wert, darunter Frequenz und Filterform. Doppelklick setzt das Band auf 0 dB. Jeder Modus behält seine eigenen Werte.", detail: "−18 … +18 dB" },
+      { name: "RESET", text: "Setzt alle Bänder des gewählten Modus auf 0 dB." },
+    ] },
+    { title: "Visualisierungen", items: [
+      { name: "EQ-Verlauf", text: "Näherung der Summe aller Bänder von 20 Hz bis 20 kHz (logarithmisch); die Mittellinie ist 0 dB, die Hilfslinien liegen bei ±14 dB. Die Kurve zeigt die Einstellung, auch bei BYPASS." },
+      { name: "Spektrum", text: "Live-Spektrum von 20 Hz bis 20 kHz und 0 bis −96 dB: Die grünliche Linie zeigt das Signal vor dem EQ, die goldene Fläche danach. So ist zu sehen, was der EQ am tatsächlichen Material anhebt oder absenkt." },
+      { name: "Live", text: LIVE },
+    ] },
+  ] },
+  masterDynamics: { title: "Dynamics / Stereo", lead: "Ein Glue-Kompressor hält die Summe zusammen, danach stellt die Stereobreite das Verhältnis von Mitte und Seite ein. Beide liegen vor Echo, Hall und Limiter.", sections: [
+    { title: "Kompressor", items: [
+      { name: "ON / BYPASS", text: "Schaltet den Kompressor samt Makeup. Stereo width wirkt unabhängig davon, solange MASTER FX eingeschaltet ist." },
+      { name: "Threshold", text: "Pegel, ab dem der Kompressor regelt. Er arbeitet mit einem weichen Knie von 10 dB.", detail: "−60 … 0 dB" },
+      { name: "Ratio", text: "Wie stark Pegel über dem Threshold verringert werden: 4:1 lässt von 4 dB Überschuss 1 dB übrig.", detail: "1:1 – 12:1" },
+      { name: "Attack", text: "Wie schnell der Kompressor auf Pegel über dem Threshold reagiert. Längere Zeiten lassen Transienten durch.", detail: "1–100 ms" },
+      { name: "Release", text: "Wie schnell er danach wieder loslässt.", detail: "20 ms – 1 s" },
+      { name: "Makeup", text: "Gleicht den Pegelverlust der Kompression aus.", detail: "−6 … +12 dB" },
+    ] },
+    { title: "Stereo", items: [
+      { name: "Stereo width", text: "0 % legt die Summe in Mono, 100 % lässt das Stereobild unverändert, 200 % verdoppelt den Seitenanteil.", detail: "0–200 %" },
+    ] },
+    { title: "Visualisierungen", items: [
+      { name: "Kennlinie", text: "Eingangspegel waagerecht (−60 … 0 dB) gegen Ausgangspegel: unter Threshold 1:1, darüber flacher nach Ratio. Gezeichnet mit hartem Knie und ohne Makeup." },
+      { name: "Stereobild", text: "Goniometer nach der Stereobreite: Mitte senkrecht, Seite waagerecht. Ein Monosignal ist eine senkrechte Linie, breite Signale füllen den Kreis, eine waagerechte Linie bedeutet gegenphasige Kanäle." },
+      { name: "Korrelation", text: "Balken unter dem Goniometer von −1 bis +1: grün im positiven Bereich, rot unter 0 – dann löschen sich Anteile bei Mono-Wiedergabe aus." },
+      { name: "GR", text: "Gain Reduction des Kompressors über die letzten vier Sekunden, 0 bis −24 dB, mit dem aktuellen Wert darunter." },
+      { name: "Live", text: LIVE },
+    ] },
+  ] },
+  masterSpace: { title: "Space", lead: "Echo und Hall für die ganze Summe, nacheinander nach der Stereobreite: erst das Ping-pong-Echo, dann der Hall. Beide schalten getrennt; Mono-Bass in der Output-Spalte legt auch ihren Bass in die Mitte.", sections: [
+    { title: "Ping-pong echo", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "Time", text: "Abstand der Wiederholungen.", detail: "40 ms – 1,5 s" },
+      { name: "Feedback", text: "Wie viel jeder Wiederholung zurück ins Echo geht: mehr Feedback, mehr Wiederholungen.", detail: "0–85 %" },
+      { name: "Mix", text: "Pegel des Echos zum trockenen Signal.", detail: "0–100 %" },
+      { name: "Grafik", text: "Wiederholungen über zwei Sekunden: Die gestrichelte Linie am Anfang ist das Original, jede Linie danach eine Wiederholung – nach oben links, nach unten rechts, Abstand nach Time, Höhe nach Feedback. Wiederholungen unter 2 % fehlen. Folgt den Reglern sofort, auch ohne laufendes Audio, und wird blass, wenn das Echo aus ist." },
+    ] },
+    { title: "Wide hall", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "Decay", text: "Ausklingzeit des Stereo-Halls.", detail: "0,2–5 s" },
+      { name: "Mix", text: "Pegel des Halls zum trockenen Signal.", detail: "0–100 %" },
+      { name: "Grafik", text: "Ausklang über fünf Sekunden: Hüllkurve der Impulsantwort mit rund 29 ms Einschwingen, danach exponentiell fallend bis zum Ende der Decay-Zeit; die Füllung deutet das Rauschen des Halls an. Folgt den Reglern sofort, auch ohne laufendes Audio, und wird blass, wenn der Hall aus ist." },
+    ] },
+  ] },
+  masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: Mono-Bass bündelt die Tiefen, danach folgt der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [
+    { title: "Mono-Bass", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "Crossover", text: "Trennfrequenz einer Linkwitz-Riley-Weiche (24 dB/Oktave): Darunter werden links und rechts zur Mitte summiert, darüber bleibt das Stereobild. Die Bänder ergeben zusammen einen flachen Frequenzgang. Wirkt auch auf den Bass aus Echo und Hall.", detail: "40–300 Hz" },
+    ] },
+    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Er bleibt auch bei BYPASS ALL aktiv und schützt den Ausgang; ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
+      { name: "Gain", text: "Hebt den Pegel vor dem Limiter an. Mehr Gain macht lauter, aber auch dichter.", detail: "0–12 dB" },
+      { name: "Ceiling", text: "Höchster Ausgangspegel, auch zwischen den Samples (dBTP).", detail: "−12 … 0 dBTP" },
+      { name: "Release", text: "Wie schnell der Limiter nach einer Spitze wieder loslässt: kurz klingt lauter, lang ruhiger.", detail: "10 ms – 1 s" },
+    ] },
+    { title: "Visualisierung", items: [
+      { name: "Ausgang", text: `OUT L/R nach dem Limiter – das, was zu hören ist und exportiert wird. ${METER}` },
+      { name: "LIM", text: "Gain Reduction des Limiters, von rechts wachsend bis 12 dB, rechts als Zahl." },
+      { name: "Live", text: LIVE },
+    ] },
+  ] },
+};
+
+/** Master FX knobs: no track modulation, no locks, no MIDI Learn. */
+export const MASTER_CONTROL_HELP: readonly HelpItem[] = [
+  ...CONTROL_HELP.slice(0, 3),
+  { name: "Rechtsklick", text: "Menü zum Zurücksetzen auf den Standardwert." },
+  { name: "Projekt", text: "Master FX gehören zum Projekt, nicht zu einem Track: Ihre Regler sind keine Modulationsziele, haben keine Parameter-Locks und kein MIDI Learn. Sie werden mit dem Projekt gespeichert und beim WAV-Export berücksichtigt." },
 ];

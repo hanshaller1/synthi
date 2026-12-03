@@ -60,7 +60,6 @@ body, #root { overflow: hidden; }
 /* One header vocabulary for all editors. */
 .studio-viewport .studio-panel .panel-header { gap: 4px 10px; padding: 0 12px; flex-wrap: wrap; height: auto; flex-basis: auto; min-height: 40px; flex-shrink: 0; }
 .studio-viewport .panel-header .section-heading { gap: 9px; flex: 1 1 auto; min-height: 38px; }
-.studio-viewport .panel-header .panel-engine { flex: 0 0 126px; }
 .panel-tabs {
   display: flex;
   align-self: center;
@@ -185,6 +184,19 @@ body, #root { overflow: hidden; }
   white-space: nowrap;
 }
 .studio-viewport .master-grid .master-toggle svg { width: 12px; height: 12px; }
+/* Narrow columns: the stage switches show only their power icon (lit when
+ * on), as in the track FX slots, so that title, switch and help (?) share
+ * one line; the narrowest also set the titles smaller. */
+.studio-viewport .master-grid > .master-module { container-type: inline-size; }
+.studio-viewport .master-grid > .master-module > .module-title h3 { min-width: 0; white-space: nowrap; overflow: hidden; }
+@container (max-width: 240px) {
+  .studio-viewport .master-grid .master-toggle { min-width: 0; width: 24px; padding: 3px 0; }
+  .studio-viewport .master-grid .master-toggle > span { display: none; }
+}
+@container (max-width: 200px) {
+  .studio-viewport .master-grid > .master-module > .module-title { gap: 5px; }
+  .studio-viewport .master-grid > .master-module > .module-title h3 { gap: 5px; font-size: 12px; }
+}
 .studio-viewport .master-grid .master-eq-controls {
   display: flex;
   align-items: center;
@@ -199,7 +211,9 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .heat-graph,
 .studio-viewport .master-grid .eq-graph,
 .studio-viewport .master-grid .compressor-art { flex: 0 0 100px; height: 100px; min-height: 100px; max-height: 100px; }
-.studio-viewport .master-grid .master-knobs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 5px; padding: 5px 0; margin: 0; }
+/* Every knob cell is a third of the column wide; rows with fewer knobs
+ * (--knobs, Wide hall and Mono-Bass) are centred and keep that spacing. */
+.studio-viewport .master-grid .master-knobs { display: grid; grid-template-columns: repeat(var(--knobs, 3), calc((100% - 10px) / 3)); justify-content: center; gap: 18px 5px; padding: 5px 0; margin: 0; }
 .studio-viewport .master-grid .master-knobs .knob { width: 46px; height: 46px; }
 .studio-viewport .master-grid .knob-label { font-size: 11px; white-space: normal; text-align: center; }
 .studio-viewport .master-grid .master-knobs .knob-control output { font-size: 9px; }

@@ -31,7 +31,7 @@ import {
   formatTime,
   percent,
 } from "./components";
-import { ENGINES, PARAMS } from "./model";
+import { PARAMS } from "./model";
 import { modulationTargetCategories, targetName } from "./machine-modulation-targets";
 import { RANDOM_PANEL_LABELS, panelHasControls } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
@@ -201,20 +201,6 @@ export default function Instrument(props: Props) {
       <PanelHeader
         context={
           <>
-            <Select
-              className="panel-engine"
-              label="Syntheseform"
-              value={p.engine}
-              onChange={(engine) => {
-                if (engine === p.engine) return;
-                props.onCheckpoint();
-                onPatch({ engine: engine as Patch["engine"] });
-              }}
-            >
-              {ENGINES.map((engine) => (
-                <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
-              ))}
-            </Select>
         <div className="panel-tabs" role="tablist" aria-label="Instrument-Bereich">
           {[
             { id: "synth", label: "Synthesis" },

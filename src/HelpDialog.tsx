@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "./components";
 import { controlDef, controlFormat } from "./machine-ui";
@@ -9,15 +10,19 @@ import type { Target } from "./machine-modulation-targets";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import { isDrumEngine } from "./engine-config";
 import { FM_OPERATORS, FM_OP_KEYS } from "./fm-config";
-import { ENGINES } from "./model";
-import type { Param, Patch } from "./model";
+import { ENGINES, FX_OPTIONS } from "./model";
+import type { FxSlot, Param, Patch } from "./model";
+import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
+import type { FxControl } from "./fx-spec";
+import { fxControlFormat, visibleFxControls } from "./fx-format";
 import {
-  AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL,
-  MACHINE_TERMS, MODULATION_HELP, RELATION_HELP, VOICE_TERMS, machineTermKey,
+  AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, FX_DELAY_LIMIT_HELP, FX_MODE_HELP, FX_SLOT_CONTROLS,
+  FX_SLOT_HELP, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL, MACHINE_TERMS, MASTER_CONTROL_HELP, MASTER_HELP, MODULATION_HELP,
+  RELATION_HELP, VOICE_TERMS, describeFxControl, machineTermKey,
 } from "./help-content";
-import type { HelpItem, HelpSection } from "./help-content";
+import type { HelpItem, HelpSection, MasterPanel } from "./help-content";
 
-type Panel = "source" | "character" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation";
+type Panel = "source" | "character" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation" | FxSlot;
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -102,9 +107,46 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
   </section>)}</>;
 }
 
-const TITLES: Record<Panel, string> = { source: "Machine", character: "Character", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation" };
+const TITLES: Record<Panel, string> = {
+  source: "Machine", character: "Character", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation",
+  saturationMode: "FX · Saturation", modulationMode: "FX · Modulation", delayMode: "FX · Delay", reverbMode: "FX · Reverb",
+};
+const isFxSlot = (panel: Panel): panel is FxSlot => panel in FX_SLOT_MODES;
+const fxLabel = (slot: FxSlot, mode: string) => FX_OPTIONS[slot].find((o) => o.id === mode)?.label ?? mode;
+
+/** One control of an effect variant with its range, as the slot shows it,
+ * and which other variants of the slot share its value. */
+function fxItem(slot: FxSlot, mode: string, c: FxControl): Item {
+  const format = fxControlFormat(mode, c), modes = FX_SLOT_MODES[slot];
+  const others = c.param ? modes.filter((m) => m !== mode && FX_CONTROLS[m].some((o) => o.param === c.param)) : [];
+  const shared = !others.length ? "" : others.length === modes.length - 1 ? " Gilt für alle Varianten des Slots."
+    : ` Gilt auch für ${others.map((m) => fxLabel(slot, m)).join(", ")}.`;
+  return {
+    name: c.label,
+    text: describeFxControl(slot, mode, c.key) + shared,
+    detail: c.options ? c.options.length > 16 ? `${c.options.length} Optionen im Menü` : c.options.map((o) => o.label).join(" · ")
+      : `${format(c.min)} … ${format(c.max)}`,
+  };
+}
+
+/** The slot in its current variant: the slot's own controls, the variant's
+ * controls as shown, its graphic and the other variants. */
+function fxSections(p: Patch, slot: FxSlot): Section[] {
+  const mode = p[slot], help = FX_MODE_HELP[mode];
+  return [
+    { title: "Slot", items: slot === "delayMode" ? [...FX_SLOT_CONTROLS, FX_DELAY_LIMIT_HELP] : FX_SLOT_CONTROLS },
+    { title: `Variante · ${fxLabel(slot, mode)}`, intro: help.text, items: visibleFxControls(mode, fxValues(p, mode)).map((c) => fxItem(slot, mode, c)) },
+    { title: "Grafik", intro: help.visual, items: [] },
+    { title: "Weitere Varianten", items: FX_OPTIONS[slot].filter((o) => o.id !== mode).map((o) => ({ name: o.label, text: FX_MODE_HELP[o.id].text })) },
+    { title: "Bedienung", items: CONTROL_HELP },
+  ];
+}
 
 function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
+  if (isFxSlot(panel)) return <>
+    <p className="help-lead">{FX_SLOT_HELP[panel]}</p>
+    <HelpList sections={fxSections(patch, panel)} />
+  </>;
   if (panel === "filter") return <>
     <p className="help-lead">Das Filter formt die Klangfarbe jeder Stimme: Es entfernt oder betont Frequenzbereiche und kann sich mit einer eigenen Hüllkurve über die Zeit öffnen und schließen. Die Reihenfolge ist Base-Width → Main Filter → Amplifier.</p>
     <HelpList sections={[...FILTER_HELP, { title: "Bedienung", items: CONTROL_HELP }]} />
@@ -136,26 +178,45 @@ function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
     <p className="help-lead">{intro.text}</p>
     {intro.machine && <p className="help-lead"><b>{intro.name}:</b> {intro.machine}</p>}
     <HelpList sections={[
-      { title: "Panel", intro: `${MACHINE_PANEL[patch.engine]} Die Engine wählst du im Synthesizer-Kopf. Weitere Einstellungen stehen im Character-Panel, das sein eigenes ? hat. Die Liste unten folgt der Reihenfolge des Panels und zeigt nur, was bei der aktuellen Auswahl sichtbar ist.`, items: [] },
+      { title: "Panel", intro: `${MACHINE_PANEL[patch.engine]} Die Engine wählst du im Menü im Titel dieses Panels. Weitere Einstellungen stehen im Character-Panel, das sein eigenes ? hat. Die Liste unten folgt der Reihenfolge des Panels und zeigt nur, was bei der aktuellen Auswahl sichtbar ist.`, items: [] },
       ...machineSections(patch, "source"),
       { title: "Bedienung", items: CONTROL_HELP },
     ]} />
   </>;
 }
 
-/** The ? in a panel title: opens a dialog that explains the panel. */
-export function PanelHelp({ panel, patch }: { panel: Panel; patch: Patch }) {
+/** A ? button that opens a help dialog; the content is built only while it
+ * is open. */
+function HelpButton({ title, subtitle, content }: { title: string; subtitle?: () => string | undefined; content: () => ReactNode }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const title = TITLES[panel];
-  const intro = panel === "source" || panel === "character" ? machineIntro(patch) : undefined;
   return <>
     <button type="button" className="panel-help" aria-label={`Hilfe: ${title}`} title={`Hilfe: ${title}`} onClick={() => setOpen(true)}>?</button>
     {open && createPortal(
-      <Modal title={`Hilfe · ${title}`} subtitle={intro ? [intro.engine, intro.name].filter(Boolean).join(" · ") : undefined} onClose={close} wide>
-        <div className="help-dialog"><HelpContent panel={panel} patch={patch} /></div>
+      <Modal title={`Hilfe · ${title}`} subtitle={subtitle?.()} onClose={close} wide>
+        <div className="help-dialog">{content()}</div>
       </Modal>,
       document.querySelector(".app-shell") ?? document.body,
     )}
   </>;
+}
+
+/** The ? in a panel title: opens a dialog that explains the panel. */
+export function PanelHelp({ panel, patch }: { panel: Panel; patch: Patch }) {
+  const subtitle = () => {
+    if (isFxSlot(panel)) return `Basis: ${fxLabel(panel, patch[panel])}`;
+    if (panel !== "source" && panel !== "character") return undefined;
+    const intro = machineIntro(patch);
+    return [intro.engine, intro.name].filter(Boolean).join(" · ");
+  };
+  return <HelpButton title={TITLES[panel]} subtitle={subtitle} content={() => <HelpContent panel={panel} patch={patch} />} />;
+}
+
+/** The ? of a Master FX column: its controls and displays. */
+export function MasterHelp({ panel }: { panel: MasterPanel }) {
+  const help = MASTER_HELP[panel];
+  return <HelpButton title={`Master FX · ${help.title}`} content={() => <>
+    <p className="help-lead">{help.lead}</p>
+    <HelpList sections={[...help.sections, { title: "Bedienung", items: MASTER_CONTROL_HELP }]} />
+  </>} />;
 }

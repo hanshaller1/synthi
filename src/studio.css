@@ -464,6 +464,16 @@
 .fx-preview figcaption {
   margin-top: 4px;
 }
+/* The variant's name on the left, the slot's help (?) on the right. */
+.fx-base-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fx-base-row > .fx-base-controls {
+  min-width: 0;
+}
 .fx-art .fx-filter-response {
   stroke: #8cb6c2;
   stroke-dasharray: 3 2;

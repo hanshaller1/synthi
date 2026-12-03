@@ -446,6 +446,23 @@
 }
 .section-tabs button { padding: 0 3px; letter-spacing: 0; }
 
+/* The engine select takes the place of the source panel's name. */
+.studio-viewport .source-module > .module-title .source-engine {
+  flex: 0 1 172px;
+  min-width: 0;
+}
+.studio-viewport .source-module > .module-title .source-engine select {
+  height: 22px;
+  padding: 2px 22px 2px 7px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--surface-low);
+  border-color: var(--panel-line);
+  text-overflow: ellipsis;
+}
+.studio-viewport .source-module > .module-title .source-engine > svg { right: 6px; }
+
 /* Panel help (?) and the panel's random dice, right in its title. */
 .module-actions {
   display: flex;

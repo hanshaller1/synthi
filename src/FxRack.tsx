@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef } from "react";
 import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { useEffectiveFxValues } from "./modulation-ui";
 import { ArrowLeft, ArrowRight, Power, Sparkles } from "lucide-react";
-import { Knob, Select, formatHz, formatTime, percent } from "./components";
+import { Knob, Select, formatHz } from "./components";
 import { FX_OPTIONS } from "./model";
 import type { FxSlot, Param, Patch } from "./model";
-import { FX_CONTROLS, fxValues } from "./fx-spec";
+import { fxValues } from "./fx-spec";
 import type { FxControl } from "./fx-spec";
+import { fxControlFormat, visibleFxControls } from "./fx-format";
+import { PanelHelp } from "./HelpDialog";
 import { transfer } from "./effects";
 import {
   delayDivisionSupported,
@@ -353,17 +355,6 @@ export function EffectVisual({
     </figure>
   );
 }
-export function formatFx(control: FxControl) {
-  if (control.unit === "hz")
-    return control.key === "rate"
-      ? (n: number) => `${n.toFixed(2)} Hz`
-      : formatHz;
-  if (control.unit === "time") return formatTime;
-  if (control.unit === "percent") return percent;
-  if (control.unit === "bits") return (n: number) => `${Math.round(n)} bit`;
-  if (control.unit === "cents") return (n: number) => `${n.toFixed(1)} ct`;
-  return (n: number) => n.toFixed(2);
-}
 const titles: Record<FxSlot, string> = {
   saturationMode: "Saturation",
   modulationMode: "Modulation",
@@ -426,9 +417,7 @@ function FxModule({
     enabled = p.fxEnabled[slot],
     prefix = `fx.${slot}.${mode}.`;
   const label = (id: string) => FX_OPTIONS[slot].find((o) => o.id === id)?.label ?? id;
-  const controls = FX_CONTROLS[mode].filter(({ key }) =>
-    values.sync >= 0.5 ? !["rate", "time", "rightTime"].includes(key) : !["division", "rightDivision"].includes(key),
-  );
+  const controls = visibleFxControls(mode, values);
   const choices = controls.filter((c) => c.options);
   const knobs = controls.filter((c) => !c.options);
   const renderControl = (c: FxControl) => {
@@ -437,13 +426,7 @@ function FxModule({
         locks[id] ??
         (c.param ? locks[c.param] : undefined) ??
         getParameter(p, id);
-    const format =
-      c.key === "stereoPhase" || c.key === "phase"
-        ? (v: number) => `${Math.round(v)}°`
-        : c.key === "outputTrim" ||
-            (mode === "gated" && c.key === "threshold")
-          ? (v: number) => `${v.toFixed(1)} dB`
-          : formatFx(c);
+    const format = fxControlFormat(mode, c);
     return c.options ? (
       <label className="fx-choice" key={id}>
         <span>{c.label}</span>
@@ -558,7 +541,10 @@ function FxModule({
         ))}
       </Select>
       <FxLivePreview patch={p} slot={slot} tempo={tempo}/>
-      <small className="fx-base-controls">Basisparameter: {label(mode)}</small>
+      <div className="fx-base-row">
+        <small className="fx-base-controls">Basisparameter: {label(mode)}</small>
+        <PanelHelp panel={slot} patch={p} />
+      </div>
       {choices.length > 0 && <div className="fx-options">{choices.map(renderControl)}</div>}
       <div className="knob-grid fx-controls">{knobs.map(renderControl)}</div>
     </section>

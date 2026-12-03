@@ -372,10 +372,21 @@ export default function SourceEditor({
     <>
       <section className="module oscillator-module source-module" data-engine={p.engine}>
         <div className="module-title">
-          <h3>
-            <AudioLines size={14} />
-            {p.engine === "fm" ? "Oscillator" : p.engine === "subtractive" ? "Oscillators" : ENGINES.find((e) => e.id === p.engine)?.label}
-          </h3>
+          <h3><AudioLines size={14} /><span className="sr-only">Klangquelle</span></h3>
+          <Select
+            className="source-engine"
+            label="Syntheseform"
+            value={p.engine}
+            onChange={(engine) => {
+              if (engine === p.engine) return;
+              onCheckpoint();
+              onPatch({ engine: engine as Patch["engine"] });
+            }}
+          >
+            {ENGINES.map((engine) => (
+              <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
+            ))}
+          </Select>
           <div className="module-actions">
             {random}
             <PanelHelp panel="source" patch={p} />
