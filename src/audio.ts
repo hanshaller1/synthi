@@ -621,6 +621,30 @@ export class SynthEngine {
     this.trackPatches = [];
     this.update(project);
   }
+  /** The track being sampled: its reverb and delay run inside its bus, not
+   * as shared sends, so the recording of the bus carries them. */
+  private sampledTrack: number | null = null;
+  /** Where sampling records: what is heard (after the master limiter) or a
+   * track's bus after its effects and fader (a muted track records silence). */
+  sampleTap(source: "master" | number): AudioNode {
+    return source === "master" ? this.limiter.output : this.buses[source].pan;
+  }
+  /** Starts (track) or ends (null) sampling a track, see sampledTrack. The
+   * effects switch between send and insert with their short crossfade. */
+  setSampledTrack(track: number | null) {
+    if (this.disposed || track === this.sampledTrack) return;
+    const changed = [this.sampledTrack, track];
+    this.sampledTrack = track;
+    const t = this.context.currentTime;
+    for (const id of changed) {
+      if (id === null) continue;
+      const current = this.project?.tracks[id], patch = this.trackPatches[id];
+      if (!current) continue;
+      this.buses[id].setSendPolicy(id === this.sampledTrack ? {} : sendPolicy(current));
+      // updateTrack skips an unchanged patch; the sends follow the policy here.
+      if (patch) this.buses[id].updateEffects(patch, patch, t);
+    }
+  }
   updateTrack(track: Track, audible = !track.mute) {
     const p = track.patch,
       b = this.buses[track.id],
@@ -629,7 +653,7 @@ export class SynthEngine {
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
     // Locks may change without a patch edit; sequencer steps apply the policy.
-    b.setSendPolicy(sendPolicy(track));
+    b.setSendPolicy(track.id === this.sampledTrack ? {} : sendPolicy(track));
     if (previous === p && this.audible[track.id] === audible && !tempoChanged) return;
     if (previous?.level !== p.level || this.audible[track.id] !== audible) {
       b.levelControl.offset.cancelScheduledValues(t);

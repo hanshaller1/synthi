@@ -1,0 +1,615 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { Disc, Headphones, Library, SlidersHorizontal, Square, Trash2 } from "lucide-react";
+import { IconButton, Knob, Modal, Select, Slider, formatTime } from "./components";
+import type { SynthEngine } from "./audio";
+import type { Track } from "./model";
+import { noteName } from "./model";
+import { readStored, writeStored } from "./storage";
+import {
+  DEFAULT_SAMPLING, MAX_SAMPLE_SECONDS, MIN_SAMPLE_SECONDS, SAMPLING_LENGTHS, SampleRecorder,
+  customSampleId, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
+  recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
+} from "./sample-recorder";
+import type { CustomSample, Recording, SampleEdit, SamplingSettings } from "./sample-recorder";
+
+type Phase = "idle" | "starting" | "armed" | "recording";
+type Props = {
+  ensureAudio: () => Promise<SynthEngine>;
+  audioReady: boolean;
+  tempo: number;
+  tracks: Track[];
+  selectedTrack: number;
+  library: CustomSample[];
+  onLibrary: (library: CustomSample[]) => void;
+  /** Loads a saved sample into `track`'s sampler; false when it failed. */
+  onAssign: (sample: CustomSample, track: number, root: number) => Promise<boolean>;
+  notify: (text: string) => void;
+};
+const SETTINGS_KEY = "sampling-settings";
+const ROOTS = [36, 48, 60, 72];
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const trackLabel = (track: Track, index: number) => `T${String(index + 1).padStart(2, "0")} · ${track.name}`;
+const lengthLabel = (steps: number, tempo: number) => steps === 0 ? `Max · ${MAX_SAMPLE_SECONDS} s`
+  : `${steps} ${steps === 1 ? "Step" : "Steps"} · ${formatTime(Math.min(MAX_SAMPLE_SECONDS, steps * 15 / tempo))}`;
+const peakDb = (peak: number) => peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+/** Whether the take is silent (below -90 dBFS everywhere). */
+const silent = (take: Recording) => take.channels.every((data) => data.every((v) => Math.abs(v) < 3e-5));
+
+/** Sampling in the title bar: settings, ARM (threshold), REC (sample now),
+ * preview and stop, which opens the editor for trim, loop and saving. */
+export default function Sampling(props: Props) {
+  const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify } = props;
+  const [settings, setSettings] = useState<SamplingSettings>(DEFAULT_SAMPLING);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [level, setLevel] = useState({ peak: 0, seconds: 0 });
+  const [take, setTake] = useState<Recording | null>(null);
+  const [edit, setEdit] = useState<SampleEdit | null>(null);
+  const [name, setName] = useState("");
+  /** The library entry of this take (a new save replaces it) and the edit
+   * and name it was saved with: only that state may be assigned. */
+  const [entry, setEntry] = useState<{ id: string; created: number; edit: SampleEdit; name: string } | null>(null);
+  const [assignTrack, setAssignTrack] = useState(selectedTrack);
+  const [root, setRoot] = useState(60);
+  const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const recorder = useRef<SampleRecorder | null>(null);
+  const preview = useRef<{ source: AudioBufferSourceNode; gain: GainNode; context: BaseAudioContext } | null>(null);
+  const engineRef = useRef<SynthEngine | null>(null);
+  const cluster = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef(settings), tempoRef = useRef(tempo);
+  settingsRef.current = settings;
+  tempoRef.current = tempo;
+
+  useEffect(() => {
+    let current = true;
+    void readStored<unknown>(SETTINGS_KEY).then((stored) => {
+      if (current && stored) setSettings(sanitizeSampling(stored, tracks.length));
+    }).catch(() => undefined);
+    return () => { current = false; };
+    // Read once; the track count is fixed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const changeSettings = (partial: Partial<SamplingSettings>) => {
+    const next = { ...settingsRef.current, ...partial };
+    settingsRef.current = next;
+    setSettings(next);
+    void writeStored(SETTINGS_KEY, next).catch(() => undefined);
+  };
+
+  const stopPreview = useCallback((immediate = false) => {
+    const current = preview.current;
+    if (!current) return;
+    preview.current = null;
+    setPreviewing(false);
+    const { source, gain, context } = current;
+    const release = () => { source.disconnect(); gain.disconnect(); };
+    source.onended = null;
+    if (immediate || context.state !== "running") {
+      try { source.stop(); } catch { /* not started */ }
+      release();
+      return;
+    }
+    // A short fade instead of a click.
+    const now = context.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0, now + .02);
+    source.onended = release;
+    source.stop(now + .025);
+  }, []);
+  const playPreview = useCallback((engine: SynthEngine, recording: Recording, settingsEdit: SampleEdit) => {
+    stopPreview();
+    const context = engine.context, audio = previewAudio(recording, settingsEdit);
+    const buffer = new AudioBuffer({ length: audio.channels[0].length, numberOfChannels: 2, sampleRate: recording.sampleRate });
+    audio.channels.forEach((data, channel) => buffer.copyToChannel(data, channel));
+    const source = context.createBufferSource(), gain = context.createGain();
+    source.buffer = buffer;
+    if (audio.loop) {
+      source.loop = true;
+      [source.loopStart, source.loopEnd] = audio.loop;
+    }
+    // After the master limiter: heard and metered, never sampled.
+    source.connect(gain).connect(engine.analyser);
+    const playing = { source, gain, context };
+    source.onended = () => {
+      if (preview.current !== playing) return;
+      preview.current = null;
+      source.disconnect();
+      gain.disconnect();
+      setPreviewing(false);
+    };
+    source.start();
+    preview.current = playing;
+    setPreviewing(true);
+  }, [stopPreview]);
+  const togglePreview = async () => {
+    if (preview.current) { stopPreview(); return; }
+    if (!take || !edit) return;
+    try {
+      const engine = await ensureAudio();
+      engineRef.current = engine;
+      playPreview(engine, take, edit);
+    } catch { /* ensureAudio reports */ }
+  };
+  // A running preview follows trim and loop edits.
+  useEffect(() => {
+    if (!preview.current || !take || !edit) return;
+    const engine = engineRef.current;
+    if (!engine || engine.context.state !== "running") return;
+    const timer = window.setTimeout(() => playPreview(engine, take, edit), 120);
+    return () => window.clearTimeout(timer);
+  }, [edit, take, playPreview]);
+
+  const closeSession = useCallback(() => {
+    recorder.current?.close();
+    recorder.current = null;
+    setPhase("idle");
+    setLevel({ peak: 0, seconds: 0 });
+  }, []);
+  // Audio off or a new audio context ends a session and the preview.
+  useEffect(() => {
+    if (audioReady) return;
+    closeSession();
+    stopPreview(true);
+  }, [audioReady, closeSession, stopPreview]);
+  useEffect(() => () => { recorder.current?.close(); recorder.current = null; stopPreview(true); }, [stopPreview]);
+
+  const receive = (recording: Recording) => {
+    stopPreview(true);
+    setTake(recording);
+    setEdit(defaultEdit(recording));
+    const now = new Date();
+    setName(`Aufnahme ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
+    setEntry(null);
+    setAssignTrack(settingsRef.current.source === "track" ? settingsRef.current.track : selectedTrack);
+    setSettingsOpen(false);
+    setEditorOpen(true);
+    notify(silent(recording)
+      ? "Die Aufnahme ist still: nichts gespielt, Track stumm oder Eingang ohne Signal?"
+      : `Aufnahme fertig: ${recordingSeconds(recording).toFixed(2)} s`);
+  };
+  const start = async (mode: "arm" | "record") => {
+    const active = recorder.current;
+    if (active) {
+      // REC while armed samples at once.
+      if (mode === "record" && phase === "armed") {
+        active.record(samplingSeconds(settingsRef.current, tempoRef.current));
+        setPhase("recording");
+      }
+      return;
+    }
+    if (phase !== "idle") return;
+    setPhase("starting");
+    setSettingsOpen(false);
+    stopPreview();
+    let engine: SynthEngine;
+    try {
+      engine = await ensureAudio();
+    } catch {
+      setPhase("idle");
+      return;
+    }
+    engineRef.current = engine;
+    if (!engine.combAvailable) {
+      notify("Sampling benötigt AudioWorklet über HTTPS oder localhost.");
+      setPhase("idle");
+      return;
+    }
+    const s = settingsRef.current;
+    let source: AudioNode, release: (() => void) | undefined;
+    if (s.source === "input") {
+      if (!navigator.mediaDevices?.getUserMedia || !(engine.context instanceof AudioContext)) {
+        notify("Audio-Eingang: Dieser Browser erlaubt hier keine Aufnahme (HTTPS oder localhost nötig).");
+        setPhase("idle");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+          ...(s.device ? { deviceId: { exact: s.device } } : {}),
+          // The signal as it is: no processing meant for calls.
+          echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+        } });
+        const input = engine.context.createMediaStreamSource(stream);
+        source = input;
+        release = () => { input.disconnect(); stream.getTracks().forEach((track) => track.stop()); };
+        void navigator.mediaDevices.enumerateDevices().then((list) => setDevices(list.filter((d) => d.kind === "audioinput"))).catch(() => undefined);
+      } catch (error) {
+        notify(`Audio-Eingang: ${message(error)}`);
+        setPhase("idle");
+        return;
+      }
+    } else if (s.source === "track") {
+      source = engine.sampleTap(s.track);
+      engine.setSampledTrack(s.track);
+      release = () => engine.setSampledTrack(null);
+    } else source = engine.sampleTap("master");
+    // Audio may have been switched off while the input was requested.
+    if (engine.context.state !== "running" || engineRef.current !== engine) {
+      release?.();
+      setPhase("idle");
+      return;
+    }
+    let session: SampleRecorder;
+    try {
+      session = new SampleRecorder(engine.context, source, {
+        level: (peak, seconds) => setLevel({ peak, seconds }),
+        started: () => setPhase("recording"),
+        finished: (recording) => {
+          if (recorder.current !== session) return;
+          recorder.current = null;
+          setPhase("idle");
+          setLevel({ peak: 0, seconds: 0 });
+          if (recording) receive(recording);
+          else notify("Sampling beendet, ohne Aufnahme.");
+        },
+      }, release);
+    } catch (error) {
+      release?.();
+      notify(`Sampling: ${message(error)}`);
+      setPhase("idle");
+      return;
+    }
+    recorder.current = session;
+    const seconds = samplingSeconds(s, tempoRef.current);
+    if (mode === "arm") {
+      session.arm(s.threshold, seconds);
+      setPhase("armed");
+    } else {
+      session.record(seconds);
+      setPhase("recording");
+    }
+  };
+  const arm = () => {
+    if (phase === "armed") {
+      closeSession();
+      notify("ARM aufgehoben.");
+    } else void start("arm");
+  };
+  const stop = () => {
+    stopPreview();
+    if (phase === "armed") {
+      closeSession();
+      notify("ARM aufgehoben.");
+    } else if (phase === "recording") recorder.current?.stop();
+    else if (take) {
+      setSettingsOpen(false);
+      setEditorOpen(true);
+    }
+  };
+
+  // Settings popover: closes on a click outside and on Escape.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const down = (event: PointerEvent) => {
+      if (cluster.current && !cluster.current.contains(event.target as Node)) setSettingsOpen(false);
+    };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setSettingsOpen(false); };
+    window.addEventListener("pointerdown", down);
+    window.addEventListener("keydown", key);
+    // Device names are only known once an input was allowed.
+    void navigator.mediaDevices?.enumerateDevices?.().then((list) => setDevices(list.filter((d) => d.kind === "audioinput"))).catch(() => undefined);
+    return () => {
+      window.removeEventListener("pointerdown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [settingsOpen]);
+
+  const closeEditor = useCallback(() => { stopPreview(); setEditorOpen(false); }, [stopPreview]);
+  const changeEdit = (partial: Partial<SampleEdit>) => {
+    if (!take || !edit) return;
+    setEdit(normalizeEdit({ ...edit, ...partial }, recordingSeconds(take)));
+  };
+  const saved = !!entry && !!edit && JSON.stringify(entry.edit) === JSON.stringify(edit) && entry.name === name.trim();
+  const save = async () => {
+    if (!take || !edit || busy) return;
+    const label = name.trim() || "Aufnahme";
+    setBusy(true);
+    try {
+      const { data, seconds } = await trimmedWav(take, edit);
+      const id = entry?.id ?? customSampleId(), created = entry?.created ?? Date.now();
+      const list = await saveCustomSample({ id, name: label, seconds, created, loop: edit.loop,
+        loopStart: edit.loopStart, loopEnd: edit.loopEnd, crossfade: edit.crossfade }, data);
+      onLibrary(list);
+      setName(label);
+      setEntry({ id, created, edit, name: label });
+      notify(`„${label}“ unter Custom gespeichert.`);
+    } catch (error) {
+      notify(`Speichern fehlgeschlagen: ${message(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const assign = async (item: CustomSample) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (await onAssign(item, assignTrack, root))
+        notify(`„${item.name}“ ist jetzt das Sample von Track ${assignTrack + 1}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (item: CustomSample) => {
+    if (busy || !window.confirm(`„${item.name}“ endgültig aus der Custom-Bibliothek löschen? Das lässt sich nicht rückgängig machen. Tracks, denen es zugewiesen ist, behalten ihre Kopie.`)) return;
+    setBusy(true);
+    try {
+      onLibrary(await deleteCustomSample(item.id));
+      if (entry?.id === item.id) setEntry(null);
+      notify(`„${item.name}“ gelöscht.`);
+    } catch (error) {
+      notify(`Löschen fehlgeschlagen: ${message(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const savedEntry = saved ? library.find((item) => item.id === entry!.id) : undefined;
+  const sourceLabel = settings.source === "master" ? "MASTER" : settings.source === "input" ? "INPUT" : `T${String(settings.track + 1).padStart(2, "0")}`;
+  const status = phase === "armed" ? `ARMED ${settings.threshold} dB` : phase === "recording" ? `REC ${level.seconds.toFixed(1)} s`
+    : phase === "starting" ? "…" : take ? `${recordingSeconds(take).toFixed(1)} s` : "READY";
+  const meter = Math.max(0, Math.min(1, (peakDb(level.peak) + 60) / 60));
+  const thresholdAt = (settings.threshold + 60) / 60;
+  const session = phase !== "idle";
+  return (
+    <div className={`sampling phase-${phase}`} ref={cluster}>
+      <div className="sampling-buttons">
+        <IconButton label="Sampling-Einstellungen: Quelle, Schwelle, Länge" active={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
+          <SlidersHorizontal size={13} />
+        </IconButton>
+        <button type="button" className={`sampling-arm ${phase === "armed" ? "active" : ""}`} aria-pressed={phase === "armed"}
+          title={phase === "armed" ? "ARM aufheben" : "ARM: Aufnahme startet, sobald die Quelle die Schwelle erreicht"}
+          disabled={phase === "starting" || phase === "recording"} onClick={arm}>ARM</button>
+        <IconButton label="Sample now: sofort aufnehmen" className="sampling-rec" active={phase === "recording"}
+          disabled={phase === "starting" || phase === "recording"} onClick={() => void start("record")}>
+          <Disc size={14} />
+        </IconButton>
+        <IconButton label={previewing ? "Vorhören beenden" : "Letzte Aufnahme vorhören (mit Trim und Loop)"} active={previewing}
+          disabled={!take || session} onClick={() => void togglePreview()}>
+          <Headphones size={14} />
+        </IconButton>
+        <IconButton label={phase === "recording" ? "Aufnahme beenden und bearbeiten" : phase === "armed" ? "ARM aufheben" : "Trim, Loop, Speichern und Zuweisen"}
+          disabled={phase === "starting" || (phase === "idle" && !take)} onClick={stop}>
+          <Square size={11} fill="currentColor" />
+        </IconButton>
+      </div>
+      <small className="sampling-status">
+        <span>SAMPLING · {sourceLabel}</span>
+        <b>{status}</b>
+        <i style={{ width: `${(session ? meter : 0) * 100}%` }} />
+        {phase === "armed" && <em style={{ left: `${thresholdAt * 100}%` }} />}
+      </small>
+      {settingsOpen && (
+        <div className="sampling-popover" role="dialog" aria-label="Sampling-Einstellungen">
+          <span className="eyebrow">SAMPLING</span>
+          <label>
+            <span>Quelle</span>
+            <Select label="Sampling-Quelle" value={settings.source} onChange={(source) => changeSettings({ source: source as SamplingSettings["source"] })}>
+              <option value="master">Gesamtaudio (Master)</option>
+              <option value="track">Einzelner Track</option>
+              <option value="input">Audio-Eingang</option>
+            </Select>
+          </label>
+          {settings.source === "track" && (
+            <label>
+              <span>Track</span>
+              <Select label="Aufzunehmender Track" value={settings.track} onChange={(value) => changeSettings({ track: +value })}>
+                {tracks.map((track, index) => <option key={track.id} value={index}>{trackLabel(track, index)}</option>)}
+              </Select>
+            </label>
+          )}
+          {settings.source === "input" && (
+            <label>
+              <span>Eingang</span>
+              <Select label="Audio-Eingang" value={settings.device} onChange={(device) => changeSettings({ device })}>
+                <option value="">Standard-Eingang</option>
+                {devices.filter((device) => device.deviceId && device.deviceId !== "default").map((device, index) => (
+                  <option key={device.deviceId} value={device.deviceId}>{device.label || `Eingang ${index + 1}`}</option>
+                ))}
+              </Select>
+            </label>
+          )}
+          <label>
+            <span>Schwelle für ARM · {settings.threshold} dBFS</span>
+            {/* A sampling setting, not a sound parameter: no track modulation. */}
+            <Slider modulation={false} aria-label="ARM-Schwelle" value={settings.threshold} min={-60} max={0} step={1}
+              format={(value) => `${value} dBFS`} onChange={(threshold) => changeSettings({ threshold })} />
+          </label>
+          <label>
+            <span>Länge</span>
+            <Select label="Aufnahmelänge" value={settings.length} onChange={(value) => changeSettings({ length: +value })}>
+              {SAMPLING_LENGTHS.map((steps) => <option key={steps} value={steps}>{lengthLabel(steps, tempo)}</option>)}
+            </Select>
+          </label>
+          <p>
+            {settings.source === "master" ? "Nimmt auf, was zu hören ist, nach Master FX und Limiter." :
+              settings.source === "track" ? "Nimmt den Track nach seinen Effekten und dem Pegel auf; Hall und Delay laufen dabei im Track. Ein stummer Track nimmt Stille auf." :
+              "Nimmt den Eingang ohne Echo- und Rauschunterdrückung auf. Er wird nicht abgehört."}
+            {" "}ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop beendet die Aufnahme und öffnet den Editor.
+          </p>
+          <button type="button" className="small-button" onClick={() => { setSettingsOpen(false); setEditorOpen(true); }}>
+            <Library size={11} /> Editor und Custom-Bibliothek
+          </button>
+        </div>
+      )}
+      {editorOpen && (
+        <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Speichern legt es im Sampler unter Custom ab" onClose={closeEditor} wide>
+          {take && edit ? (
+            <section className="sample-editor">
+              <SampleWave take={take} edit={edit} onEdit={changeEdit} />
+              <div className="sample-editor-controls">
+                {/* Editor controls, not track parameters: no modulation. */}
+                <Knob modulation={false} label="Start" value={edit.start} min={0} max={recordingSeconds(take)} step={.001}
+                  format={formatTime} defaultValue={0} onChange={(start) => changeEdit({ start })} />
+                <Knob modulation={false} label="Ende" value={edit.end} min={0} max={recordingSeconds(take)} step={.001}
+                  format={formatTime} defaultValue={recordingSeconds(take)} onChange={(end) => changeEdit({ end })} />
+                <button type="button" className={`small-button ${edit.loop ? "on" : ""}`} aria-pressed={edit.loop}
+                  onClick={() => changeEdit({ loop: !edit.loop })}>LOOP {edit.loop ? "AN" : "AUS"}</button>
+                <Knob modulation={false} label="Loop-Start" value={edit.loopStart} min={0} max={.95} step={.001}
+                  defaultValue={0} onChange={(loopStart) => changeEdit({ loopStart })} />
+                <Knob modulation={false} label="Loop-Ende" value={edit.loopEnd} min={.05} max={1} step={.001}
+                  defaultValue={1} onChange={(loopEnd) => changeEdit({ loopEnd })} />
+                <Knob modulation={false} label="Crossfade" description="Loop-Crossfade (höchstens 45 % des Loops)" value={edit.crossfade}
+                  min={0} max={.25} step={.001} format={formatTime} units={{ unit: "ms", factor: 1000 }} defaultValue={0}
+                  onChange={(crossfade) => changeEdit({ crossfade })} />
+              </div>
+              <div className="sample-editor-info">
+                <button type="button" className={`small-button ${previewing ? "on" : ""}`} onClick={() => void togglePreview()}>
+                  <Headphones size={11} /> {previewing ? "VORHÖREN STOPPEN" : "VORHÖREN"}
+                </button>
+                <span>Länge {formatTime(edit.end - edit.start)} von {formatTime(recordingSeconds(take))}
+                  {edit.loop && ` · Loop ${formatTime((edit.loopEnd - edit.loopStart) * (edit.end - edit.start))}` +
+                    ` · Crossfade wirksam ${formatTime(effectiveCrossfade(take, edit))}`}</span>
+              </div>
+              <div className="sample-editor-save">
+                <label>
+                  <span>Name</span>
+                  <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} aria-label="Name des Samples" />
+                </label>
+                <button type="button" className="primary-button" disabled={busy || saved} onClick={() => void save()}>
+                  {saved ? "Gespeichert" : entry ? "Änderungen speichern" : "Unter Custom speichern"}
+                </button>
+              </div>
+              <div className="sample-editor-assign">
+                <label>
+                  <span>Track</span>
+                  <Select label="Zuweisen an Track" value={assignTrack} onChange={(value) => setAssignTrack(+value)}>
+                    {tracks.map((track, index) => <option key={track.id} value={index}>{trackLabel(track, index)}</option>)}
+                  </Select>
+                </label>
+                <label>
+                  <span>Originaltonhöhe auf</span>
+                  <Select label="Originaltonhöhe auf Note" value={root} onChange={(value) => setRoot(+value)}>
+                    {ROOTS.map((note) => <option key={note} value={note}>{noteName(note)}</option>)}
+                  </Select>
+                </label>
+                <button type="button" className="small-button" disabled={busy || !savedEntry} onClick={() => savedEntry && void assign(savedEntry)}
+                  title={savedEntry ? "Den Track auf den Sampler mit diesem Sample umstellen" : "Erst speichern, dann zuweisen"}>
+                  ZUWEISEN
+                </button>
+                {!savedEntry && <em>Erst speichern, dann zuweisen.</em>}
+              </div>
+            </section>
+          ) : (
+            <p className="sample-editor-empty">Noch keine Aufnahme. ARM oder REC in der Titelleiste nimmt eine auf.</p>
+          )}
+          <section className="custom-library">
+            <span className="eyebrow">CUSTOM-BIBLIOTHEK · IM BROWSER GESPEICHERT</span>
+            {library.length === 0 ? <p>Noch keine gespeicherten Samples.</p> : (
+              <ul>
+                {library.map((item) => (
+                  <li key={item.id} className={entry?.id === item.id ? "current" : ""}>
+                    <span>{item.name}</span>
+                    <small>{formatTime(item.seconds)}{item.loop ? " · Loop" : ""}</small>
+                    <button type="button" className="small-button" disabled={busy} onClick={() => void assign(item)}
+                      title={`In Track ${assignTrack + 1} laden`}>T{String(assignTrack + 1).padStart(2, "0")}</button>
+                    <IconButton label={`„${item.name}“ löschen`} disabled={busy} onClick={() => void remove(item)}>
+                      <Trash2 size={12} />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+const WAVE_WIDTH = 900, WAVE_HEIGHT = 150;
+type Handle = "start" | "end" | "loopStart" | "loopEnd";
+/** The take with trim (outside dimmed), loop and crossfade; the four
+ * markers can be dragged. */
+function SampleWave({ take, edit, onEdit }: { take: Recording; edit: SampleEdit; onEdit: (partial: Partial<SampleEdit>) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<Handle | null>(null);
+  const [peaks, setPeaks] = useState<[number, number][]>([]);
+  const duration = recordingSeconds(take);
+  useEffect(() => setPeaks(wavePeaks(take, WAVE_WIDTH)), [take]);
+  const x = (seconds: number) => seconds / duration * WAVE_WIDTH;
+  const span = edit.end - edit.start;
+  const loopAt = (fraction: number) => edit.start + fraction * span;
+  useEffect(() => {
+    const element = canvas.current, context = element?.getContext("2d");
+    if (!element || !context) return;
+    const ratio = window.devicePixelRatio || 1;
+    element.width = WAVE_WIDTH * ratio;
+    element.height = WAVE_HEIGHT * ratio;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, WAVE_WIDTH, WAVE_HEIGHT);
+    const middle = WAVE_HEIGHT / 2, scale = WAVE_HEIGHT * .46;
+    const from = x(edit.start), to = x(edit.end);
+    if (edit.loop) {
+      const ls = x(loopAt(edit.loopStart)), le = x(loopAt(edit.loopEnd)), fade = effectiveCrossfade(take, edit) / duration * WAVE_WIDTH;
+      context.fillStyle = "#aab4a322";
+      context.fillRect(ls, 0, le - ls, WAVE_HEIGHT);
+      context.fillStyle = "#e5ac8630";
+      context.fillRect(le - fade, 0, fade, WAVE_HEIGHT);
+    }
+    peaks.forEach(([min, max], column) => {
+      context.fillStyle = column >= from && column <= to ? "#c9cfc2" : "#5b605a";
+      context.fillRect(column, middle - max * scale, 1, Math.max(1, (max - min) * scale));
+    });
+    context.fillStyle = "#0d0e0d8c";
+    context.fillRect(0, 0, from, WAVE_HEIGHT);
+    context.fillRect(to, 0, WAVE_WIDTH - to, WAVE_HEIGHT);
+    const marker = (at: number, color: string, label: string, top: boolean) => {
+      context.fillStyle = color;
+      context.fillRect(Math.round(at) - 1, 0, 2, WAVE_HEIGHT);
+      context.font = "9px Consolas, monospace";
+      context.fillText(label, Math.min(WAVE_WIDTH - 22, at + 4), top ? 11 : WAVE_HEIGHT - 5);
+    };
+    marker(from, "#e5ac86", "S", true);
+    marker(to, "#e5ac86", "E", true);
+    if (edit.loop) {
+      marker(x(loopAt(edit.loopStart)), "#aab4a3", "LS", false);
+      marker(x(loopAt(edit.loopEnd)), "#aab4a3", "LE", false);
+    }
+  });
+  const seconds = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return Math.max(0, Math.min(duration, (event.clientX - rect.left) / rect.width * duration));
+  };
+  const place = (handle: Handle, at: number) => {
+    if (handle === "start") onEdit({ start: Math.min(at, edit.end - MIN_SAMPLE_SECONDS) });
+    else if (handle === "end") onEdit({ end: Math.max(at, edit.start + MIN_SAMPLE_SECONDS) });
+    else {
+      const fraction = span > 0 ? (at - edit.start) / span : 0;
+      onEdit(handle === "loopStart" ? { loopStart: Math.min(fraction, edit.loopEnd - .01) } : { loopEnd: Math.max(fraction, edit.loopStart + .01) });
+    }
+  };
+  return (
+    <canvas
+      ref={canvas}
+      className="sample-wave"
+      style={{ aspectRatio: `${WAVE_WIDTH} / ${WAVE_HEIGHT}` }}
+      aria-label="Wellenform: oben Start und Ende, unten die Loop-Punkte ziehen"
+      title="Oben S/E (Start, Ende), unten LS/LE (Loop) ziehen"
+      onPointerDown={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect(), at = seconds(event);
+        const pixels = (value: number) => Math.abs(value - at) / duration * rect.width;
+        const nearest = (handles: [Handle, number][]) => handles
+          .map(([handle, value]) => [handle, pixels(value)] as const)
+          .filter(([, distance]) => distance <= 14)
+          .sort((a, b) => a[1] - b[1])[0]?.[0];
+        const trim: [Handle, number][] = [["start", edit.start], ["end", edit.end]];
+        const loop: [Handle, number][] = edit.loop ? [["loopStart", loopAt(edit.loopStart)], ["loopEnd", loopAt(edit.loopEnd)]] : [];
+        // S/E are labelled at the top, LS/LE at the bottom: where the markers
+        // coincide, the half that was clicked decides.
+        const lower = event.clientY - rect.top > rect.height / 2;
+        const handle = lower ? nearest(loop) ?? nearest(trim) : nearest(trim) ?? nearest(loop);
+        if (!handle) return;
+        drag.current = handle;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        place(handle, at);
+      }}
+      onPointerMove={(event) => { if (drag.current) place(drag.current, seconds(event)); }}
+      onPointerUp={() => { drag.current = null; }}
+      onPointerCancel={() => { drag.current = null; }}
+    />
+  );
+}

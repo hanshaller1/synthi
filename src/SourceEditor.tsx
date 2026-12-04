@@ -4,6 +4,7 @@ import { MachineCharacter, MachineSource } from "./MachineEditor";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { TwinSlot } from "./elektron-config";
+import type { CustomSample } from "./sample-recorder";
 import { isDrumEngine, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
@@ -21,6 +22,8 @@ import {
   SAMPLE_LIBRARY,
   sampleData,
 } from "./catalog";
+/** Option values of the Custom group, see sample-recorder.ts. */
+const CUSTOM_PREFIX = "custom:";
 type Props = {
   patch: Patch;
   onPatch: (p: Partial<Patch>) => void;
@@ -28,6 +31,9 @@ type Props = {
   onLearn: (key: MidiTarget) => void;
   onParam: (p: Param, v: number) => void;
   onSample: (f: File, slot?: TwinSlot) => void;
+  /** Saved recordings; the sampler lists them under Custom. */
+  customSamples: CustomSample[];
+  onCustomSample: (id: string) => void;
   knob: KnobFn;
   /** The source column's reset and random buttons. */
   random: ReactNode;
@@ -134,6 +140,8 @@ export default function SourceEditor({
   onPatch,
   onParam,
   onSample,
+  customSamples,
+  onCustomSample,
   knob,
   onCheckpoint,
   onLearn,
@@ -295,6 +303,10 @@ export default function SourceEditor({
       label={p.engine === "granular" ? "Granular-Sample auswählen" : "Sampler-Sample auswählen"}
       value={p.sample ? "uploaded" : selectedId}
       onChange={(id) => {
+        if (id.startsWith(CUSTOM_PREFIX)) {
+          onCustomSample(id.slice(CUSTOM_PREFIX.length));
+          return;
+        }
         const sample = samples.find((s) => s.id === id);
         if (sample)
           onPatch({
@@ -314,6 +326,13 @@ export default function SourceEditor({
           ))}
         </optgroup>
       ))}
+      {p.engine === "sampler" && customSamples.length > 0 && (
+        <optgroup label="Custom">
+          {customSamples.map((sample) => (
+            <option key={sample.id} value={CUSTOM_PREFIX + sample.id}>{sample.name}</option>
+          ))}
+        </optgroup>
+      )}
     </Select>
   );
   const singleSelector = p.engine === "wavetable" ? (

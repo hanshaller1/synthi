@@ -7,6 +7,7 @@ import { sampleSliceSelection } from "./engine-config";
 import SourceEditor from "./SourceEditor";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
 import type { TwinSlot } from "./elektron-config";
+import type { CustomSample } from "./sample-recorder";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
 import { controlEntry } from "./machine-ui";
@@ -63,6 +64,9 @@ type Props = {
   onResetPanel: (panel: RandomPanel) => void;
   onPreset: (offset: number) => void;
   onSample: (file: File, slot?: TwinSlot) => void;
+  /** Saved recordings, offered in the sampler's sample list under Custom. */
+  customSamples: CustomSample[];
+  onCustomSample: (id: string) => void;
   /** Content of the track relations tab and the number of its relations. */
   relations: ReactNode;
   relationCount: number;
@@ -277,6 +281,8 @@ export default function Instrument(props: Props) {
               onPatch={onPatch}
               onParam={onParam}
               onSample={props.onSample}
+              customSamples={props.customSamples}
+              onCustomSample={props.onCustomSample}
               knob={knob}
               random={random("source")}
               characterTools={panelHasControls(setParameters(p, props.locks), "character") ? random("character") : null}

@@ -94,6 +94,9 @@ import {
 } from "./model";
 import type { EditorMode, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, writeStored } from "./storage";
+import Sampling from "./Sampling";
+import { listCustomSamples, readCustomSample } from "./sample-recorder";
+import type { CustomSample } from "./sample-recorder";
 
 type ModalName =
   | "library"
@@ -155,6 +158,13 @@ export default function App() {
     [selectedPosition, setSelectedStep] = useState(0),
     [page, setPage] = useState(0),
     [modal, setModal] = useState<ModalName>(null);
+  /** The Custom sample library (recordings), see sample-recorder.ts. */
+  const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
+  useEffect(() => {
+    let current = true;
+    void listCustomSamples().then((list) => { if (current) setCustomSamples(list); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
   const selectedStep = stepAtPosition(
     project.tracks[track].patterns[project.activePattern], selectedPosition,
   ).index;
@@ -1080,6 +1090,39 @@ export default function App() {
       notify(`Sample: ${errorMessage(e)}`);
     }
   };
+  /** Puts a saved Custom sample into a track's sampler (switching the track
+   * to the sampler): the whole sample, its loop and crossfade, original
+   * pitch on `root`. The audio is copied into the project, as an import is,
+   * so projects and their export keep working without the library. */
+  const assignCustomSample = async (sample: CustomSample, which: number, root = 60) => {
+    try {
+      const data = await readCustomSample(sample.id);
+      if (!data) {
+        notify(`„${sample.name}“ ist nicht mehr im Browser gespeichert.`);
+        return false;
+      }
+      const engine = await ensureAudio();
+      if (!engine.combAvailable) {
+        notify("Der Sampler benötigt AudioWorklet über HTTPS oder localhost.");
+        return false;
+      }
+      // Loaded first: a voice reads the decoded sample synchronously.
+      await engine.loadSample(data);
+      checkpoint();
+      engine.panic(which);
+      changePatch({
+        engine: "sampler", sample: data, sampleName: sample.name, sampleRoot: root, sampleFine: 0,
+        sampleStart: 0, sampleEnd: 1, sampleReverse: 0, sampleSlices: 1, sampleSlice: 0, sampleVelocityStart: 0,
+        samplePlayback: sample.loop ? 3 : 1, sampleLoop: sample.loop, samplePingPong: 0,
+        sampleLoopStart: sample.loopStart, sampleLoopEnd: sample.loopEnd, sampleLoopCrossfade: sample.crossfade,
+        sampleStretchMode: 0, sampleStretch: 1,
+      }, which);
+      return true;
+    } catch (e) {
+      notify(`Sample: ${errorMessage(e)}`);
+      return false;
+    }
+  };
   const connectMidi = async () => {
     setMidiError("");
     try {
@@ -1432,6 +1475,9 @@ export default function App() {
             <small>TRACK / TRIG</small>
           </div>
         </div>
+        <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
+          selectedTrack={track} library={customSamples} onLibrary={setCustomSamples}
+          onAssign={assignCustomSample} notify={notify} />
         <div className="topbar-actions">
 
           <IconButton label="Projekt speichern" onClick={() => void saveNow()}>
@@ -1723,6 +1769,11 @@ export default function App() {
               onResetPanel={resetPanel}
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
+              customSamples={customSamples}
+              onCustomSample={(id) => {
+                const sample = customSamples.find((item) => item.id === id), which = track;
+                if (sample) void assignCustomSample(sample, which).then((done) => { if (done) notify(`Custom-Sample geladen: ${sample.name}`); });
+              }}
               relationCount={RELATION_KINDS.reduce((sum, kind) => sum + relationTargets(project.tracks, track, kind, false).length + relationSources(project.tracks, track, kind, false).length, 0)}
               relations={<TrackRelations tracks={project.tracks} index={track} patch={patch} onSelect={selectTrack}
                 onChange={(which, kind, relation) => {
@@ -2568,6 +2619,10 @@ export default function App() {
                 Wavetables, 32 Granular-Texturen und 64 Sampler-Sounds sind
                 integriert. Eigene Samples über <b>Import sample</b> laden (max.
                 15 MB / 60 s).
+              </p>
+              <p>
+                <b>Sampling</b> (Titelleiste): Quelle, Schwelle und Länge im Regler-Button. ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop öffnet den Editor für Trim (S/E), Loop (LS/LE) und Crossfade.
+                Speichern legt das Sample in der Custom-Bibliothek ab; erst danach lässt es sich einem Track zuweisen. Im Sampler steht es unter <b>Custom</b>.
               </p>
               <p>
                 Modulation: 24 Routen mit eigener Linear-/Exp-/Log-Kurve. Drei LFOs bieten Free Run, Note Retrigger, One Shot, Half Cycle und Sample &amp; Hold, Sync von 1/64 bis acht Takten einschließlich Triolen und punktierter Werte, Phase, Delay/Fade, Skew, Slew, Polarität und Pulsbreite. Amp-/Filter-Envelope, zwei Mod-ADSRs, Random, Aftertouch, Pitch Bend und vier Macros ergänzen die Quellen.
