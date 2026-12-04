@@ -7,6 +7,7 @@ import { KICK_CONTROLS, isKickParameter } from "./kick-config";
 import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
 import { HAT_CONTROLS, isHatParameter } from "./hat-config";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
+import { TECH_IMPORTED_INDEX, TECH_SAMPLE_GROUPS } from "./tech-kick";
 import { oneShotDecay } from "./elektron-controls";
 import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
 import { clamp } from "./model";
@@ -98,8 +99,14 @@ const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined, u
 
 function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
   const def = controlDef(id);
-  const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2
-    : id === "tkSample" ? patch.techSampleName : "";
+  // Tech Kick samples: grouped by kind; the menu values stay the stored choices.
+  if (id === "tkSample") return <>
+    {TECH_SAMPLE_GROUPS.map(([kind, choices]) => <optgroup key={kind} label={kind}>
+      {choices.map((value) => <option key={value} value={value}>{def?.options?.[value]}</option>)}
+    </optgroup>)}
+    <optgroup label="Import"><option value={TECH_IMPORTED_INDEX}>{patch.techSampleName || "Imported sample"}</option></optgroup>
+  </>;
+  const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
   return <>{def?.options?.map((name, value) => <option key={value} value={value}>
     {imported && name.startsWith("Imported sample") ? name.replace("Imported sample", imported) : name}
   </option>)}</>;

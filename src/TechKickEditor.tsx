@@ -6,11 +6,12 @@ import { ChoiceCell, GroupBlock, ParamGrid, Tabs, roomyPanel } from "./machine-u
 import type { Cell, Group, MachineEditor, Section } from "./machine-ui";
 import { TECH_KICK_SPEC } from "./machine-layouts";
 import {
-  TECH_DESIGNS, TECH_IMPORTED_INDEX, TECH_KICK_VOICE, TECH_LAYERS, TECH_LAYER_KEYS, TECH_SAMPLE_MAX_SECONDS, TK_CONTROLS,
-  matchingTechDesign, techDesignValues, techDriveHeadroom, techKickLength, techLayerAudible, techMaterialModes, techSampleSeconds,
+  TECH_DESIGNS, TECH_KICK_VOICE, TECH_LAYERS, TECH_LAYER_KEYS, TECH_SAMPLE_MAX_SECONDS, TK_CONTROLS,
+  matchingTechDesign, techDesignValues, techDriveHeadroom, techFactorySample, techKickLength, techLayerAudible, techMaterialModes,
+  techSampleSeconds, techSampleSlowest,
 } from "./tech-kick";
 import type { TechKickParam, TechLayer } from "./tech-kick";
-import { TECH_SAMPLES, techSampleData } from "./tech-kick-samples";
+import { techSampleData } from "./tech-kick-samples";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { EngineSource } from "./engine-worklet";
 import { decodeSample } from "./audio";
@@ -69,12 +70,13 @@ function lanes(p: Patch): Lane[] {
   const modes = techMaterialModes(p.tkMaterial, p.tkSize, p.tkDamping, p.tkHardness);
   const total = modes.reduce((sum, mode) => sum + mode.gain, 0) || 1;
   const longest = Math.max(...modes.map((mode) => mode.t60));
-  const choice = Math.round(p.tkSample);
-  const factory = choice < TECH_IMPORTED_INDEX ? factoryEnvelope(TECH_SAMPLES[choice].id) : undefined;
+  const sample = techFactorySample(p.tkSample);
+  const factory = sample ? factoryEnvelope(sample.id) : undefined;
   const seconds = techSampleSeconds(p);
   const rate = 2 ** (p.tkSampleTune / 12);
   const region = Math.max(0, p.tkSampleEnd - p.tkSampleStart);
-  const play = Math.min(TECH_SAMPLE_MAX_SECONDS, seconds * region / rate);
+  const reverse = p.tkSampleReverse >= .5;
+  const play = Math.min(TECH_SAMPLE_MAX_SECONDS, seconds * region / rate / techSampleSlowest(p.tkSampleDetune, p.tkSampleVoices));
   const list = [
     lane("Kick", 0, p.tkKickHold + p.tkKickDecay * VISIBLE,
       (t) => t < p.tkKickHold ? 1 : Math.exp(-T60 * (t - p.tkKickHold) / p.tkKickDecay)),
@@ -86,8 +88,8 @@ function lanes(p: Patch): Lane[] {
       const fade = (p.tkSampleFadeIn > 0 ? smooth(Math.min(1, age / p.tkSampleFadeIn)) : 1)
         * smooth(Math.min(1, (play - age) / Math.max(.0005, p.tkSampleFadeOut)));
       if (!factory) return fade;
-      const position = (p.tkSampleStart * seconds + age * rate) * 8000 / 16;
-      return fade * (factory[Math.min(factory.length - 1, Math.floor(position))] ?? 0);
+      const position = (reverse ? p.tkSampleEnd * seconds - age * rate : p.tkSampleStart * seconds + age * rate) * 8000 / 16;
+      return fade * (factory[Math.max(0, Math.min(factory.length - 1, Math.floor(position)))] ?? 0);
     }),
     lane("Noise", p.tkNoiseDelay, p.tkNoiseDelay + p.tkNoiseAttack + p.tkNoiseDecay * VISIBLE, (t) => {
       const age = t - p.tkNoiseDelay;
@@ -255,10 +257,10 @@ async function renderHit(p: Patch, ghost: number): Promise<Rendered> {
   const context = new OfflineAudioContext(channels, Math.ceil(seconds * RATE), RATE);
   await prepareFilterWorklet(context);
   if (!context.audioWorklet) throw new Error("AudioWorklet nicht verfügbar");
-  const choice = Math.round(p.tkSample);
+  const sample = techFactorySample(p.tkSample);
   let buffer: AudioBuffer | undefined;
-  if (choice < TECH_IMPORTED_INDEX) {
-    const data = techSampleData(TECH_SAMPLES[choice].id, RATE);
+  if (sample) {
+    const data = techSampleData(sample.id, RATE);
     buffer = context.createBuffer(1, data.length, RATE);
     buffer.copyToChannel(data, 0);
   } else if (p.techSample) buffer = await importedBuffer(p.techSample);
@@ -350,14 +352,11 @@ export function TechKickWaveform({ patch: p, tempo = 120 }: { patch: Patch; temp
 }
 
 /* ----------------------------------------------------------- sample tab */
-const techSampleName = (p: Patch) => {
-  const choice = Math.round(p.tkSample);
-  return choice < TECH_IMPORTED_INDEX ? TECH_SAMPLES[choice].name : p.techSample ? p.techSampleName || "Importiertes Sample" : "Kein Sample importiert";
-};
+const techSampleName = (p: Patch) => techFactorySample(p.tkSample)?.name
+  ?? (p.techSample ? p.techSampleName || "Importiertes Sample" : "Kein Sample importiert");
 /** The factory sample's waveform with the played region. */
 function SamplePreview({ patch: p }: { patch: Patch }) {
-  const choice = Math.round(p.tkSample);
-  const id = choice < TECH_IMPORTED_INDEX ? TECH_SAMPLES[choice].id : undefined;
+  const id = techFactorySample(p.tkSample)?.id;
   const path = useMemo(() => {
     if (!id) return "";
     const data = techSampleData(id, 8000);

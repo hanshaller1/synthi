@@ -25,8 +25,8 @@ import { activeChain, earlyLocks, patternTicks, playbackSegments, sequenceFrame 
 import type { ChanceState } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
-import { TECH_IMPORTED_INDEX } from "./tech-kick";
-import { TECH_SAMPLES, techSampleData } from "./tech-kick-samples";
+import { techFactorySample } from "./tech-kick";
+import { techSampleData } from "./tech-kick-samples";
 import { MasterProcessor } from "./master-audio";
 import { MasterLimiter } from "./master-limiter";
 import { MasterTaps } from "./master-taps";
@@ -875,8 +875,8 @@ export class SynthEngine {
   }
   /** The sample layer of a Tech Kick: a factory one-shot or the imported file. */
   private techSampleBuffer(p: Patch) {
-    const choice = Math.round(p.tkSample);
-    if (choice < TECH_IMPORTED_INDEX) return this.techBuiltin(TECH_SAMPLES[choice].id);
+    const factory = techFactorySample(p.tkSample);
+    if (factory) return this.techBuiltin(factory.id);
     return p.techSample ? this.sampleCache.get(p.techSample) : undefined;
   }
   private reverse(buffer: AudioBuffer) {
