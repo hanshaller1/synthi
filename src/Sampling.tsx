@@ -356,7 +356,7 @@ export default function Sampling(props: Props) {
   const session = phase !== "idle";
   return (
     <div className={`sampling phase-${phase}`} ref={cluster}>
-      <div className="sampling-buttons">
+      <div className="sampling-buttons" title={`Sampling · ${sourceLabel} · ${status}`}>
         <IconButton label="Sampling-Einstellungen: Quelle, Schwelle, Länge" active={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
           <SlidersHorizontal size={13} />
         </IconButton>
@@ -375,13 +375,11 @@ export default function Sampling(props: Props) {
           disabled={phase === "starting" || (phase === "idle" && !take)} onClick={stop}>
           <Square size={11} fill="currentColor" />
         </IconButton>
+        {/* Input level while armed or recording, with the ARM threshold. */}
+        {session && <i className="sampling-meter" style={{ width: `${meter * 100}%` }} />}
+        {phase === "armed" && <em className="sampling-threshold" style={{ left: `${thresholdAt * 100}%` }} />}
+        <span className="sr-only" aria-live="polite">{`Sampling ${sourceLabel}: ${status}`}</span>
       </div>
-      <small className="sampling-status">
-        <span>SAMPLING · {sourceLabel}</span>
-        <b>{status}</b>
-        <i style={{ width: `${(session ? meter : 0) * 100}%` }} />
-        {phase === "armed" && <em style={{ left: `${thresholdAt * 100}%` }} />}
-      </small>
       {settingsOpen && (
         <div className="sampling-popover" role="dialog" aria-label="Sampling-Einstellungen">
           <span className="eyebrow">SAMPLING</span>

@@ -470,30 +470,35 @@ select {
 .sampling {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
   flex-shrink: 0;
 }
+/* As high as AUDIO START next to it, with the same frame. */
 .sampling-buttons {
+  position: relative;
+  box-sizing: border-box;
+  height: 30px;
   display: flex;
-  align-items: center;
-  gap: 3px;
+  align-items: stretch;
+  gap: 2px;
   padding: 2px;
-  border: 1px solid #3c3f3b;
+  border: 1px solid #4f524d;
   border-radius: 4px;
-  background: #222422;
+  background: #2e2f2d;
+}
+.studio-viewport .sampling-buttons {
+  height: 34px;
 }
 .sampling-buttons .icon-button {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: auto;
 }
 .sampling-arm {
-  height: 26px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 3px;
-  font: 8px var(--mono);
+  font: 9px var(--mono);
   letter-spacing: 0.6px;
-  color: #a8aca5;
+  color: #bbc0b7;
 }
 .sampling-arm:hover:not(:disabled) {
   background: #373836;
@@ -512,38 +517,26 @@ select {
     opacity: 0.55;
   }
 }
-.sampling-status {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  padding-bottom: 3px;
-  font: 6px var(--mono);
-  letter-spacing: 1px;
-  color: #747c6f;
-  white-space: nowrap;
-}
-.sampling-status b {
-  font-weight: 400;
-  color: #aeb5a8;
-}
-.phase-recording .sampling-status b {
-  color: #e09585;
-}
-.sampling-status i {
+.sampling-meter {
   position: absolute;
   left: 0;
-  bottom: 0;
+  bottom: -1px;
   height: 2px;
+  border-radius: 0 0 0 4px;
   background: #a4bd9e;
   transition: width 0.05s linear;
+  pointer-events: none;
 }
-.sampling-status em {
+.phase-recording .sampling-meter {
+  background: #e09585;
+}
+.sampling-threshold {
   position: absolute;
   bottom: -1px;
   width: 1px;
-  height: 4px;
+  height: 5px;
   background: #e7c48e;
+  pointer-events: none;
 }
 .sampling-popover {
   position: absolute;
