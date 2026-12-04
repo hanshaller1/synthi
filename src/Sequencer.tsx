@@ -23,6 +23,7 @@ import {
   CHORDS,
   MAX_STEPS,
   STEP_SPANS,
+  CONDITION_GROUPS,
   makeStep,
   patternTimeline,
   stepLengthLabel,
@@ -94,7 +95,8 @@ type Props = {
   setLockMode: (b: boolean) => void;
   fill: boolean;
   setFill: (b: boolean) => void;
-  onStep: (track: number, index: number, patch: Partial<Step>) => void;
+  /** `pattern` defaults to the active one; a drag passes the pattern it began in. */
+  onStep: (track: number, index: number, patch: Partial<Step>, pattern?: number) => void;
   onTrack: (track: number, patch: { mute?: boolean; solo?: boolean }) => void;
   onPattern: (track: number, patch: Partial<Pattern>) => void;
   /** `immediate`: switch at once instead of at the end of the playing pattern. */
@@ -190,6 +192,9 @@ export default function Sequencer(p: Props) {
   const paint = useRef<{
     track: number;
     index: number;
+    /** The pattern the drag began in: it keeps editing that one, also when
+     * the transport or the chain switches patterns meanwhile. */
+    pattern: number;
     row: HTMLElement;
     start: HTMLElement;
     on: boolean;
@@ -213,7 +218,7 @@ export default function Sequencer(p: Props) {
       const drag = paint.current;
       if (!drag || event.pointerId !== drag.pointer) return;
       const { project: current, onStep } = latest.current;
-      const pat = current.tracks[drag.track].patterns[current.activePattern];
+      const pat = current.tracks[drag.track].patterns[drag.pattern];
       if (drag.velocity === undefined && !drag.active && drag.note) {
         const box = drag.start.getBoundingClientRect(), dx = event.clientX - drag.x, dy = event.clientY - drag.y;
         if (drag.start.isConnected && event.clientX >= box.left && event.clientX < box.right &&
@@ -230,7 +235,7 @@ export default function Sequencer(p: Props) {
         drag.y = event.clientY;
         drag.velocity = Math.min(1, Math.max(.01, drag.velocity - step));
         const velocity = Math.round(drag.velocity * 100) / 100;
-        if (pat.steps[drag.index].velocity !== velocity) onStep(drag.track, drag.index, { velocity });
+        if (pat.steps[drag.index].velocity !== velocity) onStep(drag.track, drag.index, { velocity }, drag.pattern);
         return;
       }
       const x = event.clientX;
@@ -248,7 +253,7 @@ export default function Sequencer(p: Props) {
         const index = Number(button.dataset.step);
         if (index >= pat.length || drag.done.has(index)) continue;
         drag.done.add(index);
-        if (pat.steps[index].on !== drag.on) onStep(drag.track, index, { on: drag.on });
+        if (pat.steps[index].on !== drag.on) onStep(drag.track, index, { on: drag.on }, drag.pattern);
       }
     };
     const end = (event: Event) => {
@@ -383,6 +388,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
           paint.current = {
             track: ti,
             index,
+            pattern: p.project.activePattern,
             row: e.currentTarget.parentElement as HTMLElement,
             start: e.currentTarget,
             on: !s.on,
@@ -613,17 +619,14 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
           value={step.condition}
           onChange={(v) => change({ condition: v as Condition })}
         >
-          {[
-            ["always", "Always"],
-            ["1:2", "1 : 2"],
-            ["2:2", "2 : 2"],
-            ["1:4", "1 : 4"],
-            ["fill", "Fill"],
-            ["!fill", "Not fill"],
-          ].map(([value, label]) => (
-            <option value={value} key={value}>
-              {label}
-            </option>
+          {CONDITION_GROUPS.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.options.map(([value, label]) => (
+                <option value={value} key={value}>
+                  {label}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </Select>
       </label>

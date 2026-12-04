@@ -301,7 +301,7 @@ export default function App() {
     [updateProject, notify],
   );
   const changeStep = useCallback(
-    (which: number, index: number, partial: Partial<Step>) => {
+    (which: number, index: number, partial: Partial<Step>, pattern?: number) => {
       updateProject((p) => ({
         ...p,
         tracks: p.tracks.map((t, i) =>
@@ -309,7 +309,7 @@ export default function App() {
             ? {
                 ...t,
                 patterns: t.patterns.map((pat, j) =>
-                  j === p.activePattern
+                  j === (pattern ?? p.activePattern)
                     ? {
                         ...pat,
                         steps: pat.steps.map((s, k) =>
@@ -2506,6 +2506,7 @@ export default function App() {
                 Trig-Editor bearbeiten.
               </p>
               <p><b>Fill:</b> Schaltet Noten mit Bedingung <code>fill</code> frei und unterdrückt <code>!fill</code>. Always-Noten spielen weiter. FILL ON zeigt den aktiven Zustand.</p>
+              <p><b>Bedingungen:</b> <code>1ST</code> nur im ersten Durchlauf, <code>A:B</code> im Durchlauf A von je B (1:2 bis 8:8), <code>PRE</code> wenn die letzte ausgewertete Bedingung des Tracks wahr war, <code>NEI</code> dasselbe für den Track davor; <code>!</code> kehrt um.</p>
               <p>
                 Jeder Track hat eigene Länge (1–128), Geschwindigkeit und
                 Richtung. Acht Pattern-Speicher enthalten jeweils alle zwölf

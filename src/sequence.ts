@@ -1,4 +1,4 @@
-import { MAX_STEPS, CHORDS, STEP_SPANS, clamp, clone, makeStep, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_STEPS, CHORDS, STEP_SPANS, clamp, clone, conditionEvaluated, makeStep, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -84,6 +84,35 @@ export type SequenceNote = {
  * condition, applied at the grid point; `slide`: they glide over the step. */
 export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean; locks?: Partial<Numbers>; slide?: boolean };
 export type ChanceState = Map<string, { cycle: number; trigger: boolean }>;
+/** Counted condition outcomes per track (see conditionEvaluated), shared by
+ * all tracks of one playback so PRE reads its own track and NEI the track
+ * before. `tick`: the playback's tick of the trig. The live sequencer
+ * evaluates all tracks tick by tick; the WAV export one track after the
+ * other, so NEI reads the neighbour's outcome as of the trig's tick. */
+export class ConditionState {
+  private history = new Map<number, { tick: number; result: boolean }[]>();
+  constructor(private keep = Infinity) {}
+  record(track: number, tick: number, result: boolean) {
+    const list = this.history.get(track) ?? [];
+    list.push({ tick, result });
+    if (list.length > this.keep) list.splice(0, list.length - this.keep);
+    this.history.set(track, list);
+  }
+  /** The last outcome of `track` at or before `tick`; false before any. */
+  latest(track: number, tick = Infinity) {
+    const list = this.history.get(track);
+    if (!list) return false;
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].tick <= tick) return list[i].result;
+    return false;
+  }
+}
+/** Evaluates one trig's chance and condition and counts its outcome. */
+function evaluateTrig(track: number, step: Step, cycle: number, fill: boolean, conditions?: { state: ConditionState; tick: number }) {
+  const context = conditions && { previous: conditions.state.latest(track, conditions.tick), neighbor: conditions.state.latest(track - 1, conditions.tick) };
+  const result = shouldTrigger(step, cycle, fill, Math.random, context);
+  if (conditions && step.on && conditionEvaluated(step.condition, step.probability)) conditions.state.record(track, conditions.tick, result);
+  return result;
+}
 /** Notes pulled ahead of their grid point have already written their locks to
  * the track (effects, pan, track LFOs), each in turn. The grid point keeps the
  * bus as the last of them left it instead of writing the base patch back; the
@@ -96,16 +125,17 @@ export function earlyLocks(notes: readonly { offset: number; nominalOffset: numb
   return last && Object.keys(last.locks).length ? last.locks : undefined;
 }
 /** Offsets and durations use the track's grid unit; both playback paths use this. */
-export function sequenceFrame(track: Track, pattern: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState): SequenceFrame {
+export function sequenceFrame(track: Track, pattern: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState,
+  conditions?: { state: ConditionState; tick: number }): SequenceFrame {
   if (track.mode === "step" || matchesSteps(pattern)) {
     const { index, span, advance, cycle, trigger } = playbackStep(pattern, position);
     const s = pattern.steps[index], offset = swingOffset(position + s.micro * span, pattern.division, swing) + s.micro * span;
     const notes: SequenceNote[] = [];
     if (trigger && s.trigless) {
-      const locks = Object.keys(s.locks).length && shouldTrigger(s, cycle, fill) ? s.locks : undefined;
+      const locks = Object.keys(s.locks).length && evaluateTrig(track.id, s, cycle, fill, conditions) ? s.locks : undefined;
       return { index, cycle, advance, offset, notes, trigger, locks, slide: !!locks && s.slide };
     }
-    if (trigger && shouldTrigger(s, cycle, fill))
+    if (trigger && evaluateTrig(track.id, s, cycle, fill, conditions))
       for (let r = 0; r < s.retrig; r++) for (const off of CHORDS[s.chord])
         notes.push({ note: clamp(s.note + off, 0, 127), velocity: s.velocity,
           nominalOffset:s.micro*span+r*span/s.retrig,offset: swingOffset(position + s.micro * span + r * span / s.retrig, pattern.division, swing) + s.micro * span + r * span / s.retrig, duration: span * s.gate / s.retrig, locks: s.locks });
@@ -121,7 +151,7 @@ export function sequenceFrame(track: Track, pattern: Pattern, position: number, 
     const key = n.group ?? n.id, previous = n.group ? chance.get(key) : undefined;
     let trigger = previous?.cycle === cycle ? previous.trigger : undefined;
     if (trigger === undefined) {
-      trigger = shouldTrigger({ ...makeStep(), on: true, probability: n.probability, condition: n.condition }, cycle, fill);
+      trigger = evaluateTrig(track.id, { ...makeStep(), on: true, probability: n.probability, condition: n.condition }, cycle, fill, conditions);
       if (n.group) chance.set(key, { cycle, trigger });
     }
     if (trigger) notes.push({ note: n.note, velocity: n.velocity,

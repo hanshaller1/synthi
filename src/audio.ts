@@ -22,6 +22,7 @@ import { FmSource } from "./fm-worklet";
 import { FM_KEYS, FM_TARGETS, migrateFmLocks } from "./fm-config";
 import { activeChain, earlyLocks, patternTicks, playbackSegments, sequenceFrame } from "./sequence";
 import type { ChanceState } from "./sequence";
+import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { MasterProcessor } from "./master-audio";
 import { MasterLimiter } from "./master-limiter";
@@ -706,6 +707,38 @@ export class SynthEngine {
   /** What was last written to each track's bus, by a grid point or a note
    * trig (both are scheduled in time order): where a slide starts. */
   private busPatches = new Map<number, Patch>();
+  /** The bus part of a running slide: its sub-steps not yet scheduled. They
+   * are written only as time reaches them (flushSlides), so a note that
+   * configures the track earlier, e.g. one pulled ahead by microtiming, ends
+   * the slide instead of being overwritten by its later values (cutSlide). */
+  private busSlides = new Map<number, { steps: { time: number; patch: Patch; previous: Patch }[]; para: boolean }>();
+  /** Writes one bus sub-step of a slide: track values and effects, and the
+   * shared paraphonic filter. */
+  private applySlideStep(track: number, step: { time: number; patch: Patch; previous: Patch }, para: boolean) {
+    this.scheduleTrack(track, step.patch, step.time);
+    if (!para) return;
+    const bus = this.buses[track];
+    bus.paraFilter.update(step.patch, step.previous, step.time);
+    bus.paraFilter.frequency.cancelScheduledValues(step.time);
+    bus.paraFilter.frequency.setTargetAtTime(step.patch.cutoff, step.time, .025);
+    bus.paraFilter.Q.cancelScheduledValues(step.time);
+    bus.paraFilter.Q.setTargetAtTime(step.patch.resonance, step.time, .025);
+  }
+  /** Schedules the slide sub-steps before `until` (all tracks, or `track`).
+   * The sequencer calls this before each event it plans and up to its
+   * look-ahead; the WAV export before each event and once at the end. */
+  flushSlides(until: number, track?: number) {
+    for (const [id, slide] of this.busSlides) {
+      if (track !== undefined && id !== track) continue;
+      while (slide.steps.length && slide.steps[0].time < until) this.applySlideStep(id, slide.steps.shift()!, slide.para);
+      if (!slide.steps.length) this.busSlides.delete(id);
+    }
+  }
+  /** A note configures `track` at `at`: the slide's bus values stop there. */
+  cutSlide(track: number, at: number) {
+    this.flushSlides(at, track);
+    this.busSlides.delete(track);
+  }
   /** A grid point of a track: until the next one, the track (effects, pan,
    * track LFOs) takes `patch`, the base patch or the locks of a lock trig or
    * of a note pulled ahead. A lock trig (`lockTrig`) also moves the voices
@@ -714,30 +747,27 @@ export class SynthEngine {
    * With `slideUntil` the values glide there over the step instead. The
    * sequencer and the WAV export both call this. */
   scheduleHead(track: number, patch: Patch, at: number, lockTrig?: { locks: Partial<Numbers>; slideUntil?: number }) {
+    // A slide still running on this track ends here (its sub-steps all lie before `at`).
+    this.cutSlide(track, at);
     const from = this.busPatches.get(track) ?? patch, until = lockTrig?.slideUntil;
     const count = until !== undefined && until > at ? slideSteps(until - at) : 0;
     const time = (i: number) => at + (until! - at) * (i - 1) / count;
-    if (count) {
-      const keys = patchDifferences(from, patch);
-      for (let i = 1; i <= count; i++) this.scheduleTrack(track, slidePatch(from, patch, keys, i / count), time(i));
-    } else this.scheduleTrack(track, patch, at);
-    this.busPatches.set(track, patch);
     const locked = this.stepLocked.get(track) ?? new Map<Voice, Patch>();
-    if (!lockTrig && !locked.size) return;
-    this.stepLocked.set(track, locked);
-    if (this.filtersReady && patch.voiceMode === "para") {
-      const bus = this.buses[track], steps = count || 1;
-      const keys = patchDifferences(from, patch);
-      for (let i = 1, previous = from; i <= steps; i++) {
-        const next = count ? slidePatch(from, patch, keys, i / count) : patch, t = count ? time(i) : at;
-        bus.paraFilter.update(next, previous, t);
-        bus.paraFilter.frequency.cancelScheduledValues(t);
-        bus.paraFilter.frequency.setTargetAtTime(next.cutoff, t, .025);
-        bus.paraFilter.Q.cancelScheduledValues(t);
-        bus.paraFilter.Q.setTargetAtTime(next.resonance, t, .025);
+    // A slide comes only with a lock trig, so it never meets the early return below.
+    const para = this.filtersReady && patch.voiceMode === "para" && (!!lockTrig || locked.size > 0);
+    if (count) {
+      const keys = patchDifferences(from, patch), steps: { time: number; patch: Patch; previous: Patch }[] = [];
+      for (let i = 1, previous = from; i <= count; i++) {
+        const next = slidePatch(from, patch, keys, i / count);
+        steps.push({ time: time(i), patch: next, previous });
         previous = next;
       }
-    }
+      this.applySlideStep(track, steps.shift()!, para);
+      if (steps.length) this.busSlides.set(track, { steps, para });
+    } else this.applySlideStep(track, { time: at, patch, previous: from }, para);
+    this.busPatches.set(track, patch);
+    if (!lockTrig && !locked.size) return;
+    this.stepLocked.set(track, locked);
     for (const voice of this.voices) {
       if (voice.track !== track || voice.time > at || voice.end <= at || !lockTrig && !locked.has(voice)) continue;
       const current = locked.get(voice) ?? voice.basePatch;
@@ -1056,7 +1086,10 @@ export class SynthEngine {
     this.choke(track, start);
     if (!this.audible[track]) return undefined;
     this.duck(track, start);
-    if (configure) this.scheduleTrack(track, patch, when);
+    if (configure) {
+      this.cutSlide(track, when);
+      this.scheduleTrack(track, patch, when);
+    }
     const voice = this.noteOn(track, note, velocity, patch, start, duration);
     this.applyChoke(voice);
     return voice;
@@ -1910,17 +1943,38 @@ export class SynthEngine {
     }
     for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (routed(key)) bind(key, busParam(activeFilter[key]));
     bind("level", volume.gain);
-    if (routed("filterAmount")) {
-      const source = c.createConstantSource(), amount = c.createGain();
+    /** The filter envelope in cents for an Env depth route, which scales it
+     * onto the filter detune: built at the note start, or at `at` when the
+     * route is added on the held voice (prepareTargets), then continuing from
+     * where the envelope stands, released or not. */
+    const buildEnvDepth = (at: number) => {
+      const source = c.createConstantSource(), amount = c.createGain(), scale = 1200 * filterVelocityScale, offset = source.offset;
       amount.gain.value = 0;
-      scheduleFilterAD(source.offset, p, start, start, false, 1200 * filterVelocityScale);
+      if (at <= start) scheduleFilterAD(offset, p, start, start, false, scale);
+      else {
+        const releaseAt = voice.releaseAt;
+        if (at < releaseAt) {
+          offset.setValueAtTime(Math.max(EPS, filterAdsrAt(p, at - start)) * scale, at);
+          scheduleFilterAD(offset, p, start, at, false, scale);
+          // A release already planned (a sequencer note) has passed filterEnvParams.
+          if (voice.released) scheduleFilterRelease(offset, p, releaseAt, Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, false);
+        } else {
+          const held = Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, gone = at - releaseAt;
+          offset.setValueAtTime(gone < p.filterRelease ? filterAdsrReleaseAt(p, held, gone) : 0, at);
+          if (gone < p.filterRelease) for (let i = 1; i <= 32; i++) {
+            const elapsed = gone + (p.filterRelease - gone) * i / 32;
+            offset.linearRampToValueAtTime(filterAdsrReleaseAt(p, held, elapsed), releaseAt + elapsed);
+          }
+        }
+      }
       link(source.connect(amount), busParam(activeFilter.detune));
-      source.start(start);
+      source.start(Math.max(at, start));
       sources.push(source);
       nodes.push(amount);
-      filterEnvParams.push({ param: source.offset, scale: 1200 * filterVelocityScale });
+      filterEnvParams.push({ param: offset, scale });
       bind("filterAmount", amount.gain);
-    }
+    };
+    if (routed("filterAmount")) buildEnvDepth(start);
     // Deferred grains attach their pitch parameters after the control graph.
     if(p.engine==="granular"){bindings.tune??=[];bindings.sampleRoot??=[];}
     const futureGrainTarget=(id:string)=>p.engine==="granular"&&["pitch","tune","sampleRoot"].includes(id);
@@ -2073,11 +2127,12 @@ export class SynthEngine {
     }
     }
     /** Prepares what a route added on the held voice needs, as the note start
-     * would have: the routed filter controls, and the noise or sub source of a
-     * note that started without it. Every bound control becomes a target. */
+     * would have: the routed filter controls, the Env depth envelope, and the
+     * noise or sub source of a note that started without it. Every bound
+     * control becomes a target. */
     const prepareTargets = (next: Patch, at: number) => {
       const wanted = new Set<string>(next.mods.filter((m) => m.amount !== 0 && !MOD_TARGETS[m.target].trigger).map((m) => m.target));
-      const gates = busGates.length;
+      const gates = busGates.length, built = sources.length;
       if (wanted.has("resonance") && !bindings.resonance) bind("resonance", busParam(activeFilter.Q));
       if (wanted.has("drive") && !bindings.drive) bind("drive", busParam(activeFilter.parameter("drive")!));
       for (const key of FILTER_KEYS) {
@@ -2085,9 +2140,15 @@ export class SynthEngine {
         const param = activeFilter.parameter(key); if (param) bind(key, busParam(param));
       }
       for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (wanted.has(key) && !bindings[key]) bind(key, busParam(activeFilter[key]));
+      if (wanted.has("filterAmount") && !bindings.filterAmount) buildEnvDepth(at);
       if (at < voice.releaseAt) {
         if (wanted.has("noise") && !noiseBuilt && noiseAllowed) buildNoise(next.noise, next.noiseColor, at, true);
         if (wanted.has("sub") && !subBuilt && subAllowed) buildSub(next, at, true);
+      }
+      // A planned release (sequencer notes) already stopped the voice's
+      // sources; the ones built now end with it too.
+      if (voice.released) for (const source of sources.slice(built)) {
+        try { source.stop(voice.end); } catch { /* Already stopped. */ }
       }
       for (const key of wanted) if (!targets[key] && bindings[key]?.length)
         targets[key] = { params: bindings[key].map((binding) => binding.param), scale: modulationScale(key as ModTarget) };
@@ -2538,8 +2599,8 @@ export class SynthEngine {
   panic(track?: number) {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.panic(this.context.currentTime);}
     const now = this.context.currentTime;
-    if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); this.stepLocked.clear(); this.busPatches.clear(); }
-    else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); this.stepLocked.delete(track); this.busPatches.delete(track); }
+    if (track === undefined) { this.chokeTimes.clear(); this.heldLayers.clear(); this.stepLocked.clear(); this.busPatches.clear(); this.busSlides.clear(); }
+    else { this.chokeTimes.delete(track); for (const key of [...this.heldLayers.keys()]) if (key.startsWith(`${track}:`)) this.heldLayers.delete(key); this.stepLocked.delete(track); this.busPatches.delete(track); this.busSlides.delete(track); }
     // Planned ducking of the stopped tracks ends; they return to full level.
     for (const [target] of this.duckTimes) {
       if (track !== undefined && target !== track) continue;
@@ -2649,6 +2710,12 @@ export class Transport {
   private clockPulses = 0;
   private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0 }));
   private chances: ChanceState[] = Array.from({ length: TRACK_COUNT }, () => new Map());
+  /** Condition outcomes for PRE and NEI; they carry over pattern changes. */
+  private conditions = new ConditionState(64);
+  /** Until when every event is pending: the first unplanned tick, less the
+   * furthest a note may be pulled ahead of it. Slide sub-steps are written
+   * only up to here, so such a note can still end the slide (cutSlide). */
+  private knownUntil = -Infinity;
   /** The pattern being planned. A switch is planned ahead of the audio. */
   private patternIndex = -1;
   /** The pattern announced to the App (`onPattern`), which follows the audio:
@@ -2715,8 +2782,11 @@ export class Transport {
     this.next = this.engine.context.currentTime + 0.07;
     this.clockNext = this.next;
     this.epoch = this.next;
+    this.knownUntil = -Infinity;
     this.external = external;
-    this.engine.resetLfoClocks(this.epoch);
+    // An external clock starts at its first pulse (see clock()), not 70 ms
+    // after MIDI Start: the LFOs and the earliest note time follow it there.
+    if (!external) this.engine.resetLfoClocks(this.epoch);
     this.clockPulses = 0;
     this.announce({ pattern, chainPosition: chain ? position : -1, time: this.next });
     if (!external && point) { this.onSongPosition(this.tick / 2, this.next); this.onClock(0xfb, this.next); }
@@ -2740,6 +2810,7 @@ export class Transport {
       return { next: patternStart + position * every, position };
     });
     this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
+    this.conditions = new ConditionState(64);
     this.pending = [];
     this.positions.clear();
     this.uiQueue = [];
@@ -2826,6 +2897,7 @@ export class Transport {
       this.scheduleTick(this.tick++, this.next);
       this.next += 60 / project.tempo / 8;
     }
+    this.knownUntil = this.next - early;
     while (this.clockNext < c.currentTime + 0.12) {
       if (this.clockNext >= c.currentTime - 0.03) this.onClock(0xf8, this.clockNext);
       this.clockNext += 60 / project.tempo / 24;
@@ -2848,12 +2920,19 @@ export class Transport {
    * tempo, far enough that notes pulled ahead of the clock keep their timing. */
   clock() {
     if (!this.external) return;
+    const first = this.clockPulses === 0;
     if (this.clockPulses++ % 3 === 0) {
       const project = this.getProject(), quantum = 60 / project.tempo / 8, tick = this.tick++;
       const at = this.engine.context.currentTime + 0.025, last = tick + Math.ceil(this.earliest(project) / quantum);
+      if (first) {
+        // The first pulse is the downbeat: notes pulled ahead of it start with it.
+        this.epoch = at;
+        this.engine.resetLfoClocks(at);
+      }
       for (let planned = Math.max(tick, this.plannedTick); planned <= last; planned++)
         this.scheduleTick(planned, at + (planned - tick) * quantum);
       this.plannedTick = Math.max(this.plannedTick, last + 1);
+      this.knownUntil = at + (this.plannedTick - tick) * quantum - this.earliest(project);
       this.flush();
     }
   }
@@ -2888,7 +2967,8 @@ export class Transport {
       const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];
       while (cursor.next < tick + 1 - 0.00001) {
         const position = cursor.position;
-        const frame = sequenceFrame(track, pattern, position, effectiveSwing(pattern, project), this.fill, this.chances[track.id]);
+        const frame = sequenceFrame(track, pattern, position, effectiveSwing(pattern, project), this.fill, this.chances[track.id],
+          { state: this.conditions, tick: cursor.next });
         const duration = quantum * 32 / pattern.division;
         const baseTime = time + (cursor.next - tick) * quantum;
         cursor.position += frame.advance;
@@ -2919,6 +2999,7 @@ export class Transport {
       if (event.at < now - 0.1) continue;
       const project = this.getProject(), track = project.tracks[event.track];
       const at = Math.max(now, event.at);
+      this.engine.flushSlides(Math.min(at, this.knownUntil));
       if (event.head) {
         this.uiQueue.push({ kind: "step", event: event.head });
         if (event.configure) this.engine.scheduleHead(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at,
@@ -2931,6 +3012,8 @@ export class Transport {
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
         configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, n.gate) });
     }
+    // Slide sub-steps up to the look-ahead, as far as every note is planned.
+    this.engine.flushSlides(Math.min(now + 0.12, this.knownUntil));
     this.uiQueue.sort((a, b) => a.event.time - b.event.time);
     while (this.uiQueue.length && this.uiQueue[0].event.time <= now) {
       const item = this.uiQueue.shift()!;
@@ -3041,16 +3124,24 @@ export async function renderProject(
   const events: PendingEvent[] = [];
   const audible = audibleTracks(project.tracks);
   let end = seconds;
+  // Tracks one after the other: NEI reads the track before as of each tick.
+  const conditions = new ConditionState();
   for (const track of project.tracks) {
-    // Muted tracks have no trigs; tracks silenced by solo still layer and choke.
-    if (track.mute) continue;
+    // Muted tracks have no trigs; tracks silenced by solo still layer and
+    // choke. Their conditions are still evaluated, as in the live sequencer.
+    const muted = track.mute;
     // Each pattern of a chain starts with every track at its first step.
     for (const segment of segments) {
       const pat = track.patterns[segment.pattern], chance: ChanceState = new Map();
       let tick = segment.start, position = 0;
       while (tick < segment.end) {
-        const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance);
+        const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance, { state: conditions, tick });
         const unit = quarter * 4 / pat.division, baseTime = tick * quarter / 8;
+        if (muted) {
+          position += frame.advance;
+          tick += 32 / pat.division * frame.advance;
+          continue;
+        }
         if (frame.trigger) {
           const locks = frame.locks ?? earlyLocks(frame.notes);
           events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch, grid: true, locks,
@@ -3132,9 +3223,16 @@ export async function renderProject(
         audibleGate=(region.end-region.start)*(articulation.sampleStretchMode>=.5?articulation.sampleStretch:1/(2**((n.note+articulation.tune-articulation.sampleRoot)/12)*2**((articulation.sampleFine+slowest-articulation.drift*.5)/1200)));
       }
       clock.event({type:"release",at:at+Math.max(1/44100,audibleGate),id});
-      const tail=effectTail(patch,project.tempo),voice={gateEnd:at+Math.max(.01,audibleGate),release:releaseTime(patch)},ring=voice.gateEnd+voice.release+tail;
+      const tail=effectTail(patch,project.tempo),voice={gateEnd:at+Math.max(.01,audibleGate),release:releaseTime(patch)};
+      // The note writes its patch to the bus: older notes still sounding feed
+      // these effects too, so a longer tail set by a short note also rings
+      // after them.
+      const previous=ringing.get(event.track),state=previous&&previous.ring>at?previous:{voices:[],ring:0,tail};
+      state.voices=state.voices.filter(v=>v.gateEnd+v.release>at);
+      let sound=voice.gateEnd+voice.release;
+      for(const v of state.voices)sound=Math.max(sound,v.gateEnd+v.release);
+      const ring=sound+tail;
       end=Math.max(end,ring);
-      const state=ringing.get(event.track)??{voices:[],ring:0,tail};
       state.voices.push(voice);state.ring=Math.max(state.ring,ring);state.tail=tail;ringing.set(event.track,state);
     }
   } finally {for(const clock of clocks.values())clock.dispose();}
@@ -3158,11 +3256,13 @@ export async function renderProject(
     // to later notes before any offline voice generates its future grain plan.
     for(const event of events)engine.scheduleLfoParameters(event.track,event.patch,event.at);
     for (const event of events) {
+      engine.flushSlides(event.at);
       if (event.grid) engine.scheduleHead(event.track, event.patch, event.at, event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
-      else engine.scheduleTrack(event.track, event.patch, event.at);
+      else { engine.cutSlide(event.track, event.at); engine.scheduleTrack(event.track, event.patch, event.at); }
       const n = event.note;
       if (n) engine.trigger(n.track, n.note, n.velocity, n.patch, n.at, n.gate);
     }
+    engine.flushSlides(Infinity);
     engine.finishScheduling();
     return await ctx.startRendering();
   } finally {

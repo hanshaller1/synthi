@@ -1,5 +1,6 @@
 import { SynthEngine, lockedPatch } from "./audio";
-import { clamp, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
+import { clamp, conditionEvaluated, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
+import { ConditionState } from "./sequence";
 import type { Numbers, Pattern, PianoNote, Project } from "./model";
 import { effectiveSwing, swingOffset, triggerEventOrder } from "./swing";
 import type { Swing } from "./swing";
@@ -24,6 +25,9 @@ export class TrackPlayback {
   private segments: Segment[] = [];
   private pending: Event[] = [];
   private paused = { step: 0, absolute: 0, cycle: 0 };
+  /** PRE reads this track's last counted condition outcome; NEI has no
+   * neighbour here, the other tracks do not play. */
+  private conditions = new ConditionState(64);
   private patternIndex = -1;
   private snapshot: Pattern | null = null;
   private tempo = 0;
@@ -61,6 +65,7 @@ export class TrackPlayback {
     if (!resume) {
       this.stop(false);
       this.paused = { step: pianoRange(p.tracks[track].patterns[p.activePattern]).start, absolute: 0, cycle: 0 };
+      this.conditions = new ConditionState(64);
     }
     this.track = track;
     this.patternIndex = p.activePattern;
@@ -193,7 +198,10 @@ export class TrackPlayback {
         continue;
       }
       const n = event.note;
-      if (track.mute || !shouldTrigger({ ...makeStep(), on: true, probability: 1, condition: n.condition }, event.segment.cycle, this.fill, () => 0)) continue;
+      const passed = shouldTrigger({ ...makeStep(), on: true, probability: 1, condition: n.condition }, event.segment.cycle, this.fill, () => 0,
+        { previous: this.conditions.latest(this.track), neighbor: false });
+      if (conditionEvaluated(n.condition, n.probability)) this.conditions.record(this.track, event.at, passed);
+      if (track.mute || !passed) continue;
       if (event.cell !== undefined) event.segment.early.set(event.cell, n.locks);
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));

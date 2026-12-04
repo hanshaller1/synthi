@@ -425,7 +425,31 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     twinSampleName1: string;
     twinSampleName2: string;
   };
-export type Condition = "always" | "1:2" | "2:2" | "1:4" | "fill" | "!fill";
+/** Trig conditions, Elektron style. `A:B`: plays on pass A of every B
+ * passes of the pattern; `1st`: only on the first pass since the pattern
+ * started; `pre`: when the most recently evaluated condition of this track
+ * was true, `nei`: the same for the neighbour (the track before). `!` negates. */
+export type Condition = "always" | "fill" | "!fill" | "1st" | "!1st" | "pre" | "!pre" | "nei" | "!nei" | `${number}:${number}`;
+const RATIO_CONDITIONS: [Condition, string][] = Array.from({ length: 7 }, (_, i) => i + 2)
+  .flatMap((of) => Array.from({ length: of }, (_, i): [Condition, string] => [`${i + 1}:${of}`, `${i + 1} : ${of}`]));
+/** The conditions as the step and note editors group them. */
+export const CONDITION_GROUPS: { label: string; options: [Condition, string][] }[] = [
+  { label: "Immer / Fill", options: [["always", "Always"], ["fill", "Fill"], ["!fill", "Not fill"]] },
+  { label: "Erster Durchlauf", options: [["1st", "1ST"], ["!1st", "!1ST"]] },
+  { label: "Vorherige Bedingung", options: [["pre", "PRE"], ["!pre", "!PRE"], ["nei", "NEI"], ["!nei", "!NEI"]] },
+  { label: "Durchlauf A : B", options: RATIO_CONDITIONS },
+];
+export const CONDITIONS: readonly Condition[] = CONDITION_GROUPS.flatMap((group) => group.options.map(([value]) => value));
+export const isCondition = (value: unknown): value is Condition => CONDITIONS.includes(value as Condition);
+export const conditionLabel = (condition: Condition) =>
+  CONDITION_GROUPS.flatMap((group) => group.options).find(([value]) => value === condition)?.[1] ?? condition;
+/** Whether a trig's outcome counts for PRE and NEI: a condition or a chance
+ * below 100 %, as on Elektron machines. PRE and NEI trigs only read it. */
+export const conditionEvaluated = (condition: Condition, probability: number) =>
+  !["pre", "!pre", "nei", "!nei"].includes(condition) && (condition !== "always" || probability < 1);
+/** What PRE and NEI read: the last counted outcome of this track and of the
+ * track before it, at or before the trig's tick. */
+export type ConditionContext = { previous: boolean; neighbor: boolean };
 export type Step = {
   on: boolean;
   note: number;
@@ -1248,11 +1272,20 @@ export function shouldTrigger(
   cycle: number,
   fill: boolean,
   random = Math.random,
+  context?: ConditionContext,
 ): boolean {
   if (!step.on || random() >= step.probability) return false;
-  if (step.condition === "fill") return fill;
-  if (step.condition === "!fill") return !fill;
-  if (step.condition === "always") return true;
+  switch (step.condition) {
+    case "always": return true;
+    case "fill": return fill;
+    case "!fill": return !fill;
+    case "1st": return cycle === 0;
+    case "!1st": return cycle !== 0;
+    case "pre": return context?.previous ?? false;
+    case "!pre": return !(context?.previous ?? false);
+    case "nei": return context?.neighbor ?? false;
+    case "!nei": return !(context?.neighbor ?? false);
+  }
   const [a, b] = step.condition.split(":").map(Number);
   return cycle % b === a - 1;
 }
@@ -1453,12 +1486,7 @@ function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
     s.slide = s.trigless && q.slide === true;
     if (typeof q.chord === "string" && Object.hasOwn(CHORDS, q.chord))
       s.chord = q.chord as Step["chord"];
-    if (
-      ["always", "1:2", "2:2", "1:4", "fill", "!fill"].includes(
-        String(q.condition),
-      )
-    )
-      s.condition = q.condition as Condition;
+    if (isCondition(q.condition)) s.condition = q.condition;
     const stepLocks = migrateLfoLocks(q.locks,legacyLfos);
     if (isRecord(stepLocks))
       for (const key of Object.keys(stepLocks) as Param[])
@@ -1486,7 +1514,7 @@ function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
       note: Math.round(num(n.note, 0, 127, 60)),
       velocity: num(n.velocity, 0.01, 1, 0.8),
       probability: num(n.probability, 0, 1, 1),
-      condition: ["always", "1:2", "2:2", "1:4", "fill", "!fill"].includes(String(n.condition)) ? n.condition as Condition : "always",
+      condition: isCondition(n.condition) ? n.condition : "always",
       micro: num(n.micro, -3.6, 3.6, 0),
       locks,
       ...(typeof n.group === "string" ? { group: n.group.slice(0, 100) } : {}),
