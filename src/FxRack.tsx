@@ -9,6 +9,7 @@ import { fxValues } from "./fx-spec";
 import type { FxControl } from "./fx-spec";
 import { fxControlFormat, visibleFxControls } from "./fx-format";
 import { PanelHelp } from "./HelpDialog";
+import { useParameterMenu } from "./parameter-menu";
 import { transfer } from "./effects";
 import {
   delayDivisionSupported,
@@ -248,7 +249,7 @@ export function EffectVisual({
           );
         })}
         <text x="8" y="12">
-          {seconds.toFixed(3)} s · {active ? "Repeat aktiv" : "Repeat per P-Lock"}
+          {seconds.toFixed(3)} s · {active ? "Repeat aktiv" : "Gate aus"}
         </text>
       </>
     );
@@ -442,6 +443,21 @@ function FxModule({
         (c.param ? locks[c.param] : undefined) ??
         getParameter(p, id);
     const format = fxControlFormat(mode, c);
+    if (c.button)
+      return (
+        <FxToggle
+          key={id}
+          id={id}
+          label={c.label}
+          value={value}
+          locked={id in locks}
+          onLearn={() => onLearn(id)}
+          onToggle={() => {
+            onCheckpoint();
+            onParam(id, value >= 0.5 ? 0 : 1);
+          }}
+        />
+      );
     return c.options ? (
       <label className="fx-choice" key={id}>
         <span>{c.label}</span>
@@ -563,6 +579,36 @@ function FxModule({
       {choices.length > 0 && <div className="fx-options">{choices.map(renderControl)}</div>}
       <div className="knob-grid fx-controls">{knobs.map(renderControl)}</div>
     </section>
+  );
+}
+
+/** An Off/On control of a slot as a button; right-click opens the same
+ * parameter menu as the slot's other controls. */
+function FxToggle({ id, label, value, locked, onLearn, onToggle }: {
+  id: Param;
+  label: string;
+  value: number;
+  locked: boolean;
+  onLearn: () => void;
+  onToggle: () => void;
+}) {
+  const menu = useParameterMenu({ label, target: id, learn: onLearn });
+  const on = value >= 0.5;
+  return (
+    <div className="fx-choice fx-toggle" data-parameter-id={id}>
+      <span>{label}</span>
+      <button
+        type="button"
+        className={`small-button ${on ? "on" : ""} ${locked ? "locked" : ""}`}
+        aria-pressed={on}
+        aria-label={label}
+        title={`${label}: ${on ? "On" : "Off"}${locked ? " · Parameter-Lock" : ""}${menu.hint}`}
+        onClick={onToggle}
+        onContextMenu={menu.onContextMenu}
+      >
+        <Power size={11} aria-hidden="true" /> {on ? "ON" : "OFF"}
+      </button>
+    </div>
   );
 }
 

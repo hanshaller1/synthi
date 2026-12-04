@@ -24,9 +24,9 @@ export function fxControlFormat(mode: string, c: FxControl) {
 }
 
 /** The variant's controls the slot shows: with BPM sync the divisions
- * instead of rate and times; lock-only controls stay off the base panel. */
+ * instead of rate and times. */
 export function visibleFxControls(mode: string, values: Record<string, number>) {
-  return FX_CONTROLS[mode].filter(({ key, lockOnly }) => !lockOnly &&
-    (values.sync >= 0.5 ? !["rate", "time", "rightTime"].includes(key) : !["division", "rightDivision"].includes(key)),
+  return FX_CONTROLS[mode].filter(({ key }) =>
+    values.sync >= 0.5 ? !["rate", "time", "rightTime"].includes(key) : !["division", "rightDivision"].includes(key),
   );
 }

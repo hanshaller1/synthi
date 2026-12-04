@@ -525,17 +525,20 @@ export const trackTitle = (track: Pick<Track, "label" | "name">) => track.label 
 export type RelationKind = "layer" | "choke" | "duck";
 /** `on` bypasses the relation without losing its target tracks. */
 export type TrackRelation = { on: boolean; tracks: number[] };
-/** Ducking lowers its targets by `depth` (0–1 of their level) and lets them
- * return within `release` seconds. */
-export type DuckRelation = TrackRelation & { depth: number; release: number };
+/** Ducking lowers its targets by `depth` (0–1 of their level, 1 is silence)
+ * with an inverted attack–hold–release envelope: the level falls within
+ * `attack`, stays down for `hold` and returns within `release` seconds. */
+export type DuckRelation = TrackRelation & { depth: number; attack: number; hold: number; release: number };
 export type TrackRelations = { layer: TrackRelation; choke: TrackRelation; duck: DuckRelation };
 export const RELATION_KINDS: RelationKind[] = ["layer", "choke", "duck"];
 export const DUCK_DEPTH = [0, 1, 0.6] as const;
-export const DUCK_RELEASE = [0.03, 1.5, 0.25] as const;
+export const DUCK_ATTACK = [0.001, 0.5, 0.005] as const;
+export const DUCK_HOLD = [0, 2, 0.05] as const;
+export const DUCK_RELEASE = [0.03, 2, 0.25] as const;
 export const makeRelations = (): TrackRelations => ({
   layer: { on: true, tracks: [] },
   choke: { on: true, tracks: [] },
-  duck: { on: true, tracks: [], depth: DUCK_DEPTH[2], release: DUCK_RELEASE[2] },
+  duck: { on: true, tracks: [], depth: DUCK_DEPTH[2], attack: DUCK_ATTACK[2], hold: DUCK_HOLD[2], release: DUCK_RELEASE[2] },
 });
 /** Target tracks of `track`'s relation; `active` leaves out a bypassed one. */
 export function relationTargets(tracks: Track[], track: number, kind: RelationKind, active = true): number[] {
@@ -1324,9 +1327,6 @@ export function sanitizePatch(value: unknown): Patch {
   if(value.fxVersion===undefined&&isRecord(value.fxSettings))for(const [id,settings] of Object.entries(value.fxSettings))if(isRecord(settings)&&LEGACY_FX_KEYS[id]&&Object.keys(settings).some(key=>!LEGACY_FX_KEYS[id].has(key)))p.fxVersion=2;
   if(["saturationOutputTrim","reverbLowCut","reverbHighCut","reverbWidth"].some(key=>key in value))p.fxVersion=value.fxVersion===1?1:2;
   for(const [id,controls] of Object.entries(FX_CONTROLS))for(const c of controls)if(c.options&&!c.param){const v=p.fxSettings[id][c.key];p.fxSettings[id][c.key]=c.options.reduce((best,o)=>Math.abs(o.value-v)<Math.abs(best-v)?o.value:best,c.options[0].value);}
-  // A lock-only control has no base control left: an older base value (e.g.
-  // beat repeat's gate left on) would otherwise stay on for good.
-  for(const [id,controls] of Object.entries(FX_CONTROLS))for(const c of controls)if(c.lockOnly&&!c.param)p.fxSettings[id][c.key]=c.default;
   if (
     typeof value.sampleId === "string" &&
     /^sample-(?:[0-9]|1[0-5])-[0-3]$/.test(value.sampleId)
@@ -1528,6 +1528,8 @@ function sanitizeRelations(value: unknown, track: number, count: number): TrackR
   }
   if (isRecord(value.duck)) {
     relations.duck.depth = num(value.duck.depth, DUCK_DEPTH[0], DUCK_DEPTH[1], DUCK_DEPTH[2]);
+    relations.duck.attack = num(value.duck.attack, DUCK_ATTACK[0], DUCK_ATTACK[1], DUCK_ATTACK[2]);
+    relations.duck.hold = num(value.duck.hold, DUCK_HOLD[0], DUCK_HOLD[1], DUCK_HOLD[2]);
     relations.duck.release = num(value.duck.release, DUCK_RELEASE[0], DUCK_RELEASE[1], DUCK_RELEASE[2]);
   }
   return relations;

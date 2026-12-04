@@ -747,12 +747,12 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
             >
               {p.fill ? "FILL ON" : "FILL"}
             </button>
-            <IconButton label="Pattern kopieren" onClick={p.onCopy}>
+            <IconButton label={`Pattern A0${project.activePattern + 1} aller Tracks kopieren`} onClick={p.onCopy}>
               <Copy size={14} />
             </IconButton>
             <IconButton
-              label="Pattern einfügen"
-              disabled={!p.hasClipboard || !canEdit}
+              label={`Pattern in A0${(p.cuedPattern ?? project.activePattern) + 1} einfügen · ${editor === "step" ? "Step" : "Piano-Roll"}-Tracks`}
+              disabled={!p.hasClipboard || !project.tracks.some((t) => t.mode === editor)}
               onClick={() => p.onPaste(editor)}
             >
               <Layers3 size={14} />

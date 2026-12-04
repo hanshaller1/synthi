@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, Layers, Scissors, TrendingDown } from "lucide-react";
 import type { SynthEngine } from "./audio";
 import { ENGINES, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
@@ -39,6 +40,65 @@ function RelationBadges({ tracks, index }: { tracks: Track[]; index: number }) {
   </span>;
 }
 
+type MenuItem = { label: string; detail?: string; title?: string; disabled?: boolean; run: () => void } | "separator";
+/** The rack's context menu for one track, at the pointer. Keys stay in the
+ * menu: arrows move, Escape and Tab close it. */
+function TrackMenu({ title, x, y, items, onClose }: {
+  title: string;
+  x: number;
+  y: number;
+  items: MenuItem[];
+  onClose: (refocus: boolean) => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useLayoutEffect(() => {
+    const element = panel.current!;
+    element.style.left = `${Math.max(8, Math.min(innerWidth - element.offsetWidth - 8, x))}px`;
+    element.style.top = `${Math.max(8, Math.min(innerHeight - element.offsetHeight - 8, y))}px`;
+    element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      if (!element.contains(event.target as Node)) closeRef.current(false);
+    };
+    const away = () => closeRef.current(false);
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("resize", away);
+    window.addEventListener("blur", away);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("blur", away);
+    };
+  }, [x, y]);
+  const move = (offset: number) => {
+    const buttons = [...panel.current!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(at + offset + buttons.length) % buttons.length]?.focus();
+  };
+  return createPortal(
+    <div ref={panel} className="track-menu" role="menu" aria-label={title}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        // Space, note keys and Escape must not reach the studio's shortcuts.
+        event.stopPropagation();
+        if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); closeRef.current(true); }
+        else if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
+        else if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
+      }}>
+      <strong>{title}</strong>
+      {items.map((item, i) => item === "separator" ? <hr key={i} /> : (
+        <button key={item.label} type="button" role="menuitem" disabled={item.disabled} title={item.title}
+          onClick={() => { closeRef.current(true); item.run(); }}>
+          <span>{item.label}</span>
+          {item.detail && <small>{item.detail}</small>}
+        </button>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
 type Props = {
   tracks: Track[];
   /** The pattern whose length each chip shows. */
@@ -49,9 +109,19 @@ type Props = {
   onSwitch: (index: number, key: "mute" | "solo") => void;
   /** New name of a track; empty restores the preset name. */
   onRename: (index: number, name: string) => void;
+  /** What the track clipboards hold, for the context menu; null when empty. */
+  clipboard: { sound: string | null; sequence: string | null };
+  onCopySound: (index: number) => void;
+  onPasteSound: (index: number) => void;
+  onCopySequence: (index: number) => void;
+  onPasteSequence: (index: number) => void;
 };
 
-export default function InstrumentRack({ tracks, activePattern, selected, engine, onSelect, onSwitch, onRename }: Props) {
+export default function InstrumentRack({ tracks, activePattern, selected, engine, onSelect, onSwitch, onRename, clipboard,
+  onCopySound, onPasteSound, onCopySequence, onPasteSequence }: Props) {
+  // Right-click (or the context-menu key) on a track: copy and paste its
+  // sound or sequence, rename it.
+  const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
   const selects = useRef<(HTMLButtonElement | null)[]>([]);
   // Inline renaming: double-click or F2. The ref guards against a second
@@ -124,6 +194,17 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
     };
   }, [engine]);
 
+  const menuItems = (index: number): MenuItem[] => [
+    { label: "Sound kopieren", title: "Klangerzeugung, Filter, Hüllkurven, Modulation und Track-Effekte dieses Tracks kopieren", run: () => onCopySound(index) },
+    { label: "Sound einfügen", detail: clipboard.sound ? `aus ${clipboard.sound}` : "Zwischenablage leer", disabled: !clipboard.sound,
+      title: "Ersetzt den Sound. Name, Track Relations, Mute/Solo und Patterns bleiben; Undo ist möglich.", run: () => onPasteSound(index) },
+    "separator",
+    { label: "Sequenz kopieren", detail: `Pattern A0${activePattern + 1}`, title: "Steps bzw. Noten des aktiven Patterns samt Länge, Auflösung, Richtung, Swing und Skala kopieren", run: () => onCopySequence(index) },
+    { label: "Sequenz einfügen", detail: clipboard.sequence ? `aus ${clipboard.sequence}` : "Zwischenablage leer", disabled: !clipboard.sequence,
+      title: "Ersetzt das gewählte Pattern dieses Tracks; Piano-Roll-Noten werden für Step-Tracks in Steps umgewandelt. Undo ist möglich.", run: () => onPasteSequence(index) },
+    "separator",
+    { label: "Umbenennen", detail: "Doppelklick oder F2", run: () => startRename(index) },
+  ];
   const audible = useMemo(() => audibleTracks(tracks), [tracks]);
   const free = useMemo(() => tracks.map((_, i) => isFreeTrack(tracks, i)), [tracks]);
   return <div className="rack-tracks" ref={root} onKeyDown={(event) => {
@@ -132,7 +213,7 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
     {tracks.map((track, i) => {
       const title = trackTitle(track);
       const label = `Track ${i + 1} · ${title}${free[i] ? " · frei" : ""}`;
-      const tip = `${label}${track.label ? ` · Preset: ${track.name}` : ""} · Doppelklick oder F2: umbenennen`;
+      const tip = `${label}${track.label ? ` · Preset: ${track.name}` : ""} · Doppelklick oder F2: umbenennen · Rechtsklick: Sound/Sequenz kopieren und einfügen`;
       const top = <span className="rack-track-top">
         <span className="rack-number">{String(i + 1).padStart(2, "0")}</span>
         <span>{ENGINES.find((entry) => entry.id === track.patch.engine)?.short}</span>
@@ -144,8 +225,16 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
       const pattern = track.patterns[activePattern];
       const measures = pattern.length / pattern.division;
       const lengthTip = `Pattern A0${activePattern + 1}: ${pattern.length} Steps · 1/${pattern.division} · ${+measures.toFixed(2)} ${measures === 1 ? "Takt" : "Takte"}`;
-      return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""}`}
-        style={{ "--track-color": track.color } as CSSProperties}>
+      return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""} ${menu?.index === i ? "has-menu" : ""}`}
+        style={{ "--track-color": track.color } as CSSProperties}
+        onContextMenu={(event) => {
+          // The name field keeps the browser's own menu.
+          if (editing === i) return;
+          event.preventDefault();
+          const box = event.currentTarget.getBoundingClientRect();
+          const keyboard = event.clientX === 0 && event.clientY === 0;
+          setMenu({ index: i, x: keyboard ? box.left + 12 : event.clientX, y: keyboard ? box.bottom : event.clientY });
+        }}>
         {editing === i ? <div className="rack-track-select is-renaming">
           {top}
           <input className="rack-track-name" value={draft} maxLength={TRACK_LABEL_MAX} autoFocus spellCheck={false}
@@ -182,5 +271,14 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
         </div>
       </div>;
     })}
+    {menu && tracks[menu.index] && <TrackMenu
+      key={`${menu.index}:${menu.x}:${menu.y}`}
+      title={`T${String(menu.index + 1).padStart(2, "0")} · ${trackTitle(tracks[menu.index])}`}
+      x={menu.x} y={menu.y} items={menuItems(menu.index)}
+      onClose={(refocus) => {
+        const index = menu.index;
+        setMenu(null);
+        if (refocus) selects.current[index]?.focus();
+      }} />}
   </div>;
 }

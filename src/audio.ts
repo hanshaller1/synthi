@@ -121,6 +121,9 @@ type Bus = EffectRack & {
   paraPatch: Patch | null;
   paraVelocity:number;
 };
+/** One planned duck of a track: down from `at` (within `attack`), held until
+ * `end`, then back to full level within `release`. */
+type DuckEvent = { at: number; end: number; floor: number; attack: number; release: number };
 const EPS = 0.00001;
 const NOISE_GAIN = 0.1;
 /** The FX slot a lock belongs to ("fx.<slot>.…" or a common FX parameter). */
@@ -996,32 +999,47 @@ export class SynthEngine {
         if (voice.track === target && !voice.stolen && voice.time < edge && voice.end > at) this.cutVoice(voice, at);
     }
   }
-  /** Upcoming duck instants per target track, kept to reschedule the gain
-   * when a trig arrives out of time order. */
-  private duckTimes = new Map<number, { at: number; floor: number; release: number }[]>();
-  /** A sounding trig of `track` lowers the tracks it ducks within 2 ms and
-   * lets them return over the relation's release. */
+  /** Planned ducks per target track, kept to rebuild the gain curve when a
+   * trig arrives out of time order or falls into an earlier duck. */
+  private duckTimes = new Map<number, DuckEvent[]>();
+  /** A sounding trig of `track` lowers the tracks it ducks with the
+   * relation's inverted attack–hold–release envelope. */
   private duck(track: number, at: number) {
     const tracks = this.project?.tracks, relation = tracks?.[track]?.relations?.duck;
     if (!tracks || !relation || relation.depth <= 0) return;
-    const now = this.context.currentTime, floor = 1 - relation.depth;
+    const now = this.context.currentTime;
+    const event: DuckEvent = { at, end: at + relation.attack + relation.hold, floor: 1 - relation.depth, attack: relation.attack, release: relation.release };
     for (const target of relationTargets(tracks, track, "duck")) {
-      const list = (this.duckTimes.get(target) ?? []).filter((d) => d.at + d.release > now);
-      const same = list.find((d) => Math.abs(d.at - at) < 1e-6);
-      if (same) {
-        // A chord or a second ducking track at the same instant: the deepest wins.
-        if (floor >= same.floor && relation.release <= same.release) continue;
-        same.floor = Math.min(same.floor, floor);
-        same.release = Math.max(same.release, relation.release);
-      } else list.push({ at, floor, release: relation.release });
+      const list = (this.duckTimes.get(target) ?? []).filter((d) => d.end + d.release > now);
+      // A chord repeats the same duck at the same instant: nothing changes.
+      if (list.some((d) => Math.abs(d.at - at) < 1e-6 && d.end >= event.end && d.floor <= event.floor && d.attack <= event.attack && d.release >= event.release)) continue;
+      list.push(event);
       list.sort((a, b) => a.at - b.at);
       this.duckTimes.set(target, list);
-      const gain = this.buses[target].duck.gain;
-      gain.cancelScheduledValues(at);
-      for (const d of list) if (d.at >= at) {
-        gain.setTargetAtTime(d.floor, d.at, .002);
-        gain.setTargetAtTime(1, d.at + .012, d.release / 4);
-      }
+      this.scheduleDuck(target, list, at);
+    }
+  }
+  /** Rebuilds the duck gain of `target` from `from` on. At each start or end
+   * of a duck the level heads for the deepest floor still held: down with the
+   * attack of a duck starting there, up with the release of one ending there.
+   * So overlapping ducks combine, and a later trig never cuts a long hold. */
+  private scheduleDuck(target: number, list: DuckEvent[], from: number) {
+    const gain = this.buses[target].duck.gain;
+    gain.cancelScheduledValues(from);
+    const times = [...new Set(list.flatMap((d) => [d.at, d.end]))].filter((time) => time >= from).sort((a, b) => a - b);
+    let level = NaN;
+    for (const time of times) {
+      const held = list.filter((d) => d.at <= time && time < d.end);
+      const floor = held.length ? Math.min(...held.map((d) => d.floor)) : 1;
+      if (floor === level) continue;
+      const down = Number.isNaN(level) || floor < level;
+      const starting = list.filter((d) => d.at === time), ending = list.filter((d) => d.end === time);
+      const span = down
+        ? starting.length ? Math.min(...starting.map((d) => d.attack)) : .008
+        : ending.length ? Math.max(...ending.map((d) => d.release)) : .05;
+      // setTargetAtTime gets within 2 % of its target after four time constants.
+      gain.setTargetAtTime(floor, time, Math.max(span / 4, .0005));
+      level = floor;
     }
   }
   /** A voice planned before an already known choke of its track ends there. */

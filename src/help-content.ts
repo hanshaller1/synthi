@@ -649,12 +649,14 @@ export const RELATION_HELP: Record<"layer" | "choke" | "duck", { lead: string; s
     { name: "Rack-Icon", text: "Gefüllt: der Track chokt andere. Umrandet: der Track wird gechoked. Gestrichelt: der Choke ist ausgeschaltet. Der Tooltip nennt die beteiligten Tracks." },
   ] },
   ] },
-  duck: { lead: "Ducking senkt andere Tracks bei jedem Trig kurz ab und lässt sie über die Release-Zeit zurückkommen, etwa eine Kick, die Bass und Pad Platz macht. Die Einstellung gehört zum Track, nicht zum Preset, und wird mit dem Projekt gespeichert.", sections: [
-  { title: "Ducking", intro: "Ein hörbarer Trig des Tracks senkt die gewählten Tracks innerhalb von 2 ms ab und lässt sie über die Release-Zeit zurückkommen – Sidechain-Pumpen ohne Kompressor.", items: [
-    { name: "Depth", text: "Wie weit der Pegel fällt, in dB angezeigt. 100 % schaltet die Ziele für den Moment des Trigs stumm." },
-    { name: "Release", text: "Zeit, bis die Ziele fast wieder ihren vollen Pegel erreicht haben (30 ms bis 1,5 s)." },
+  duck: { lead: "Ducking senkt andere Tracks bei jedem Trig mit einer umgekehrten Hüllkurve ab – etwa eine Kick, die Bass und Pad Platz macht. Die Einstellung gehört zum Track, nicht zum Preset, und wird mit dem Projekt gespeichert.", sections: [
+  { title: "Ducking", intro: "Ein hörbarer Trig des Tracks senkt die gewählten Tracks über Attack ab, hält sie für Hold unten und lässt sie über Release zurückkommen – wie eine invertierte Attack-Hold-Release-Hüllkurve, Sidechain-Pumpen ohne Kompressor. Die Kurve über den Reglern zeigt den Pegelverlauf ab dem Trig.", items: [
+    { name: "Depth", text: "Wie weit der Pegel fällt, in dB angezeigt. 100 % duckt bis zur Stille: Die Ziele sind für Attack und Hold ganz weg." },
+    { name: "Attack", text: "Zeit, bis der Pegel unten ist (1 ms bis 0,5 s). Kurz für hartes Pumpen; länger für ein weiches Wegblenden." },
+    { name: "Hold", text: "Wie lange der Pegel unten bleibt, bevor Release beginnt (0 bis 2 s) – die Gate-Länge des Duckings." },
+    { name: "Release", text: "Zeit, bis die Ziele fast wieder ihren vollen Pegel erreicht haben (30 ms bis 2 s)." },
     { name: "Wo es wirkt", text: "Nach den Insert-Effekten des Ziel-Tracks und auf seinen geteilten Hall-/Delay-Sends, also wie ein Sidechain-Kompressor am Ende des Kanals. Hall- und Delay-Fahnen, die schon im geteilten Effekt sind, klingen weiter." },
-    { name: "Mehrere Auslöser", text: "Ducken zwei Tracks dasselbe Ziel im selben Moment, gilt die tiefere Absenkung und die längere Release-Zeit." },
+    { name: "Mehrere Auslöser", text: "Überlappende Ducks – ein neuer Trig während Hold oder zwei duckende Tracks – addieren sich nicht: Es gilt jeweils die tiefste Absenkung, die gerade gehalten wird, und ein späterer Trig verkürzt kein laufendes Hold." },
   ] },
   { title: "Mute, Solo und Anzeige", items: [
     { name: "Mute", text: "Ein gemuteter Track duckt nicht." },
@@ -785,8 +787,8 @@ export const FX_MODE_HELP: Record<string, { text: string; visual: string }> = {
     visual: "Die Wiederholungen als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster): Position nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; der Bandpass ist nicht eingezeichnet.",
   },
   repeat: {
-    text: "Beat repeat (Stutter): Solange sein Gate offen ist, wiederholt der Slot das Stück Eingang, das unmittelbar vor dem Öffnen lag – Länge per Division (Standard 1/16) oder Time. Das Gate hat keinen Basisregler, ohne Lock läuft das Signal unverändert durch. Es öffnet sampelgenau über einen P-Lock „Repeat: On“: Der Step stottert ab genau seiner Position. Ein Track-FX-Lock gilt bis zum nächsten Step; für längere Stutter mehrere Steps locken oder Lock-Trigs setzen. Auch eine Modulation auf „Repeat“ kann das Gate öffnen. Läuft nur im AudioWorklet-Rack.",
-    visual: "Acht Abschnitte nacheinander: gestrichelt der Abschnitt vor dem Öffnen, danach seine Wiederholungen, jede um Decay per repeat leiser. Oben stehen die Abschnittslänge und „Repeat aktiv“ bzw. „Repeat per P-Lock“, solange kein Lock das Gate öffnet.",
+    text: "Beat repeat (Stutter): Solange der Button Repeat auf ON steht, wiederholt der Slot das Stück Eingang, das unmittelbar vor dem Öffnen lag – Länge per Division (Standard 1/16) oder Time. Das Gate öffnet sampelgenau: Ein P-Lock „Repeat: On“ auf einem Step stottert ab genau diesem Step. Ein Track-FX-Lock gilt bis zum nächsten Step; für längere Stutter mehrere Steps locken, Lock-Trigs setzen oder Repeat in der Basis einschalten. Läuft nur im AudioWorklet-Rack.",
+    visual: "Acht Abschnitte nacheinander: gestrichelt der Abschnitt vor dem Öffnen, danach seine Wiederholungen, jede um Decay per repeat leiser. Oben stehen die Abschnittslänge und „Repeat aktiv“ bzw. „Gate aus“.",
   },
   room: {
     text: "Room: Raum mit deutlichen frühen Reflexionen, deren Pegel Reflections bestimmt; Damping dunkelt den Nachhall ab.",

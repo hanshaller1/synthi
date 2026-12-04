@@ -59,7 +59,16 @@
 .relation-module.layer { --relation: var(--layer); }
 .relation-module.choke { --relation: var(--choke); }
 .relation-module.duck { --relation: var(--duck); }
-.relation-knobs { display: flex; justify-content: space-around; padding: 2px 0 4px; }
+.relation-knobs { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 2px 0; padding: 2px 0 4px; }
+.duck-curve { margin: 0; display: grid; gap: 2px; }
+.duck-curve svg { display: block; width: 100%; height: 40px; border: 1px solid var(--panel-line); border-radius: 4px; background: rgba(0, 0, 0, .18); }
+.duck-curve .duck-floor { stroke: var(--panel-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.duck-curve .duck-trig { stroke: var(--duck); stroke-width: 1; stroke-dasharray: 2 2; opacity: .55; vector-effect: non-scaling-stroke; }
+.duck-curve .duck-fill { fill: color-mix(in srgb, var(--duck) 16%, transparent); }
+.duck-curve .duck-line { fill: none; stroke: var(--duck); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.relation-module.is-off .duck-curve .duck-line, .relation-module.is-off .duck-curve .duck-trig { stroke: var(--relation-off); }
+.relation-module.is-off .duck-curve .duck-fill { fill: transparent; }
+.duck-curve figcaption { color: #8a9085; font: 9px/1.2 var(--mono); text-align: right; }
 .relation-module .module-title h3 svg { color: var(--relation); }
 .relation-title-actions { display: flex; align-items: center; gap: 8px; }
 .relation-switch {

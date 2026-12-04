@@ -721,6 +721,18 @@ body,
   padding: 3px 7px;
   border-radius: 3px;
 }
+button.lock-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #e5ac8614;
+  cursor: pointer;
+}
+button.lock-context:hover,
+button.lock-context:focus-visible {
+  background: #e5ac8630;
+  border-color: #e9b17e;
+}
 
 @media (max-height: 680px) and (min-width: 761px) {
   .studio-viewport .topbar {

@@ -142,6 +142,9 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A track's pattern on a clipboard, with the mode it was written in. */
+type CopiedPattern = { pattern: Pattern; mode: EditorMode };
+
 export default function App() {
   const [project, setProject] = useState<Project>(makeProject),
     [track, setTrack] = useState(0),
@@ -178,7 +181,7 @@ export default function App() {
   const [userPresets, setUserPresets] = useState<Patch[]>([]),
     [search, setSearch] = useState(""),
     [engineFilter, setEngineFilter] = useState("all"),
-    [clipboard, setClipboard] = useState<{ pattern: Pattern; mode: EditorMode }[] | null>(null),
+    [clipboard, setClipboard] = useState<{ source: number; tracks: CopiedPattern[] } | null>(null),
     [undoAvailable, setUndoAvailable] = useState(false);
   const [midiConnected, setMidiConnected] = useState(false),
     [midiError, setMidiError] = useState(""),
@@ -205,6 +208,9 @@ export default function App() {
   const [stepZoom, setStepZoom] = useState(1);
   const [stepFold, setStepFold] = useState(false);
   const [stepClipboard, setStepClipboard] = useState<StepClip | null>(null);
+  // The rack's track clipboards: a track's sound, or its active pattern.
+  const [soundClipboard, setSoundClipboard] = useState<{ patch: Patch; name: string; track: number } | null>(null);
+  const [sequenceClipboard, setSequenceClipboard] = useState<CopiedPattern & { track: number; source: number; engine: string } | null>(null);
   const [migration, setMigration] = useState<{ track: number; patterns: Pattern[]; reports: MigrationReport[] } | null>(null);
   const migrationRef = useRef(migration);
   migrationRef.current = migration;
@@ -1197,6 +1203,65 @@ export default function App() {
     setLockMode(false); setMigration(null);
     notify("Track migriert. Die ursprüngliche Piano Roll bleibt wiederherstellbar.");
   };
+  /** A copied pattern for a track: same mode as copied, steps shown as
+   * notes on a piano-roll track, and piano notes turned into steps on a
+   * step track by the same migration as a track-mode change. */
+  const adoptPattern = (target: Track, copied: CopiedPattern) => {
+    if (target.mode === copied.mode) return { pattern: clone(copied.pattern) };
+    if (target.mode === "piano")
+      return { pattern: { ...clone(copied.pattern), notes: stepsToNotes(copied.pattern) } };
+    const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, projectRef.current));
+    return { pattern: { ...clone(copied.pattern), steps: result.steps }, report: result.report };
+  };
+  const migrationNote = (reports: MigrationReport[]) => {
+    const total = reports.reduce((sum, r) => ({ dropped: sum.dropped + r.dropped, timing: sum.timing + r.timing, lengths: sum.lengths + r.lengths, expression: sum.expression + r.expression }), { dropped: 0, timing: 0, lengths: 0, expression: 0 });
+    return total.dropped + total.timing + total.lengths + total.expression === 0
+      ? "Piano-Roll-Noten verlustfrei in Steps umgewandelt."
+      : `Piano-Roll-Noten in Steps umgewandelt: ${total.dropped} Noten entfallen, ${total.timing} Zeitpunkte, ${total.lengths} Längen und ${total.expression} Ausdruckswerte angepasst.`;
+  };
+  /** Pastes go to the pattern the user picked: while running, a picked
+   * pattern only follows the playing one. */
+  const pasteTarget = () => cuedPattern ?? projectRef.current.activePattern;
+  const copySound = (which: number) => {
+    const t = projectRef.current.tracks[which];
+    setSoundClipboard({ patch: clone(t.patch), name: t.name, track: which });
+    notify(`Sound von Track ${which + 1} kopiert.`);
+  };
+  const pasteSound = (which: number) => {
+    const copied = soundClipboard;
+    if (!copied) return;
+    if ((copied.patch.filterType === "comb" || needsAdvancedFilter(copied.patch) || needsEngineWorklet(copied.patch)) &&
+      engineRef.current && !engineRef.current.combAvailable) {
+      notify("Dieser Sound benötigt AudioWorklet über HTTPS oder localhost.");
+      return;
+    }
+    checkpoint();
+    engineRef.current?.panic(which);
+    // Name, relations, mute/solo and patterns stay with the track.
+    changeTrack(which, { patch: clone(copied.patch), name: copied.name });
+    if (which === trackRef.current) setLockMode(false);
+    notify(`Sound von Track ${copied.track + 1} in Track ${which + 1} eingefügt.`);
+  };
+  const copySequence = (which: number) => {
+    const p = projectRef.current, t = p.tracks[which];
+    setSequenceClipboard({ pattern: clone(t.patterns[p.activePattern]), mode: t.mode, track: which, source: p.activePattern, engine: t.patch.engine });
+    notify(`Sequenz von Track ${which + 1} (A0${p.activePattern + 1}) kopiert.`);
+  };
+  const pasteSequence = (which: number) => {
+    const copied = sequenceClipboard;
+    if (!copied) return;
+    const target = pasteTarget(), t = projectRef.current.tracks[which];
+    const adopted = adoptPattern(t, copied);
+    checkpoint();
+    changeTrack(which, { patterns: t.patterns.map((pat, j) => (j === target ? adopted.pattern : pat)) });
+    // Locks of an engine's own parameters may do nothing on another engine.
+    const locked = adopted.pattern.steps.some((step) => Object.keys(step.locks).length > 0) ||
+      adopted.pattern.notes.some((n) => Object.keys(n.locks ?? {}).length > 0);
+    notify(`Sequenz von Track ${copied.track + 1} (A0${copied.source + 1}) in Track ${which + 1} (A0${target + 1}) eingefügt.` +
+      (target !== projectRef.current.activePattern ? " Sie spielt nach dem laufenden Pattern." : "") +
+      (adopted.report ? ` ${migrationNote([adopted.report])}` : "") +
+      (locked && copied.engine !== t.patch.engine ? " Parameter-Locks einer anderen Engine wirken hier teils nicht." : ""));
+  };
   const restorePiano = (which: number) => {
     stop(); checkpoint(); setLockMode(false);
     const t = projectRef.current.tracks[which];
@@ -1455,7 +1520,13 @@ export default function App() {
           <div className="rack-heading">
             <span className="eyebrow">INSTRUMENT RACK</span>
           </div>
-          <InstrumentRack tracks={project.tracks} activePattern={project.activePattern} selected={track} engine={audioReady ? engineRef.current : undefined}
+          <InstrumentRack tracks={project.tracks} activePattern={project.activePattern} selected={track}
+            clipboard={{
+              sound: soundClipboard && `T${String(soundClipboard.track + 1).padStart(2, "0")} · ${soundClipboard.name}`,
+              sequence: sequenceClipboard && `T${String(sequenceClipboard.track + 1).padStart(2, "0")} · A0${sequenceClipboard.source + 1}`,
+            }}
+            onCopySound={copySound} onPasteSound={pasteSound}
+            onCopySequence={copySequence} onPasteSequence={pasteSequence} engine={audioReady ? engineRef.current : undefined}
             onSelect={selectTrack} onSwitch={(index, key) => {
               checkpoint();
               changeTrack(index, { [key]: !projectRef.current.tracks[index][key] });
@@ -1561,9 +1632,18 @@ export default function App() {
             </div>
             <div className="main-heading-actions">
               {lockMode && (
-                <span className="lock-context" role="status">
+                // Clicking ends P-LOCK: the controls show the track's own
+                // values again.
+                <button
+                  type="button"
+                  className="lock-context"
+                  title="P-LOCK beenden: Die Regler zeigen und ändern wieder die Werte des Tracks."
+                  aria-label={`P-LOCK auf Track ${track + 1}, Step ${selectedStep + 1} beenden`}
+                  onClick={() => setLockMode(false)}
+                >
                   P-LOCK · T{track + 1} / STEP {selectedStep + 1}
-                </span>
+                  <X size={11} aria-hidden="true" />
+                </button>
               )}
               <button
                 onClick={() => setKeyboardVisible((v) => !v)}
@@ -1707,29 +1787,35 @@ export default function App() {
               }}
               onDuplicatePattern={duplicatePattern}
               onCopy={() => {
-                setClipboard(
-                  project.tracks.map((t) =>
+                setClipboard({
+                  source: project.activePattern,
+                  tracks: project.tracks.map((t) =>
                     ({ pattern: clone(t.patterns[project.activePattern]), mode: t.mode }),
                   ),
-                );
-                notify("Pattern aller zwölf Tracks kopiert.");
+                });
+                notify(`Pattern A0${project.activePattern + 1} aller zwölf Tracks kopiert.`);
               }}
               onPaste={(editor) => {
                 if (!clipboard) return;
-                if (project.tracks.some((t, i) => t.mode === editor && t.mode === "step" && clipboard[i].mode === "piano")) {
-                  notify("Einfügen würde Piano-Roll-Noten auf einen Step-Track übertragen. Diese Tracks zuerst auf Piano Roll umstellen."); return;
-                }
+                const target = pasteTarget();
+                const adopted = projectRef.current.tracks.map((t, i) =>
+                  t.mode === editor ? adoptPattern(t, clipboard.tracks[i]) : null);
+                if (!adopted.some(Boolean)) return;
                 checkpoint();
                 updateProject((p) => ({
                   ...p,
-                  tracks: p.tracks.map((t, i) => t.mode !== editor ? t : ({
-                    ...t,
-                    patterns: t.patterns.map((pat, j) =>
-                      j === p.activePattern ? (t.mode === clipboard[i].mode ? clone(clipboard[i].pattern) : t.mode === "piano" ? { ...clone(clipboard[i].pattern), notes: stepsToNotes(clipboard[i].pattern) } : pat) : pat,
-                    ),
-                  })),
+                  tracks: p.tracks.map((t, i) => {
+                    const pasted = adopted[i];
+                    return !pasted || t.mode !== editor ? t : {
+                      ...t,
+                      patterns: t.patterns.map((pat, j) => (j === target ? pasted.pattern : pat)),
+                    };
+                  }),
                 }));
-                notify(`Pattern der ${editor === "step" ? "Step" : "Piano-Roll"}-Tracks eingefügt.`);
+                const reports = adopted.flatMap((a) => (a?.report ? [a.report] : []));
+                notify(`Pattern A0${clipboard.source + 1} in A0${target + 1} eingefügt (${editor === "step" ? "Step" : "Piano-Roll"}-Tracks).` +
+                  (target !== project.activePattern ? " Es spielt nach dem laufenden Pattern." : "") +
+                  (reports.length ? ` ${migrationNote(reports)}` : ""));
               }}
               onClear={() => {
                 checkpoint();
@@ -2369,9 +2455,10 @@ export default function App() {
               </p>
               <p>Doppelklick auf einen Drehregler setzt ihn auf den Standardwert. Ein Klick auf den angezeigten Wert oder Enter öffnet die numerische Eingabe.</p>
               <p>Das <b>?</b> im Titel von Klangquelle, Filter und Amplifier erklärt das Panel und alle Einstellungen der gewählten Machine.</p>
-              <p><b>Relations</b> (Synthesizer-Register): <b>Layering</b> lässt einen Track bei jedem Trig weitere Tracks mitspielen, <b>Choke</b> schneidet andere Tracks sofort ab. Gilt für Step- und Piano-Roll-Tracks und das Live-Spiel. Icons im Rack: gefüllt = Master bzw. chokt, umrandet = Slave bzw. wird gechoked, gestrichelt = ausgeschaltet.</p>
+              <p><b>Relations</b> (Synthesizer-Register): <b>Layering</b> lässt einen Track bei jedem Trig weitere Tracks mitspielen, <b>Choke</b> schneidet andere Tracks sofort ab, <b>Ducking</b> senkt sie mit Depth, Attack, Hold und Release ab – bis zur Stille. Gilt für Step- und Piano-Roll-Tracks und das Live-Spiel. Icons im Rack: gefüllt = Master bzw. chokt, umrandet = Slave bzw. wird gechoked, gestrichelt = ausgeschaltet.</p>
               <p>Gestrichelte, hohle Tracks mit <b>FREI</b> sind unbenutzt. Gemutete Tracks sind geschlossen, abgeblendet und schraffiert.</p>
               <p><b>Track umbenennen:</b> Doppelklick oder F2 auf den Track im Rack, Enter übernimmt, Esc bricht ab. Ein leeres Feld zeigt wieder den Preset-Namen. Der Name wird automatisch gespeichert.</p>
+              <p><b>Rechtsklick auf einen Track im Rack:</b> Sound oder Sequenz kopieren und in einen anderen Track einfügen, ohne etwas zu speichern. Die Sequenz landet im gewählten Pattern, bei laufendem Transport im vorgemerkten.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>
@@ -2388,7 +2475,8 @@ export default function App() {
               <p><kbd>Shift</kbd> halten und mehrere <b>M</b>- oder <b>S</b>-Tasten im Sequencer anklicken: Sie werden vorgemerkt (gestrichelt) und beim Loslassen von Shift alle zugleich umgeschaltet.</p>
               <p>
                 <b>P-LOCK aktivieren</b>, zu <b>Synthesizer</b> wechseln und
-                einen Regler bewegen: Der Wert gilt nur für diesen Step.
+                einen Regler bewegen: Der Wert gilt nur für diesen Step. Ein Klick auf die Anzeige
+                <b>P-LOCK · T / STEP</b> oben beendet P-LOCK.
               </p>
               <p>
                 Wahrscheinlichkeit, Gate, Microtiming, Retrig und Bedingungen im
