@@ -1042,8 +1042,11 @@ export class SynthEngine {
     victim.release(at);
     victim.stolen = true;
     holdParameter(victim.amp.gain, at, Math.max(EPS, victim.amp.gain.value));
-    victim.amp.gain.setTargetAtTime(EPS, at, .002);
-    victim.end = at + .015;
+    // A Tech Kick's long, low tail fades a little slower, so a new hit with
+    // a soft start (reversed sample, delayed layers) does not reveal a click.
+    const soft = victim.patch.engine === "techKick";
+    victim.amp.gain.setTargetAtTime(EPS, at, soft ? .005 : .002);
+    victim.end = at + (soft ? .035 : .015);
     for (const source of victim.sources) {
       try { source.stop(victim.end); } catch { /* Already finished. */ }
     }

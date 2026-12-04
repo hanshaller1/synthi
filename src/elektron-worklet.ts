@@ -19,7 +19,10 @@ const banks = controls.map((keys) => keys.map((name) => {
 }));
 export function elektronProcessorOptions(patch: Patch) {
   const machine = elektronMachineIndex(patch);
-  return { machine, keys: controls[machine], stereo: ELEKTRON_MACHINES[machine].stereo };
+  // A Tech Kick plays in stereo only with unison voices; without them the
+  // voice stays mono and its chain processes one channel.
+  const stereo = ELEKTRON_MACHINES[machine].stereo && (patch.engine !== "techKick" || patch.tkMatVoices >= .5 || patch.tkSampleVoices >= .5);
+  return { machine, keys: controls[machine], stereo };
 }
 
 export const elektronProcessor = `

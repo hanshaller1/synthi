@@ -2,6 +2,7 @@ import { choice, ctl, hz, pct, phase, signed, time } from "./elektron-controls";
 import type { ElektronControl } from "./elektron-controls";
 import { TECH_LEGACY_SAMPLE_COUNT, TECH_SAMPLES, TECH_SAMPLE_KINDS } from "./tech-kick-samples";
 import type { TechSampleDescriptor } from "./tech-kick-samples";
+import { TECH_HAMMERS, TECH_MATERIALS } from "./tech-kick-materials";
 import type { Patch } from "./model";
 
 /* Tech Kick: four layers (kick oscillator, struck material, one-shot sample,
@@ -32,24 +33,7 @@ export const TECH_SAMPLE_GROUPS = TECH_SAMPLE_KINDS.map((kind) =>
   [kind, TECH_SAMPLES.filter((sample) => sample.kind === kind).map(techSampleChoice)] as const);
 const mute = (label: string) => choice(label, ["Active", "Muted"]);
 
-/** Modal tables: base frequency, mode ratios, relative gains, T60 per mode
- * (seconds to −60 dB at size and damping 0) and the noise share of the
- * strike. The bases sit in the register of a kick body (75–430 Hz), so the
- * material thickens the kick instead of clicking above it. At most six modes. */
-export const TECH_MATERIALS = [
-  { name: "Holzblock", base: 255, ratios: [1, 2.42, 3.96, 5.84], gains: [1, .5, .26, .12], t60: [.16, .07, .036, .02], noise: .1 },
-  { name: "Hohlplastik", base: 170, ratios: [1, 1.62, 2.91, 4.73, 7.1], gains: [1, .34, .3, .16, .1], t60: [.26, .12, .065, .04, .026], noise: .25 },
-  { name: "Dunkles Metall", base: 108, ratios: [1, 1.47, 2.09, 2.83, 3.71, 5.24], gains: [1, .78, .6, .5, .36, .26], t60: [1.1, .8, .58, .4, .26, .17], noise: .15 },
-  { name: "Dünnes Blech", base: 430, ratios: [1, 1.034, 1.59, 1.655, 2.37, 2.49], gains: [.72, .7, .8, .72, .55, .5], t60: [.4, .38, .28, .26, .18, .16], noise: .8 },
-  // Membrane of a large drum: the Bessel ratios of a circular membrane.
-  { name: "Kessel", base: 74, ratios: [1, 1.59, 2.14, 2.3, 2.65, 2.92], gains: [1, .55, .4, .3, .22, .18], t60: [.5, .28, .2, .15, .12, .1], noise: .2 },
-  // Steel drum: a low shell mode with dense, long inharmonic partials.
-  { name: "Ölfass", base: 86, ratios: [1, 1.52, 2.37, 2.96, 3.84, 5.1], gains: [1, .72, .58, .46, .36, .3], t60: [.85, .6, .48, .38, .3, .22], noise: .3 },
-  // Concrete: a dense, heavily damped low knock with a dusty strike.
-  { name: "Beton", base: 118, ratios: [1, 1.7, 2.6, 3.4, 4.9], gains: [1, .62, .42, .26, .16], t60: [.09, .05, .034, .024, .017], noise: .45 },
-] as const;
-/** Most modes per material: sizes the resonator state of the voice. */
-export const TECH_MAX_MODES = 6;
+export { TECH_HAMMERS, TECH_HAMMER_MODES, TECH_MATERIALS, TECH_MAX_MODES } from "./tech-kick-materials";
 /** Material pitch relative to this kick frequency when it follows the kick. */
 export const TECH_MATERIAL_REFERENCE_HZ = 52;
 /** Unison voices beyond the center one, in pairs: detune as a share of the
@@ -65,14 +49,17 @@ export function techUnisonVoice(v: number, pairs: number) {
   return { detune: Math.sign(detune) * share, pan: Math.sign(pan) * share, delay };
 }
 /** Size moves all modes together (octaves per unit) and lengthens them a
- * little; damping shortens them, the upper modes more than the lower ones. */
-export const TECH_MATERIAL_SCALING = { sizePitch: -1.5, sizeDecay: .5, damping: -1.6, dampingTilt: -.25, hardnessTilt: 1.2 } as const;
+ * little; damping shortens them, the upper modes more than the lower ones
+ * (by ratio^(dampingTilt · damping)); hardness tilts their levels. */
+export const TECH_MATERIAL_SCALING = { sizePitch: -1.5, sizeDecay: .5, damping: -1.6, dampingTilt: -.6, hardnessTilt: .6 } as const;
+/** Reverberation added by the material's room at most, in seconds. */
+export const TECH_ROOM_SECONDS = .04;
 export function techMaterialModes(material: number, size: number, damping: number, hardness: number) {
   const table = TECH_MATERIALS[Math.max(0, Math.min(TECH_MATERIALS.length - 1, Math.round(material)))];
   const s = TECH_MATERIAL_SCALING;
   return table.ratios.map((ratio, k) => ({
     hz: table.base * ratio * 2 ** (s.sizePitch * size),
-    t60: table.t60[k] * 2 ** (s.damping * damping + s.dampingTilt * Math.max(0, damping) * k + s.sizeDecay * size),
+    t60: table.t60[k] * 2 ** (s.damping * damping + s.sizeDecay * size) * ratio ** (s.dampingTilt * Math.max(0, damping)),
     gain: table.gains[k] * ratio ** (s.hardnessTilt * (hardness - .5)),
   }));
 }
@@ -102,6 +89,9 @@ export const TK_CONTROLS = {
   tkSize: signed("Material size"),
   tkDamping: signed("Material damping"),
   tkHardness: pct("Strike hardness", .55),
+  tkMatHammer: choice("Hammer", TECH_HAMMERS.map(({ name }) => name), 1),
+  tkMatPosition: pct("Strike position", .3),
+  tkMatRoom: pct("Material room", .25),
   tkMatTune: ctl("Material tune", [-36, 24, 0], "st"),
   tkMatTrack: choice("Material pitch", ["Fixed", "Follows kick"]),
   tkMatGrit: pct("Material grit", 0),
@@ -174,7 +164,7 @@ export const TECH_KICK_MACHINE = {
   pages: [
     ["tkKickLevel", "tkMatLevel", "tkSampleLevel", "tkNoiseLevel", "tkDrive", "tkFocus", "tkTailDrive", "tkSubProtect", "tkOutput"],
     ["tkPitchMode", "tkFreq", "tkTune", "tkWave", "tkPunchDepth", "tkPunchTime", "tkDropDepth", "tkDropTime", "tkKickHold", "tkKickDecay", "tkKickSend"],
-    ["tkMaterial", "tkSize", "tkDamping", "tkHardness", "tkMatTune", "tkMatGrit", "tkMatSend"],
+    ["tkMaterial", "tkSize", "tkDamping", "tkHardness", "tkMatHammer", "tkMatPosition", "tkMatTune", "tkMatGrit", "tkMatRoom", "tkMatSend"],
     ["tkSample", "tkSampleStart", "tkSampleEnd", "tkSampleTune", "tkSampleFadeIn", "tkSampleFadeOut", "tkSampleHp", "tkSampleOffset", "tkSampleSend"],
     ["tkNoiseDelay", "tkNoiseAttack", "tkNoiseDecay", "tkNoiseFilter", "tkNoiseColor", "tkNoiseReso", "tkNoiseSend"],
     ["tkDriveType", "tkCrush", "tkDownsample", "tkRumble", "tkRumbleDecay", "tkRumbleTone", "tkRumbleDrive", "tkRumbleDuck"],
@@ -229,8 +219,10 @@ export function techKickLength(p: Patch, varies: (key: TechKickParam) => boolean
     const materials = varies("tkMaterial") ? TECH_MATERIALS.map((_, i) => i) : [Math.round(p.tkMaterial)];
     // Grit lifts the quiet end of the material decay like the drive does (+30 dB).
     const grit = 1 + 30 * high("tkMatGrit") / 60;
+    // The room and the steel hammer's ring add a few milliseconds.
+    const room = high("tkMatRoom") > 0 ? TECH_ROOM_SECONDS : 0;
     for (const material of materials)
-      for (const { t60 } of techMaterialModes(material, high("tkSize"), low("tkDamping"), .5)) length = Math.max(length, .005 + t60 * stretch * grit);
+      for (const { t60 } of techMaterialModes(material, high("tkSize"), low("tkDamping"), .5)) length = Math.max(length, .005 + room + t60 * stretch * grit);
   }
   if (sounds("Sample")) {
     const seconds = varies("tkSample")
@@ -270,7 +262,7 @@ export const TECH_DESIGNS: readonly Design[] = [
     tkNoiseLevel: .3, tkNoiseDecay: .006, tkDrive: .32, tkTailDrive: .22, tkSubProtect: .9, tkFocus: 1400, tkFocusGain: .25,
   }),
   design("Hohlplastik", "Hohler Resonanzkörper, ergänzt durch einen kurzen Sample-Anschlag.", {
-    tkKickDecay: .215, tkMatLevel: .5, tkMaterial: 1, tkHardness: .55, tkDamping: -.1, tkMatSend: .45,
+    tkKickDecay: .215, tkMatLevel: .42, tkMaterial: 1, tkHardness: .55, tkDamping: -.1, tkMatSend: .45,
     tkSampleLevel: .55, tkSample: 3, tkSampleOffset: .002, tkSampleEnd: .9, tkSampleFadeOut: .012, tkSampleHp: 180, tkSampleSend: .35,
     tkNoiseLevel: 0, tkDrive: .28, tkSubProtect: .8,
   }),
@@ -279,7 +271,7 @@ export const TECH_DESIGNS: readonly Design[] = [
     tkNoiseLevel: .3, tkNoiseDecay: .014, tkNoiseColor: 3800, tkDrive: .36, tkTailDrive: .3, tkFocus: 700, tkFocusGain: .3,
   }),
   design("Dünnes Blech", "Kurzer Blechklang mit kräftigem Anschlag aus dem Sample-Layer.", {
-    tkKickDecay: .18, tkMatLevel: .4, tkMaterial: 3, tkHardness: .8, tkDamping: .55, tkMatSend: .55,
+    tkKickDecay: .18, tkMatLevel: .33, tkMaterial: 3, tkHardness: .8, tkDamping: .55, tkMatSend: .55,
     tkSampleLevel: .7, tkSample: 7, tkSampleSend: .4, tkSampleHp: 400,
     tkNoiseLevel: .3, tkNoiseFilter: 1, tkNoiseColor: 6500, tkNoiseReso: .25, tkNoiseDelay: .004, tkNoiseAttack: .002, tkNoiseDecay: .04,
     tkDrive: .34, tkFocus: 2600, tkFocusGain: .3, tkClip: .25,
@@ -327,6 +319,17 @@ export const TECH_DESIGNS: readonly Design[] = [
     tkNoiseLevel: .2, tkNoiseDecay: .012,
     tkDrive: .4, tkTailDrive: .45, tkFocus: 500, tkFocusGain: .35, tkPostFilter: 9000,
     tkRumble: .45, tkRumbleDecay: .8, tkRumbleTone: 200, tkRumbleDrive: .5, tkRumbleDuck: .8,
+  }),
+  design("Schmiede", "Stahlhammer auf einem Stahlträger über einem kurzen, harten Kick.", {
+    tkFreq: 52, tkKickDecay: .22, tkPunchDepth: 40, tkKickSend: .55,
+    tkMatLevel: .5, tkMaterial: 9, tkMatHammer: 2, tkHardness: .75, tkMatPosition: .22, tkDamping: .3, tkMatRoom: .35, tkMatSend: .45,
+    tkNoiseLevel: 0, tkDrive: .38, tkTailDrive: .3, tkFocus: 1200, tkFocusGain: .3, tkPostFilter: 12000,
+  }),
+  design("Sandsack", "Dumpfer Faustschlag in einen Sandsack: viel Körper, kaum Höhen.", {
+    tkFreq: 50, tkKickDecay: .26, tkPunchDepth: 30, tkKickSend: .5,
+    tkMatLevel: .6, tkMaterial: 14, tkMatHammer: 0, tkHardness: .5, tkMatRoom: .3, tkMatSend: .6,
+    tkNoiseLevel: .15, tkNoiseFilter: 0, tkNoiseColor: 900, tkNoiseDecay: .02,
+    tkDriveType: 1, tkDrive: .42, tkTailDrive: .4, tkFocus: 220, tkFocusGain: .4, tkPostFilter: 7000,
   }),
 ];
 /** Mixer state and the retrigger mode belong to the track, not to a design. */
