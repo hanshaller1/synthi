@@ -9,8 +9,9 @@ import {
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption, MiDisplay, miCaption,
 } from "./machine-displays";
 import { MI_FAMILIES } from "./mi-config";
-import { RiserDisplay, riserCaption } from "./machine-displays";
+import { AcousticDisplay, RiserDisplay, acousticCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
+import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
 import { Select } from "./components";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
@@ -18,7 +19,7 @@ import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
 type Props = TechKickProps;
-export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "plaits" | "braids" | "rings";
+export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "acoustic" | "plaits" | "braids" | "rings";
 
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
@@ -57,6 +58,8 @@ function slots(props: Props): Slot[] {
     }
     case "riser": return [{ label: "Gemeinsamer Verlauf: Lautstärke, Tonhöhe und Filter über die Länge", caption: riserCaption(p, props.tempo),
       display: <RiserDisplay patch={p} tempo={props.tempo} />, selector: machine("rsMode", "Modus", <RiserDesignSelect props={props} />) }];
+    case "acoustic": return [{ label: "Druckverlauf des Spielers und Vibrato über einen gehaltenen Ton", caption: acousticCaption(p),
+      display: <AcousticDisplay patch={p} tempo={props.tempo} />, selector: machine("acModel", "Modell", <AcousticDesignSelect props={props} />) }];
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
@@ -74,6 +77,25 @@ function RiserDesignSelect({ props }: { props: Props }) {
     }}>
     {current < 0 && <option value={-1}>Eigener Entwurf</option>}
     {RISER_DESIGNS.map((design, index) => <option key={design.name} value={index} title={design.description}>{design.name}</option>)}
+  </Select>;
+}
+
+/** Sound designs of the Acoustic Instruments, grouped by family. */
+function AcousticDesignSelect({ props }: { props: Props }) {
+  const current = matchingAcousticDesign(props.patch);
+  const groups = [...new Set(ACOUSTIC_DESIGNS.map((design) => design.group))];
+  return <Select label="Klangentwurf" value={current} onChange={(value) => {
+      const index = +value;
+      if (index < 0 || !props.onPatch) return;
+      props.onCheckpoint();
+      // As the factory presets: the design opens the track's envelope too.
+      props.onPatch({ ...ACOUSTIC_VOICE, ...acousticDesignValues(index) });
+    }}>
+    {current < 0 && <option value={-1}>Eigener Entwurf</option>}
+    {groups.map((group) => <optgroup key={group} label={group}>
+      {ACOUSTIC_DESIGNS.map((design, index) => design.group === group
+        && <option key={design.name} value={index} title={design.description}>{design.name}</option>)}
+    </optgroup>)}
   </Select>;
 }
 

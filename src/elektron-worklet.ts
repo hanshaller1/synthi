@@ -5,6 +5,7 @@ import { elektronDigitoneDsp } from "./elektron-digitone-dsp";
 import { elektronUtilityDsp } from "./elektron-utility-dsp";
 import { techKickDsp } from "./tech-kick-dsp";
 import { riserDsp } from "./riser-dsp";
+import { acousticDsp } from "./acoustic-dsp";
 import { MI_RESOURCES } from "./mi-resources";
 import { MI_LICENSE, createMiCore } from "./mi-core";
 import { createMiPlaits } from "./mi-plaits";
@@ -20,9 +21,11 @@ const banks = controls.map((keys) => keys.map((name) => {
 }));
 export function elektronProcessorOptions(patch: Patch) {
   const machine = elektronMachineIndex(patch);
-  // A Tech Kick plays in stereo only with unison voices; without them the
-  // voice stays mono and its chain processes one channel.
-  const stereo = ELEKTRON_MACHINES[machine].stereo && (patch.engine !== "techKick" || patch.tkMatVoices >= .5 || patch.tkSampleVoices >= .5);
+  // A Tech Kick plays in stereo only with unison voices, Acoustic Instruments
+  // only with an ensemble; without them the voice stays mono and its chain
+  // processes one channel.
+  const stereo = ELEKTRON_MACHINES[machine].stereo && (patch.engine !== "techKick" || patch.tkMatVoices >= .5 || patch.tkSampleVoices >= .5)
+    && (patch.engine !== "acoustic" || patch.acEnsemble >= .5);
   return { machine, keys: controls[machine], stereo };
 }
 
@@ -77,6 +80,7 @@ ${elektronUtilityDsp}
 ${elektronDigitoneDsp}
 ${techKickDsp}
 ${riserDsp}
+${acousticDsp}
 
 // Plaits, Braids and Rings (mi-*.ts): each voice renders its module at the
 // module's sample rate (see mi-host.ts).
@@ -141,6 +145,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data === "dispose") {
         this.disposed = true;
+        this.dsp.dispose?.call(this);
         this.port.close();
       } else if (data?.dropTwin) elTwinCache.delete(data.dropTwin);
     };
@@ -195,7 +200,12 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     this.left = left;
     const active = parameters.active;
     const gate = parameters.gate;
-    if (active.length === 1 && active[0] === 0) return !this.frames;
+    if (active.length === 1 && active[0] === 0) {
+      if (!this.frames) return true;
+      // Stopped: pooled buffers go back before the processor is dropped.
+      this.dsp.dispose?.call(this);
+      return false;
+    }
     for (let i = 0; i < left.length; i++) {
       if (!active[active.length === 1 ? 0 : i]) continue;
       const time = this.frames * drumSeconds;
@@ -235,7 +245,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
 // One DSP per entry of ELEKTRON_MACHINE_LIST, in the same order as the descriptors.
 const elMachines = ${JSON.stringify(ELEKTRON_MACHINE_LIST.map(({ engine, index }) => [engine, index]))}
   .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index]
-    : engine === "techKick" ? elTech : engine === "riser" ? elRiser : engine === "plaits" || engine === "braids" || engine === "rings" ? elMutable(engine, index)
+    : engine === "techKick" ? elTech : engine === "riser" ? elRiser : engine === "acoustic" ? elAcoustic : engine === "plaits" || engine === "braids" || engine === "rings" ? elMutable(engine, index)
     : elDigitone[engine]);
 for (let machine = 0; machine < elektronDescriptors.length; machine++) {
   class PhaseElektronMachine extends PhaseElektronVoice {

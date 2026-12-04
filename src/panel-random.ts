@@ -32,6 +32,8 @@ const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickM
   "tkSample", "tkKickMute", "tkMatMute", "tkSampleMute", "tkNoiseMute", "tkSolo", "tkChoke",
   // Siren & Riser: the retrigger mode.
   "rsRetrigger",
+  // Acoustic Instruments: the instrument model.
+  "acModel",
   // Plaits, Braids, Rings: the machine and the Rings polyphony (voice layout).
   "plMachine", "brMachine", "rgMachine", "rgPoly"]);
 const WHOLE = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, "unison", "wavetable", "harmonics", "spectralPeak",

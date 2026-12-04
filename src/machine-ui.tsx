@@ -70,6 +70,8 @@ export function controlFormat(id: Param): (v: number) => string {
     case "twDecay1": case "twDecay2": return (v) => v >= def.range[1] ? "∞" : formatTime(v);
     case "tkSampleHp": return (v) => v <= 20.01 ? "Off" : formatHz(v);
     case "rsFilterRange": return (v) => signed(`${v.toFixed(1)} oct`, v);
+    case "acVibRate": return (v) => `${v.toFixed(1)} Hz`;
+    case "acLip": return (v) => signed(`${(v * 12).toFixed(1)} st`, v);
     case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(holdTime(v));
     case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
     case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;

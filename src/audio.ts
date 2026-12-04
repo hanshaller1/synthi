@@ -609,8 +609,9 @@ export class SynthEngine {
     this.project = project;
     if (this.tempo !== project.tempo) {
       // Voices that count in beats follow the new tempo: a Siren & Riser
-      // still reaches its peak on the bar line it was started for.
-      for (const voice of this.voices) if (voice.patch.engine === "tonal" && voice.patch.tonalMachine === 4 || voice.patch.engine === "riser") {
+      // still reaches its peak on the bar line it was started for, an
+      // Acoustic Instruments tremolo keeps its note values.
+      for (const voice of this.voices) if (voice.patch.engine === "tonal" && voice.patch.tonalMachine === 4 || voice.patch.engine === "riser" || voice.patch.engine === "acoustic") {
         for (const source of voice.sources) if (source instanceof EngineSource)
           source.setTempo(project.tempo, this.context.currentTime);
       }

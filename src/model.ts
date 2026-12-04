@@ -10,6 +10,7 @@ import { ELEKTRON_PARAMS, ELEKTRON_TARGETS, makeElektronSoundBank } from "./elek
 import { makeHatSoundBank, makeKickSoundBank, makeSnareSoundBank, makeSoundBank } from "./factory-presets";
 import { makeTechKickSoundBank } from "./tech-kick";
 import { makeRiserSoundBank } from "./riser";
+import { makeAcousticSoundBank } from "./acoustic";
 import { makeMiSoundBank } from "./mi-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
@@ -39,6 +40,7 @@ export type Engine =
   | "dnTone"
   | "techKick"
   | "riser"
+  | "acoustic"
   | "plaits"
   | "braids"
   | "rings";
@@ -828,6 +830,7 @@ export const ENGINES: {
   { id: "rings", label: "Rings", short: "RINGS", description: "Resonator mit internem Exciter: Modal-Resonator, inharmonische und mitschwingende Saiten, Karplusverb." },
   { id: "techKick", label: "Tech Kick", short: "TECH KICK", description: "Kick aus vier Layern – Kick, Material, Sample und Noise – mit gemeinsamer Verzerrung und phasenstabilem Sub." },
   { id: "riser", label: "Siren & Riser", short: "RISER FX", description: "Riser, Fall, Sirenen und Alarme: ein gemeinsamer Verlauf in Takten steuert Tonhöhe, Lautstärke, Filter und Breite – mit Unison-Stack, Noise, Pulsieren und Verzerrung." },
+  { id: "acoustic", label: "Acoustic Instruments", short: "ACOUSTIC", description: "Physikalisch modellierte Streicher und Bläser – Bogen, Rohrblatt, Luftstrahl und Lippen – dazu gestrichenes Metall und Glas sowie präparierte Saiten, mit Korpus, Vibrato und Ensemble." },
   {
     id: "kicks",
     label: "LKTRN Kicks",
@@ -1152,6 +1155,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   ...makeElektronSoundBank(makePatch),
   ...makeTechKickSoundBank(makePatch),
   ...makeRiserSoundBank(makePatch),
+  ...makeAcousticSoundBank(makePatch),
   ...makeMiSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({

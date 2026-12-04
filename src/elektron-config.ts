@@ -3,13 +3,14 @@ import { DN_CONTROLS, DN_MACHINES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { TECH_KICK_MACHINE, TK_CONTROLS, randomizeTechKick, techKickLength } from "./tech-kick";
 import { RISER_MACHINE, RS_CONTROLS, randomizeRiser, riserLength } from "./riser";
+import { ACOUSTIC_MACHINE, AC_CONTROLS, acousticPlayers, randomizeAcoustic } from "./acoustic";
 import { MI_CONTROLS, MI_FAMILIES, isMiEngine, miMaxUnison, miVoiceCost } from "./mi-config";
 import type { MiEngine } from "./mi-config";
 import type { Engine, Numbers, Patch } from "./model";
 
-export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS, ...TK_CONTROLS, ...RS_CONTROLS, ...MI_CONTROLS };
+export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS, ...TK_CONTROLS, ...RS_CONTROLS, ...AC_CONTROLS, ...MI_CONTROLS };
 export type ElektronParam = keyof typeof ELEKTRON_CONTROLS;
-export type ElektronEngine = "tonal" | "utility" | keyof typeof DN_MACHINES | "techKick" | "riser" | MiEngine;
+export type ElektronEngine = "tonal" | "utility" | keyof typeof DN_MACHINES | "techKick" | "riser" | "acoustic" | MiEngine;
 /** Every Elektron machine in one list. A patch stores its engine and, for
  * Tonal and Utility, the machine's position within that family, so a new
  * machine goes at the end of its family (or gets an engine of its own). The
@@ -22,6 +23,7 @@ export const ELEKTRON_MACHINE_LIST = [
     .map((engine) => ({ engine: engine as ElektronEngine, index: 0, machine: DN_MACHINES[engine] })),
   { engine: "techKick" as ElektronEngine, index: 0, machine: TECH_KICK_MACHINE },
   { engine: "riser" as ElektronEngine, index: 0, machine: RISER_MACHINE },
+  { engine: "acoustic" as ElektronEngine, index: 0, machine: ACOUSTIC_MACHINE },
   // Plaits, Braids and Rings: one family each, machines in module order.
   ...(Object.keys(MI_FAMILIES) as MiEngine[]).flatMap((engine) =>
     MI_FAMILIES[engine].machines.map((machine, index) => ({ engine: engine as ElektronEngine, index, machine }))),
@@ -30,7 +32,7 @@ export const ELEKTRON_MACHINES = ELEKTRON_MACHINE_LIST.map(({ machine }) => mach
 const paramKeys = Object.keys(ELEKTRON_CONTROLS) as ElektronParam[];
 export const isElektronParameter = (id: string): id is ElektronParam => Object.hasOwn(ELEKTRON_CONTROLS, id);
 export const isElektronEngine = (id: Engine): id is ElektronEngine =>
-  id === "tonal" || id === "utility" || id === "techKick" || id === "riser" || Object.hasOwn(DN_MACHINES, id) || isMiEngine(id);
+  id === "tonal" || id === "utility" || id === "techKick" || id === "riser" || id === "acoustic" || Object.hasOwn(DN_MACHINES, id) || isMiEngine(id);
 /** The control that selects the machine of a family with several machines. */
 export const familySelect = (engine: Engine): ElektronParam | undefined => engine === "tonal" ? "tonalMachine"
   : engine === "utility" ? "utilityMachine" : isMiEngine(engine) ? MI_FAMILIES[engine].select : undefined;
@@ -63,17 +65,19 @@ export const maxElektronUnison = (p: Patch) => isMiEngine(p.engine) ? miMaxUniso
 /** Unison layers a voice plays. */
 export const elektronUnison = (p: Patch) => hasElektronVoiceExtras(p) ? Math.min(Math.round(p.unison), maxElektronUnison(p)) : 1;
 /** What a voice costs against the shared machine layer budget: its layers,
- * weighted by the model's CPU load for Plaits and Rings. */
-export const elektronLayerCost = (p: Patch) =>
-  elektronUnison(p) * (isMiEngine(p.engine) ? miVoiceCost(p.engine, familyIndex(p), Math.round(p.rgPoly)) : 1);
+ * weighted by the model's CPU load for Plaits and Rings; an Acoustic
+ * Instruments voice counts its ensemble players, by their measured load
+ * (a player costs about two Tonal layers, one of bowed metal four). */
+export const elektronLayerCost = (p: Patch) => p.engine === "acoustic" ? acousticPlayers(p) * (Math.round(p.acModel) === 4 ? 4 : 2)
+  : elektronUnison(p) * (isMiEngine(p.engine) ? miVoiceCost(p.engine, familyIndex(p), Math.round(p.rgPoly)) : 1);
 
 /** Noise, unison and drift of the voice block. Tech Kick leaves them out:
  * it has its own noise layer, and unison would smear its phase-locked sub. */
-export const hasElektronVoiceExtras = (p: Patch) => p.engine === "techKick" || p.engine === "riser" ? false
+export const hasElektronVoiceExtras = (p: Patch) => p.engine === "techKick" || p.engine === "riser" || p.engine === "acoustic" ? false
   : p.engine !== "utility" || p.utilityMachine === 0;
 export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numbers>) {
   const engine = p.engine;
-  if ((engine === "techKick" || engine === "riser" || engine === "utility" && (locks?.utilityMachine ?? p.utilityMachine) !== 0)
+  if ((engine === "techKick" || engine === "riser" || engine === "acoustic" || engine === "utility" && (locks?.utilityMachine ?? p.utilityMachine) !== 0)
     && ["noise", "noiseColor", "unison", "unisonDetune", "unisonWidth"].includes(id)) return false;
   if (!isElektronParameter(id)) return true;
   if (!isElektronEngine(engine)) return false;
@@ -141,6 +145,7 @@ export function elektronOneShot(p: Patch, maxForLive = false, tempo = 120): numb
 export function randomizeElektronPatch(p: Patch): Partial<Patch> {
   if (p.engine === "techKick") return randomizeTechKick(p);
   if (p.engine === "riser") return randomizeRiser(p);
+  if (p.engine === "acoustic") return randomizeAcoustic(p);
   const result: Partial<Patch> = {};
   const machine = elektronMachine(p);
   for (const id of keysFor(machine)) {
@@ -158,8 +163,9 @@ export function randomizeElektronPatch(p: Patch): Partial<Patch> {
 }
 
 export function makeElektronSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
-  // Tech Kick, Siren & Riser, Plaits, Braids and Rings have banks of their own (tech-kick.ts, riser.ts, mi-presets.ts).
-  return ELEKTRON_MACHINE_LIST.filter(({ engine }) => engine !== "techKick" && engine !== "riser" && !isMiEngine(engine)).map(({ engine, index, machine: { name } }) => make({
+  // Tech Kick, Siren & Riser, Acoustic Instruments, Plaits, Braids and Rings
+  // have banks of their own (tech-kick.ts, riser.ts, acoustic.ts, mi-presets.ts).
+  return ELEKTRON_MACHINE_LIST.filter(({ engine }) => engine !== "techKick" && engine !== "riser" && engine !== "acoustic" && !isMiEngine(engine)).map(({ engine, index, machine: { name } }) => make({
     name,
     engine,
     tonalMachine: engine === "tonal" ? index : 0,

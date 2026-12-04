@@ -12,6 +12,7 @@ import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { BRAIDS_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
 import { MI_LPC_WORDS } from "./mi-resources";
 import { renderMiPreview } from "./mi-preview";
+import { ACOUSTIC_ARTICULATIONS, ACOUSTIC_BODIES, ACOUSTIC_MATERIALS, ACOUSTIC_MODELS, ACOUSTIC_PREPARATIONS, ACOUSTIC_TREMOLO, acousticPlayers } from "./acoustic";
 import { BEATS_PER_BAR, RISER_BARS, RISER_MODES, RISER_PULSES, RISER_RATES, riserCurve, riserGate, riserPulse, riserSeconds } from "./riser";
 import type { Patch } from "./model";
 
@@ -736,4 +737,55 @@ export function riserCaption(p: Patch, tempo = 120) {
   const length = p.rsSync >= .5 ? `${seconds.toFixed(1)} s`
     : `${RISER_BARS[Math.round(p.rsLength)]} ${RISER_BARS[Math.round(p.rsLength)] === 1 ? "TAKT" : "TAKTE"} · ${seconds.toFixed(1)} s`;
   return `${mode.toUpperCase()} · ${length} · ${p.rsRange > 0 ? "+" : ""}${Math.round(p.rsRange)} st`;
+}
+
+/* ------------------------------------------------------- acoustic instruments */
+/** The player's pressure over a held note (bow, breath or e-bow), or the ring
+ * of a strike, with the vibrato as the pitch line: the same envelope rules as
+ * the voice (acoustic-dsp.ts), drawn over 2.4 s with the note released at 1.7 s. */
+export function AcousticDisplay({ patch: p, tempo = 120 }: { patch: Patch; tempo?: number }) {
+  const model = useMemo(() => {
+    const seconds = 2.4, off = 1.7, n = 480, artic = Math.round(p.acArtic), kind = Math.round(p.acModel);
+    const attack = Math.max(.002, p.acAttack), release = Math.max(.005, p.acRelease);
+    const strokes = (ACOUSTIC_TREMOLO[Math.round(p.acTremRate)] ?? 4) * tempo / 60;
+    // Ring after a strike or after the bow: the decay control, metal longer.
+    const ring = kind === 4 ? 9 * 2 ** (6 * (p.acDecay - .5)) : .4 * 2 ** (6 * p.acDecay);
+    const env: Point[] = [], pitch: Point[] = [];
+    let e = 0, level = 0;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n * seconds, dt = seconds / n, x = i / n * W;
+      const gate = t < off;
+      if (artic >= 3) level = Math.exp(-6.9 * t / ring);
+      else {
+        const target = gate && !(artic === 2 && t > .09 + Math.min(attack, .02)) ? 1 : 0;
+        const tau = target > e ? (artic === 2 ? Math.min(attack, .02) : attack) / 3 : release / 3;
+        e += (1 - Math.exp(-dt / tau)) * (target - e);
+        const pulse = artic === 1 ? Math.sin(Math.PI * fract(t * strokes)) ** .35 : 1;
+        // After the player stops, the instrument rings on (a winds' tube briefly).
+        const tail = kind >= 1 && kind <= 3 ? .02 : kind === 4 ? ring : artic === 2 || !gate ? .25 : ring;
+        level = Math.max(e * pulse, level * Math.exp(-6.9 * dt / tail));
+      }
+      env.push([x, H - 4 - clamp(level) * (H - 12)]);
+      const fade = p.acVibDelay > 0 ? Math.min(1, t / p.acVibDelay) : 1;
+      const cents = p.acVibrato * fade * fade * Math.sin(TAU * p.acVibRate * t);
+      pitch.push([x, H / 2 - clamp(cents / 100, -1, 1) * (H / 2 - 8)]);
+    }
+    return { env, pitch, off: off / seconds * W };
+  }, [p, tempo]);
+  return <><span className="display-legend"><i className="body" />{Math.round(p.acArtic) >= 3 ? "RING" : "PRESSURE"} <i className="pitch" />VIBRATO</span>
+    <Plot>
+      <line className="plot-axis" x1={model.off} x2={model.off} y1={4} y2={H - 4} />
+      <g className="plot-body"><path className="plot-fill" d={area(model.env)} /><path className="plot-line" d={line(model.env)} /></g>
+      {p.acVibrato > 0 && <path className="plot-pitch" d={line(model.pitch)} />}
+    </Plot></>;
+}
+export function acousticCaption(p: Patch) {
+  const model = Math.round(p.acModel);
+  const part = model === 1 ? (Math.round(p.acBore) >= 1 ? "Conical" : "Cylindrical")
+    : model === 4 ? ACOUSTIC_MATERIALS[Math.round(p.acMaterial)]
+    : model === 5 ? ACOUSTIC_PREPARATIONS[Math.round(p.acPrep)]
+    : ACOUSTIC_BODIES[Math.round(p.acBody)];
+  const players = acousticPlayers(p);
+  return [ACOUSTIC_MODELS[model] ?? "", part ?? "", ACOUSTIC_ARTICULATIONS[Math.round(p.acArtic)] ?? "", players > 1 ? `${players} players` : "Solo"]
+    .join(" · ").toUpperCase();
 }

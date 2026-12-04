@@ -251,6 +251,58 @@ export const RISER_SPEC: MachineSpec = {
   ],
 };
 
+/* Acoustic Instruments: column 01 holds what the player does with the
+   chosen model (pressure, bow or breath, its tone and vibrato); the tabs the
+   articulation, the instrument's own parts (bore, material, preparation),
+   body and ensemble, and the output. Only the controls the model uses are
+   shown, each once. */
+function acousticSpec(p: Patch): MachineSpec {
+  const model = Math.round(p.acModel);
+  const conical = Math.round(p.acBore) >= 1;
+  const layouts: readonly (readonly Cell[])[] = [
+    [
+      ["acPressure", "Force", "Bow force"], ["acSpeed", "Speed", "Bow speed"], ["acPosition", "Bow pos", "Bow position"], ["acBright", "Bright"],
+      ["acDecay", "Ring", "Decay after the bow"], ["acNoise", "Rosin"], ["acVibrato", "Vibrato"], ["acBodyMix", "Body"],
+    ],
+    [
+      ["acPressure", "Breath"], ["acReed", "Reed", "Reed stiffness"], ["acBright", "Bright"], ["acNoise", "Air"], ["acGrowl", "Growl"],
+      ["acVibrato", "Vibrato"], ...(conical ? [["acPosition", "Mouth", "Mouthpiece position"] as Cell] : []), ["acDrive", "Drive"],
+    ],
+    [
+      ["acPressure", "Breath"], ["acJet", "Jet", "Jet length / overblow"], ["acBright", "Bright"], ["acNoise", "Air"],
+      ["acGrowl", "Flutter", "Flutter tongue"], ["acVibrato", "Vibrato"], ["acDrive", "Drive"],
+    ],
+    [
+      ["acPressure", "Breath"], ["acLip", "Lip", "Lip tension"], ["acMute", "Mute"], ["acBright", "Bell", "Bell brightness"],
+      ["acNoise", "Air"], ["acGrowl", "Growl"], ["acVibrato", "Vibrato"], ["acDrive", "Drive"],
+    ],
+    [
+      ["acPressure", "Force", "Bow force"], ["acSpeed", "Speed", "Bow speed"], ["acPosition", "Contact", "Contact point"], ["acBright", "Bright"],
+      ["acDecay", "Ring", "Ring time"], ["acNoise", "Scrape"], ["acVibrato", Math.round(p.acMaterial) === 8 ? "Wobble" : "Vibrato"], ["acDrive", "Drive"],
+    ],
+    [
+      ["acPressure", "Force", "Hammer / e-bow force"], ["acPosition", "Strike", "Strike position"], ["acPrepAmount", "Amount", "Preparation amount"],
+      ["acPrepPos", "Prep pos", "Preparation position"], ["acBright", "Bright"], ["acDecay", "Ring"], ["acBodyMix", "Body"], ["acDrive", "Drive"],
+    ],
+  ];
+  const primary = layouts[model] ?? [];
+  const shown = new Set(primary.map((cell) => typeof cell === "string" ? cell : cell[0]));
+  const rest = (cells: readonly Cell[]) => cells.filter((cell) => !shown.has(typeof cell === "string" ? cell : cell[0]));
+  const instrument: Cell[] = model === 1 ? [["acBore", "Bore"]] : model === 4 ? [["acMaterial", "Material"]] : model === 5 ? [["acPrep", "Object", "Preparation"]] : [];
+  return {
+    tabs: true,
+    primary,
+    sections: [
+      sec("Play", { title: "Articulation", cells: [["acArtic", "Mode"], ["acTremRate", "Tremolo"], ["acVelocity", "Velocity"], ...instrument] },
+        { title: "Envelope", cells: [["acAttack", "Attack"], ["acRelease", "Release"]] }),
+      sec("Vibrato", { title: model === 4 && Math.round(p.acMaterial) === 8 ? "Wobble" : "Vibrato", cells: [["acVibRate", "Rate"], ["acVibDelay", "Delay"]] }),
+      sec("Body", { title: "Body", cells: rest([["acBody", "Type"], ["acBodyMix", "Mix"], ["acBodySize", "Size"]]) },
+        { title: "Ensemble", cells: [["acEnsemble", "Players"], ["acDetune", "Detune"], ["acWidth", "Width"]] }),
+      sec("Out", { title: "Drive", cells: rest([["acDrive", "Drive"], ["acDriveType", "Type"], ["acLevel", "Level"]]) }),
+    ],
+  };
+}
+
 /* Plaits, Braids and Rings: column 01 holds the module's own controls and
    the output mix, column 02 the character controls of the machine. Controls
    of another algorithm or mode stay hidden (speech algorithm, excitation
@@ -353,6 +405,7 @@ export function machineSpec(p: Patch): MachineSpec {
     case "dnSwarmer": case "dnWavetone": case "dnDrum": case "dnTone": return DN_SPECS[p.engine];
     case "techKick": return TECH_KICK_SPEC;
     case "riser": return RISER_SPEC;
+    case "acoustic": return acousticSpec(p);
     case "plaits": return plaitsSpec(p);
     case "braids": return braidsSpec(p);
     case "rings": return ringsSpec(p);
@@ -372,6 +425,7 @@ export function machineSelectors(p: Patch): readonly Param[] {
     case "dnDrum": return ["ddAlgorithm", "ddTransient"];
     case "dnTone": return ["dtAlgorithm"];
     case "riser": return ["rsMode"];
+    case "acoustic": return ["acModel"];
     default: return isMiEngine(p.engine) ? [MI_FAMILIES[p.engine].select] : [];
   }
 }
