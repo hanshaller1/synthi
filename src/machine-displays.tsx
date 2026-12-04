@@ -12,6 +12,7 @@ import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { BRAIDS_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
 import { MI_LPC_WORDS } from "./mi-resources";
 import { renderMiPreview } from "./mi-preview";
+import { BEATS_PER_BAR, RISER_BARS, RISER_MODES, RISER_PULSES, RISER_RATES, riserCurve, riserGate, riserPulse, riserSeconds } from "./riser";
 import type { Patch } from "./model";
 
 /* Schematic displays for the LKTRN and DN II machines. They are computed from
@@ -692,4 +693,47 @@ export function miCaption(p: Patch) {
     }
     default: return "";
   }
+}
+
+/* ------------------------------------------------------- siren & riser */
+/** The shared curve over the sound's length at the project tempo: volume
+ * (with gate and pulse), pitch and filter, with a tick on every bar. */
+export function RiserDisplay({ patch: p, tempo = 120 }: { patch: Patch; tempo?: number }) {
+  const model = useMemo(() => {
+    const seconds = riserSeconds(p, tempo), beatsPerSecond = tempo / 60, n = 720;
+    const mode = Math.round(p.rsMode), pulseShape = Math.round(p.rsPulseShape);
+    const rate = RISER_RATES[Math.round(p.rsRate)] ?? 1, pulseRate = RISER_PULSES[Math.round(p.rsPulseRate)] ?? 4;
+    const low = Math.min(0, p.rsRange), high = Math.max(0, p.rsRange, 1e-6);
+    let cycle = 0, pulse = 0;
+    const amp: Point[] = [], pitch: Point[] = [], filter: Point[] = [];
+    for (let i = 0; i <= n; i++) {
+      const x = i / n, dt = seconds / n;
+      const c = riserCurve(mode, x, cycle, p.rsShape);
+      const level = (1 - p.rsAmpCurve * (1 - c)) * riserGate(mode, cycle) * riserPulse(pulseShape, pulse, p.rsPulseDepth);
+      const px = x * W;
+      amp.push([px, H - 4 - clamp(level) * (H - 12)]);
+      pitch.push([px, H - 6 - clamp((p.rsRange * c - low) / (high - low)) * (H - 16)]);
+      const cutoff = clamp(p.rsCutoff * 2 ** (p.rsFilterRange * c), 20, 20000);
+      filter.push([px, H - 6 - clamp(Math.log(cutoff / 20) / Math.log(1000)) * (H - 16)]);
+      cycle += rate * 2 ** (2 * p.rsAccel * x) * beatsPerSecond * dt;
+      pulse += pulseRate * 2 ** (2 * p.rsPulseAccel * c) * beatsPerSecond * dt;
+    }
+    const bars = seconds * beatsPerSecond / BEATS_PER_BAR;
+    const ticks = bars <= 64 ? Array.from({ length: Math.floor(bars) + 1 }, (_, i) => i / bars * W).filter((x) => x > 0 && x < W) : [];
+    return { amp, pitch, filter, ticks };
+  }, [p, tempo]);
+  return <><span className="display-legend"><i className="body" />AMP <i className="pitch" />PITCH <i className="noise" />FILTER</span>
+    <Plot>
+      {model.ticks.map((x) => <line key={x} className="plot-axis" x1={x} x2={x} y1={4} y2={H - 4} />)}
+      <g className="plot-body"><path className="plot-fill" d={area(model.amp)} /><path className="plot-line" d={line(model.amp)} /></g>
+      <path className="plot-ghost" d={line(model.filter)} />
+      <path className="plot-pitch" d={line(model.pitch)} />
+    </Plot></>;
+}
+export function riserCaption(p: Patch, tempo = 120) {
+  const mode = RISER_MODES[Math.round(p.rsMode)] ?? "Riser";
+  const seconds = riserSeconds(p, tempo);
+  const length = p.rsSync >= .5 ? `${seconds.toFixed(1)} s`
+    : `${RISER_BARS[Math.round(p.rsLength)]} ${RISER_BARS[Math.round(p.rsLength)] === 1 ? "TAKT" : "TAKTE"} · ${seconds.toFixed(1)} s`;
+  return `${mode.toUpperCase()} · ${length} · ${p.rsRange > 0 ? "+" : ""}${Math.round(p.rsRange)} st`;
 }

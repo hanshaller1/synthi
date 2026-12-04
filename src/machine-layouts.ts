@@ -231,6 +231,26 @@ export const TECH_KICK_SPEC: MachineSpec = {
 };
 export const TECH_SAMPLE_SECTION: Readonly<Record<string, Param>> = { Sample: "tkSample" };
 
+/* Siren & Riser: column 01 holds what the shared curve does (length, pitch,
+   curve, rate, filter and volume range, width), the Character tabs the
+   sound source, filter and noise, the pulse and drive and timing. The mode
+   menu sits under the display (machineSelectors). */
+export const RISER_SPEC: MachineSpec = {
+  tabs: true,
+  primary: [["rsLength", "Length"], ["rsTune", "Tune"], ["rsRange", "Range"], ["rsShape", "Curve"],
+    ["rsRate", "Rate"], ["rsFilterRange", "Filter"], ["rsAmpCurve", "Volume"], ["rsWidth", "Width"]],
+  sections: [
+    sec("Osc", { title: "Oscillator", cells: [["rsWave", "Wave"], ["rsTimbre", "Timbre"], ["rsTimbreCurve", "Timbre ↗"], ["rsOsc", "Level"]] },
+      { title: "Stack", cells: [["rsVoices", "Unison"], ["rsDetune", "Detune"], ["rsWidthCurve", "Width ↗"], ["rsSub", "Sub"]] }),
+    sec("Filter", { title: "Filter", cells: [["rsFilterType", "Type"], ["rsCutoff", "Cutoff"], ["rsReso", "Reso"]] },
+      { title: "Noise", cells: [["rsNoise", "Level"], ["rsNoiseColor", "Color"]] }),
+    sec("Pulse", { title: "Pulse", cells: [["rsPulseRate", "Rate"], ["rsPulseDepth", "Depth"], ["rsPulseShape", "Shape"], ["rsPulseAccel", "Accel"]] },
+      { title: "Drive", cells: [["rsDrive", "Drive"], ["rsDriveType", "Type"]] }),
+    sec("Time", { title: "Length", cells: [["rsSync", "Mode"], ["rsSeconds", "Seconds"], ["rsAccel", "Rate accel"]] },
+      { title: "Amp", cells: [["rsAttack", "Attack"], ["rsRelease", "Release"], ["rsLevel", "Level"], ["rsRetrigger", "Retrigger"]] }),
+  ],
+};
+
 /* Plaits, Braids and Rings: column 01 holds the module's own controls and
    the output mix, column 02 the character controls of the machine. Controls
    of another algorithm or mode stay hidden (speech algorithm, excitation
@@ -332,6 +352,7 @@ export function machineSpec(p: Patch): MachineSpec {
     case "utility": return UTILITY_SPECS[Math.round(p.utilityMachine)];
     case "dnSwarmer": case "dnWavetone": case "dnDrum": case "dnTone": return DN_SPECS[p.engine];
     case "techKick": return TECH_KICK_SPEC;
+    case "riser": return RISER_SPEC;
     case "plaits": return plaitsSpec(p);
     case "braids": return braidsSpec(p);
     case "rings": return ringsSpec(p);
@@ -350,6 +371,7 @@ export function machineSelectors(p: Patch): readonly Param[] {
     case "dnWavetone": return ["wtTable1", "wtTable2"];
     case "dnDrum": return ["ddAlgorithm", "ddTransient"];
     case "dnTone": return ["dtAlgorithm"];
+    case "riser": return ["rsMode"];
     default: return isMiEngine(p.engine) ? [MI_FAMILIES[p.engine].select] : [];
   }
 }

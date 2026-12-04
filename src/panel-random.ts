@@ -30,6 +30,8 @@ const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickM
   "sampleId", "grainSampleId", "twSample1", "twSample2", "sampleRoot",
   // Tech Kick: the sample, the mixer's mute and solo and the retrigger mode.
   "tkSample", "tkKickMute", "tkMatMute", "tkSampleMute", "tkNoiseMute", "tkSolo", "tkChoke",
+  // Siren & Riser: the retrigger mode.
+  "rsRetrigger",
   // Plaits, Braids, Rings: the machine and the Rings polyphony (voice layout).
   "plMachine", "brMachine", "rgMachine", "rgPoly"]);
 const WHOLE = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, "unison", "wavetable", "harmonics", "spectralPeak",

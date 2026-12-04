@@ -9,13 +9,16 @@ import {
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption, MiDisplay, miCaption,
 } from "./machine-displays";
 import { MI_FAMILIES } from "./mi-config";
+import { RiserDisplay, riserCaption } from "./machine-displays";
+import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
+import { Select } from "./components";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
 type Props = TechKickProps;
-export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "plaits" | "braids" | "rings";
+export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "plaits" | "braids" | "rings";
 
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
@@ -52,9 +55,26 @@ function slots(props: Props): Slot[] {
       return [{ label: `${family.label}: berechnete Wellenform bzw. Hüllkurve`, caption: miCaption(p), display: <MiDisplay patch={p} />,
         selector: machine(family.select, `${family.label}-Machine`) }];
     }
+    case "riser": return [{ label: "Gemeinsamer Verlauf: Lautstärke, Tonhöhe und Filter über die Länge", caption: riserCaption(p, props.tempo),
+      display: <RiserDisplay patch={p} tempo={props.tempo} />, selector: machine("rsMode", "Modus", <RiserDesignSelect props={props} />) }];
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
+}
+
+/** Sound designs of the Siren & Riser; a patch that matches none shows as its own. */
+function RiserDesignSelect({ props }: { props: Props }) {
+  const current = matchingRiserDesign(props.patch);
+  return <Select label="Klangentwurf" value={current} onChange={(value) => {
+      const index = +value;
+      if (index < 0 || !props.onPatch) return;
+      props.onCheckpoint();
+      // As the factory presets: the design opens the track's envelope too.
+      props.onPatch({ ...RISER_VOICE, ...riserDesignValues(index) });
+    }}>
+    {current < 0 && <option value={-1}>Eigener Entwurf</option>}
+    {RISER_DESIGNS.map((design, index) => <option key={design.name} value={index} title={design.description}>{design.name}</option>)}
+  </Select>;
 }
 
 /** Column 01: display(s), machine or algorithm menu and the playing controls. */

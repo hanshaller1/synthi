@@ -608,7 +608,9 @@ export class SynthEngine {
   update(project: Project) {
     this.project = project;
     if (this.tempo !== project.tempo) {
-      for (const voice of this.voices) if (voice.patch.engine === "tonal" && voice.patch.tonalMachine === 4) {
+      // Voices that count in beats follow the new tempo: a Siren & Riser
+      // still reaches its peak on the bar line it was started for.
+      for (const voice of this.voices) if (voice.patch.engine === "tonal" && voice.patch.tonalMachine === 4 || voice.patch.engine === "riser") {
         for (const source of voice.sources) if (source instanceof EngineSource)
           source.setTempo(project.tempo, this.context.currentTime);
       }
@@ -1044,7 +1046,7 @@ export class SynthEngine {
     holdParameter(victim.amp.gain, at, Math.max(EPS, victim.amp.gain.value));
     // A Tech Kick's long, low tail fades a little slower, so a new hit with
     // a soft start (reversed sample, delayed layers) does not reveal a click.
-    const soft = victim.patch.engine === "techKick";
+    const soft = victim.patch.engine === "techKick" || victim.patch.engine === "riser";
     victim.amp.gain.setTargetAtTime(EPS, at, soft ? .005 : .002);
     victim.end = at + (soft ? .035 : .015);
     for (const source of victim.sources) {
@@ -1217,12 +1219,13 @@ export class SynthEngine {
     const drums = isDrumEngine(p.engine);
     const elektron = isElektronEngine(p.engine);
     const voiceExtras = hasElektronVoiceExtras(p);
-    const oneShotEngine = p.engine === "dnDrum" || p.engine === "utility" || p.engine === "techKick";
-    // Tech Kick retrigger: Choke ends the track's previous hit with a short
-    // fade (cutVoice) instead of letting its tail run into the new one.
-    if (p.engine === "techKick" && p.tkChoke < .5)
+    const oneShotEngine = p.engine === "dnDrum" || p.engine === "utility" || p.engine === "techKick" || p.engine === "riser";
+    // Tech Kick and Siren & Riser retrigger: Choke ends the track's previous
+    // sound of the same engine with a short fade (cutVoice) instead of
+    // letting it run into the new one.
+    if (p.engine === "techKick" && p.tkChoke < .5 || p.engine === "riser" && p.rsRetrigger < .5)
       for (const victim of sounding)
-        if (victim.track === track && victim.time < start && !victim.stolen && victim.patch.engine === "techKick") this.cutVoice(victim, start);
+        if (victim.track === track && victim.time < start && !victim.stolen && victim.patch.engine === p.engine) this.cutVoice(victim, start);
     if (p.voiceMode === "mono" && duration === undefined && !drums && !oneShotEngine) {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
@@ -1502,7 +1505,7 @@ export class SynthEngine {
     let oneShotDuration = drums && drumGate(p) ? undefined : p.engine === "kicks" ? kickDuration(p)
       : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
       : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext)
-      : elektron ? elektronOneShot(p, c instanceof AudioContext) : undefined;
+      : elektron ? elektronOneShot(p, c instanceof AudioContext, this.tempo) : undefined;
     let twin = p.engine === "utility" && p.utilityMachine === 0 ? ([1, 2] as const).map((slot) => {
       const choice = slot === 1 ? p.twSample1 : p.twSample2;
       const selected = twinSelection(choice);
@@ -3288,7 +3291,7 @@ export async function renderProject(
         if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
         if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
       }
-      if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation) ?? audibleGate;
+      if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation, false, project.tempo) ?? audibleGate;
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

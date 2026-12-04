@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Upload } from "lucide-react";
 import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
 import { ENGINES } from "./model";
+import { RISER_VOICE } from "./riser";
 import type { MidiTarget, Param, Patch, Wave } from "./model";
 import {
   WAVETABLES,
@@ -403,7 +404,9 @@ export default function SourceEditor({
             onChange={(engine) => {
               if (engine === p.engine) return;
               onCheckpoint();
-              onPatch({ engine: engine as Patch["engine"] });
+              // Siren & Riser shapes its own level over bars: the track's
+              // envelope opens fully, so a low sustain cannot cut it short.
+              onPatch(engine === "riser" ? { engine, ...RISER_VOICE } : { engine: engine as Patch["engine"] });
             }}
           >
             {ENGINES.map((engine) => (
