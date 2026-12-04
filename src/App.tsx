@@ -198,6 +198,8 @@ export default function App() {
     [chainPosition, setChainPosition] = useState(-1);
   const [exportBars, setExportBars] = useState(4),
     [rendering, setRendering] = useState(false),
+    /** A new project waiting for the answer whether to save the current one. */
+    [pendingNew, setPendingNew] = useState<"presets" | "empty" | null>(null),
     [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 }),
     [latencyMode, setLatencyMode] = useState<LatencyMode>("interactive");
   const [presetName, setPresetName] = useState("");
@@ -1156,7 +1158,8 @@ export default function App() {
       setRendering(false);
     }
   };
-  const newProject = (template: "presets" | "empty") => {
+  const newProject = (template: "presets" | "empty", exported = false) => {
+    setPendingNew(null);
     checkpoint();
     stop();
     const next = makeProject(template);
@@ -1166,7 +1169,7 @@ export default function App() {
     const message = template === "empty"
       ? "Leeres Projekt mit zwölf Subtractive-Tracks angelegt."
       : "Projekt mit zwölf Presets angelegt.";
-    notify(`${message} Vorheriges Projekt ist per Undo wiederherstellbar.`);
+    notify(`${message} ${exported ? "Vorheriges Projekt als JSON exportiert." : "Vorheriges Projekt ist per Undo wiederherstellbar."}`);
   };
   const duplicatePattern = () => {
     const target = (project.activePattern + 1) % 8;
@@ -1303,7 +1306,7 @@ export default function App() {
   );
   const midi = midiRef.current;
   void midiVersion;
-  const closeModal = useCallback(() => setModal(null), []);
+  const closeModal = useCallback(() => { setModal(null); setPendingNew(null); }, []);
 
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
@@ -2208,18 +2211,38 @@ export default function App() {
                 }}
               />
             </label>
-            <div className="project-create-actions">
-              <button onClick={() => newProject("presets")}>
-                <FilePlus2 size={20} />
-                <strong>New project</strong>
-                <span>Zwölf Tracks, zwölf presets</span>
-              </button>
-              <button onClick={() => newProject("empty")}>
-                <FilePlus2 size={20} />
-                <strong>New empty project</strong>
-                <span>Zwölf Tracks mit dem Subtractive-Init-Preset</span>
-              </button>
-            </div>
+            {pendingNew ? (
+              <div className="project-create-confirm" role="group" aria-labelledby="new-project-question">
+                <p>
+                  <strong id="new-project-question">Aktuelles Projekt „{project.name}“ vorher speichern?</strong>
+                  <span>
+                    Der Browser hält nur ein Projekt: {pendingNew === "empty" ? "New empty project" : "New project"} ersetzt
+                    das automatisch gespeicherte. Speichern exportiert das aktuelle Projekt mit Samples als JSON-Datei,
+                    die „Open project“ später wieder öffnet.
+                  </span>
+                </p>
+                <div>
+                  <button className="primary" autoFocus onClick={() => { exportJson(); newProject(pendingNew, true); }}>
+                    <Download size={15} /> Speichern und neu
+                  </button>
+                  <button onClick={() => newProject(pendingNew)}>Ohne Speichern</button>
+                  <button onClick={() => setPendingNew(null)}>Abbrechen</button>
+                </div>
+              </div>
+            ) : (
+              <div className="project-create-actions">
+                <button onClick={() => setPendingNew("presets")}>
+                  <FilePlus2 size={20} />
+                  <strong>New project</strong>
+                  <span>Zwölf Tracks, zwölf presets</span>
+                </button>
+                <button onClick={() => setPendingNew("empty")}>
+                  <FilePlus2 size={20} />
+                  <strong>New empty project</strong>
+                  <span>Zwölf Tracks mit dem Subtractive-Init-Preset</span>
+                </button>
+              </div>
+            )}
           </div>
           <p className="info-note">
             Automatisches Speichern über IndexedDB. Browserdaten löschen oder

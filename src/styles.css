@@ -2684,6 +2684,59 @@ h1 > i {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: inherit;
 }
+.project-create-confirm {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: #353834;
+  border: 1px solid #c6b68e;
+  border-radius: 5px;
+}
+.project-create-confirm p {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.project-create-confirm p span {
+  font-size: 10px;
+  line-height: 1.5;
+}
+.project-create-confirm div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-create-confirm button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: #2c2f2b;
+  border: 1px solid #5a6851;
+  border-radius: 4px;
+  color: #c8d1be;
+  font-size: 11px;
+  cursor: pointer;
+}
+.project-create-confirm button:hover,
+.project-create-confirm button:focus-visible {
+  background: #3e423c;
+  border-color: #88917a;
+}
+.project-create-confirm button.primary {
+  background: #c6b68e;
+  border-color: #c6b68e;
+  color: #23261f;
+  font-weight: 600;
+}
+.project-create-confirm button.primary svg {
+  color: inherit;
+}
+.project-create-confirm button.primary:hover,
+.project-create-confirm button.primary:focus-visible {
+  background: #d8c9a2;
+}
 .project-actions > :is(button, label),
 .project-create-actions > button {
   display: flex;
