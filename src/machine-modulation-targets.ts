@@ -8,6 +8,7 @@ import { controlDef } from "./machine-ui";
 import { TECH_SAMPLE_SECTION, TWIN_SAMPLE_SECTIONS, machineSelectors, machineSpec } from "./machine-layouts";
 import type { Cell } from "./machine-ui";
 import { KICK_MACHINES } from "./kick-config";
+import { MI_FAMILIES, isMiEngine } from "./mi-config";
 import { SNARE_MACHINES } from "./snare-config";
 import { HAT_MACHINES } from "./hat-config";
 import { ENGINES, MOD_TARGETS, PARAMS } from "./model";
@@ -132,10 +133,12 @@ function machineCategory(p: Patch): TargetCategory | undefined {
     : p.engine === "snare" ? SNARE_MACHINES[Math.round(p.snareMachine)].name
     : p.engine === "hats" ? HAT_MACHINES[Math.round(p.hatMachine)].name
     : p.engine === "tonal" || p.engine === "utility" ? (controlDef(p.engine === "tonal" ? "tonalMachine" : "utilityMachine")?.options?.[Math.round(p[p.engine === "tonal" ? "tonalMachine" : "utilityMachine"])] ?? "")
+    : isMiEngine(p.engine) ? controlDef(MI_FAMILIES[p.engine].select)?.options?.[Math.round(p[MI_FAMILIES[p.engine].select])] ?? ""
     : "";
   const label = name ? `${engine} · ${name}` : engine;
   const entry = (cell: Cell): Entry => {
-    const [id] = typeof cell === "string" ? [cell] : cell;
+    if (typeof cell !== "string" && cell.length === 3) return [cell[0], cell[2]];
+    const id = typeof cell === "string" ? cell : cell[0];
     return [id, controlDef(id)?.label ?? MOD_TARGETS[id].label];
   };
   const twin = p.engine === "utility" && Math.round(p.utilityMachine) === 0;

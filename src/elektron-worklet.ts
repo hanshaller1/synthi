@@ -4,6 +4,12 @@ import { elektronTonalDsp } from "./elektron-tonal-dsp";
 import { elektronDigitoneDsp } from "./elektron-digitone-dsp";
 import { elektronUtilityDsp } from "./elektron-utility-dsp";
 import { techKickDsp } from "./tech-kick-dsp";
+import { MI_RESOURCES } from "./mi-resources";
+import { MI_LICENSE, createMiCore } from "./mi-core";
+import { createMiPlaits } from "./mi-plaits";
+import { createMiBraids } from "./mi-braids";
+import { createMiRings } from "./mi-rings";
+import { createMiHost } from "./mi-host";
 import type { Patch } from "./model";
 
 const controls = ELEKTRON_MACHINES.map(({ pages, advanced }) => [...pages.flat(), ...advanced]);
@@ -66,6 +72,25 @@ ${elektronTonalDsp}
 ${elektronUtilityDsp}
 ${elektronDigitoneDsp}
 ${techKickDsp}
+
+// Plaits, Braids and Rings (mi-*.ts): each voice renders its module at the
+// module's sample rate (see mi-host.ts).
+/* ${MI_LICENSE} */
+const miCore = (${createMiCore.toString()})(${JSON.stringify(MI_RESOURCES)});
+const miHost = (${createMiHost.toString()})(miCore, (${createMiPlaits.toString()})(miCore),
+  (${createMiBraids.toString()})(miCore), (${createMiRings.toString()})(miCore));
+const elMutable = (family, machine) => ({
+  prepare() {
+    this.mi = new miHost.MiVoice(family, machine, this.p, { seed: this.seed, velocity: this.o.velocity, slot: this.o.slot }, sampleRate);
+  },
+  update() { this.mi.update(this.hz, this.release < 0); },
+  sample() {
+    const value = this.mi.next();
+    this.side = this.mi.side;
+    return value;
+  },
+  done() { return this.mi.done; },
+});
 
 class PhaseElektronVoice extends AudioWorkletProcessor {
   static get parameterDescriptors() {
@@ -205,7 +230,8 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
 // One DSP per entry of ELEKTRON_MACHINE_LIST, in the same order as the descriptors.
 const elMachines = ${JSON.stringify(ELEKTRON_MACHINE_LIST.map(({ engine, index }) => [engine, index]))}
   .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index]
-    : engine === "techKick" ? elTech : elDigitone[engine]);
+    : engine === "techKick" ? elTech : engine === "plaits" || engine === "braids" || engine === "rings" ? elMutable(engine, index)
+    : elDigitone[engine]);
 for (let machine = 0; machine < elektronDescriptors.length; machine++) {
   class PhaseElektronMachine extends PhaseElektronVoice {
     static get machineIndex() { return machine; }

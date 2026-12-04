@@ -14,7 +14,8 @@ import { DRUM_DISCRETE, ENGINE_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isD
 import { kickDuration } from "./kick-config";
 import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
-import { ELEKTRON_DISCRETE, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
+import { ELEKTRON_DISCRETE, elektronLayerCost, elektronOneShot, elektronUnison, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
+import { RINGS_POLYPHONY } from "./mi-config";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -411,6 +412,8 @@ export class SynthEngine {
   }
   bends = Array(TRACK_COUNT).fill(0) as number[];
   private lastNotes = Array(TRACK_COUNT).fill(48) as number[];
+  /** Rings: the next voice's place in the track's round robin (odd / even output). */
+  private ringsSlots = Array(TRACK_COUNT).fill(0) as number[];
   private monoHeld: { note: number; velocity: number; patch: Patch }[][] =
     Array.from({ length: TRACK_COUNT }, () => []);
   tempo = 118;
@@ -1275,7 +1278,7 @@ export class SynthEngine {
     if (p.engine === "fm" || drums || elektron) {
       const candidates = sounding.filter((v) => !v.stolen &&
         (drums ? isDrumEngine(v.patch.engine) : elektron ? isElektronEngine(v.patch.engine) : v.patch.engine === p.engine));
-      const layerCount = (patch: Patch) => hasElektronVoiceExtras(patch) ? Math.round(patch.unison) : 1;
+      const layerCount = (patch: Patch) => isElektronEngine(patch.engine) ? elektronLayerCost(patch) : hasElektronVoiceExtras(patch) ? Math.round(patch.unison) : 1;
       let layers = candidates.reduce((sum, v) => sum + layerCount(v.patch), 0);
       const layerLimit = elektron ? 48 : drums ? 64 : 128;
       while (candidates.length >= MAX_VOICES || layers + layerCount(p) > layerLimit) {
@@ -1288,6 +1291,13 @@ export class SynthEngine {
     const sameTrack = sounding.filter((v) => v.track === track && !v.stolen);
     if (sameTrack.length >= MAX_TRACK_VOICES)
       for (const victim of sameTrack.slice(0, sameTrack.length - MAX_TRACK_VOICES + 1)) stealVoice(victim);
+    // Rings: polyphony 1, 2 or 4 voices per track, as on the module; the
+    // oldest (released first) voice makes room.
+    if (p.engine === "rings") {
+      const limit = RINGS_POLYPHONY[Math.round(p.rgPoly)] ?? 1;
+      const ringing = sounding.filter((v) => v.track === track && !v.stolen && v.patch.engine === "rings");
+      if (ringing.length >= limit) for (const victim of ringing.slice(0, ringing.length - limit + 1)) stealVoice(victim);
+    }
     const remaining = sounding.filter((v) => !v.stolen);
     if (remaining.length >= MAX_VOICES)
       for (const victim of remaining.slice(0, remaining.length - MAX_VOICES + 1)) stealVoice(victim);
@@ -1481,7 +1491,7 @@ export class SynthEngine {
       bindLive("sub", level.gain);
       osc.start(start);
     };
-    const layers = voiceExtras ? Math.round(p.unison) : 1;
+    const layers = voiceExtras ? elektronUnison(p) : 1;
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
@@ -1503,7 +1513,13 @@ export class SynthEngine {
     }
     const previousTone = p.engine === "dnTone" ? sounding.filter((v) => v.track === track && v.patch.engine === "dnTone")
       .reduce<Voice | undefined>((latest, candidate) => !latest || candidate.time > latest.time ? candidate : latest, undefined) : undefined;
-    const elektronPlayback = elektron ? { tempo: this.tempo, twin, previous: previousTone ? {
+    let slot: number | undefined;
+    if (p.engine === "rings") {
+      const polyphony = RINGS_POLYPHONY[Math.round(p.rgPoly)] ?? 1;
+      slot = this.ringsSlots[track] % polyphony;
+      this.ringsSlots[track] = (slot + 1) % polyphony;
+    }
+    const elektronPlayback = elektron ? { tempo: this.tempo, twin, slot, previous: previousTone ? {
       age: start - previousTone.time,
       release: previousTone.releaseAt <= start ? previousTone.releaseAt - previousTone.time : -1,
     } : undefined } : undefined;

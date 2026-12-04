@@ -206,6 +206,8 @@ type ElektronPlayback = {
   tempo: number;
   twin?: readonly (TwinWorkletSample | undefined)[];
   previous?: { age: number; release: number };
+  /** Rings: the voice's place in the track's round robin (odd / even output). */
+  slot?: number;
 };
 export class EngineSource extends EventTarget {
   readonly node: AudioWorkletNode;
@@ -260,7 +262,7 @@ export class EngineSource extends EventTarget {
     this.node = new AudioWorkletNode(context, processor, {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [stereo ? 2 : 1],
       processorOptions: elektron ? { ...elektron, seed: options.seed, twin: options.twin,
-        velocity, previous: playback?.previous } : drum ? { ...drum, seed: options.seed } : options,
+        velocity, previous: playback?.previous, slot: playback?.slot } : drum ? { ...drum, seed: options.seed } : options,
     });
     for (const id of evicted) this.node.port.postMessage({ drop: id });
     for (const id of retiredTwin) this.node.port.postMessage({ dropTwin: id });

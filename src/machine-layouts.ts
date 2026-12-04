@@ -1,5 +1,6 @@
 import type { Cell, Section } from "./machine-ui";
 import type { Param, Patch } from "./model";
+import { MI_FAMILIES, isMiEngine, speechSupports } from "./mi-config";
 
 /* Panel layout per machine. Column 01 holds the playing controls in the
    hardware page order; column 02 groups the remaining controls by what they
@@ -223,6 +224,98 @@ export const TECH_KICK_SPEC: MachineSpec = {
 };
 export const TECH_SAMPLE_SECTION: Readonly<Record<string, Param>> = { Sample: "tkSample" };
 
+/* Plaits, Braids and Rings: column 01 holds the module's own controls and
+   the output mix, column 02 the character controls of the machine. Controls
+   of another algorithm or mode stay hidden (speech algorithm, excitation
+   mode, Western chords). */
+const PLAITS_SOURCE: readonly (readonly [string, string, string, string])[] = [
+  ["Terrain", "Radius", "Offset", "Height / PD"],
+  ["Algo / bank", "Formant", "Phoneme", "Voice / exc."],
+  ["Structure", "Bright", "Damping", "Res / exc."],
+  ["Ratio", "Formant", "Width", "Grain / Z"],
+  ["Freq rnd", "Density", "Filter", "Part / dust"],
+  ["Pitch rnd", "Density", "Overlap", "Saw / sine"],
+];
+const PLAITS_FULL: readonly (readonly [string, string, string, string])[] = [
+  ["Harmonics · terrain selection", "Timbre · path radius", "Morph · path offset", "Output mix · terrain height / phase distortion"],
+  ["Harmonics · algorithm / word bank", "Timbre · voice character / formant shift", "Morph · phoneme / word segment", "Output mix · filtered voice / raw vocal excitation"],
+  ["Harmonics · resonator structure / material", "Timbre · excitation brightness / dust density", "Morph · damping / decay", "Output mix · resonator / raw exciter"],
+  ["Harmonics · formant frequency ratio", "Timbre · formant frequency", "Morph · formant width / shape", "Output mix · granular formant / filtered waveform"],
+  ["Harmonics · frequency randomization", "Timbre · particle density", "Morph · filter type / resonance", "Output mix · processed particles / raw dust"],
+  ["Harmonics · pitch randomization", "Timbre · grain density", "Morph · grain duration / overlap", "Output mix · sawtooth cloud / sine cloud"],
+];
+function plaitsSpec(p: Patch): MachineSpec {
+  const machine = Math.round(p.plMachine);
+  const short = PLAITS_SOURCE[machine] ?? PLAITS_SOURCE[0], full = PLAITS_FULL[machine] ?? PLAITS_FULL[0];
+  const keys = ["plHarmonics", "plTimbre", "plMorph", "plOutMix"] as const;
+  const primary: Cell[] = keys.map((key, i) => [key, short[i], full[i]] as const);
+  switch (machine) {
+    case 0: return { primary, sections: [one("Terrain", [["ptwX", "X offset"], ["ptwY", "Y offset"], ["ptwEllipse", "Ellipse"], ["ptwRotate", "Rotation"], ["ptwDepth", "Depth"], ["ptwPhase", "Phase"]])] };
+    case 1: {
+      const supports = speechSupports(p.plHarmonics, p.plOutMix);
+      if (supports.words) primary[2] = ["plMorph", "Word", "Morph · word segment"];
+      return { primary, sections: [one("Voice / Articulation", [["pspFine", "Formant fine"],
+        ...(supports.words ? [["pspRate", "Rate"], ["pspIntonation", "Intonation"]] as const : []),
+        ...(supports.brightness ? [["pspBright", "Brightness"]] as const : []),
+        ...(supports.breath ? [["pspBreath", "Breath"]] as const : [])],
+        supports.words ? undefined : "Rate und Intonation wirken bei den Wortbanken (HARMONICS ab 44 %).")] };
+    }
+    case 2: {
+      const continuous = p.pmdMode >= .5;
+      if (continuous) primary[1] = ["plTimbre", "Density", "Timbre · dust density"];
+      return { primary, sections: [one("Resonator / Exciter", [["pmdMode", "Mode"], ["pmdPosition", "Position"], ["pmdBright", "Exc. bright"],
+        ...(continuous ? [["pmdDust", "Dust"]] as const : []), ["pmdLevel", "Level"], ["pmdHf", "HF damp"]])] };
+    }
+    case 3: return { primary, sections: [one("Formants", [["pgfF1", "F1 offset"], ["pgfF2", "F2 offset"], ["pgfL1", "F1 level"], ["pgfL2", "F2 level"], ["pgfKey", "Keytrack"], ["pgfPhase", "Phase"]])] };
+    case 4: {
+      // The damping acts on the diffusion network, which runs below MORPH 50 %
+      // or with a diffusion offset.
+      const diffusing = p.plMorph < .5 || p.pptDiff > 0;
+      return { primary, sections: [one("Particles / Resonance", [["pptAmp", "Amp rnd"], ["pptReso", "Reso"], ["pptDiff", "Diffusion"],
+        ...(diffusing ? [["pptDamp", "Damping"]] as const : []), ["pptStereo", "Stereo"]],
+        diffusing ? undefined : "Damping wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0.")] };
+    }
+    default: return { primary, sections: [one("Grains", [["pswTrigger", "Note-on"], ["pswDuration", "Duration"], ["pswOverlap", "Overlap"], ["pswJitter", "Jitter"],
+      ["pswDist", "Pitch dist"], ["pswPhase", "Phase rnd"], ["pswStereo", "Stereo"]])] };
+  }
+}
+const BRAIDS_SOURCE: readonly (readonly [string, string, string, string])[] = [
+  ["Pressure", "Geometry", "Timbre · air pressure", "Color · instrument geometry"],
+  ["Pressure", "Geometry", "Timbre · air pressure", "Color · instrument geometry"],
+  ["Clock", "Glitch", "Timbre · clock rate / sample reduction", "Color · digital glitches / bit toggling"],
+  ["Bit rate", "Data", "Timbre · bit rate", "Color · 8-bit data value"],
+];
+const BRAIDS_SECTIONS: readonly Section[] = [
+  one("Reed / Breath", [["bblStiff", "Stiffness"], ["bblOpen", "Opening"], ["brBreath", "Breath"], ["brDamping", "Damping"], ["brReflection", "Reflection"], ["brVelocity", "Vel → press"]]),
+  one("Air Jet / Tube", [["bflJet", "Jet delay"], ["bflOffset", "Jet offset"], ["brBreath", "Breath"], ["brDamping", "Damping"], ["brReflection", "Reflection"], ["brVelocity", "Vel → press"]]),
+  one("Digital", [["btyBits", "Bits"], ["btyJitter", "Jitter"], ["btyMask", "Mask"], ["btyFlip", "Bit flip"], ["btySmooth", "Smoothing"]]),
+  one("Carrier / Data", [["bqpPhase", "Q phase"], ["bqpJitter", "Rate jitter"], ["bqpDepth", "PM depth"], ["bqpRandom", "Random"], ["bqpSync", "Sync"], ["bqpKeytrack", "Keytrack"]]),
+];
+function braidsSpec(p: Patch): MachineSpec {
+  const machine = Math.round(p.brMachine), s = BRAIDS_SOURCE[machine] ?? BRAIDS_SOURCE[0];
+  return { primary: [["brTimbre", s[0], s[2]], ["brColor", s[1], s[3]]], sections: [BRAIDS_SECTIONS[machine] ?? BRAIDS_SECTIONS[0]] };
+}
+function ringsSpec(p: Patch): MachineSpec {
+  const machine = Math.round(p.rgMachine);
+  const chords = machine === 2 && p.rsyMode >= .5;
+  const structure: Cell = machine === 0 ? ["rgStructure", "Structure", "Structure · harmonic structure / material"]
+    : machine === 2 ? chords ? ["rgStructure", "Chord", "Structure · chord (Western chords)"] : ["rgStructure", "Ratios", "Structure · string frequency ratios"]
+    : ["rgStructure", "Inharm", "Structure · inharmonicity / string modulation"];
+  const damping: Cell = machine === 3 ? ["rgDamping", "Damping", "Damping · string / reverb damping"]
+    : ["rgDamping", "Damping", machine === 0 ? "Damping · decay time" : "Damping · string decay"];
+  const primary: Cell[] = [structure, ["rgBrightness", "Bright", "Brightness · spectral brightness"], damping,
+    ["rgPosition", "Position", "Position · excitation position"], ["rgOutMix", "Odd / even", "Output mix · odd / even"],
+    ["rgPoly", "Poly", "Polyphony"], ...(machine === 2 ? [["rsyMode", "Mode", "Mode · original / Western chords"] as const] : [])];
+  const level = ["rgLevel", "Level"] as const, stereo = ["rgStereo", "Stereo"] as const;
+  const sections = [
+    one("Resonator / Exciter", [["rmdMode", "Mode"], ["rmdHf", "HF damp"], ["rmdDetune", "Detune"], ["rmdBright", "Exc. bright"], level, stereo]),
+    one("String", [["rstStiff", "Stiffness"], ["rstDisp", "Dispersion"], ["rstBridge", "Bridge"], ["rstMod", "Delay mod"], level, stereo]),
+    one("String Network", [["rsyDetune", "Detune"], ["rsyResonance", "Resonance"], ["rsyHf", "HF damp"], level, stereo]),
+    one("Coupled Reverb", [["rkvAmount", "Amount"], ["rkvDecay", "Decay"], ["rkvDamp", "Damping"], ["rkvMod", "Mod depth"], level, stereo]),
+  ];
+  return { primary, sections: [sections[machine] ?? sections[0]] };
+}
+
 export function machineSpec(p: Patch): MachineSpec {
   switch (p.engine) {
     case "kicks": return KICK_SPECS[Math.round(p.kickMachine)];
@@ -232,6 +325,9 @@ export function machineSpec(p: Patch): MachineSpec {
     case "utility": return UTILITY_SPECS[Math.round(p.utilityMachine)];
     case "dnSwarmer": case "dnWavetone": case "dnDrum": case "dnTone": return DN_SPECS[p.engine];
     case "techKick": return TECH_KICK_SPEC;
+    case "plaits": return plaitsSpec(p);
+    case "braids": return braidsSpec(p);
+    case "rings": return ringsSpec(p);
     default: return { primary: [], sections: [] };
   }
 }
@@ -247,7 +343,7 @@ export function machineSelectors(p: Patch): readonly Param[] {
     case "dnWavetone": return ["wtTable1", "wtTable2"];
     case "dnDrum": return ["ddAlgorithm", "ddTransient"];
     case "dnTone": return ["dtAlgorithm"];
-    default: return [];
+    default: return isMiEngine(p.engine) ? [MI_FAMILIES[p.engine].select] : [];
   }
 }
 /** Twinshot keeps each slot's sample menu at the top of its Character tab. */

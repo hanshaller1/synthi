@@ -8,6 +8,7 @@ import { TWIN_SAMPLE_SECTIONS, machineSelectors, machineSpec } from "./machine-l
 import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
 import type { Target } from "./machine-modulation-targets";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
+import { MI_FAMILIES, isMiEngine } from "./mi-config";
 import { isDrumEngine } from "./engine-config";
 import { FM_OPERATORS, FM_OP_KEYS } from "./fm-config";
 import { ENGINES, FX_OPTIONS } from "./model";
@@ -30,7 +31,9 @@ const isMachine = (p: Patch) => isDrumEngine(p.engine) || isElektronEngine(p.eng
 
 /** Description of one source or character control. */
 export function describeControl(p: Patch, id: string): string | undefined {
-  const own = ID_TERMS[`${p.engine}:${id}`] ?? ID_TERMS[id];
+  // Plaits, Braids and Rings: the module's controls mean something else per machine.
+  const select = isMiEngine(p.engine) ? MI_FAMILIES[p.engine].select : undefined;
+  const own = (select ? ID_TERMS[`${p.engine}${Math.round(p[select])}:${id}`] : undefined) ?? ID_TERMS[`${p.engine}:${id}`] ?? ID_TERMS[id];
   if (own) return own;
   for (const op of FM_OPERATORS) for (const [field, key] of Object.entries(FM_OP_KEYS[op]))
     if (key === id) return FM_FIELD_TERMS[field];
@@ -40,6 +43,7 @@ export function describeControl(p: Patch, id: string): string | undefined {
   if (band) return `Lautstärke der Teiltöne ${+band[1] * 4 - 3}–${+band[1] * 4}; die acht Bänder formen zusammen das Spektrum.`;
   const def = controlDef(id as Param);
   if (!def) return undefined;
+  if (def.hint) return def.hint;
   const { key, who } = machineTermKey(def.label);
   const text = MACHINE_TERMS[key];
   return text && who ? text.replaceAll("{who}", who) : text;
@@ -91,7 +95,8 @@ function machineSections(p: Patch, column: "source" | "character"): Section[] {
 function machineIntro(p: Patch) {
   const engine = ENGINES.find((e) => e.id === p.engine)?.label ?? p.engine;
   const name = isMachine(p) ? modulationTargetCategories(p).categories[0].short : "";
-  return { engine, name: name !== engine ? name : "", text: ENGINE_INTROS[p.engine], machine: name ? MACHINE_INTROS[name] : undefined };
+  return { engine, name: name !== engine ? name : "", text: ENGINE_INTROS[p.engine],
+    machine: name ? MACHINE_INTROS[`${engine} ${name}`] ?? MACHINE_INTROS[name] : undefined };
 }
 
 function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }) {

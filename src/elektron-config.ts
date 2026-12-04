@@ -2,11 +2,13 @@ import { SY_CONTROLS, TONAL_MACHINES, UTILITY_MACHINES, twinSamples } from "./el
 import { DN_CONTROLS, DN_MACHINES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { TECH_KICK_MACHINE, TK_CONTROLS, randomizeTechKick, techKickLength } from "./tech-kick";
+import { MI_CONTROLS, MI_FAMILIES, isMiEngine, miMaxUnison, miVoiceCost } from "./mi-config";
+import type { MiEngine } from "./mi-config";
 import type { Engine, Numbers, Patch } from "./model";
 
-export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS, ...TK_CONTROLS };
+export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS, ...TK_CONTROLS, ...MI_CONTROLS };
 export type ElektronParam = keyof typeof ELEKTRON_CONTROLS;
-export type ElektronEngine = "tonal" | "utility" | keyof typeof DN_MACHINES | "techKick";
+export type ElektronEngine = "tonal" | "utility" | keyof typeof DN_MACHINES | "techKick" | MiEngine;
 /** Every Elektron machine in one list. A patch stores its engine and, for
  * Tonal and Utility, the machine's position within that family, so a new
  * machine goes at the end of its family (or gets an engine of its own). The
@@ -18,13 +20,19 @@ export const ELEKTRON_MACHINE_LIST = [
   ...(Object.keys(DN_MACHINES) as (keyof typeof DN_MACHINES)[])
     .map((engine) => ({ engine: engine as ElektronEngine, index: 0, machine: DN_MACHINES[engine] })),
   { engine: "techKick" as ElektronEngine, index: 0, machine: TECH_KICK_MACHINE },
+  // Plaits, Braids and Rings: one family each, machines in module order.
+  ...(Object.keys(MI_FAMILIES) as MiEngine[]).flatMap((engine) =>
+    MI_FAMILIES[engine].machines.map((machine, index) => ({ engine: engine as ElektronEngine, index, machine }))),
 ];
 export const ELEKTRON_MACHINES = ELEKTRON_MACHINE_LIST.map(({ machine }) => machine);
 const paramKeys = Object.keys(ELEKTRON_CONTROLS) as ElektronParam[];
 export const isElektronParameter = (id: string): id is ElektronParam => Object.hasOwn(ELEKTRON_CONTROLS, id);
 export const isElektronEngine = (id: Engine): id is ElektronEngine =>
-  id === "tonal" || id === "utility" || id === "techKick" || Object.hasOwn(DN_MACHINES, id);
-const familyIndex = (p: Patch) => p.engine === "tonal" ? p.tonalMachine : p.engine === "utility" ? p.utilityMachine : 0;
+  id === "tonal" || id === "utility" || id === "techKick" || Object.hasOwn(DN_MACHINES, id) || isMiEngine(id);
+/** The control that selects the machine of a family with several machines. */
+export const familySelect = (engine: Engine): ElektronParam | undefined => engine === "tonal" ? "tonalMachine"
+  : engine === "utility" ? "utilityMachine" : isMiEngine(engine) ? MI_FAMILIES[engine].select : undefined;
+const familyIndex = (p: Patch) => { const select = familySelect(p.engine); return select ? Math.round(p[select]) : 0; };
 /** The machine's position in ELEKTRON_MACHINE_LIST, or -1. */
 export function elektronMachineIndex(p: Patch) {
   const index = familyIndex(p);
@@ -37,10 +45,25 @@ export const ELEKTRON_DISCRETE = paramKeys.filter((key) => ELEKTRON_CONTROLS[key
 const keysFor = ({ pages, advanced }: (typeof ELEKTRON_MACHINES)[number]): readonly ElektronParam[] => [...pages.flat(), ...advanced];
 export const ELEKTRON_TARGETS = Object.fromEntries(paramKeys.map((id) => {
   const { label, trigger } = ELEKTRON_CONTROLS[id];
-  const machines = ELEKTRON_MACHINES.filter((machine) => keysFor(machine).includes(id));
-  const name = machines.length === 1 ? machines[0].name : id === "utilityMachine" ? "LKTRN Utility" : "LKTRN Tonal";
+  const machines = ELEKTRON_MACHINE_LIST.filter(({ machine }) => keysFor(machine).includes(id));
+  // Controls shared by the machines of one Plaits, Braids or Rings family
+  // (and their machine menus) carry the family's name.
+  const family = (Object.keys(MI_FAMILIES) as MiEngine[]).find((engine) => MI_FAMILIES[engine].select === id
+    || machines.length > 1 && machines.every((entry) => entry.engine === engine));
+  const name = family ? MI_FAMILIES[family].label : machines.length === 1 ? machines[0].machine.name
+    : id === "utilityMachine" ? "LKTRN Utility" : "LKTRN Tonal";
   return [id, { label: name + " · " + label, group: name, trigger: trigger === true }];
 })) as Record<ElektronParam, { label: string; group: string; trigger: boolean }>;
+
+/** Highest unison setting a voice plays: the Plaits and Rings resonator and
+ * cloud models stop at four (see miMaxUnison). */
+export const maxElektronUnison = (p: Patch) => isMiEngine(p.engine) ? miMaxUnison(p.engine, familyIndex(p)) : 8;
+/** Unison layers a voice plays. */
+export const elektronUnison = (p: Patch) => hasElektronVoiceExtras(p) ? Math.min(Math.round(p.unison), maxElektronUnison(p)) : 1;
+/** What a voice costs against the shared machine layer budget: its layers,
+ * weighted by the model's CPU load for Plaits and Rings. */
+export const elektronLayerCost = (p: Patch) =>
+  elektronUnison(p) * (isMiEngine(p.engine) ? miVoiceCost(p.engine, familyIndex(p), Math.round(p.rgPoly)) : 1);
 
 /** Noise, unison and drift of the voice block. Tech Kick leaves them out:
  * it has its own noise layer, and unison would smear its phase-locked sub. */
@@ -51,11 +74,11 @@ export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numb
     && ["noise", "noiseColor", "unison", "unisonDetune", "unisonWidth"].includes(id)) return false;
   if (!isElektronParameter(id)) return true;
   if (!isElektronEngine(engine)) return false;
-  const select = engine === "tonal" ? "tonalMachine" : engine === "utility" ? "utilityMachine" : undefined;
+  const select = familySelect(engine);
   if (id === select) return true;
-  const machine = select && locks?.[select] !== undefined
-    ? (engine === "tonal" ? TONAL_MACHINES : UTILITY_MACHINES)[locks[select]!]
-    : elektronMachine(p);
+  const family = engine === "tonal" ? TONAL_MACHINES : engine === "utility" ? UTILITY_MACHINES
+    : isMiEngine(engine) ? MI_FAMILIES[engine].machines : undefined;
+  const machine = select && family && locks?.[select] !== undefined ? family[Math.round(locks[select]!)] : elektronMachine(p);
   return !!machine && keysFor(machine).includes(id);
 }
 
@@ -129,8 +152,8 @@ export function randomizeElektronPatch(p: Patch): Partial<Patch> {
 }
 
 export function makeElektronSoundBank(make: (recipe: Partial<Patch>) => Patch): Patch[] {
-  // Tech Kick has its own bank of sound designs (see tech-kick.ts).
-  return ELEKTRON_MACHINE_LIST.filter(({ engine }) => engine !== "techKick").map(({ engine, index, machine: { name } }) => make({
+  // Tech Kick, Plaits, Braids and Rings have banks of their own (tech-kick.ts, mi-presets.ts).
+  return ELEKTRON_MACHINE_LIST.filter(({ engine }) => engine !== "techKick" && !isMiEngine(engine)).map(({ engine, index, machine: { name } }) => make({
     name,
     engine,
     tonalMachine: engine === "tonal" ? index : 0,

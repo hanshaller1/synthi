@@ -4,6 +4,8 @@ export type ElektronControl = {
   unit?: "time" | "st" | "hz" | "ratio" | "phase" | "number" | "cents" | "bits" | "db";
   options?: readonly string[];
   trigger?: boolean;
+  /** Tooltip text after the label (German, like the help). */
+  hint?: string;
 };
 export const ctl = (label: string, range: ElektronControl["range"] = [0, 1, 0],
   unit?: ElektronControl["unit"], trigger?: boolean): ElektronControl => ({ label, range, unit, trigger });

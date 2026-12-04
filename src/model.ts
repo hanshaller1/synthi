@@ -9,6 +9,7 @@ import { HAT_PARAMS, HAT_TARGETS } from "./hat-config";
 import { ELEKTRON_PARAMS, ELEKTRON_TARGETS, makeElektronSoundBank } from "./elektron-config";
 import { makeHatSoundBank, makeKickSoundBank, makeSnareSoundBank, makeSoundBank } from "./factory-presets";
 import { makeTechKickSoundBank } from "./tech-kick";
+import { makeMiSoundBank } from "./mi-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
 import type { FmAlgorithm } from "./fm-config";
@@ -35,7 +36,10 @@ export type Engine =
   | "dnWavetone"
   | "dnDrum"
   | "dnTone"
-  | "techKick";
+  | "techKick"
+  | "plaits"
+  | "braids"
+  | "rings";
 export type Wave = "sawtooth" | "square" | "triangle" | "sine";
 export type FilterType =
   | "lowpass"
@@ -817,6 +821,9 @@ export const ENGINES: {
     description:
       "Karplus-Strong-Saitenmodell mit einstellbarer Dämpfung und Anregung.",
   },
+  { id: "plaits", label: "Plaits", short: "PLAITS", description: "Makro-Oszillator: Wave Terrain, Sprachsynthese, Modal-Resonator, Granular-Formant, Partikelrauschen und Granular-Wolke." },
+  { id: "braids", label: "Braids", short: "BRAIDS", description: "Makro-Oszillator: Rohrblatt- und Flötenmodell, Circuit-Bending (TOY) und QPSK-Datenklang." },
+  { id: "rings", label: "Rings", short: "RINGS", description: "Resonator mit internem Exciter: Modal-Resonator, inharmonische und mitschwingende Saiten, Karplusverb." },
   { id: "techKick", label: "Tech Kick", short: "TECH KICK", description: "Kick aus vier Layern – Kick, Material, Sample und Noise – mit gemeinsamer Verzerrung und phasenstabilem Sub." },
   {
     id: "kicks",
@@ -1141,6 +1148,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   ...makeHatSoundBank(makePatch),
   ...makeElektronSoundBank(makePatch),
   ...makeTechKickSoundBank(makePatch),
+  ...makeMiSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({
   name: "Init preset",

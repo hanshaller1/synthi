@@ -7,6 +7,9 @@ import type { Engine, FxSlot } from "./model";
    folded into {who}. */
 
 export const ENGINE_INTROS: Record<Engine, string> = {
+  plaits: "Portierung von sechs Machines des Makro-Oszillators Plaits (Firmware 1.2) aus dem Original-DSP-Code: Wave Terrain, Speech, Modal Resonator, Granular Formant, Particle Noise und Granular Cloud. HARMONICS, TIMBRE und MORPH sind die Originalregler; Output Mix blendet zwischen den beiden Ausgängen OUT und AUX. Der Low-Pass-Gate des Moduls entfällt – Hüllkurve, Filter und Effekte kommen von PHASE.",
+  braids: "Portierung von vier Machines des Makro-Oszillators Braids aus dem Original-DSP-Code (16-Bit-Ganzzahlrechnung bei 96 kHz): BLOW (Rohrblatt), FLUTE (Flöte), TOY (Circuit Bending) und QPSK (Datenmodulation). TIMBRE und COLOR sind die Originalregler.",
+  rings: "Portierung von vier Resonatormodellen von Rings aus dem Original-DSP-Code, gespielt vom internen Exciter des Moduls (kein Audioeingang): Modal Resonator, Inharmonic Strings, Sympathetic Strings mit dem Western-Chords-Modus und Karplusverb. Jede Note schlägt die Stimme an; STRUCTURE, BRIGHTNESS, DAMPING und POSITION sind die Originalregler.",
   subtractive: "Zwei analoge Oszillatoren mit Sub-Oszillator. Wellenform, Verstimmung und Mischung bestimmen den Grundklang, den anschließend Filter und Amplifier formen.",
   wavetable: "Eine Wavetable enthält eine Folge von Wellenformen; Position wählt die Stelle darin und kann moduliert werden, um zwischen ihnen zu morphen. Warp verformt die Phase der gelesenen Welle.",
   fm: "Drei Sinus-Operatoren modulieren sich gegenseitig in der Frequenz. Der Algorithmus legt fest, wer wen moduliert und wer hörbar ist; jeder Operator hat eigene Hüllkurve, Ratio und Feedback.",
@@ -29,6 +32,20 @@ export const ENGINE_INTROS: Record<Engine, string> = {
 
 /** Short description per LKTRN machine, keyed by machine name. */
 export const MACHINE_INTROS: Record<string, string> = {
+  "Plaits Wave Terrain": "Eine Kreisbahn tastet eine von acht zweidimensionalen Wellenlandschaften ab (fünf berechnete, drei aus Wavetables); HARMONICS blendet stufenlos zwischen ihnen. OUT ist die Höhe des Terrains, AUX eine phasenverzerrte Sinusvariante.",
+  "Plaits Speech": "Sprachsynthese mit drei Verfahren: Formant-Filter, SAM und LPC. HARMONICS wählt das Verfahren bzw. ab 44 % eine der fünf LPC-Wortbanken (Farben, Zahlen, Buchstaben, NATO-Alphabet, Synthesizer-Begriffe); MORPH wählt Phonem bzw. Wort, das jede Note spricht. AUX liefert die ungefilterte Anregung.",
+  "Plaits Modal Resonator": "24 resonierende Moden bilden einen angeschlagenen Klangkörper. HARMONICS bestimmt Material und Struktur (Inharmonizität), TIMBRE die Helligkeit der Anregung, MORPH die Dämpfung. AUX liefert den rohen Exciter.",
+  "Plaits Granular Formant": "Formantsynthese aus synchronisierten, gefensterten Sinusoszillatoren (keine Samples). OUT summiert zwei Formanten im Abstand von HARMONICS, AUX ist der Z-Oszillator, der eine gefilterte Wellenform nachbildet.",
+  "Plaits Particle Noise": "Sechs Generatoren erzeugen zufällige Klangpartikel, die Bandpässe mit zufälliger Frequenz anregen; unter MORPH 50 % läuft das Signal durch ein Allpass-Diffusionsnetz. AUX liefert den rohen Staub.",
+  "Plaits Granular Cloud": "Acht Grain-Oszillatoren mit eigener Tonhöhe, Dichte und Dauer. Bei voller Überlappung entsteht der typische Swarm-/Supersaw-Klang. OUT ist die Sägezahn-, AUX die Sinuswolke.",
+  "Braids BLOW": "Physikalisches Modell eines Rohrblattinstruments: nichtlineare Rohrblatt-Kennlinie, Waveguide-Rohr und Körperfilter. Der Blasdruck wirkt, solange die Note gehalten wird.",
+  "Braids FLUTE": "Physikalisches Flötenmodell: Luftstrahl mit eigener Verzögerung und Kennlinie, resonierendes Rohr und Rückkopplung in den Luftstrom; der Anblasverlauf startet mit jeder Note.",
+  "Braids TOY": "Circuit-Bending-Simulation: Die digitale Erzeugung wird mit variablem Takt abgetastet und ihre Bits werden gekippt. Aliasing und Glitches sind beabsichtigt.",
+  "Braids QPSK": "Audiofrequente Quadratur-Phasenumtastung: Ein Träger auf der Notenfrequenz sendet eine Synchronisationssequenz und danach das Datenbyte aus COLOR, je zwei Bit pro Symbol.",
+  "Rings Modal Resonator": "Bank aus bis zu 60 resonierenden Filtern mit materialabhängigen Frequenzverhältnissen; POSITION verteilt die Anregung auf ungerade (ODD) und gerade (EVEN) Moden.",
+  "Rings Inharmonic Strings": "Erweitertes Karplus-Strong-Saitenmodell mit Allpass-Dispersion, nichtlinearem Steg und modulierter Saitenlänge.",
+  "Rings Sympathetic Strings": "Netz aus bis zu acht unterschiedlich gestimmten Saiten, die von der angeschlagenen Saite mitangeregt werden. Mode Western chords wählt mit STRUCTURE einen von elf Akkorden.",
+  "Rings Karplusverb": "Saitenresonator mit eingebautem Hallnetz, dessen Anteil, Nachhallzeit und Höhendämpfung an DAMPING und BRIGHTNESS gekoppelt sind; POSITION verteilt Saite und Hall auf die beiden Ausgänge.",
   "BD MODERN": "Moderne, kräftige Kick. Rechteck- und Dreieck-Modulation fügen dem Körper Obertöne hinzu; eine Modulationshüllkurve formt sie am Anschlag.",
   "BD HARD": "Harte Kick mit steilem Tonhöhen-Sweep, Snap und Tick am Anschlag. Die Wellenform des Körpers ist wählbar.",
   "BD CLASSIC": "Klassische analoge Kick mit einstellbarem Sweep inklusive Kurvenform, Hold und einem Transienten.",
@@ -75,6 +92,9 @@ export const MACHINE_INTROS: Record<string, string> = {
 
 /** How to read and drive the source panel of each engine. */
 export const MACHINE_PANEL: Record<Engine, string> = {
+  plaits: "Das Display zeigt, was die Stimme mit den aktuellen Einstellungen tatsächlich berechnet: bei Oszillatoren zwei Perioden auf C4, bei Resonator, Wörtern und Rauschen den Pegelverlauf über 1,2 s. Darüber stehen Machine und Algorithmus (Terrain, Sprachalgorithmus bzw. gesprochenes Wort). Menü und ◀/▶ wählen die Machine.",
+  braids: "Das Display zeigt zwei Perioden auf C4, so wie die Stimme sie berechnet (bei BLOW und FLUTE nach dem Einschwingen). Bei QPSK steht das gesendete Datenbyte darüber. Menü und ◀/▶ wählen die Machine.",
+  rings: "Das Display zeigt den berechneten Pegelverlauf eines Anschlags über 1,2 s. Darüber stehen Modell und Polyphonie bzw. im Western-Chords-Modus der gewählte Akkord. Menü und ◀/▶ wählen das Modell.",
   techKick: "Die Zeitachse zeigt die Hüllkurven der vier Layer (Entwurf aus den Reglern, kein Messsignal) und den nächsten Viertel-Trig beim aktuellen Tempo. Das Menü darunter lädt einen Klangentwurf. Im Mixer stellen die Regler den Pegel je Layer ein, M schaltet ihn stumm, S hört ihn solo; ein Klick auf den Namen öffnet seine Detailregler in der Character-Spalte. Dort zeigt die Wellenform den tatsächlich berechneten Klang, auf Wunsch mit einem Layer als Vergleichslinie.",
   subtractive: "Die beiden Displays zeigen die Wellenformen von Oszillator 1 und 2 (bei Square mit Pulsbreite); die Menüs darunter wählen sie.",
   wavetable: "Das Display zeigt die aktuelle Welle an der gewählten Position; das Menü darunter wählt die Wavetable.",
@@ -383,6 +403,51 @@ export const MACHINE_TERMS: Record<string, string> = {
 
 /* ------------------------------------------------------------ by ID */
 export const ID_TERMS: Record<string, string> = {
+  // Plaits, Braids, Rings: the module's own controls by machine (engine + machine index).
+  "plaits0:plHarmonics": "Wählt das Terrain; zwischen benachbarten Terrains wird stufenlos interpoliert.",
+  "plaits0:plTimbre": "Radius der Kreisbahn über das Terrain; bei hohen Noten automatisch begrenzt.",
+  "plaits0:plMorph": "Waagerechter Versatz der Bahn.",
+  "plaits0:plOutMix": "0 % = Höhe des Terrains (OUT), 100 % = phasenverzerrte Variante (AUX).",
+  "plaits1:plHarmonics": "Bis 17 % Formant-Synthese, bis 33 % Überblendung zu SAM und LPC-Vokalen, ab 44 % fünf LPC-Wortbanken.",
+  "plaits1:plTimbre": "Stimmcharakter bzw. Formant-Verschiebung.",
+  "plaits1:plMorph": "Phonem bzw. bei Wortbanken das Wort, das jede Note spricht.",
+  "plaits1:plOutMix": "0 % = gefilterte Stimme (OUT), 100 % = rohe Anregung (AUX).",
+  "plaits2:plHarmonics": "Struktur bzw. Material: Verteilung und Inharmonizität der Moden.",
+  "plaits2:plTimbre": "Strike: Helligkeit des Anschlags. Continuous: zusätzlich Dichte der Staubimpulse.",
+  "plaits2:plMorph": "Dämpfung bzw. Ausklingzeit.",
+  "plaits2:plOutMix": "0 % = Resonator (OUT), 100 % = roher Exciter (AUX).",
+  "plaits3:plHarmonics": "Frequenzverhältnis der beiden Formanten.",
+  "plaits3:plTimbre": "Formantfrequenz.",
+  "plaits3:plMorph": "Breite bzw. Form der Formanten.",
+  "plaits3:plOutMix": "0 % = Granular-Formant (OUT), 100 % = Z-Oszillator mit gefilterter Wellenform (AUX).",
+  "plaits4:plHarmonics": "Zufällige Streuung der Partikelfrequenzen.",
+  "plaits4:plTimbre": "Dichte der Partikel.",
+  "plaits4:plMorph": "Unter 50 % Diffusion, darüber zunehmende Resonanz der Bandpässe.",
+  "plaits4:plOutMix": "0 % = gefilterte Partikel (OUT), 100 % = roher Staub (AUX).",
+  "plaits5:plHarmonics": "Zufällige Tonhöhenstreuung der Grains.",
+  "plaits5:plTimbre": "Grain-Dichte.",
+  "plaits5:plMorph": "Grain-Dauer und Überlappung; ganz rechts dauerhaft überlappend (Swarm).",
+  "plaits5:plOutMix": "0 % = Sägezahnwolke (OUT), 100 % = Sinuswolke (AUX).",
+  "braids0:brTimbre": "Luftdruck: weniger Rauschen im Atem, stabilerer Ton.",
+  "braids0:brColor": "Geometrie des Instruments (Körperfilter).",
+  "braids1:brTimbre": "Luftdruck bzw. Rauschanteil im Luftstrom.",
+  "braids1:brColor": "Geometrie: Verhältnis von Luftstrahl zu Rohrlänge.",
+  "braids2:brTimbre": "Taktrate bzw. Sample-Reduktion der digitalen Erzeugung.",
+  "braids2:brColor": "Digitale Glitches: welche Bits gekippt werden.",
+  "braids3:brTimbre": "Bitrate (Symbolrate).",
+  "braids3:brColor": "Gesendeter 8-Bit-Datenwert.",
+  "rings0:rgStructure": "Harmonische Struktur bzw. Material: Verteilung der Moden.",
+  "rings1:rgStructure": "Inharmonizität und Saitenmodulation; um 25 % harmonisch.",
+  "rings2:rgStructure": "Frequenzverhältnisse der mitschwingenden Saiten; im Modus Western chords der Akkord.",
+  "rings3:rgStructure": "Inharmonizität und Saitenmodulation; um 25 % harmonisch.",
+  "rings0:rgDamping": "Ausklingzeit der Moden.",
+  "rings3:rgDamping": "Ausklingzeit der Saite und zugleich Anteil und Nachhallzeit des Halls.",
+  rgBrightness: "Spektrale Helligkeit von Anregung und Resonator.",
+  rgDamping: "Ausklingzeit der Saiten; ab 95 % unendlich.",
+  rgPosition: "Anregungsposition: wo die Saite bzw. der Resonator angeschlagen wird.",
+  rgOutMix: "Mischung der beiden Ausgänge ODD und EVEN; 50 % = beide.",
+  rgPoly: "Gleichzeitige Stimmen auf dem Track, wie am Modul: Mehr Stimmen geben jeder Stimme weniger Moden bzw. Saiten. Mehrere Stimmen wechseln zwischen ODD und EVEN.",
+  plOutMix: "Überblendung zwischen OUT und AUX.",
   // Tech Kick
   tkKickLevel: "Pegel des Kick-Layers vor der Verzerrung.",
   tkMatLevel: "Pegel des Material-Layers vor der Verzerrung.",
@@ -592,7 +657,7 @@ export const FM_FIELD_TERMS: Record<string, string> = {
 export const VOICE_TERMS: readonly { name: string; text: string }[] = [
   { name: "NOISE · Noise level", text: "Mischt Rauschen zum Klang (mit 20 dB Absenkung, damit feine Werte möglich sind)." },
   { name: "COLOR · Noise color", text: "Klangfarbe dieses Rauschens: negativ dunkler, positiv heller. Wirkt in jeder Engine." },
-  { name: "UNISON · Unison voices", text: "Anzahl der gleichzeitig gespielten, leicht verstimmten Stimmen pro Note (1–8). Wird beim Anschlag übernommen." },
+  { name: "UNISON · Unison voices", text: "Anzahl der gleichzeitig gespielten, leicht verstimmten Stimmen pro Note (1–8). Die rechenintensiven Modelle (Rings, Plaits Modal Resonator, Particle Noise und Granular Cloud) spielen höchstens 4. Wird beim Anschlag übernommen." },
   { name: "DRIFT · Analog drift", text: "Zufällige kleine Verstimmung pro Note und Stimme in Cent, wie bei analogen Oszillatoren. Wirkt in jeder Engine." },
   { name: "DETUNE · Unison detune", text: "Verstimmung zwischen den Unison-Stimmen in Cent. Erscheint ab zwei Stimmen." },
   { name: "WIDTH · Unison width", text: "Stereobreite der Unison-Stimmen. Erscheint ab zwei Stimmen." },

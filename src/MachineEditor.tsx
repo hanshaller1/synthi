@@ -6,15 +6,16 @@ import { TONAL_SELECTS, machineSpec } from "./machine-layouts";
 import {
   DrumAlgorithmDisplay, DrumLayersDisplay, DrumOperatorGraph, KickDisplay, MetalDisplay, SnareDisplay, SwarmMainDisplay,
   SwarmVoicesDisplay, ToneAlgorithmDisplay, ToneEnvelopeGraph, TonalDisplay, UtilityDisplay, WavetoneDisplay, kickCaption,
-  metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption,
+  metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption, MiDisplay, miCaption,
 } from "./machine-displays";
+import { MI_FAMILIES } from "./mi-config";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
 type Props = TechKickProps;
-export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick";
+export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "plaits" | "braids" | "rings";
 
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
@@ -46,6 +47,11 @@ function slots(props: Props): Slot[] {
       { label: "FM-Routing", caption: `ALGO ${Math.round(p.ddAlgorithm) + 1}`, display: <DrumAlgorithmDisplay patch={p} />, selector: <SlotSelect id="ddAlgorithm" editor={props} /> },
       { label: "Body, Noise und Transient über die Zeit", caption: "LAYERS", display: <DrumLayersDisplay patch={p} />, selector: <SlotSelect id="ddTransient" editor={props} /> },
     ];
+    case "plaits": case "braids": case "rings": {
+      const family = MI_FAMILIES[p.engine];
+      return [{ label: `${family.label}: berechnete Wellenform bzw. Hüllkurve`, caption: miCaption(p), display: <MiDisplay patch={p} />,
+        selector: machine(family.select, `${family.label}-Machine`) }];
+    }
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }

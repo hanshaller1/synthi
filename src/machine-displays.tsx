@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useDeferredValue, useId, useMemo } from "react";
 import type { ReactNode } from "react";
 import { formatHz, formatTime, percent } from "./components";
 import { kickDuration, kickGate } from "./kick-config";
@@ -9,6 +9,9 @@ import { TONAL_NAMES, UTILITY_NAMES, chipModes, chordModes, dualModes, twinSampl
 import { DN_DRUM_ROUTES, DN_TONE_ROUTES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { SAMPLE_LIBRARY, sampleData } from "./catalog";
+import { BRAIDS_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
+import { MI_LPC_WORDS } from "./mi-resources";
+import { renderMiPreview } from "./mi-preview";
 import type { Patch } from "./model";
 
 /* Schematic displays for the LKTRN and DN II machines. They are computed from
@@ -644,4 +647,49 @@ export function DrumOperatorGraph({ patch: p, op }: { patch: Patch; op: "A" | "B
       <path className="plot-line" d={line(points(current))} />
     </svg>
   </div>;
+}
+
+/* ---------------------------------------------------- Plaits · Braids · Rings */
+/** What the voice DSP renders (mi-preview.ts): two periods of C4 for the
+ * oscillators, the amplitude over 1.2 s for resonators, words and noise. */
+export function MiDisplay({ patch }: { patch: Patch }) {
+  const deferred = useDeferredValue(patch);
+  const preview = useMemo(() => renderMiPreview(deferred), [deferred]);
+  if (!preview) return null;
+  const points = Array.from(preview.points, (v, i): Point => [i / (preview.points.length - 1) * W,
+    preview.kind === "wave" ? H / 2 - clamp(v, -1, 1) * (H / 2 - 7) : H - 4 - clamp(v) * (H - 12)]);
+  if (preview.kind === "wave") return <WavePlot value={(phase) => preview.points[Math.min(preview.points.length - 1, Math.round(phase / 2 * (preview.points.length - 1)))]} />;
+  return <Plot><g className="plot-body"><path className="plot-fill" d={area(points)} /><path className="plot-line" d={line(points)} /></g></Plot>;
+}
+export function miCaption(p: Patch) {
+  switch (p.engine) {
+    case "plaits": {
+      const machine = Math.round(p.plMachine), name = PLAITS_NAMES[machine].toUpperCase();
+      if (machine === 0) return `${name} · T${Math.min(8, Math.floor(Math.min(p.plHarmonics * 1.05, 1) * 7) + 1)}`;
+      if (machine === 1) {
+        const bank = speechWordBank(p.plHarmonics);
+        if (bank < 0) return `${name} · ${p.plHarmonics * 6 <= 1 ? "FORMANT" : p.plHarmonics * 6 < 2 ? "SAM / LPC" : "LPC VOWELS"}`;
+        const words = MI_LPC_WORDS[bank];
+        return `${name} · ${words[Math.min(words.length - 1, Math.floor(p.plMorph * words.length))].toUpperCase()}`;
+      }
+      if (machine === 2) return `${name} · ${p.pmdMode >= .5 ? "CONTINUOUS" : "STRIKE"}`;
+      if (machine === 5) return `${name} · ${p.pswTrigger >= .5 ? "FREE" : "BURST"}`;
+      return name;
+    }
+    case "braids": {
+      const machine = Math.round(p.brMachine);
+      if (machine === 3) return `QPSK · 0x${Math.min(255, Math.round(p.brColor * 32767) >> 7).toString(16).padStart(2, "0").toUpperCase()}`;
+      return BRAIDS_NAMES[machine];
+    }
+    case "rings": {
+      const machine = Math.round(p.rgMachine), poly = RINGS_POLYPHONY[Math.round(p.rgPoly)] ?? 1;
+      const name = RINGS_NAMES[machine].toUpperCase();
+      if (machine === 2 && p.rsyMode >= .5) {
+        const chord = Math.min(10, Math.round(p.rgStructure * 10));
+        return `${name} · ${(poly === 4 ? RINGS_DYAD_NAMES : RINGS_CHORD_NAMES)[chord]}`;
+      }
+      return `${name} · POLY ${poly}`;
+    }
+    default: return "";
+  }
 }

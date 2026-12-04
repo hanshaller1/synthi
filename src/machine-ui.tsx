@@ -22,10 +22,11 @@ export type MachineEditor = {
   onLearn: (key: MidiTarget) => void;
   knob: KnobFn;
 };
-type ControlDef = { label: string; range: readonly [number, number, number]; unit?: string; options?: readonly string[] };
+type ControlDef = { label: string; range: readonly [number, number, number]; unit?: string; options?: readonly string[]; hint?: string };
 
-/** A grid cell: a parameter and an optional short label for the panel. */
-export type Cell = Param | readonly [Param, string];
+/** A grid cell: a parameter, an optional short label for the panel and an
+ * optional full name that replaces the control's label in the tooltip. */
+export type Cell = Param | readonly [Param, string] | readonly [Param, string, string];
 export type Group = { title?: string; cells: readonly Cell[]; graph?: ReactNode };
 export type Section = { title: string; groups: readonly Group[]; note?: string };
 
@@ -93,7 +94,7 @@ export function controlFormat(id: Param): (v: number) => string {
   return min < 0 ? (v) => signed(percent(v), v) : percent;
 }
 
-const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined] as const : cell;
+const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined, undefined] as const : [cell[0], cell[1], cell[2]] as const;
 
 function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
   const def = controlDef(id);
@@ -118,14 +119,15 @@ export function ChoiceCell({ id, label, editor, className = "" }: { id: Param; l
 }
 
 function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
-  const [id, short] = cellParts(cell);
+  const [id, short, named] = cellParts(cell);
   const def = controlDef(id);
-  const full = def?.label ?? id;
+  const full = named ?? def?.label ?? id;
   if (def?.options && def.options.length > STEPPED_LIMIT) return <ChoiceCell id={id} label={short} editor={editor} className="wide" />;
   const [min, max] = def?.range ?? [0, 1];
   const discrete = def?.options || def?.unit === "number" || def?.unit === "bits";
+  const description = def?.hint ? `${full} – ${def.hint}` : short && short !== full ? full : undefined;
   return <>{editor.knob(id, short ?? full, controlFormat(id), !def?.options && min > 0 && max / min >= 100,
-    discrete ? 1 : undefined, short && short !== full ? full : undefined)}</>;
+    discrete ? 1 : undefined, description)}</>;
 }
 
 /** Cells per row and the width of a long menu, in encoder cells. */
