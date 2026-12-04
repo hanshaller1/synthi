@@ -34,7 +34,8 @@ export function miPreviewKind(p: Patch): MiPreview["kind"] {
 
 export function renderMiPreview(p: Patch): MiPreview | undefined {
   if (!isMiEngine(p.engine)) return undefined;
-  const family = MI_FAMILIES[p.engine], machine = Math.round(p[family.select]);
+  const family = MI_FAMILIES[p.engine];
+  const machine = Math.min(family.machines.length - 1, Math.max(0, Math.round(p[family.select]) || 0));
   const keys = [...new Set([...family.machines[machine].pages.flat(), ...family.machines[machine].advanced])];
   const kind = miPreviewKind(p);
   const key = `${p.engine}|${machine}|${kind}|${keys.map((k) => p[k].toFixed(4)).join("|")}`;
