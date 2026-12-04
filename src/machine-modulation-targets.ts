@@ -5,7 +5,7 @@ import { isDrumEngine } from "./engine-config";
 import { LFO_FIELDS } from "./modulation-spec";
 import type { LfoField } from "./modulation-spec";
 import { controlDef } from "./machine-ui";
-import { TWIN_SAMPLE_SECTIONS, machineSelectors, machineSpec } from "./machine-layouts";
+import { TECH_SAMPLE_SECTION, TWIN_SAMPLE_SECTIONS, machineSelectors, machineSpec } from "./machine-layouts";
 import type { Cell } from "./machine-ui";
 import { KICK_MACHINES } from "./kick-config";
 import { SNARE_MACHINES } from "./snare-config";
@@ -139,10 +139,12 @@ function machineCategory(p: Patch): TargetCategory | undefined {
     return [id, controlDef(id)?.label ?? MOD_TARGETS[id].label];
   };
   const twin = p.engine === "utility" && Math.round(p.utilityMachine) === 0;
+  // Menus that the editor shows above a section's first group.
+  const menus: Readonly<Record<string, Param>> = twin ? TWIN_SAMPLE_SECTIONS : p.engine === "techKick" ? TECH_SAMPLE_SECTION : {};
   return category(label, [
     section("Machine", [...machineSelectors(p), ...spec.primary].map(entry)),
     ...spec.sections.flatMap((s) => s.groups.map((group, i) => section(group.title ? `${s.title} · ${group.title}` : s.title, [
-      ...(twin && i === 0 && TWIN_SAMPLE_SECTIONS[s.title] ? [entry(TWIN_SAMPLE_SECTIONS[s.title])] : []),
+      ...(i === 0 && menus[s.title] ? [entry(menus[s.title])] : []),
       ...group.cells.map(entry),
     ]))),
   ], name || engine);

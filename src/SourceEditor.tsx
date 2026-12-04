@@ -3,7 +3,7 @@ import { PanelHelp } from "./HelpDialog";
 import { MachineCharacter, MachineSource } from "./MachineEditor";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
-import type { TwinSlot } from "./elektron-config";
+import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
 import { isDrumEngine, isSampleLoop } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
@@ -30,7 +30,9 @@ type Props = {
   onCheckpoint: () => void;
   onLearn: (key: MidiTarget) => void;
   onParam: (p: Param, v: number) => void;
-  onSample: (f: File, slot?: TwinSlot) => void;
+  onSample: (f: File, slot?: SampleSlot) => void;
+  /** Project tempo, for timing displays such as the Tech Kick timeline. */
+  tempo: number;
   /** Saved recordings; the sampler lists them under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
@@ -145,6 +147,7 @@ export default function SourceEditor({
   knob,
   onCheckpoint,
   onLearn,
+  tempo,
   random,
   characterTools,
 }: Props) {
@@ -160,7 +163,7 @@ export default function SourceEditor({
   const machine = drums || elektron;
   // Engines whose character controls fit next to the basic ones in column 01.
   const merged = ["subtractive", "wavetable", "additive", "ring", "sampler"].includes(p.engine);
-  const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSample };
+  const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSample, onPatch, tempo };
   const unison = Math.round(p.unison);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;

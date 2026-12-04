@@ -200,6 +200,29 @@ export const DN_SPECS = {
   },
 } satisfies Record<string, MachineSpec>;
 
+/* Tech Kick: column 01 holds the layer mixer and the drive macros, the
+   Character column one tab per layer plus the drive chain. The sample menu
+   sits above the Sample tab's controls (TECH_SAMPLE_SECTION). */
+export const TECH_KICK_SPEC: MachineSpec = {
+  tabs: true,
+  primary: [["tkKickLevel", "Kick"], ["tkMatLevel", "Material"], ["tkSampleLevel", "Sample"], ["tkNoiseLevel", "Noise"],
+    ["tkKickMute", "Kick M"], ["tkMatMute", "Material M"], ["tkSampleMute", "Sample M"], ["tkNoiseMute", "Noise M"], ["tkSolo", "Solo"],
+    ["tkDrive", "Drive"], ["tkFocus", "Focus"], ["tkTailDrive", "Tail drive"], ["tkSubProtect", "Sub prot."], ["tkOutput", "Output"]],
+  sections: [
+    sec("Kick", { title: "Pitch", cells: [["tkPitchMode", "Mode"], ["tkFreq", "Freq"], ["tkTune", "Tune"], ["tkWave", "Wave"], ["tkPhase", "Phase"]] },
+      { title: "Pitch envelope", cells: [["tkPunchDepth", "Punch"], ["tkPunchTime", "Punch t"], ["tkDropDepth", "Tail"], ["tkDropTime", "Tail t"]] },
+      { title: "Amp · Drive", cells: [["tkKickHold", "Hold"], ["tkKickDecay", "Decay"], ["tkKickSend", "→ Drive"]] }),
+    sec("Material", { cells: [["tkMaterial", "Material"], ["tkSize", "Size"], ["tkDamping", "Damping"], ["tkHardness", "Hardness"], ["tkMatSend", "→ Drive"]] }),
+    sec("Sample", { title: "Region", cells: [["tkSampleStart", "Start"], ["tkSampleEnd", "End"], ["tkSampleFadeIn", "Fade in"], ["tkSampleFadeOut", "Fade out"]] },
+      { title: "Tone · Time", cells: [["tkSampleTune", "Tune"], ["tkSampleHp", "Highpass"], ["tkSamplePolarity", "Polarity"], ["tkSampleOffset", "Offset"], ["tkSampleSend", "→ Drive"]] }),
+    sec("Noise", { title: "Envelope", cells: [["tkNoiseDelay", "Delay"], ["tkNoiseAttack", "Attack"], ["tkNoiseDecay", "Decay"], ["tkNoiseSeed", "Seed"]] },
+      { title: "Color", cells: [["tkNoiseFilter", "Filter"], ["tkNoiseColor", "Color"], ["tkNoiseReso", "Reso"], ["tkNoiseSend", "→ Drive"]] }),
+    sec("Drive", { title: "Chain", cells: [["tkPreFilter", "Pre filter"], ["tkTailTime", "Onset"], ["tkFocusGain", "Focus res"], ["tkClip", "Clip 2"], ["tkPostFilter", "Post LP"]] },
+      { title: "Retrigger", cells: [["tkChoke", "Retrigger"]] }),
+  ],
+};
+export const TECH_SAMPLE_SECTION: Readonly<Record<string, Param>> = { Sample: "tkSample" };
+
 export function machineSpec(p: Patch): MachineSpec {
   switch (p.engine) {
     case "kicks": return KICK_SPECS[Math.round(p.kickMachine)];
@@ -208,6 +231,7 @@ export function machineSpec(p: Patch): MachineSpec {
     case "tonal": return TONAL_SPECS[Math.round(p.tonalMachine)];
     case "utility": return UTILITY_SPECS[Math.round(p.utilityMachine)];
     case "dnSwarmer": case "dnWavetone": case "dnDrum": case "dnTone": return DN_SPECS[p.engine];
+    case "techKick": return TECH_KICK_SPEC;
     default: return { primary: [], sections: [] };
   }
 }

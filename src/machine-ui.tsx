@@ -66,6 +66,7 @@ export function controlFormat(id: Param): (v: number) => string {
     case "ddBodyDecay": case "ddNoiseDecay": case "utNoiseDecay":
       return (v) => v >= 127 ? "∞" : formatTime(oneShotDecay(v));
     case "twDecay1": case "twDecay2": return (v) => v >= def.range[1] ? "∞" : formatTime(v);
+    case "tkSampleHp": return (v) => v <= 20.01 ? "Off" : formatHz(v);
     case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(holdTime(v));
     case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
     case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;
@@ -87,6 +88,7 @@ export function controlFormat(id: Param): (v: number) => string {
     case "number": return (v) => v.toFixed(0);
     case "cents": return (v) => `${v.toFixed(1)} ct`;
     case "bits": return (v) => `${Math.round(v)} bit`;
+    case "db": return (v) => signed(`${v.toFixed(1)} dB`, v);
   }
   return min < 0 ? (v) => signed(percent(v), v) : percent;
 }
@@ -95,7 +97,8 @@ const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined] a
 
 function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
   const def = controlDef(id);
-  const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
+  const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2
+    : id === "tkSample" ? patch.techSampleName : "";
   return <>{def?.options?.map((name, value) => <option key={value} value={value}>
     {imported && name.startsWith("Imported sample") ? name.replace("Imported sample", imported) : name}
   </option>)}</>;
@@ -179,9 +182,15 @@ export function SectionBody({ section, editor }: { section: Section; editor: Mac
   </>;
 }
 
-/** One panel at a time: keeps dense sections inside the column height. */
-export function Tabs({ tabs, label, initial = 0 }: { tabs: readonly { title: string; content: ReactNode }[]; label: string; initial?: number }) {
-  const [active, setActive] = useState(initial);
+/** One panel at a time: keeps dense sections inside the column height.
+ * With `active` and `onActive` the caller owns the selected tab. */
+export function Tabs({ tabs, label, initial = 0, active: controlled, onActive }: {
+  tabs: readonly { title: string; content: ReactNode }[]; label: string; initial?: number;
+  active?: number; onActive?: (index: number) => void;
+}) {
+  const [own, setOwn] = useState(initial);
+  const active = controlled ?? own;
+  const setActive = (index: number) => { setOwn(index); onActive?.(index); };
   const current = Math.min(active, tabs.length - 1);
   return <div className="section-tabs-block">
     <div className="section-tabs" role="tablist" aria-label={label} style={{ "--tab-count": tabs.length } as React.CSSProperties}>
@@ -191,8 +200,11 @@ export function Tabs({ tabs, label, initial = 0 }: { tabs: readonly { title: str
     <div className="section-tab-panel" role="tabpanel" aria-label={tabs[current].title}>{tabs[current].content}</div>
   </div>;
 }
-export function SectionTabs({ sections, label, editor, initial }: { sections: readonly Section[]; label: string; editor: MachineEditor; initial?: number }) {
-  return <Tabs label={label} initial={initial} tabs={sections.map((section) => ({ title: section.title, content: <SectionBody section={section} editor={editor} /> }))} />;
+export function SectionTabs({ sections, label, editor, initial, active, onActive }: {
+  sections: readonly Section[]; label: string; editor: MachineEditor; initial?: number; active?: number; onActive?: (index: number) => void;
+}) {
+  return <Tabs label={label} initial={initial} active={active} onActive={onActive}
+    tabs={sections.map((section) => ({ title: section.title, content: <SectionBody section={section} editor={editor} /> }))} />;
 }
 
 /** Tall windows open every group; short ones only the first, so the column fits. */

@@ -3,6 +3,7 @@ import { oneShotDecay } from "./elektron-controls";
 import { elektronTonalDsp } from "./elektron-tonal-dsp";
 import { elektronDigitoneDsp } from "./elektron-digitone-dsp";
 import { elektronUtilityDsp } from "./elektron-utility-dsp";
+import { techKickDsp } from "./tech-kick-dsp";
 import type { Patch } from "./model";
 
 const controls = ELEKTRON_MACHINES.map(({ pages, advanced }) => [...pages.flat(), ...advanced]);
@@ -64,6 +65,7 @@ const elFilterG = (hz) => Math.tan(Math.PI * elClamp(hz * drumSeconds, .00005, .
 ${elektronTonalDsp}
 ${elektronUtilityDsp}
 ${elektronDigitoneDsp}
+${techKickDsp}
 
 class PhaseElektronVoice extends AudioWorkletProcessor {
   static get parameterDescriptors() {
@@ -202,7 +204,8 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
 }
 // One DSP per entry of ELEKTRON_MACHINE_LIST, in the same order as the descriptors.
 const elMachines = ${JSON.stringify(ELEKTRON_MACHINE_LIST.map(({ engine, index }) => [engine, index]))}
-  .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index] : elDigitone[engine]);
+  .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index]
+    : engine === "techKick" ? elTech : elDigitone[engine]);
 for (let machine = 0; machine < elektronDescriptors.length; machine++) {
   class PhaseElektronMachine extends PhaseElektronVoice {
     static get machineIndex() { return machine; }

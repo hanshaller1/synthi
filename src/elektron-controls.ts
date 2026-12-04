@@ -1,7 +1,7 @@
 export type ElektronControl = {
   label: string;
   range: readonly [number, number, number];
-  unit?: "time" | "st" | "hz" | "ratio" | "phase" | "number" | "cents" | "bits";
+  unit?: "time" | "st" | "hz" | "ratio" | "phase" | "number" | "cents" | "bits" | "db";
   options?: readonly string[];
   trigger?: boolean;
 };

@@ -8,11 +8,13 @@ import {
   SwarmVoicesDisplay, ToneAlgorithmDisplay, ToneEnvelopeGraph, TonalDisplay, UtilityDisplay, WavetoneDisplay, kickCaption,
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption,
 } from "./machine-displays";
+import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
+import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
-type Props = MachineEditor & { onSample: (file: File, slot?: TwinSlot) => void };
-export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone";
+type Props = TechKickProps;
+export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick";
 
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
@@ -51,6 +53,7 @@ function slots(props: Props): Slot[] {
 
 /** Column 01: display(s), machine or algorithm menu and the playing controls. */
 export function MachineSource(props: Props) {
+  if (props.patch.engine === "techKick") return <TechKickSource {...props} />;
   const list = slots(props);
   return <>
     <div className={`source-visuals machine-visuals ${list.length > 1 ? "source-dual" : ""}`}>
@@ -91,6 +94,7 @@ function decorate(props: Props, sections: readonly Section[]): readonly Section[
 
 /** Column 02: the remaining machine controls, grouped by what they shape. */
 export function MachineCharacter(props: Props) {
+  if (props.patch.engine === "techKick") return <TechKickCharacter {...props} />;
   const spec = machineSpec(props.patch);
   const sections = decorate(props, spec.sections);
   const key = `${props.patch.engine}-${spec.sections.map((s) => s.title).join("|")}`;

@@ -24,6 +24,7 @@ export const ENGINE_INTROS: Record<Engine, string> = {
   dnWavetone: "Zwei morphbare Oszillatoren mit Phase Distortion, Wavefolding, gegenseitiger Modulation und eigenem Machine-Noise.",
   dnDrum: "FM-Drum aus drei Operatoren für den Körper (C wird von A und B moduliert) sowie einem gefilterten Rausch- und einem Transientenpfad.",
   dnTone: "Vier-Operator-FM mit den Operatoren C, A, B1 und B2. Acht Algorithmen legen das Routing fest; Ausgang X ist immer Operator C, Ausgang Y ein weiterer Operator. X / Y mix mischt beide.",
+  techKick: "Kick aus vier Layern, die auf demselben Audioframe starten: Kick (Oszillator mit zweistufigem Pitch-Verlauf), Material (Anschlag auf gedämpfte Resonatoren), Sample (lokaler One-Shot) und Noise. Jeder Layer schickt einen einstellbaren Anteil in eine gemeinsame Verzerrung (Vorfilter → Drive → Fokus-EQ → zweiter Clip → Nachfilter); Sub protect hält den Bass des Kick-Layers phasenstabil daran vorbei.",
 };
 
 /** Short description per LKTRN machine, keyed by machine name. */
@@ -74,6 +75,7 @@ export const MACHINE_INTROS: Record<string, string> = {
 
 /** How to read and drive the source panel of each engine. */
 export const MACHINE_PANEL: Record<Engine, string> = {
+  techKick: "Die Zeitachse zeigt die Hüllkurven der vier Layer (Entwurf aus den Reglern, kein Messsignal) und den nächsten Viertel-Trig beim aktuellen Tempo. Das Menü darunter lädt einen Klangentwurf. Im Mixer stellen die Regler den Pegel je Layer ein, M schaltet ihn stumm, S hört ihn solo; ein Klick auf den Namen öffnet seine Detailregler in der Character-Spalte. Dort zeigt die Wellenform den tatsächlich berechneten Klang, auf Wunsch mit einem Layer als Vergleichslinie.",
   subtractive: "Die beiden Displays zeigen die Wellenformen von Oszillator 1 und 2 (bei Square mit Pulsbreite); die Menüs darunter wählen sie.",
   wavetable: "Das Display zeigt die aktuelle Welle an der gewählten Position; das Menü darunter wählt die Wavetable.",
   fm: "Die Tabs OP 1–3 wählen den Operator, dessen Regler angezeigt werden. Im Character-Panel stehen Algorithmus, Schaltbild und Operator-Hüllkurven.",
@@ -381,6 +383,57 @@ export const MACHINE_TERMS: Record<string, string> = {
 
 /* ------------------------------------------------------------ by ID */
 export const ID_TERMS: Record<string, string> = {
+  // Tech Kick
+  tkKickLevel: "Pegel des Kick-Layers vor der Verzerrung.",
+  tkMatLevel: "Pegel des Material-Layers vor der Verzerrung.",
+  tkSampleLevel: "Pegel des Sample-Layers vor der Verzerrung.",
+  tkNoiseLevel: "Pegel des Noise-Layers vor der Verzerrung.",
+  tkKickMute: "Schaltet den Kick-Layer stumm.", tkMatMute: "Schaltet den Material-Layer stumm.",
+  tkSampleMute: "Schaltet den Sample-Layer stumm.", tkNoiseMute: "Schaltet den Noise-Layer stumm.",
+  tkSolo: "Spielt nur den gewählten Layer – samt seinem Weg durch die Verzerrung.",
+  tkPitchMode: "Fixed Hz hält die Grundfrequenz über alle Noten stabil. Keytrack folgt der gespielten Note (bei C3 klingt die eingestellte Frequenz) – für gestimmte Hardcore-Tails.",
+  tkFreq: "Grundfrequenz des Kick-Oszillators, auf die der Pitch-Verlauf zuläuft. Ausgangspunkt für Techno: 45–65 Hz.",
+  tkTune: "Verstimmt den Kick-Layer in Halbtönen.",
+  tkWave: "Wellenform des Kick-Oszillators: Sinus, asymmetrischer Sinus (mehr Obertöne für die Verzerrung) oder Dreieck.",
+  tkPhase: "Startphase des Oszillators. Jeder Trig beginnt reproduzierbar an derselben Stelle der Welle.",
+  tkPunchDepth: "Tiefe des schnellen ersten Pitch-Abfalls in Halbtönen über der Grundfrequenz. Bestimmt den Anschlag.",
+  tkPunchTime: "Zeitkonstante des schnellen Pitch-Abfalls. 5–25 ms ergeben einen knackigen Punch.",
+  tkDropDepth: "Tiefe des zweiten, langsameren Pitch-Abschnitts: wie hörbar der Tail noch nach unten zieht.",
+  tkDropTime: "Zeitkonstante des zweiten Pitch-Abschnitts, der in die Grundfrequenz übergeht.",
+  tkKickHold: "Zeit, die der Kick-Layer auf vollem Pegel bleibt, bevor er ausklingt.",
+  tkKickDecay: "Ausklingzeit des Kick-Layers bis −60 dB nach dem Hold.",
+  tkKickSend: "Anteil des Kick-Layers, der in die gemeinsame Verzerrung geht; der Rest bleibt sauber.",
+  tkMaterial: "Resonanzkörper, auf den der Anschlag trifft: Holzblock, Hohlplastik, Dunkles Metall oder Dünnes Blech. Jedes Material hat eigene Frequenzabstände, Pegel und Ausklingzeiten seiner Resonanzen.",
+  tkSize: "Größe des Körpers: verschiebt alle Resonanzen gemeinsam (größer klingt tiefer und etwas länger).",
+  tkDamping: "Dämpfung: bestimmt, wie lange die Resonanzen klingen; positive Werte dämpfen die oberen stärker.",
+  tkHardness: "Schlaghärte: ein harter Anschlag regt die oberen Resonanzen stärker an – dasselbe Blech klingt mit weichem Schlägel dumpf, mit hartem hell und scheppernd.",
+  tkMatSend: "Anteil des Material-Layers, der in die gemeinsame Verzerrung geht.",
+  tkSample: "One-Shot des Sample-Layers: je drei Werks-Samples der Arten Holz, 909, Percussion, Verzerrter Tail, Plastik, Kratzer, Stein und Metall oder ein importiertes Sample (Upload-Knopf).",
+  tkSampleStart: "Startpunkt im Sample.", tkSampleEnd: "Endpunkt im Sample.",
+  tkSampleTune: "Tonhöhe des Samples in Halbtönen (ändert auch seine Länge).",
+  tkSampleFadeIn: "Einblendzeit ab dem Startpunkt.", tkSampleFadeOut: "Ausblendzeit vor dem Endpunkt.",
+  tkSampleHp: "Hochpass des Sample-Layers; ganz links aus. Für einen reinen Anschlag den Bass des Samples entfernen.",
+  tkSamplePolarity: "Kehrt die Polarität des Samples um. Liefern Sample und Kick gleichzeitig Bass, entscheidet sie, ob sich beide verstärken oder auslöschen.",
+  tkSampleOffset: "Versatz des Samples gegenüber dem Trig. Bei 50 Hz entsprechen 5 ms schon einer Viertelperiode – mit Bass im Sample ist das ein Klangregler.",
+  tkSampleSend: "Anteil des Sample-Layers, der in die gemeinsame Verzerrung geht.",
+  tkNoiseDelay: "Startverzögerung des Rauschens: ein später einsetzender Ausklang füllt den Raum nach dem Punch.",
+  tkNoiseAttack: "Einschwingzeit des Rauschens nach der Verzögerung.",
+  tkNoiseDecay: "Ausklingzeit des Rauschens bis −60 dB.",
+  tkNoiseFilter: "Farbfilter des Rauschens: Tiefpass, Bandpass oder Hochpass.",
+  tkNoiseColor: "Frequenz des Farbfilters.", tkNoiseReso: "Resonanz des Farbfilters.",
+  tkNoiseSeed: "Fixed wiederholt bei jedem Trig exakt dasselbe Rauschen (reproduzierbarer Anschlag); Per trig erzeugt jedes Mal neues.",
+  tkNoiseSend: "Anteil des Noise-Layers, der in die gemeinsame Verzerrung geht.",
+  tkDrive: "Verzerrung am Anschlag (bis +42 dB in die erste, weiche Clip-Stufe).",
+  tkTailDrive: "Verzerrung im Tail. Drive geht nach der Onset-Zeit in Tail drive über – so lässt sich der Tail aggressiver machen, ohne den Anschlag mitzuziehen.",
+  tkTailTime: "Zeitkonstante, mit der Drive in Tail drive übergeht.",
+  tkPreFilter: "Vorfilter vor der Verzerrung: negativ Tiefpass, positiv Hochpass. Bestimmt, welche Anteile die Verzerrung anregen.",
+  tkFocus: "Frequenz des resonanten EQs zwischen den beiden Clip-Stufen: diese Frequenzen verdichtet der zweite Clip weiter.",
+  tkFocusGain: "Anhebung und Güte des Fokus-EQs (bis +18 dB).",
+  tkClip: "Zweite, harte Clip-Stufe nach dem Fokus-EQ.",
+  tkPostFilter: "Tiefpass am Ende der Verzerrung: rundet das fertige Spektrum ab.",
+  tkSubProtect: "Hält den Bass des Kick-Layers aus der Verzerrung heraus und führt ihn phasenstabil sauber daran vorbei. Niedrig: der Sub fährt bewusst in den Clip und trägt den Tail mit Obertönen.",
+  tkOutput: "Ausgangspegel des Verzerrungswegs in dB (der saubere Weg bleibt unverändert).",
+  tkChoke: "Retrigger: Choke beendet den vorigen Schlag desselben Tracks mit einem kurzen Fade; Overlap lässt seinen Tail in den neuen Schlag hineinklingen.",
   // Machine parameters whose meaning depends on the machine.
   utNoiseType: "Rauschfarbe: White (gleichmäßig), Pink und Brown (dunkler), Blue und Violet (heller).",
   wtNoiseType: "Grain: zufällige Rauschkörner. Tuned: Zufallswerte im Takt der gespielten Note. Sample & hold: Zufallswerte mit fester Rate.",

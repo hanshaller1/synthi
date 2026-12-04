@@ -13,7 +13,8 @@ import { randomizeKickPatch } from "./kick-config";
 import { randomizeSnarePatch } from "./snare-config";
 import { randomizeHatPatch } from "./hat-config";
 import { isElektronEngine, patchSamplePayloads, randomizeElektronPatch, twinImportedIndex } from "./elektron-config";
-import type { TwinSlot } from "./elektron-config";
+import type { SampleSlot } from "./elektron-config";
+import { TECH_IMPORTED_INDEX } from "./tech-kick";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
@@ -1072,7 +1073,7 @@ export default function App() {
   const randomizePanel = (panels: RandomPanel[]) =>
     setPanelValues((p) => randomPanelValues(p, panels, { comb: typeof AudioWorkletNode !== "undefined" }));
   const resetPanel = (panel: RandomPanel) => setPanelValues((p) => defaultPanelValues(p, [panel]));
-  const uploadSample = async (file: File, slot?: TwinSlot) => {
+  const uploadSample = async (file: File, slot?: SampleSlot) => {
     const which = track;
     if (file.size > 15 * 1024 * 1024) {
       notify("Bitte ein Sample unter 15 MB verwenden.");
@@ -1089,6 +1090,7 @@ export default function App() {
       checkpoint();
       changePatch(slot === 1 ? { twinSample1: data, twinSampleName1: file.name, twSample1: twinImportedIndex }
         : slot === 2 ? { twinSample2: data, twinSampleName2: file.name, twSample2: twinImportedIndex }
+        : slot === "tech" ? { techSample: data, techSampleName: file.name, techSampleSeconds: buffer.duration, tkSample: TECH_IMPORTED_INDEX }
         : { sample: data, sampleName: file.name }, which);
       notify(`Sample geladen: ${file.name} · ${buffer.duration.toFixed(1)} s`);
     } catch (e) {

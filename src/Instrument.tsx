@@ -6,7 +6,7 @@ import { getParameter, setParameters } from "./parameters";
 import { sampleSliceSelection } from "./engine-config";
 import SourceEditor from "./SourceEditor";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
-import type { TwinSlot } from "./elektron-config";
+import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
@@ -63,7 +63,7 @@ type Props = {
   /** Every control of the panel back to its default value. */
   onResetPanel: (panel: RandomPanel) => void;
   onPreset: (offset: number) => void;
-  onSample: (file: File, slot?: TwinSlot) => void;
+  onSample: (file: File, slot?: SampleSlot) => void;
   /** Saved recordings, offered in the sampler's sample list under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
@@ -137,7 +137,7 @@ const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = 
   ringModPhase: { unit: "°", factor: 360 },
 };
 const elektronKnobUnits: Partial<Record<NonNullable<(typeof ELEKTRON_CONTROLS)[keyof typeof ELEKTRON_CONTROLS]["unit"]>, DomKnobUnit>> = {
-  st: { unit: "st" }, cents: { unit: "ct" }, ratio: { unit: "×" }, phase: { unit: "°", factor: 360 }, bits: { unit: "bit" },
+  st: { unit: "st" }, cents: { unit: "ct" }, ratio: { unit: "×" }, phase: { unit: "°", factor: 360 }, bits: { unit: "bit" }, db: { unit: "dB" },
 };
 type DomKnobUnit = NonNullable<ComponentProps<typeof Knob>["units"]>;
 export default function Instrument(props: Props) {
@@ -276,7 +276,7 @@ export default function Instrument(props: Props) {
         <>
 
           <div className="module-grid synth-grid">
-            <SourceEditor onCheckpoint={props.onCheckpoint} onLearn={props.onLearn}
+            <SourceEditor onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} tempo={props.tempo}
               patch={setParameters(p,props.locks)}
               onPatch={onPatch}
               onParam={onParam}

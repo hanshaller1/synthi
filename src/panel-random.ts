@@ -27,7 +27,9 @@ const VOICE = "Global";
  * drum machine) stay as chosen, and so do the samples a sound plays and their
  * root note, which only tells at which pitch the recording sits. */
 const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickMachine", "snareMachine", "hatMachine",
-  "sampleId", "grainSampleId", "twSample1", "twSample2", "sampleRoot"]);
+  "sampleId", "grainSampleId", "twSample1", "twSample2", "sampleRoot",
+  // Tech Kick: the sample, the mixer's mute and solo and the retrigger mode.
+  "tkSample", "tkKickMute", "tkMatMute", "tkSampleMute", "tkNoiseMute", "tkSolo", "tkChoke"]);
 const WHOLE = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, "unison", "wavetable", "harmonics", "spectralPeak",
   "grainDensity", "sampleReverse", "ddPhaseC"]);
 

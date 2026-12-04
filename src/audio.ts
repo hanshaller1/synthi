@@ -24,6 +24,8 @@ import { activeChain, earlyLocks, patternTicks, playbackSegments, sequenceFrame 
 import type { ChanceState } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
+import { TECH_IMPORTED_INDEX } from "./tech-kick";
+import { TECH_SAMPLES, techSampleData } from "./tech-kick-samples";
 import { MasterProcessor } from "./master-audio";
 import { MasterLimiter } from "./master-limiter";
 import { MasterTaps } from "./master-taps";
@@ -47,7 +49,7 @@ import { PARAMS, MOD_TARGETS } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
-async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
+export async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
   const raw=atob(data.slice(data.indexOf(",")+1)),bytes=new Uint8Array(raw.length);
   for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
   const buffer=await context.decodeAudioData(bytes.buffer);
@@ -373,6 +375,8 @@ export class SynthEngine {
   private masterProcessor: MasterProcessor;
   private sharedFx: SharedFxPool;
   private builtins = new Map<string, AudioBuffer>();
+  /** Tech Kick factory one-shots: 24 short buffers (about 1.5 MB at 48 kHz if all are used), kept for the context. */
+  private techBuiltins = new Map<string, AudioBuffer>();
   private reversed = new WeakMap<AudioBuffer, AudioBuffer>();
   readonly buses: Bus[] = [];
   private voices: Voice[] = [];
@@ -856,6 +860,22 @@ export class SynthEngine {
       this.builtins.delete(this.builtins.keys().next().value!);
     return buffer;
   }
+  private techBuiltin(id: string) {
+    const cached = this.techBuiltins.get(id);
+    if (cached) return cached;
+    const data = techSampleData(id, this.context.sampleRate);
+    if (!data.length) return undefined;
+    const buffer = this.context.createBuffer(1, data.length, this.context.sampleRate);
+    buffer.copyToChannel(data, 0);
+    this.techBuiltins.set(id, buffer);
+    return buffer;
+  }
+  /** The sample layer of a Tech Kick: a factory one-shot or the imported file. */
+  private techSampleBuffer(p: Patch) {
+    const choice = Math.round(p.tkSample);
+    if (choice < TECH_IMPORTED_INDEX) return this.techBuiltin(TECH_SAMPLES[choice].id);
+    return p.techSample ? this.sampleCache.get(p.techSample) : undefined;
+  }
   private reverse(buffer: AudioBuffer) {
     const cached = this.reversed.get(buffer);
     if (cached) return cached;
@@ -937,6 +957,8 @@ export class SynthEngine {
       this.filtersReady = true;
       this.restore(this.project ?? project);
     }
+    for (const { patch } of project.tracks)
+      if (patch.engine === "techKick") this.techSampleBuffer(patch);
     for (const { patch } of project.tracks)
       if (
         !patch.sample &&
@@ -1189,7 +1211,12 @@ export class SynthEngine {
     const drums = isDrumEngine(p.engine);
     const elektron = isElektronEngine(p.engine);
     const voiceExtras = hasElektronVoiceExtras(p);
-    const oneShotEngine = p.engine === "dnDrum" || p.engine === "utility";
+    const oneShotEngine = p.engine === "dnDrum" || p.engine === "utility" || p.engine === "techKick";
+    // Tech Kick retrigger: Choke ends the track's previous hit with a short
+    // fade (cutVoice) instead of letting its tail run into the new one.
+    if (p.engine === "techKick" && p.tkChoke < .5)
+      for (const victim of sounding)
+        if (victim.track === track && victim.time < start && !victim.stolen && victim.patch.engine === "techKick") this.cutVoice(victim, start);
     if (p.voiceMode === "mono" && duration === undefined && !drums && !oneShotEngine) {
       this.monoHeld[track] = this.monoHeld[track].filter(
         (v) => v.note !== note,
@@ -1463,13 +1490,17 @@ export class SynthEngine {
       : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
       : p.engine === "hats" ? hatDuration(p, c instanceof AudioContext)
       : elektron ? elektronOneShot(p, c instanceof AudioContext) : undefined;
-    const twin = p.engine === "utility" && p.utilityMachine === 0 ? ([1, 2] as const).map((slot) => {
+    let twin = p.engine === "utility" && p.utilityMachine === 0 ? ([1, 2] as const).map((slot) => {
       const choice = slot === 1 ? p.twSample1 : p.twSample2;
       const selected = twinSelection(choice);
       const data = twinPayload(p, slot);
       const buffer = selected.id ? this.builtin(selected.id) : data ? this.sampleCache.get(data) : undefined;
       return buffer ? { buffer, reverse: choice % 2 === 1, rootHz: midiHz(selected.root) } : undefined;
     }) : undefined;
+    if (p.engine === "techKick") {
+      const buffer = this.techSampleBuffer(p);
+      twin = buffer ? [{ buffer, reverse: false, rootHz: 261.63 }] : [undefined];
+    }
     const previousTone = p.engine === "dnTone" ? sounding.filter((v) => v.track === track && v.patch.engine === "dnTone")
       .reduce<Voice | undefined>((latest, candidate) => !latest || candidate.time > latest.time ? candidate : latest, undefined) : undefined;
     const elektronPlayback = elektron ? { tempo: this.tempo, twin, previous: previousTone ? {
