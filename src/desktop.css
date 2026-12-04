@@ -24,6 +24,11 @@ body, #root { overflow: hidden; }
 .rack-track.is-muted :is(.rack-track-select, .rack-track-level) { opacity: .55; }
 .rack-track-select { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 0; text-align: left; }
 .rack-track-select .rack-track-top { gap: 4px; }
+/* The name ellipsizes; the active pattern's length stays right-aligned. */
+.rack-track-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.rack-track-title > strong { flex: 1 1 auto; min-width: 0; }
+.rack-track-length { flex: 0 0 auto; margin-left: auto; color: var(--muted); font: 9px/1.15 var(--mono); letter-spacing: 0; }
+.rack-track.selected .rack-track-length { color: #b9bfb1; }
 .rack-track-mode { color: #a2aa9b; }
 .rack-track-switches { display: flex; align-items: center; gap: 3px; }
 .rack-track-switches button {
@@ -313,6 +318,49 @@ body, #root { overflow: hidden; }
 .studio-viewport .sequence-track-label:disabled { opacity: .75; cursor: default; }
 .studio-viewport .sequence-track-label > span { color: var(--step-color); font-size: 10px; }
 .studio-viewport .sequencer .timeline-heading > span { font-size: 10px; }
+.studio-viewport .sequencer .timeline-heading > span.bar-start { color: var(--text); }
+
+/* Step view: horizontal zoom (bars per page) and the single-track fold view. */
+.step-view { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.studio-viewport .step-view .icon-button { width: 23px; height: 25px; }
+/* Room for the step view beside the pattern settings at 1280 px. */
+.studio-viewport .sequencer .pattern-toolbar { gap: 8px; }
+.studio-viewport .sequencer .pattern-settings { gap: 6px; }
+.studio-viewport .step-view .icon-button.active { color: var(--accent); background: #e5ac8628; border-color: #b68c63; }
+.studio-viewport .studio-panel .sequence-grid.zoom-2 .steps { --step-gap: 3px; }
+.studio-viewport .studio-panel .sequence-grid:is(.zoom-3, .zoom-4) .steps { --step-gap: 2px; }
+/* Narrow steps drop their text, the narrowest keep only colour and bars. */
+.sequence-grid .step { container-type: inline-size; }
+@container (max-width: 34px) {
+  .step .step-duration, .step > .step-micro-value { display: none; }
+}
+@container (max-width: 22px) {
+  .step .step-note, .step small, .step em { display: none; }
+}
+/* Zoomed out, bar lines stand out from the beat lines. */
+.sequence-grid:is(.zoom-2, .zoom-3, .zoom-4) .step.bar-start:not(.enabled) { border-left-color: #b4bba8; }
+.fold-label { cursor: default; }
+.studio-viewport .fold-label > span { flex-shrink: 0; font-size: 10px; }
+/* Microtiming: a bar from the middle (left early, right late) and the value. */
+.step > .step-micro {
+  position: absolute;
+  top: 0;
+  height: 2px;
+  background: #f4efd9;
+  opacity: .9;
+  z-index: 2;
+  pointer-events: none;
+}
+.step > .step-micro-value {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  font: 5px/1 var(--mono);
+  opacity: .85;
+}
+.studio-viewport .step > .step-micro-value { font-size: 7px; }
+.step-dialog-switch { flex-wrap: wrap; align-items: center; }
+.step-dialog-nav { display: flex; gap: 8px; margin-left: auto; }
 .sequencer-empty > .select-wrap { margin-top: 6px; max-width: 260px; }
 .piano-step-preview { position: relative; height: 100%; min-height: 30px; max-height: 64px; overflow: hidden; border: 1px solid var(--panel-line); border-radius: 3px; background: var(--surface-low); }
 .piano-step-preview > span { position: absolute; right: 6px; top: 3px; z-index: 2; font: 7px var(--mono); letter-spacing: 1px; color: var(--muted); opacity: .65; pointer-events: none; }

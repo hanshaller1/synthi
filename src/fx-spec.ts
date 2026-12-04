@@ -15,6 +15,9 @@ export type FxControl = {
   /** An event control read per sample (a-rate), e.g. a gate that must open
    * exactly on a step; other event controls change per render block. */
   sampleAccurate?: boolean;
+  /** Not among the slot's base controls: only P-locks and modulation set it,
+   * and the stored base value stays at the default. */
+  lockOnly?: boolean;
 };
 const control = (
   key: string,
@@ -181,7 +184,7 @@ FX_CONTROLS.tremolo.push(phase(),...clock());
 // Beat repeat: while the gate is open, the slice of input that preceded its
 // opening repeats. Not part of the original native rack (LEGACY_FX_KEYS is
 // taken before this).
-FX_CONTROLS.repeat=[time(),control("mix","Mix",0,1,1,"percent"),{...toggle("gate","Repeat"),sampleAccurate:true},control("decay","Decay per repeat",0,1,0,"percent"),control("fade","Edge fade",.0005,.03,.003,"time",undefined,true)];
+FX_CONTROLS.repeat=[time(),control("mix","Mix",0,1,1,"percent"),{...toggle("gate","Repeat"),sampleAccurate:true,lockOnly:true},control("decay","Decay per repeat",0,1,0,"percent"),control("fade","Edge fade",.0005,.03,.003,"time",undefined,true)];
 for(const mode of FX_SLOT_MODES.delayMode) FX_CONTROLS[mode].push(...clock());
 FX_CONTROLS.repeat.find(c=>c.key==="sync")!.default=1;
 FX_CONTROLS.repeat.find(c=>c.key==="division")!.default=.25;

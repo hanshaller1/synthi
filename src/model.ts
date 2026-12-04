@@ -1324,6 +1324,9 @@ export function sanitizePatch(value: unknown): Patch {
   if(value.fxVersion===undefined&&isRecord(value.fxSettings))for(const [id,settings] of Object.entries(value.fxSettings))if(isRecord(settings)&&LEGACY_FX_KEYS[id]&&Object.keys(settings).some(key=>!LEGACY_FX_KEYS[id].has(key)))p.fxVersion=2;
   if(["saturationOutputTrim","reverbLowCut","reverbHighCut","reverbWidth"].some(key=>key in value))p.fxVersion=value.fxVersion===1?1:2;
   for(const [id,controls] of Object.entries(FX_CONTROLS))for(const c of controls)if(c.options&&!c.param){const v=p.fxSettings[id][c.key];p.fxSettings[id][c.key]=c.options.reduce((best,o)=>Math.abs(o.value-v)<Math.abs(best-v)?o.value:best,c.options[0].value);}
+  // A lock-only control has no base control left: an older base value (e.g.
+  // beat repeat's gate left on) would otherwise stay on for good.
+  for(const [id,controls] of Object.entries(FX_CONTROLS))for(const c of controls)if(c.lockOnly&&!c.param)p.fxSettings[id][c.key]=c.default;
   if (
     typeof value.sampleId === "string" &&
     /^sample-(?:[0-9]|1[0-5])-[0-3]$/.test(value.sampleId)

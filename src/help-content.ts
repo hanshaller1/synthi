@@ -766,27 +766,27 @@ export const FX_MODE_HELP: Record<string, { text: string; visual: string }> = {
   },
   digital: {
     text: "Digital: saubere Wiederholungen. Tone und High pass liegen in der Rückkopplung, jede weitere Wiederholung wird also dunkler bzw. dünner.",
-    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit (links und rechts getrennt, über das Fünffache der längsten Zeit), Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback.",
+    visual: "Die Wiederholungen als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster): Position nach der Zeit, links und rechts getrennt, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback.",
   },
   tape: {
     text: "Tape: Bandecho mit dunkler, gesättigter Rückkopplung und schwankender Bandgeschwindigkeit (Wow, Flutter).",
-    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; Wow und Flutter sind nicht eingezeichnet.",
+    visual: "Die Wiederholungen als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster): Position nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; Wow und Flutter sind nicht eingezeichnet.",
   },
   pingpong: {
     text: "Ping-pong: Das Eingangssignal geht als Mono-Summe nach links, jede Wiederholung springt auf die andere Seite. Der rechte Kanal kann eine eigene Zeit bzw. Division haben.",
-    visual: "Die Wiederholungen als Balken, abwechselnd links (blass) und rechts (kräftig): Abstand nach den Zeiten beider Seiten, Höhe nach Feedback. Oben stehen Zeit und Feedback.",
+    visual: "Die Wiederholungen als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster), links (blass) und rechts (kräftig): Position nach den Zeiten beider Seiten, Höhe nach Feedback. Oben stehen Zeit und Feedback.",
   },
   multitap: {
     text: "Multi-tap: drei Abgriffe aus derselben Verzögerung, jeder mit eigenem Pegel und Panorama – rhythmische Echomuster aus einer Zeit.",
-    visual: "Die drei Taps als Balken: Position nach ihrer Zeit, Höhe nach Level, Helligkeit nach Pan (blass links, kräftig rechts).",
+    visual: "Die drei Taps als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster): Position nach ihrer Zeit, Höhe nach Level, Helligkeit nach Pan (blass links, kräftig rechts). Feedback-Wiederholungen sind nicht eingezeichnet.",
   },
   dub: {
     text: "Dub: Die Rückkopplung läuft durch einen resonanten Bandpass, die Echos werden mit jeder Runde schmaler und mittiger; dazu Modulation, Sättigung und Ducking.",
-    visual: "Die Wiederholungen als Balken: Abstand nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; der Bandpass ist nicht eingezeichnet.",
+    visual: "Die Wiederholungen als Balken auf einer festen Zeitachse (ein Rasterfeld = 1 s, oben rechts angegeben; erst sehr lange Zeiten verdoppeln das Raster): Position nach der Zeit, Höhe nach Feedback, blass links, kräftig rechts. Oben stehen Zeit und Feedback; der Bandpass ist nicht eingezeichnet.",
   },
   repeat: {
-    text: "Beat repeat (Stutter): Solange Repeat auf On steht, wiederholt der Slot das Stück Eingang, das unmittelbar vor dem Öffnen lag – Länge per Division (Standard 1/16) oder Time. Das Gate öffnet sampelgenau: Ein P-Lock „Repeat: On“ auf einem Step stottert ab genau diesem Step. Ein Track-FX-Lock gilt bis zum nächsten Step; für längere Stutter mehrere Steps locken, Lock-Trigs setzen oder Repeat in der Basis einschalten. Läuft nur im AudioWorklet-Rack.",
-    visual: "Acht Abschnitte nacheinander: gestrichelt der Abschnitt vor dem Öffnen, danach seine Wiederholungen, jede um Decay per repeat leiser. Oben stehen die Abschnittslänge und „Repeat aktiv“ bzw. „Gate aus“.",
+    text: "Beat repeat (Stutter): Solange sein Gate offen ist, wiederholt der Slot das Stück Eingang, das unmittelbar vor dem Öffnen lag – Länge per Division (Standard 1/16) oder Time. Das Gate hat keinen Basisregler, ohne Lock läuft das Signal unverändert durch. Es öffnet sampelgenau über einen P-Lock „Repeat: On“: Der Step stottert ab genau seiner Position. Ein Track-FX-Lock gilt bis zum nächsten Step; für längere Stutter mehrere Steps locken oder Lock-Trigs setzen. Auch eine Modulation auf „Repeat“ kann das Gate öffnen. Läuft nur im AudioWorklet-Rack.",
+    visual: "Acht Abschnitte nacheinander: gestrichelt der Abschnitt vor dem Öffnen, danach seine Wiederholungen, jede um Decay per repeat leiser. Oben stehen die Abschnittslänge und „Repeat aktiv“ bzw. „Repeat per P-Lock“, solange kein Lock das Gate öffnet.",
   },
   room: {
     text: "Room: Raum mit deutlichen frühen Reflexionen, deren Pegel Reflections bestimmt; Damping dunkelt den Nachhall ab.",

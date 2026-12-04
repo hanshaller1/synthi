@@ -16,6 +16,9 @@ import {
   FX_DELAY_LIMIT_SECONDS,
 } from "./fx-timing";
 /** Preview of the effective controls; nonlinear/transient audio is not a spectrum analyser. */
+/** Seconds per grid column of the delay graphics (four columns wide), and the
+ * most echoes drawn per side. */
+const DELAY_GRID = 1, DELAY_BARS = 48;
 export function EffectVisual({
   mode,
   values: v,
@@ -245,38 +248,50 @@ export function EffectVisual({
           );
         })}
         <text x="8" y="12">
-          {seconds.toFixed(3)} s · {active ? "Repeat aktiv" : "Gate aus"}
+          {seconds.toFixed(3)} s · {active ? "Repeat aktiv" : "Repeat per P-Lock"}
         </text>
       </>
     );
   } else if (["digital", "tape", "pingpong", "multitap", "dub"].includes(mode)) {
+    // A fixed time axis, one grid column per DELAY_GRID seconds, so the
+    // repeats move with Time; only very long times widen the grid, in whole
+    // doublings.
     const timing = delayTiming(mode, v, tempo),
       seconds = timing.actual[0],
       right = timing.actual[1],
-      span = Math.max(...timing.actual) * (mode === "multitap" ? 1.1 : 5);
+      tap = mode === "multitap";
+    let grid = DELAY_GRID;
+    while (Math.max(...timing.actual) > grid * 4 * 0.9) grid *= 2;
+    const span = grid * 4,
+      shortest = Math.min(...timing.actual),
+      width = Math.max(1.5, Math.min(5, (shortest / span) * 240 * 0.45));
+    // Taps: their own level and pan. Echoes: the n-th repeat of each side
+    // at n times its time, lowered by the feedback, until it fades or
+    // leaves the axis.
+    const bars: { t: number; level: number; pan: number }[] = tap
+      ? timing.actual.map((t, i) => ({ t, level: v[`tap${i + 1}Level`], pan: v[`tap${i + 1}Pan`] }))
+      : [];
+    for (let n = 1; !tap && n <= DELAY_BARS && n * shortest <= span && v.feedback ** (n - 1) >= 0.02; n++)
+      for (const [time, pan] of [[seconds, -1], [right, 1]] as const)
+        if (n * time <= span) bars.push({ t: n * time, level: v.feedback ** (n - 1), pan });
     art = (
       <>
-        {Array.from({ length: mode === "multitap" ? 3 : 8 }, (_, i) => {
-          const tap = mode === "multitap",
-            t = tap
-              ? timing.actual[i]
-              : Math.ceil((i + 1) / 2) * (i % 2 ? right : seconds),
-            level = tap
-              ? v[`tap${i + 1}Level`]
-              : v.feedback ** Math.floor(i / 2),
-            pan = tap ? v[`tap${i + 1}Pan`] : i % 2 ? 1 : -1,
-            x = 8 + (t / Math.max(0.01, span)) * 224,
-            y = 76 - level * 56;
+        {bars.filter((bar) => bar.t <= span).map((bar, i) => {
+          const x = (bar.t / span) * 240,
+            y = 76 - bar.level * 56;
           return (
             <path
               key={i}
-              opacity={0.45 + (pan + 1) * 0.2}
-              d={`M${x} 77V${y}H${x + 5}V77`}
+              opacity={0.45 + (bar.pan + 1) * 0.2}
+              d={`M${x} 77V${y}H${x + width}V77`}
             />
           );
         })}
         <text x="8" y="12">
           {seconds.toFixed(3)} s · {v.feedback.toFixed(2)} feedback
+        </text>
+        <text x="232" y="12" textAnchor="end">
+          Raster {grid} s
         </text>
       </>
     );

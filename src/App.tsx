@@ -63,6 +63,7 @@ import {
 } from "./components";
 import Instrument from "./Instrument";
 import Sequencer from "./Sequencer";
+import type { StepClip } from "./Sequencer";
 import { activeChain, makeNote, migrateToSteps, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
@@ -199,6 +200,11 @@ export default function App() {
   const [presetName, setPresetName] = useState("");
   const [redoAvailable, setRedoAvailable] = useState(false);
   const [noteClipboard, setNoteClipboard] = useState<PianoNote[]>([]);
+  // Step-sequencer view and step clipboard: kept while switching tabs, never
+  // saved with the project.
+  const [stepZoom, setStepZoom] = useState(1);
+  const [stepFold, setStepFold] = useState(false);
+  const [stepClipboard, setStepClipboard] = useState<StepClip | null>(null);
   const [migration, setMigration] = useState<{ track: number; patterns: Pattern[]; reports: MigrationReport[] } | null>(null);
   const migrationRef = useRef(migration);
   migrationRef.current = migration;
@@ -1449,7 +1455,7 @@ export default function App() {
           <div className="rack-heading">
             <span className="eyebrow">INSTRUMENT RACK</span>
           </div>
-          <InstrumentRack tracks={project.tracks} selected={track} engine={audioReady ? engineRef.current : undefined}
+          <InstrumentRack tracks={project.tracks} activePattern={project.activePattern} selected={track} engine={audioReady ? engineRef.current : undefined}
             onSelect={selectTrack} onSwitch={(index, key) => {
               checkpoint();
               changeTrack(index, { [key]: !projectRef.current.tracks[index][key] });
@@ -1734,6 +1740,16 @@ export default function App() {
               }}
               onRandom={randomPattern}
               hasClipboard={!!clipboard}
+              zoom={stepZoom}
+              setZoom={setStepZoom}
+              fold={stepFold}
+              setFold={setStepFold}
+              stepClipboard={stepClipboard}
+              onStepClipboard={setStepClipboard}
+              onPasteStep={(which, index, step) => {
+                checkpoint();
+                changeStep(which, index, step);
+              }}
             />
           )}
           {keyboardVisible && (

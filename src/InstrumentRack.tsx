@@ -41,6 +41,8 @@ function RelationBadges({ tracks, index }: { tracks: Track[]; index: number }) {
 
 type Props = {
   tracks: Track[];
+  /** The pattern whose length each chip shows. */
+  activePattern: number;
   selected: number;
   engine?: SynthEngine | null;
   onSelect: (index: number) => void;
@@ -49,7 +51,7 @@ type Props = {
   onRename: (index: number, name: string) => void;
 };
 
-export default function InstrumentRack({ tracks, selected, engine, onSelect, onSwitch, onRename }: Props) {
+export default function InstrumentRack({ tracks, activePattern, selected, engine, onSelect, onSwitch, onRename }: Props) {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
   const selects = useRef<(HTMLButtonElement | null)[]>([]);
   // Inline renaming: double-click or F2. The ref guards against a second
@@ -139,6 +141,9 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
         <i ref={(node) => { lights.current[i] = node; }} title="Audioaktivität" aria-hidden="true" />
       </span>;
       const dimmed = !audible[i];
+      const pattern = track.patterns[activePattern];
+      const measures = pattern.length / pattern.division;
+      const lengthTip = `Pattern A0${activePattern + 1}: ${pattern.length} Steps · 1/${pattern.division} · ${+measures.toFixed(2)} ${measures === 1 ? "Takt" : "Takte"}`;
       return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""}`}
         style={{ "--track-color": track.color } as CSSProperties}>
         {editing === i ? <div className="rack-track-select is-renaming">
@@ -159,7 +164,10 @@ export default function InstrumentRack({ tracks, selected, engine, onSelect, onS
           onDoubleClick={() => startRename(i)}
           onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); startRename(i); } }}>
           {top}
-          <strong className={track.label ? "has-label" : undefined}>{title}</strong>
+          <span className="rack-track-title">
+            <strong className={track.label ? "has-label" : undefined}>{title}</strong>
+            <span className="rack-track-length" title={lengthTip} aria-label={`Länge ${pattern.length} Steps`}>{pattern.length}</span>
+          </span>
         </button>}
         <div className="rack-track-switches">
           <button type="button" aria-pressed={track.mute} aria-label={`Mute · ${label}`} title="Mute" onClick={() => onSwitch(i, "mute")}>M</button>

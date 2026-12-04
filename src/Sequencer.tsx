@@ -1,12 +1,16 @@
 import {
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   CopyPlus,
   Dices,
+  FoldVertical,
   Layers3,
   ListPlus,
   LockKeyhole,
+  Minus,
+  Plus,
   RotateCcw,
   X,
   Trash2,
@@ -19,6 +23,7 @@ import {
   CHORDS,
   MAX_STEPS,
   STEP_SPANS,
+  makeStep,
   patternTimeline,
   stepLengthLabel,
   noteName,
@@ -28,6 +33,7 @@ import type {
   Condition,
   EditorMode,
   Pattern,
+  PatternStep,
   PianoNote,
   Project,
   Step,
@@ -43,6 +49,17 @@ const BAR_UNITS = 64;
 /** Pixels of vertical drag on a note trig for its whole velocity range, and
  * the movement after which a drag counts as vertical. */
 const VELOCITY_DRAG = 150, VELOCITY_THRESHOLD = 4;
+/** Bars per page at the widest horizontal zoom. */
+export const MAX_STEP_ZOOM = 4;
+/** The fold view: the selected track in FOLD_ROWS rows of FOLD_STEPS steps,
+ * FOLD_UNITS grid columns per step so half-step lengths keep their place. */
+const FOLD_STEPS = 16, FOLD_ROWS = MAX_STEPS / FOLD_STEPS, FOLD_UNITS = 2;
+/** The values a double-click on a step slider restores. */
+const STEP_DEFAULTS = makeStep();
+/** A copied step and where it came from. */
+export type StepClip = { step: Step; track: number; index: number };
+/** Microtiming in percent of the step, signed: "+12", "−8". */
+const microText = (micro: number) => `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro) * 100)}`;
 
 type TrackSwitch = "mute" | "solo";
 /** Track indices whose mute or solo is queued with Shift + click. */
@@ -93,6 +110,16 @@ type Props = {
   onClear: () => void;
   onRandom: () => void;
   hasClipboard: boolean;
+  /** Bars per step-sequencer page (horizontal zoom). */
+  zoom: number;
+  setZoom: (zoom: number) => void;
+  /** Only the selected track, all steps in rows of FOLD_STEPS. */
+  fold: boolean;
+  setFold: (fold: boolean) => void;
+  stepClipboard: StepClip | null;
+  onStepClipboard: (clip: StepClip) => void;
+  /** Replaces a step with a pasted one; undoable. */
+  onPasteStep: (track: number, index: number, step: Step) => void;
 };
 export default function Sequencer(p: Props) {
   const { project, track, selectedStep, page } = p,
@@ -111,6 +138,13 @@ export default function Sequencer(p: Props) {
       : project.tracks.filter((t) => t.mode === editor);
   const [editorOpen, setEditorOpen] = useState(false);
   const closeEditor = useCallback(() => setEditorOpen(false), []);
+  // "Kopiert" on the copy button for a moment after copying a step.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(timer);
+  }, [copied]);
   // Window listeners read the current props through this ref.
   const latest = useRef(p);
   latest.current = p;
@@ -274,22 +308,179 @@ export default function Sequencer(p: Props) {
   // A page is one bar (64 sixty-fourth notes) on the shared time axis, so
   // 1/8, 1/16 and 1/32 tracks show 8, 16 and 32 steps in the same window.
   const shown = visibleTracks.length ? visibleTracks : [project.tracks[track]];
+  // Zooming out puts several bars on a page; the fold view has no pages.
+  const zoom = p.fold ? 1 : Math.min(MAX_STEP_ZOOM, Math.max(1, p.zoom));
   const lastPage = Math.max(0, ...shown.map((t) => {
     const pat = t.patterns[project.activePattern];
-    return Math.ceil((pat.steps.length * BAR_UNITS) / pat.division / BAR_UNITS) - 1;
+    return Math.ceil(pat.steps.length / pat.division / zoom) - 1;
   }));
   const pageIndex = Math.min(page, lastPage);
-  const startUnit = pageIndex * BAR_UNITS,
-    endUnit = startUnit + BAR_UNITS;
-  /** Step indices [first, end) of a pattern inside the visible bar. */
-  const stepWindow = (pat: Pattern) => [pageIndex * pat.division, (pageIndex + 1) * pat.division] as const;
+  const pageUnits = BAR_UNITS * zoom,
+    startUnit = pageIndex * pageUnits;
+  /** Step indices [first, end) of a pattern inside the visible bars. */
+  const stepWindow = (pat: Pattern) => [pageIndex * pat.division * zoom, (pageIndex + 1) * pat.division * zoom] as const;
   const selectedWindow = stepWindow(pattern);
-  const timelineStyle = {
-    gridTemplateColumns: `repeat(${endUnit - startUnit}, minmax(0, 1fr))`,
+  const columns = (count: number) => ({ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` });
+  /** Heading numbers: every sixteenth at one bar per page, else every beat. */
+  const labelUnits = zoom === 1 ? 4 : 16;
+  /** Changes the bars per page and keeps the first visible bar in view. */
+  const zoomTo = (next: number) => {
+    p.setPage(Math.floor((pageIndex * zoom) / next));
+    p.setZoom(next);
   };
+  const outside = selectedStep >= pattern.length;
+  const clip = p.stepClipboard;
+  const copyStep = () => {
+    p.onStepClipboard({ step: { ...step, locks: { ...step.locks } }, track, index: selectedStep });
+    setCopied(true);
+  };
+  const pasteStep = () => {
+    if (clip && !outside) p.onPasteStep(track, selectedStep, { ...clip.step, locks: { ...clip.step.locks } });
+  };
+  const pasteTitle = !clip
+    ? "Zwischenablage leer: zuerst einen Step kopieren"
+    : outside
+      ? "Der Step liegt hinter der Pattern-Länge. Zuerst LENGTH erhöhen."
+      : `Step einfügen: ${clip.step.trigless ? "Lock-Trig" : `${noteName(clip.step.note)} · ${Math.round(clip.step.velocity * 100)} %`}${Object.keys(clip.step.locks).length ? " · mit Parameter-Locks" : ""} aus Track ${clip.track + 1}, Step ${clip.index + 1}. Ersetzt diesen Step.`;
   const editableSteps = timelines[track];
   const selection = editableSteps.findIndex((s) => s.index === selectedStep);
   const change = (patch: Partial<Step>) => p.onStep(track, selectedStep, patch);
+  /** One trig of track `ti` in a row showing its steps [first, until),
+   * `unit` grid columns per step. */
+  const stepButton = (ti: number, entry: PatternStep, first: number, until: number, unit: number) => {
+    const pat = project.tracks[ti].patterns[project.activePattern];
+    const { index, span, slots } = entry,
+      start = Math.max(index, first) * unit,
+      end = Math.min(index + span, until) * unit,
+      continuation = index < first,
+      s = pat.steps[index],
+      hasLock = Object.keys(s.locks).length > 0;
+    const selectStep = () => {
+      if (ti !== track) p.selectTrack(ti);
+      p.setStep(index);
+    };
+    const duration = stepLengthLabel(span, pat.division);
+    const note = s.on && !s.trigless && index < pat.length;
+    const dragging = velocityStep?.track === ti && velocityStep.index === index;
+    // Microtiming moves note trigs only; lock trigs act on the grid point.
+    const micro = s.on && !s.trigless && !continuation && Math.round(Math.abs(s.micro) * 100) > 0;
+    const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks`;
+    return (
+      <button
+        key={index}
+        style={{
+          gridColumn: `${start - first * unit + 1} / span ${end - start}`,
+        }}
+        className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
+        aria-pressed={s.on}
+        title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
+${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${micro ? ` · Micro ${microText(s.micro)} %` : ""}${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
+        data-step={index}
+        onPointerDown={(e) => {
+          painted.current = false;
+          if (e.button !== 0 || !e.isPrimary || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || index >= pat.length) return;
+          paint.current = {
+            track: ti,
+            index,
+            row: e.currentTarget.parentElement as HTMLElement,
+            start: e.currentTarget,
+            on: !s.on,
+            x: e.clientX,
+            y: e.clientY,
+            pointer: e.pointerId,
+            active: false,
+            note,
+            done: new Set(),
+            select: selectStep,
+          };
+        }}
+        onClick={(e) => {
+          if (painted.current) {
+            painted.current = false;
+            return;
+          }
+          selectStep();
+          if (e.ctrlKey) return;
+          if (e.shiftKey) setEditorOpen(true);
+          else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          selectStep();
+          setEditorOpen(true);
+        }}
+      >
+        {s.on && s.trigless && <>
+          <span className="step-note">{s.slide ? "SLIDE" : "LOCK"}</span>
+          <span className="step-duration">{duration}</span>
+          {hasLock && <i className="step-lock" />}
+          {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
+        </>}
+        {s.on && !s.trigless && <>
+          <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
+          <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
+          {hasLock && <i className="step-lock" />}
+          {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
+          {s.retrig > 1 && <em>{"ı".repeat(s.retrig)}</em>}
+          <b style={{ height: `${s.velocity * 100}%` }} />
+          {micro && <>
+            {/* From the middle: left early, right late, as far as the shift. */}
+            <i className="step-micro" aria-hidden="true"
+              style={{ left: `${50 + Math.min(0, s.micro) * 100}%`, width: `${Math.abs(s.micro) * 100}%` }} />
+            <span className="step-micro-value">{microText(s.micro)}</span>
+          </>}
+        </>}
+      </button>
+    );
+  };
+  /** A track's row for its steps [first, until): trig buttons, or the
+   * read-only notes of a piano-roll track. */
+  const lane = (ti: number, first: number, until: number, unit: number) => {
+    const t = project.tracks[ti], pat = t.patterns[project.activePattern], width = until - first;
+    if (t.mode === "piano") {
+      const low = Math.min(60, ...pat.notes.map((n) => n.note));
+      const high = Math.max(72, ...pat.notes.map((n) => n.note));
+      return (
+        <div
+          className="piano-step-preview"
+          role="img"
+          aria-label={`${trackTitle(t)}: Piano-Roll-Noten, schreibgeschützt`}
+        >
+          <span>PIANO ROLL</span>
+          {pat.notes
+            .filter((n) => n.start < until && n.start + n.duration > first)
+            .map((n) => {
+              const start = Math.max(first, n.start),
+                end = Math.min(until, n.start + n.duration);
+              return (
+                <i
+                  key={n.id}
+                  title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps`}
+                  className={n.start >= pat.length ? "outside" : ""}
+                  style={{
+                    left: `${((start - first) / width) * 100}%`,
+                    width: `${((end - start) / width) * 100}%`,
+                    top: `${18 + ((high - n.note) / Math.max(12, high - low)) * 62}%`,
+                    opacity: 0.4 + n.velocity * 0.6,
+                  }}
+                />
+              );
+            })}
+          {p.playing && p.playheads[ti] >= first && p.playheads[ti] < until && (
+            <b style={{ left: `${((p.playheads[ti] - first) / width) * 100}%` }} />
+          )}
+        </div>
+      );
+    }
+    return (
+      <div className="steps" style={columns(width * unit)}>
+        {timelines[ti]
+          .filter((entry) => entry.index < until && entry.index + entry.span > first)
+          .map((entry) => stepButton(ti, entry, first, until, unit))}
+      </div>
+    );
+  };
   const lockEditor = (
     <div className="lock-editor">
       <LockControls
@@ -342,6 +533,8 @@ export default function Sequencer(p: Props) {
         VELOCITY
         <input
           aria-label="Step velocity"
+          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.velocity * 100)} %`}
+          onDoubleClick={() => change({ velocity: STEP_DEFAULTS.velocity })}
           type="range"
           min=".01"
           max="1"
@@ -355,6 +548,8 @@ export default function Sequencer(p: Props) {
         GATE
         <input
           aria-label="Step gate"
+          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.gate * 100)} %`}
+          onDoubleClick={() => change({ gate: STEP_DEFAULTS.gate })}
           type="range"
           min=".05"
           max="4"
@@ -368,6 +563,8 @@ export default function Sequencer(p: Props) {
         CHANCE
         <input
           aria-label="Step probability"
+          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.probability * 100)} %`}
+          onDoubleClick={() => change({ probability: STEP_DEFAULTS.probability })}
           type="range"
           min="0"
           max="1"
@@ -381,6 +578,8 @@ export default function Sequencer(p: Props) {
         MICRO
         <input
           aria-label="Step microtiming"
+          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.micro * 100)} %`}
+          onDoubleClick={() => change({ micro: STEP_DEFAULTS.micro })}
           type="range"
           min="-.45"
           max=".45"
@@ -743,6 +942,34 @@ export default function Sequencer(p: Props) {
               </IconButton>
             </fieldset>
             {editor === "step" && (
+              <div className="step-view" role="group" aria-label="Step-Ansicht">
+                <IconButton
+                  label={p.fold ? "Zoom ist in der Einzeltrack-Ansicht nicht aktiv" : "Horizontal herauszoomen: mehr Takte pro Zeile"}
+                  disabled={p.fold || zoom >= MAX_STEP_ZOOM}
+                  onClick={() => zoomTo(zoom + 1)}
+                >
+                  <Minus size={13} />
+                </IconButton>
+                <IconButton
+                  label={p.fold ? "Zoom ist in der Einzeltrack-Ansicht nicht aktiv" : "Horizontal hineinzoomen: weniger Takte pro Zeile"}
+                  disabled={p.fold || zoom <= 1}
+                  onClick={() => zoomTo(zoom - 1)}
+                >
+                  <Plus size={13} />
+                </IconButton>
+                <IconButton
+                  label={p.fold
+                    ? "Einzeltrack-Ansicht beenden: wieder alle Tracks zeigen"
+                    : `Nur Track ${track + 1} zeigen: alle ${MAX_STEPS} Steps in ${FOLD_ROWS} Reihen zu ${FOLD_STEPS}`}
+                  active={p.fold}
+                  className="step-fold-toggle"
+                  onClick={() => p.setFold(!p.fold)}
+                >
+                  <FoldVertical size={13} />
+                </IconButton>
+              </div>
+            )}
+            {editor === "step" && !p.fold && (
               <div className="step-pages">
                 <IconButton
                   label="Vorherige Step-Seite"
@@ -751,7 +978,7 @@ export default function Sequencer(p: Props) {
                 >
                   <ChevronLeft size={12} />
                 </IconButton>
-                <span title={`Takt ${pageIndex + 1} · Steps des gewählten Tracks`}>
+                <span title={`${zoom > 1 ? `Takte ${pageIndex * zoom + 1}–${(pageIndex + 1) * zoom}` : `Takt ${pageIndex + 1}`} · Steps des gewählten Tracks`}>
                   {selectedWindow[0] + 1}–{Math.min(pattern.steps.length, selectedWindow[1])}
                 </span>
                 <IconButton
@@ -800,199 +1027,96 @@ export default function Sequencer(p: Props) {
           )}
           {editor === "step" && (
             <>
-              <div className="sequence-grid">
-                <div className="step-numbers">
-                  <span>TRACK / TRIG</span>
-                  <div
-                    className="timeline-heading"
-                    style={timelineStyle}
-                    aria-label="Gemeinsames Zeitraster in Sechzehntelnoten"
-                  >
-                    {Array.from(
-                      { length: Math.ceil(endUnit / 4) },
-                      (_, i) => i * 4,
-                    )
-                      .filter((unit) => unit >= startUnit && unit < endUnit)
-                      .map((unit) => (
+              {p.fold ? (
+                <div className="sequence-grid step-fold"
+                  aria-label={`Track ${track + 1}: alle ${MAX_STEPS} Steps in ${FOLD_ROWS} Reihen zu ${FOLD_STEPS}`}>
+                  <div className="step-numbers">
+                    <span>{FOLD_STEPS} × {FOLD_ROWS} STEPS</span>
+                    <div
+                      className="timeline-heading"
+                      style={columns(FOLD_STEPS * FOLD_UNITS)}
+                      aria-label="Step in der Reihe"
+                    >
+                      {Array.from({ length: FOLD_STEPS }, (_, i) => (
+                        <span key={i} className={i % 4 === 0 ? "bar-start" : ""}
+                          style={{ gridColumn: `${i * FOLD_UNITS + 1} / span ${FOLD_UNITS}` }}>
+                          {i + 1}
+                        </span>
+                      ))}
+                    </div>
+                    <span />
+                  </div>
+                  {Array.from({ length: FOLD_ROWS }, (_, row) => {
+                    const t = project.tracks[track], first = row * FOLD_STEPS;
+                    return (
+                      <div
+                        className={`sequence-track selected fold-row ${t.mute ? "muted-track" : ""}`}
+                        key={row}
+                        style={{ "--step-color": t.color } as React.CSSProperties}
+                      >
+                        <div className="sequence-track-label fold-label"
+                          title={`Track ${track + 1} · ${trackTitle(t)} · Steps ${first + 1}–${first + FOLD_STEPS}`}>
+                          <i />
+                          <span>{first + 1}–{first + FOLD_STEPS}</span>
+                          {row === 0 && <b>{trackTitle(t)}</b>}
+                        </div>
+                        {lane(track, first, first + FOLD_STEPS, FOLD_UNITS)}
+                        {row === 0 ? trackSwitches(track) : <span />}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className={`sequence-grid zoom-${zoom}`}>
+                  <div className="step-numbers">
+                    <span>TRACK / TRIG</span>
+                    <div
+                      className="timeline-heading"
+                      style={columns(pageUnits)}
+                      aria-label="Gemeinsames Zeitraster in Sechzehntelnoten"
+                    >
+                      {Array.from({ length: pageUnits / labelUnits }, (_, i) => startUnit + i * labelUnits).map((unit) => (
                         <span
                           key={unit}
-                          style={{
-                            gridColumn: `${unit - startUnit + 1} / span ${Math.min(4, endUnit - unit)}`,
-                          }}
+                          className={zoom > 1 && unit % BAR_UNITS === 0 ? "bar-start" : ""}
+                          style={{ gridColumn: `${unit - startUnit + 1} / span ${labelUnits}` }}
                         >
                           {unit / 4 + 1}
                         </span>
                       ))}
-                  </div>
-                  <span />
-                </div>
-                {project.tracks.map((t, ti) => {
-                  const pat = t.patterns[project.activePattern];
-                  const [first, until] = stepWindow(pat);
-                  const low = Math.min(60, ...pat.notes.map((n) => n.note));
-                  const high = Math.max(72, ...pat.notes.map((n) => n.note));
-                  return (
-                    <div
-                      className={`sequence-track ${ti === track ? "selected" : ""} ${t.mute ? "muted-track" : ""}`}
-                      key={t.id}
-                      style={{ "--step-color": t.color } as React.CSSProperties}
-                    >
-                      <button
-                        className="sequence-track-label"
-                        disabled={t.mode === "piano"}
-                        title={
-                          t.mode === "piano"
-                            ? "Piano Roll · schreibgeschützte Übersicht"
-                            : undefined
-                        }
-                        onClick={() => p.selectTrack(ti)}
-                      >
-                        <i />
-                        <span>{String(ti + 1).padStart(2, "0")}</span>
-                        <b>{trackTitle(t)}</b>
-                      </button>
-                      {t.mode === "piano" ? (
-                        <div
-                          className="piano-step-preview"
-                          role="img"
-                          aria-label={`${trackTitle(t)}: Piano-Roll-Noten, schreibgeschützt`}
-                        >
-                          <span>PIANO ROLL</span>
-                          {pat.notes
-                            .filter(
-                              (n) =>
-                                n.start < until &&
-                                n.start + n.duration > first,
-                            )
-                            .map((n) => {
-                              const start =
-                                (Math.max(first, n.start) * 64) / pat.division;
-                              const end =
-                                (Math.min(until, n.start + n.duration) *
-                                  64) /
-                                pat.division;
-                              return (
-                                <i
-                                  key={n.id}
-                                  title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps`}
-                                  className={
-                                    n.start >= pat.length ? "outside" : ""
-                                  }
-                                  style={{
-                                    left: `${((start - startUnit) / (endUnit - startUnit)) * 100}%`,
-                                    width: `${((end - start) / (endUnit - startUnit)) * 100}%`,
-                                    top: `${18 + ((high - n.note) / Math.max(12, high - low)) * 62}%`,
-                                    opacity: 0.4 + n.velocity * 0.6,
-                                  }}
-                                />
-                              );
-                            })}
-                          {p.playing &&
-                            p.playheads[ti] >= first &&
-                            p.playheads[ti] < until && (
-                              <b
-                                style={{
-                                  left: `${(((p.playheads[ti] * 64) / pat.division - startUnit) / (endUnit - startUnit)) * 100}%`,
-                                }}
-                              />
-                            )}
-                        </div>
-                      ) : (
-                        <div className="steps" style={timelineStyle}>
-                          {timelines[ti]
-                            .filter(
-                              (entry) =>
-                                entry.index < until &&
-                                entry.index + entry.span > first,
-                            )
-                            .map((entry) => {
-                              const { index, span, slots } = entry,
-                                start =
-                                  (Math.max(index, first) * 64) / pat.division,
-                                end =
-                                  (Math.min(index + span, until) * 64) /
-                                  pat.division,
-                                continuation = index < first,
-                                s = pat.steps[index],
-                                hasLock = Object.keys(s.locks).length > 0;
-                              const selectStep = () => {
-                                if (ti !== track) p.selectTrack(ti);
-                                p.setStep(index);
-                              };
-                              const duration = stepLengthLabel(span, pat.division);
-                              const note = s.on && !s.trigless && index < pat.length;
-                              const dragging = velocityStep?.track === ti && velocityStep.index === index;
-                              const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks`;
-                              return (
-                                <button
-                                  key={index}
-                                  style={{
-                                    gridColumn: `${start - startUnit + 1} / span ${end - start}`,
-                                  }}
-                                  className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${dragging ? "velocity-drag" : ""}`}
-                                  aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
-                                  aria-pressed={s.on}
-                                  title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
-${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
-                                  data-step={index}
-                                  onPointerDown={(e) => {
-                                    painted.current = false;
-                                    if (e.button !== 0 || !e.isPrimary || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || index >= pat.length) return;
-                                    paint.current = {
-                                      track: ti,
-                                      index,
-                                      row: e.currentTarget.parentElement as HTMLElement,
-                                      start: e.currentTarget,
-                                      on: !s.on,
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                      pointer: e.pointerId,
-                                      active: false,
-                                      note,
-                                      done: new Set(),
-                                      select: selectStep,
-                                    };
-                                  }}
-                                  onClick={(e) => {
-                                    if (painted.current) {
-                                      painted.current = false;
-                                      return;
-                                    }
-                                    selectStep();
-                                    if (e.ctrlKey) return;
-                                    if (e.shiftKey) setEditorOpen(true);
-                                    else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
-                                  }}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    selectStep();
-                                    setEditorOpen(true);
-                                  }}
-                                >
-                                  {s.on && s.trigless && <>
-                                    <span className="step-note">{s.slide ? "SLIDE" : "LOCK"}</span>
-                                    <span className="step-duration">{duration}</span>
-                                    {hasLock && <i className="step-lock" />}
-                                    {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
-                                  </>}
-                                  {s.on && !s.trigless && <>
-                                    <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
-                                    <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
-                                    {hasLock && <i className="step-lock" />}
-                                    {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
-                                    {s.retrig > 1 && <em>{"ı".repeat(s.retrig)}</em>}
-                                    <b style={{ height: `${s.velocity * 100}%` }} />
-                                  </>}
-                                </button>
-                              );
-                            })}
-                        </div>
-                      )}
-                      {trackSwitches(ti)}
                     </div>
-                  );
-                })}
-              </div>
+                    <span />
+                  </div>
+                  {project.tracks.map((t, ti) => {
+                    const pat = t.patterns[project.activePattern];
+                    const [first, until] = stepWindow(pat);
+                    return (
+                      <div
+                        className={`sequence-track ${ti === track ? "selected" : ""} ${t.mute ? "muted-track" : ""}`}
+                        key={t.id}
+                        style={{ "--step-color": t.color } as React.CSSProperties}
+                      >
+                        <button
+                          className="sequence-track-label"
+                          disabled={t.mode === "piano"}
+                          title={
+                            t.mode === "piano"
+                              ? "Piano Roll · schreibgeschützte Übersicht"
+                              : undefined
+                          }
+                          onClick={() => p.selectTrack(ti)}
+                        >
+                          <i />
+                          <span>{String(ti + 1).padStart(2, "0")}</span>
+                          <b>{trackTitle(t)}</b>
+                        </button>
+                        {lane(ti, first, until, BAR_UNITS / pat.division)}
+                        {trackSwitches(ti)}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {canEdit &&
                 (editorOpen ? (
                   <Modal
@@ -1002,12 +1126,45 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                     onClose={closeEditor}
                   >
                     <div className="step-dialog-switch">
+                      {step.on ? (
+                        <button
+                          type="button"
+                          className="small-button"
+                          title="Trig entfernen. Note, Länge und Locks bleiben am Step gespeichert."
+                          onClick={() => change({ on: false })}
+                        >
+                          <Minus size={12} /> Entfernen
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="small-button on step-add"
+                          disabled={outside}
+                          title={outside ? "Der Step liegt hinter der Pattern-Länge. Zuerst LENGTH erhöhen." : "Note-Trig auf diesem Step setzen"}
+                          onClick={() => change({ on: true, trigless: false, slide: false })}
+                        >
+                          <Plus size={12} /> Hinzufügen
+                        </button>
+                      )}
                       <button
-                        className={`small-button ${step.on ? "on" : ""}`}
-                        onClick={() => change({ on: !step.on })}
+                        type="button"
+                        className={`small-button ${copied ? "on" : ""}`}
+                        disabled={!step.on}
+                        title={step.on ? "Step kopieren: Note, Länge, Trig-Eigenschaften und Parameter-Locks" : "Ein leerer Step lässt sich nicht kopieren"}
+                        onClick={copyStep}
                       >
-                        {step.on ? "TRIG ON" : "TRIG OFF"}
+                        <Copy size={12} /> {copied ? "Kopiert" : "Step kopieren"}
                       </button>
+                      <button
+                        type="button"
+                        className="small-button"
+                        disabled={!clip || outside}
+                        title={pasteTitle}
+                        onClick={pasteStep}
+                      >
+                        <ClipboardPaste size={12} /> Step einfügen
+                      </button>
+                      <span className="step-dialog-nav">
                       <button
                         className="small-button"
                         onClick={() =>
@@ -1030,6 +1187,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                       >
                         Step →
                       </button>
+                      </span>
                     </div>
                     {stepEditor}
                     {lockEditor}
