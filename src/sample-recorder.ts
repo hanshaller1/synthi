@@ -7,9 +7,10 @@
 import { clamp, encodeWav } from "./model";
 import { deleteStored, fileData, readStored, writeStored } from "./storage";
 
-/** Hard cap of one recording. A 30 s stereo take is about 7.7 M characters
- * as a WAV data URL, well inside the 30 M the project sanitizer keeps. */
-export const MAX_SAMPLE_SECONDS = 30;
+/** Hard cap of one recording: 128 steps at the slowest tempo (40 BPM). A
+ * 48 s stereo take is about 12 M characters as a WAV data URL at 48 kHz
+ * (25 M at 96 kHz), inside the 30 M the project sanitizer keeps. */
+export const MAX_SAMPLE_SECONDS = 48;
 /** Audio before the threshold crossing that is kept, so the attack is whole. */
 const PREROLL_SECONDS = 0.01;
 /** Shortest trimmed region (the sampler needs a span to loop). */
@@ -27,7 +28,7 @@ export type SamplingSettings = {
   /** Length in sixteenth steps at the project tempo; 0 records up to the cap. */
   length: number;
 };
-export const SAMPLING_LENGTHS = [0, 1, 2, 4, 8, 16, 32, 64] as const;
+export const SAMPLING_LENGTHS = [0, 1, 2, 4, 8, 16, 32, 64, 128] as const;
 export const DEFAULT_SAMPLING: SamplingSettings = { source: "master", track: 0, device: "", threshold: -30, length: 0 };
 export function sanitizeSampling(value: unknown, tracks: number): SamplingSettings {
   const q = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
