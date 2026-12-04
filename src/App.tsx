@@ -416,6 +416,11 @@ export default function App() {
     setCuedPattern(null);
     setPlayheads(Array(TRACK_COUNT).fill(-1));
   }, [releaseLiveNotes]);
+  /** A finished sample take stops the sequencer and a playing piano track;
+   * the take is complete before, so the stop is not in the recording. */
+  const stopAfterSampling = useCallback(() => {
+    if (transportRef.current?.running || previewRef.current?.state === "playing") stop();
+  }, [stop]);
   /** Like stop, but Play (or MIDI Continue) resumes at the playheads. */
   const pause = useCallback(() => {
     releaseLiveNotes();
@@ -1477,7 +1482,7 @@ export default function App() {
         </div>
         <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
           selectedTrack={track} library={customSamples} onLibrary={setCustomSamples}
-          onAssign={assignCustomSample} notify={notify} />
+          onAssign={assignCustomSample} notify={notify} onTake={stopAfterSampling} />
         <div className="topbar-actions">
 
           <IconButton label="Projekt speichern" onClick={() => void saveNow()}>

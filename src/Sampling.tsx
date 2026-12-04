@@ -25,6 +25,8 @@ type Props = {
   /** Loads a saved sample into `track`'s sampler; false when it failed. */
   onAssign: (sample: CustomSample, track: number, root: number) => Promise<boolean>;
   notify: (text: string) => void;
+  /** A take ended, by Stop or at its length: the sequencer stops with it. */
+  onTake: () => void;
 };
 const SETTINGS_KEY = "sampling-settings";
 const ROOTS = [36, 48, 60, 72];
@@ -40,6 +42,9 @@ const silent = (take: Recording) => take.channels.every((data) => data.every((v)
  * preview and stop, which opens the editor for trim, loop and saving. */
 export default function Sampling(props: Props) {
   const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify } = props;
+  // The session's callbacks outlive renders; they call the latest handler.
+  const onTake = useRef(props.onTake);
+  onTake.current = props.onTake;
   const [settings, setSettings] = useState<SamplingSettings>(DEFAULT_SAMPLING);
   const [phase, setPhase] = useState<Phase>("idle");
   const [level, setLevel] = useState({ peak: 0, seconds: 0 });
@@ -243,8 +248,10 @@ export default function Sampling(props: Props) {
           recorder.current = null;
           setPhase("idle");
           setLevel({ peak: 0, seconds: 0 });
-          if (recording) receive(recording);
-          else notify("Sampling beendet, ohne Aufnahme.");
+          if (recording) {
+            onTake.current();
+            receive(recording);
+          } else notify("Sampling beendet, ohne Aufnahme.");
         },
       }, release);
     } catch (error) {
