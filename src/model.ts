@@ -664,7 +664,7 @@ export type Track = {
   fader: number;
 };
 export const TRACK_LABEL_MAX = 40;
-export const FADER_MIN = -60, FADER_MAX = 6;
+export const FADER_MIN = -60, FADER_MAX = 12;
 /** Gain of a fader position: silent at FADER_MIN. */
 export const faderGain = (db: number) => db <= FADER_MIN ? 0 : 10 ** (db / 20);
 /** The name a track shows: the user's name, else its preset name. */
