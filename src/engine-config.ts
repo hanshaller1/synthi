@@ -135,10 +135,20 @@ export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numb
   return true;
 }
 
+/** Subtractive keys the native voice renders itself (sub oscillator, noise
+ * color): they never need the engine worklet. */
+const NATIVE_SUBTRACTIVE_KEYS: readonly string[] = ["subWave", "subOctave", "noiseColor"];
 export function needsEngineWorklet(p: Patch) {
   if (isDrumEngine(p.engine) || isElektronEngine(p.engine)) return true;
   if (p.engine === "fm" || p.engine === "granular") return false;
-  return p.engineVersion === 2 || p.engine === "physical" && p.excitation === "bow" && p.bowMode >= .5 || ENGINE_KEYS.some((key) => owner(key) === p.engine && !["ringBiasMode", "bowMode"].includes(key) && p[key] !== (key === "pulseWidth2" ? p.pulseWidth : ENGINE_PARAMS[key][2])) || p.mods.some((m) => ENGINE_KEYS.includes(m.target as EngineParam) && owner(m.target as EngineParam) === p.engine && m.amount !== 0);
+  // Subtractive plays native oscillators unless a worklet-only feature is set
+  // (hard sync, its own OSC 2 pulse width, oscillator phases): engine version
+  // 2 only separates the OSC 2 pulse width, which the key test covers. Every
+  // unison layer of a worklet voice is a processor of its own, so a needless
+  // worklet costs several times the audio thread time.
+  const subtractive = p.engine === "subtractive";
+  const native = (key: string) => key === "ringBiasMode" || key === "bowMode" || subtractive && NATIVE_SUBTRACTIVE_KEYS.includes(key);
+  return !subtractive && p.engineVersion === 2 || p.engine === "physical" && p.excitation === "bow" && p.bowMode >= .5 || ENGINE_KEYS.some((key) => owner(key) === p.engine && !native(key) && p[key] !== (key === "pulseWidth2" ? p.pulseWidth : ENGINE_PARAMS[key][2])) || p.mods.some((m) => ENGINE_KEYS.includes(m.target as EngineParam) && owner(m.target as EngineParam) === p.engine && !native(m.target) && m.amount !== 0);
 }
 export const isSampleLoop = (p: Patch) => p.samplePlayback === 3 || p.samplePlayback === 0 && p.sampleLoop;
 export function sampleRegion(p: Patch, seconds: number, velocity: number) {

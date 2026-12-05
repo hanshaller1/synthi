@@ -50,6 +50,7 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
     this.seed=this.o.seed||1234567;this.position=0;this.lastBody=[NaN,NaN,NaN];this.body=[1,0,0,0,0];this.bs=[0,0];
     let size=1;while(size<sampleRate/16+8)size*=2;this.mask=size-1;
     this.strings=this.o.engine==='physical'?Array.from({length:3},()=>new Float64Array(size)):[];this.stringCache=new Float64Array(5).fill(NaN);this.delays=new Float64Array(3);this.losses=new Float64Array(3);this.smooth=new Float64Array(3);this.apIn=new Float64Array(3);this.apOut=new Float64Array(3);this.values=new Float64Array(3);this.dc=[0,0];
+    this.hzFrequency=NaN;this.hzPitch=NaN;this.hz=0;this.oscHz=NaN;this.oscDetune=NaN;this.oscTune=NaN;this.oscSync=NaN;this.f1=0;this.f2=0;
     this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}};
   }
   random(){let x=this.seed|0;x^=x<<13;x^=x>>>17;x^=x<<5;this.seed=x;return (x>>>0)/4294967296;}
@@ -165,16 +166,25 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
     if(this.disposed)return false;const out=outputs[0][0];if(!out)return true;
     if(params.active.length===1&&params.active[0]===0){out.fill(0);if(this.started){this.port.postMessage('ended');return false;}return true;}
     const p=this.p,varying=this.varying;varying.length=0;
-    for(const key of this.keys){const a=params[key];p[key]=a[0];if(a.length>1)varying.push(key);}
+    // A connected parameter delivers a full block even when it holds still;
+    // only values that change within the block are read per sample.
+    for(const key of this.keys){const a=params[key],first=a[0];p[key]=first;
+      if(a.length>1){for(let j=1;j<a.length;j++)if(a[j]!==first){varying.push(key);break;}}}
     for(let i=0;i<out.length;i++){
       for(const key of varying)p[key]=params[key][i];
       if(p.active<.5){out[i]=0;continue;}
-      const hz=phaseEngineClamp(p.frequency*Math.pow(2,p.pitch/1200),this.o.engine==='physical'?20:.01,sampleRate*.45);
+      // The pitch powers are recomputed only when their inputs change.
+      if(p.frequency!==this.hzFrequency||p.pitch!==this.hzPitch){this.hzFrequency=p.frequency;this.hzPitch=p.pitch;
+        this.hz=phaseEngineClamp(p.frequency*Math.pow(2,p.pitch/1200),this.o.engine==='physical'?20:.01,sampleRate*.45);}
+      const hz=this.hz;
       if(!this.started){this.initialize(hz,p,i);this.started=true;}
       if(p.gate<.5&&this.releaseAt<0){this.releasePitch=phaseEngineAdsr(p,'ringPitch',this.elapsed);this.releaseDepth=phaseEngineAdsr(p,'ringEnv',this.elapsed);this.releaseAt=this.elapsed;}
       let value=0;
       if(this.o.engine==='subtractive'){
-        const f1=phaseEngineOsc1Hz(hz,p),f2=phaseEngineOsc2Hz(hz,p);
+        if(hz!==this.oscHz||p.detune!==this.oscDetune||p.osc2Tune!==this.oscTune||p.syncAmount!==this.oscSync){
+          this.oscHz=hz;this.oscDetune=p.detune;this.oscTune=p.osc2Tune;this.oscSync=p.syncAmount;
+          this.f1=phaseEngineOsc1Hz(hz,p);this.f2=phaseEngineOsc2Hz(hz,p);}
+        const f1=this.f1,f2=this.f2;
         value=phaseEngineWave(this.o.wave,this.phase1,f1/sampleRate,p.pulseWidth)*(1-p.mix*.5)+(phaseEngineWave(this.o.wave2,this.phase2,f2/sampleRate,p.pulseWidth2)+this.syncTail)*p.mix*.7;
         this.syncTail*=.25;this.phase1+=f1/sampleRate;this.phase2=phaseEngineFract(this.phase2+f2/sampleRate);
         if(this.phase1>=1){this.phase1-=1;if(p.syncAmount>1e-5){const before=phaseEngineWave(this.o.wave2,this.phase2,f2/sampleRate,p.pulseWidth2);this.phase2=phaseEngineFract(p.osc2Phase);this.syncTail+=before-phaseEngineWave(this.o.wave2,this.phase2,f2/sampleRate,p.pulseWidth2);}}
