@@ -2,10 +2,10 @@ import EngineExtensions from "./EngineExtensions";
 import { PanelHelp } from "./HelpDialog";
 import { MachineCharacter, MachineSource } from "./MachineEditor";
 import type { KnobFn } from "./machine-ui";
-import { hasElektronVoiceExtras, isElektronEngine, maxElektronUnison } from "./elektron-config";
+import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
-import { isDrumEngine, isSampleLoop } from "./engine-config";
+import { isDrumEngine, isSampleLoop, maxUnison } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useMemo, useState } from "react";
@@ -167,8 +167,9 @@ export default function SourceEditor({
   // Engines whose character controls fit next to the basic ones in column 01.
   const merged = ["subtractive", "wavetable", "additive", "ring", "sampler"].includes(p.engine);
   const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSample, onPatch, tempo };
-  // The Plaits and Rings resonator and cloud models play up to four voices.
-  const maxUnison = maxElektronUnison(p), unison = Math.min(Math.round(p.unison), maxUnison);
+  // The Plaits and Rings resonator and cloud models, and Subtractive on the
+  // engine worklet (hard sync, OSC 2 pulse width, phases), play up to four voices.
+  const maxVoices = maxUnison(p), unison = Math.min(Math.round(p.unison), maxVoices);
   const samples = p.engine === "granular" ? GRANULAR_SAMPLES : SAMPLER_SAMPLES,
     selectedId = p.engine === "granular" ? p.grainSampleId : p.sampleId;
   const wave = (key: "wave" | "wave2", label: string) => (
@@ -462,7 +463,7 @@ export default function SourceEditor({
               <span><b>UNISON</b></span>
               <Select label="Unison-Stimmen" parameterId="unison" showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <option value={n} key={n} disabled={n > maxUnison}>{n === 1 ? "Off · 1 voice" : `${n} voices`}{n > maxUnison ? " · max. " + maxUnison : ""}</option>
+                  <option value={n} key={n} disabled={n > maxVoices}>{n === 1 ? "Off · 1 voice" : `${n} voices`}{n > maxVoices ? " · max. " + maxVoices : ""}</option>
                 ))}
               </Select>
             </div>

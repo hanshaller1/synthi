@@ -5,7 +5,7 @@ import { SNARE_DISCRETE, SNARE_MACHINES, isSnareParameter, snareGate } from "./s
 import type { SnareParam } from "./snare-config";
 import { HAT_DISCRETE, HAT_MACHINES, hatGate, isHatParameter } from "./hat-config";
 import type { HatParam } from "./hat-config";
-import { ELEKTRON_DISCRETE, isElektronEngine } from "./elektron-config";
+import { ELEKTRON_DISCRETE, hasElektronVoiceExtras, isElektronEngine, maxElektronUnison } from "./elektron-config";
 import type { ElektronEngine, ElektronParam } from "./elektron-config";
 
 export const ENGINE_PARAMS = {
@@ -150,6 +150,15 @@ export function needsEngineWorklet(p: Patch) {
   const native = (key: string) => key === "ringBiasMode" || key === "bowMode" || subtractive && NATIVE_SUBTRACTIVE_KEYS.includes(key);
   return !subtractive && p.engineVersion === 2 || p.engine === "physical" && p.excitation === "bow" && p.bowMode >= .5 || ENGINE_KEYS.some((key) => owner(key) === p.engine && !native(key) && p[key] !== (key === "pulseWidth2" ? p.pulseWidth : ENGINE_PARAMS[key][2])) || p.mods.some((m) => ENGINE_KEYS.includes(m.target as EngineParam) && owner(m.target as EngineParam) === p.engine && !native(m.target) && m.amount !== 0);
 }
+/** Unison layers of a Subtractive voice on the engine worklet (hard sync,
+ * OSC 2 pulse width, oscillator phases): each layer is a processor of its
+ * own, so it plays up to four, like the heavy Plaits and Rings models. */
+export const SUBTRACTIVE_WORKLET_UNISON = 4;
+/** Most unison layers a voice of this patch plays. */
+export const maxUnison = (p: Patch) => p.engine === "subtractive" && needsEngineWorklet(p)
+  ? Math.min(SUBTRACTIVE_WORKLET_UNISON, maxElektronUnison(p)) : maxElektronUnison(p);
+/** Unison layers a voice plays. */
+export const voiceUnison = (p: Patch) => hasElektronVoiceExtras(p) ? Math.min(Math.round(p.unison), maxUnison(p)) : 1;
 export const isSampleLoop = (p: Patch) => p.samplePlayback === 3 || p.samplePlayback === 0 && p.sampleLoop;
 export function sampleRegion(p: Patch, seconds: number, velocity: number) {
   const trimStart = Math.min(p.sampleStart, p.sampleEnd - .01) * seconds, trimEnd = Math.max(p.sampleEnd, p.sampleStart + .01) * seconds;
