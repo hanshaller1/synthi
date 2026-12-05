@@ -6,6 +6,7 @@ import { elektronUtilityDsp } from "./elektron-utility-dsp";
 import { techKickDsp } from "./tech-kick-dsp";
 import { riserDsp } from "./riser-dsp";
 import { acousticDsp } from "./acoustic-dsp";
+import { keysDsp } from "./keys-dsp";
 import { MI_RESOURCES } from "./mi-resources";
 import { MI_LICENSE, createMiCore } from "./mi-core";
 import { createMiPlaits } from "./mi-plaits";
@@ -81,6 +82,7 @@ ${elektronDigitoneDsp}
 ${techKickDsp}
 ${riserDsp}
 ${acousticDsp}
+${keysDsp}
 
 // Plaits, Braids and Rings (mi-*.ts): each voice renders its module at the
 // module's sample rate (see mi-host.ts).
@@ -245,7 +247,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
 // One DSP per entry of ELEKTRON_MACHINE_LIST, in the same order as the descriptors.
 const elMachines = ${JSON.stringify(ELEKTRON_MACHINE_LIST.map(({ engine, index }) => [engine, index]))}
   .map(([engine, index]) => engine === "tonal" ? elTonal[index] : engine === "utility" ? elUtility[index]
-    : engine === "techKick" ? elTech : engine === "riser" ? elRiser : engine === "acoustic" ? elAcoustic : engine === "plaits" || engine === "braids" || engine === "rings" ? elMutable(engine, index)
+    : engine === "techKick" ? elTech : engine === "riser" ? elRiser : engine === "acoustic" ? elAcoustic : engine === "keys" ? elKeys : engine === "plaits" || engine === "braids" || engine === "rings" ? elMutable(engine, index)
     : elDigitone[engine]);
 for (let machine = 0; machine < elektronDescriptors.length; machine++) {
   class PhaseElektronMachine extends PhaseElektronVoice {

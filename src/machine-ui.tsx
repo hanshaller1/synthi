@@ -73,6 +73,11 @@ export function controlFormat(id: Param): (v: number) => string {
     case "rsFilterRange": return (v) => signed(`${v.toFixed(1)} oct`, v);
     case "acVibRate": return (v) => `${v.toFixed(1)} Hz`;
     case "acLip": return (v) => signed(`${(v * 12).toFixed(1)} st`, v);
+    case "kyTremRate": return (v) => `${v.toFixed(1)} Hz`;
+    case "kyRotor": return (v) => v <= .02 ? "Stop" : Math.abs(v - 1) <= .02 ? "Slow" : v >= 1.98 ? "Fast"
+      : v < 1 ? `Stop → Slow ${Math.round(v * 100)} %` : `Slow → Fast ${Math.round((v - 1) * 100)} %`;
+    case "kyDb1": case "kyDb2": case "kyDb3": case "kyDb4": case "kyDb5": case "kyDb6": case "kyDb7": case "kyDb8": case "kyDb9":
+      return (v) => Math.abs(v - Math.round(v)) < .05 ? String(Math.round(v)) : v.toFixed(1);
     case "wtNoiseHold": return (v) => v >= 127 ? "Note" : formatTime(holdTime(v));
     case "ddPhaseC": return (v) => v >= 91 ? "Free" : `${Math.round(v)}°`;
     case "dtRatioB1": case "dtRatioB2": return (v) => v <= 0 ? "Macro" : `${v.toFixed(2)}×`;

@@ -1120,7 +1120,7 @@ export class SynthEngine {
     holdParameter(victim.amp.gain, at, Math.max(EPS, victim.amp.gain.value));
     // A Tech Kick's long, low tail fades a little slower, so a new hit with
     // a soft start (reversed sample, delayed layers) does not reveal a click.
-    const soft = victim.patch.engine === "techKick" || victim.patch.engine === "riser";
+    const soft = victim.patch.engine === "techKick" || victim.patch.engine === "riser" || victim.patch.engine === "keys";
     victim.amp.gain.setTargetAtTime(EPS, at, soft ? .005 : .002);
     victim.end = at + (soft ? .035 : .015);
     for (const source of victim.sources) {
@@ -1599,7 +1599,7 @@ export class SynthEngine {
       slot = this.ringsSlots[track] % polyphony;
       this.ringsSlots[track] = (slot + 1) % polyphony;
     }
-    const elektronPlayback = elektron ? { tempo: this.tempo, twin, slot, previous: previousTone ? {
+    const elektronPlayback = elektron ? { tempo: this.tempo, twin, slot, track, previous: previousTone ? {
       age: start - previousTone.time,
       release: previousTone.releaseAt <= start ? previousTone.releaseAt - previousTone.time : -1,
     } : undefined } : undefined;

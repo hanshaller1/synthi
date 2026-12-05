@@ -9,16 +9,17 @@ import {
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption, MiDisplay, miCaption,
 } from "./machine-displays";
 import { MI_FAMILIES } from "./mi-config";
-import { AcousticDisplay, RiserDisplay, acousticCaption, riserCaption } from "./machine-displays";
+import { AcousticDisplay, KeysDisplay, RiserDisplay, acousticCaption, keysCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
 import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
+import { KEYS_DESIGNS, KEYS_VOICE, keysDesignValues, matchingKeysDesign } from "./keys";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
 type Props = TechKickProps;
-export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "acoustic" | "plaits" | "braids" | "rings";
+export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "acoustic" | "keys" | "plaits" | "braids" | "rings";
 
 
 function SlotSelect({ id, editor }: { id: Param; editor: MachineEditor }) {
@@ -59,6 +60,8 @@ function slots(props: Props): Slot[] {
       display: <RiserDisplay patch={p} tempo={props.tempo} />, selector: machine("rsMode", "Modus", <RiserDesignSelect props={props} />) }];
     case "acoustic": return [{ label: "Druckverlauf des Spielers und Vibrato über einen gehaltenen Ton", caption: acousticCaption(p),
       display: <AcousticDisplay patch={p} tempo={props.tempo} />, selector: machine("acModel", "Modell", <AcousticDesignSelect props={props} />) }];
+    case "keys": return [{ label: Math.round(p.kyModel) >= 3 && Math.round(p.kyModel) <= 6 ? "Zugriegel bzw. Register des Instruments" : "Ausklang des mittleren C, Taste nach 2 s losgelassen", caption: keysCaption(p),
+      display: <KeysDisplay patch={p} />, selector: machine("kyModel", "Modell", <KeysDesignSelect props={props} />) }];
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
@@ -101,6 +104,23 @@ function AcousticDesignSelect({ props }: { props: Props }) {
       {designs.filter((index) => ACOUSTIC_DESIGNS[index].group === group).map((index) =>
         <option key={index} value={index} title={ACOUSTIC_DESIGNS[index].description}>{ACOUSTIC_DESIGNS[index].name}</option>)}
     </optgroup>)}
+  </DesignStepper>;
+}
+
+/** Sound designs of the Keys for the selected model. */
+function KeysDesignSelect({ props }: { props: Props }) {
+  const found = matchingKeysDesign(props.patch);
+  const model = Math.round(props.patch.kyModel);
+  const designs = KEYS_DESIGNS.flatMap((design, index) => Math.round(design.values.kyModel ?? 0) === model ? [index] : []);
+  const current = designs.includes(found) ? found : -1;
+  return <DesignStepper current={current} designs={designs} onApply={(index) => {
+      if (!props.onPatch) return;
+      props.onCheckpoint();
+      // As the factory presets: the design opens the track's envelope too.
+      props.onPatch({ ...KEYS_VOICE, ...keysDesignValues(index) });
+    }}>
+    {current < 0 && <option value={-1}>Eigener Entwurf</option>}
+    {designs.map((index) => <option key={index} value={index} title={KEYS_DESIGNS[index].description}>{KEYS_DESIGNS[index].name}</option>)}
   </DesignStepper>;
 }
 

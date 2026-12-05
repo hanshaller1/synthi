@@ -13,6 +13,7 @@ import { BRAIDS_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_
 import { MI_LPC_WORDS } from "./mi-resources";
 import { renderMiPreview } from "./mi-preview";
 import { ACOUSTIC_ARTICULATIONS, ACOUSTIC_BODIES, ACOUSTIC_MATERIALS, ACOUSTIC_MODELS, ACOUSTIC_PREPARATIONS, ACOUSTIC_TREMOLO, acousticPlayers } from "./acoustic";
+import { KEYS_FOOTAGES, KEYS_MALLETS, KEYS_MALLET_MODES, KEYS_MODELS, KEYS_PIANOS, KEYS_PICKUPS, KEYS_REGISTERS, KEYS_STOPS } from "./keys";
 import { BEATS_PER_BAR, RISER_BARS, RISER_MODES, RISER_PULSES, RISER_RATES, riserCurve, riserGate, riserPulse, riserSeconds } from "./riser";
 import type { Patch } from "./model";
 
@@ -788,4 +789,73 @@ export function acousticCaption(p: Patch) {
   const players = acousticPlayers(p);
   return [ACOUSTIC_MODELS[model] ?? "", part ?? "", ACOUSTIC_ARTICULATIONS[Math.round(p.acArtic)] ?? "", players > 1 ? `${players} players` : "Solo"]
     .join(" · ").toUpperCase();
+}
+
+/* ------------------------------------------------------------------- keys */
+/** Organs: the drawbars as pulled out (brown for the sub ranks, white for the
+ * octaves, black for the fifths and thirds). Pianos, harpsichord and mallets:
+ * the ring of middle C over 3 s with the key released at 2 s, as the voice
+ * computes it (keys-dsp.ts); electric pianos draw their bell above it. */
+export function KeysDisplay({ patch: p }: { patch: Patch }) {
+  const model = Math.round(p.kyModel);
+  const organ = model >= 3 && model <= 6;
+  const plot = useMemo(() => {
+    if (organ) return null;
+    const f = 261.6, seconds = 3, off = 2, n = 300, decay = 2 ** (3 * (p.kyDecay - .5)), rel = Math.max(.005, p.kyRelease);
+    const variant = model === 8 ? Math.round(p.kyMallet) : model === 9 ? Math.round(p.kyPiano) : Math.round(p.kyRegister);
+    const t60 = model <= 1 ? clamp((model === 0 ? 7 : 3.5) * (220 / f) ** .55, .6, 18) * decay
+      : model === 2 ? clamp(4 * (220 / f) ** .4, .4, 9) * decay * (1 - .88 * p.kyMute)
+      : model === 7 ? clamp(6 * (220 / f) ** .5, .8, 12) * decay * (variant === 3 ? .22 : 1)
+      : model === 8 ? (KEYS_MALLET_MODES[variant]?.[0][1] ?? 1) * (440 / f) ** .45 * decay
+      : clamp(16 * (110 / f) ** .62, 1.2, 26) * decay * [1, .65, .7, .8][variant];
+    const damped = model !== 8 || variant === 0;
+    const env: Point[] = [], bell: Point[] = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n * seconds, x = i / n * W;
+      let level = model <= 1 ? .35 * Math.exp(-6.91 * t / (t60 / 6)) + .65 * Math.exp(-6.91 * t / t60) : Math.exp(-6.91 * t / t60);
+      const after = t - off;
+      if (after > 0 && damped) level *= Math.exp(-3 * after / rel);
+      env.push([x, H - 4 - clamp(level) * (H - 12)]);
+      if (model <= 1) {
+        let b = p.kyBell * Math.exp(-6.91 * t / (clamp(.25 * (440 / f) ** .3, .05, 1) * (model === 0 ? 1 : .6)));
+        if (after > 0) b *= Math.exp(-3 * after / rel);
+        bell.push([x, H - 4 - clamp(b) * (H - 12)]);
+      }
+    }
+    return { env, bell, off: off / seconds * W };
+  }, [p, model, organ]);
+  if (organ) {
+    const bars = [p.kyDb1, p.kyDb2, p.kyDb3, p.kyDb4, p.kyDb5, p.kyDb6, p.kyDb7, p.kyDb8, p.kyDb9];
+    // The reed organ has three ranks: 16′, 8′ and 4′.
+    const used = model === 6 ? [0, 2, 3] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    const colors = ["#8a5a3c", "#8a5a3c", "#e8e2d4", "#e8e2d4", "#2d2d2d", "#e8e2d4", "#2d2d2d", "#2d2d2d", "#e8e2d4"];
+    const step = W / 9;
+    return <><span className="display-legend"><i className="body" />{model === 6 ? "REEDS" : "DRAWBARS"}</span>
+      <Plot>
+        {used.map((k) => {
+          const length = clamp(bars[k] / 8) * (H - 14);
+          return <g key={k}>
+            <rect x={k * step + step * .25} y={4} width={step * .5} height={length + 2} rx={2} fill={colors[k]} stroke="currentColor" strokeOpacity={.35} />
+            <text x={k * step + step / 2} y={H - 2} textAnchor="middle" fontSize={7} fill="currentColor" opacity={.6}>{KEYS_FOOTAGES[k]}</text>
+          </g>;
+        })}
+      </Plot></>;
+  }
+  return <><span className="display-legend"><i className="body" />RING{model <= 1 && <><i className="pitch" />BELL</>}</span>
+    <Plot>
+      <line className="plot-axis" x1={plot!.off} x2={plot!.off} y1={4} y2={H - 4} />
+      <g className="plot-body"><path className="plot-fill" d={area(plot!.env)} /><path className="plot-line" d={line(plot!.env)} /></g>
+      {model <= 1 && p.kyBell > 0 && <path className="plot-pitch" d={line(plot!.bell)} />}
+    </Plot></>;
+}
+export function keysCaption(p: Patch) {
+  const model = Math.round(p.kyModel);
+  const part = model === 2 ? KEYS_PICKUPS[Math.round(p.kyPickups)]
+    : model === 4 || model === 5 ? KEYS_STOPS[Math.round(p.kyStop)]
+    : model === 7 ? KEYS_REGISTERS[Math.round(p.kyRegister)]
+    : model === 8 ? KEYS_MALLETS[Math.round(p.kyMallet)]
+    : model === 9 ? KEYS_PIANOS[Math.round(p.kyPiano)]
+    : model === 3 && Math.round(p.kyPerc) > 0 ? `Perc ${["", "2nd", "3rd"][Math.round(p.kyPerc)]}` : "";
+  const rotary = Math.round(p.kyRotary) >= 1 ? `Rotary ${p.kyRotor <= .02 ? "stop" : p.kyRotor < 1.5 ? "slow" : "fast"}` : p.kyTrem > 0 ? "Tremolo" : "";
+  return [KEYS_MODELS[model] ?? "", part, rotary].filter(Boolean).join(" · ").toUpperCase();
 }

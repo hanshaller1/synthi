@@ -303,6 +303,63 @@ function acousticSpec(p: Patch): MachineSpec {
   };
 }
 
+/* Keys: column 01 holds what defines the chosen instrument (the drawbars of
+   an organ, hammer, pickup and dampers of an electric piano, the piano's
+   strings); the tabs the model's own parts, tremolo and rotary speaker, and
+   the output. Only the controls the model uses are shown, each once. */
+const FOOTAGE_CELLS: readonly Cell[] = (["kyDb1", "kyDb2", "kyDb3", "kyDb4", "kyDb5", "kyDb6", "kyDb7", "kyDb8", "kyDb9"] as const)
+  .map((id, i) => [id, ["16′", "5⅓′", "8′", "4′", "2⅔′", "2′", "1⅗′", "1⅓′", "1′"][i], `Drawbar ${["16′", "5⅓′", "8′", "4′", "2⅔′", "2′", "1⅗′", "1⅓′", "1′"][i]}`] as const);
+function keysSpec(p: Patch): MachineSpec {
+  const model = Math.round(p.kyModel);
+  const electric = (pickup: string): Cell[] => [
+    ["kyHardness", "Hammer", "Hammer hardness"], ["kyPickup", pickup, "Pickup distance"], ["kyBell", "Bell", "Bell / attack partial"], ["kyTone", "Tone"],
+    ["kyDecay", "Decay"], ["kyRelease", "Damper", "Damper time"], ["kyTrem", "Tremolo"], ["kyDrive", "Drive"],
+  ];
+  const layouts: readonly (readonly Cell[])[] = [
+    electric("Bark"),
+    electric("Growl"),
+    [["kyHardness", "Strike", "Tangent strike"], ["kyPickups", "Pickups"], ["kyMute", "Mute"], ["kyTone", "Tone"],
+      ["kyDecay", "Decay"], ["kyRelease", "Damper", "Yarn damper time"], ["kyNoise", "Snap", "Release snap"], ["kyDrive", "Drive"]],
+    FOOTAGE_CELLS,
+    FOOTAGE_CELLS,
+    FOOTAGE_CELLS,
+    [["kyDb1", "16′", "16′ reeds"], ["kyDb3", "8′", "8′ reeds"], ["kyDb4", "4′", "4′ reeds"], ["kyDetune", "Musette", "Musette tuning"],
+      ["kyPressure", "Bellows", "Bellows pressure"], ["kyHardness", "Response", "Reed response"], ["kyTone", "Tone"], ["kyNoise", "Air"]],
+    [["kyRegister", "Register"], ["kyHardness", "Quill", "Quill hardness"], ["kyTone", "Tone"], ["kyDecay", "Decay"],
+      ["kyRelease", "Damper"], ["kyNoise", "Mechanics"], ["kyDetune", "Detune", "Detune of the second 8′"], ["kyWidth", "Width"]],
+    [["kyMallet", "Instrument"], ["kyHardness", "Mallet", "Mallet hardness"], ["kyTone", "Tone"], ["kyDecay", "Decay"],
+      ["kyRelease", "Damper", "Celesta damper"], ["kyNoise", "Knock"], ["kyVelocity", "Velocity"], ["kyWidth", "Width"]],
+    [["kyPiano", "Piano"], ["kyHardness", "Hammer", "Hammer hardness"], ["kyTone", "Tone"], ["kyDecay", "Decay"],
+      ["kyResonance", "Resonance", "String resonance"], ["kyUnaCorda", "Una corda"], ["kyDetune", "Detune", "String detune"], ["kyNoise", "Mechanics"]],
+  ];
+  const primary = layouts[model] ?? [];
+  const shown = new Set(primary.map((cell) => typeof cell === "string" ? cell : cell[0]));
+  const rest = (cells: readonly Cell[]) => cells.filter((cell) => !shown.has(typeof cell === "string" ? cell : cell[0]));
+  const play: Cell[] = rest([["kyVelocity", "Velocity"], ["kyRelease", model >= 3 && model <= 6 ? "Release" : "Damper"], ["kyHardness", "Hardness"], ["kyTone", "Tone"],
+    ...(model <= 1 ? [["kyNoise", "Mechanics", "Hammer and damper knock"] as const] : [])]);
+  const parts: Section[] = model === 3 ? [
+    sec("Organ", { title: "Percussion", cells: [["kyPerc", "Harmonic"], ["kyPercDecay", "Decay"], ["kyPercVolume", "Volume"]] },
+      { title: "Wheels", cells: [["kyClick", "Click"], ["kyLeak", "Leakage"], ["kyScanner", "Vib / Cho", "Scanner vibrato / chorus"]] },
+      { title: "Keys", cells: play }),
+  ] : model === 4 ? [
+    sec("Organ", { title: "Voice", cells: [["kyStop", "Voice"], ["kyScanner", "Vib / Cho", "Vibrato / chorus"], ["kyClick", "Click"]] },
+      { title: "Keys", cells: play }),
+  ] : model === 5 ? [
+    sec("Pipes", { title: "Pipes", cells: [["kyStop", "Stop"], ["kyChiff", "Chiff"], ["kyNoise", "Wind"], ["kyDetune", "Detune", "Pipe detune"]] },
+      { title: "Speech", cells: [["kyHardness", "Speech", "Pipe speech"], ["kyScanner", "Vib / Cho", "Vibrato / chorus"], ...rest([["kyTone", "Tone"], ["kyVelocity", "Velocity"], ["kyRelease", "Release"]])] }),
+  ] : [sec("Play", { title: "Keys", cells: play })];
+  return {
+    tabs: true,
+    primary,
+    sections: [
+      ...parts,
+      sec("Amp", { title: "Tremolo", cells: rest([["kyTrem", "Depth"], ["kyTremRate", "Rate"], ["kyTremMode", "Mode"]]) },
+        { title: "Rotary speaker", cells: [["kyRotary", "Rotary"], ["kyRotor", "Speed", "Rotor speed"], ["kyRotorMix", "Horn / drum"]] }),
+      sec("Out", { title: "Output", cells: rest([["kyDrive", "Drive"], ["kyDriveType", "Type"], ["kyWidth", "Width"], ["kyLevel", "Level"]]) }),
+    ],
+  };
+}
+
 /* Plaits, Braids and Rings: column 01 holds the module's own controls and
    the output mix, column 02 the character controls of the machine. Controls
    of another algorithm or mode stay hidden (speech algorithm, excitation
@@ -421,6 +478,15 @@ export function inactiveControls(p: Patch): ReadonlyMap<Param, string> {
       if (Math.round(p.acModel) === 1 && Math.round(p.acBore) < 1) inactive.set("acPosition", "wirkt nur bei konischer Bohrung");
       if (Math.round(p.acArtic) !== 1) inactive.set("acTremRate", "wirkt nur bei Tremolo");
       break;
+    case "keys": {
+      const model = Math.round(p.kyModel);
+      if (p.kyTrem <= 0) for (const id of ["kyTremRate", "kyTremMode"] as const) inactive.set(id, "wirkt erst mit Tremolo über 0");
+      if (Math.round(p.kyRotary) < 1) for (const id of ["kyRotor", "kyRotorMix"] as const) inactive.set(id, "wirkt nur mit eingeschaltetem Rotary-Speaker");
+      if (Math.round(p.kyPerc) < 1) for (const id of ["kyPercDecay", "kyPercVolume"] as const) inactive.set(id, "wirkt nur mit eingeschalteter Percussion");
+      if (model === 8 && Math.round(p.kyMallet) !== 0) inactive.set("kyRelease", "nur die Celesta hat Dämpfer; die anderen klingen frei aus");
+      if (model === 7 && Math.round(p.kyRegister) !== 1) inactive.set("kyDetune", "wirkt nur beim Register 8′ + 8′");
+      break;
+    }
   }
   return inactive;
 }
@@ -436,6 +502,7 @@ export function machineSpec(p: Patch): MachineSpec {
     case "techKick": return TECH_KICK_SPEC;
     case "riser": return RISER_SPEC;
     case "acoustic": return acousticSpec(p);
+    case "keys": return keysSpec(p);
     case "plaits": return plaitsSpec(p);
     case "braids": return braidsSpec(p);
     case "rings": return ringsSpec(p);
@@ -456,6 +523,7 @@ export function machineSelectors(p: Patch): readonly Param[] {
     case "dnTone": return ["dtAlgorithm"];
     case "riser": return ["rsMode"];
     case "acoustic": return ["acModel"];
+    case "keys": return ["kyModel"];
     default: return isMiEngine(p.engine) ? [MI_FAMILIES[p.engine].select] : [];
   }
 }

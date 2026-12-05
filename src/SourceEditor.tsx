@@ -15,6 +15,7 @@ import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } f
 import { ENGINES } from "./model";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
+import { KEYS_VOICE } from "./keys";
 import type { MidiTarget, Param, Patch, Wave } from "./model";
 import {
   WAVETABLES,
@@ -408,7 +409,8 @@ export default function SourceEditor({
               // Siren & Riser shapes its own level over bars, Acoustic
               // Instruments their own onset and tail: the track's envelope
               // opens fully, so a low sustain cannot cut them short.
-              onPatch(engine === "riser" ? { engine, ...RISER_VOICE } : engine === "acoustic" ? { engine, ...ACOUSTIC_VOICE } : { engine: engine as Patch["engine"] });
+              onPatch(engine === "riser" ? { engine, ...RISER_VOICE } : engine === "acoustic" ? { engine, ...ACOUSTIC_VOICE }
+                : engine === "keys" ? { engine, ...KEYS_VOICE } : { engine: engine as Patch["engine"] });
             }}
           >
             {ENGINES.map((engine) => (

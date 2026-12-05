@@ -11,6 +11,7 @@ import { makeHatSoundBank, makeKickSoundBank, makeSnareSoundBank, makeSoundBank 
 import { makeTechKickSoundBank } from "./tech-kick";
 import { makeRiserSoundBank } from "./riser";
 import { makeAcousticSoundBank } from "./acoustic";
+import { makeKeysSoundBank } from "./keys";
 import { makeMiSoundBank } from "./mi-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
@@ -41,6 +42,7 @@ export type Engine =
   | "techKick"
   | "riser"
   | "acoustic"
+  | "keys"
   | "plaits"
   | "braids"
   | "rings";
@@ -842,6 +844,7 @@ export const ENGINES: {
   { id: "rings", label: "Rings", short: "RINGS", description: "Resonator mit internem Exciter: Modal-Resonator, inharmonische und mitschwingende Saiten, Karplusverb." },
   { id: "techKick", label: "Tech Kick", short: "TECH KICK", description: "Kick aus vier Layern – Kick, Material, Sample und Noise – mit gemeinsamer Verzerrung und phasenstabilem Sub." },
   { id: "riser", label: "Siren & Riser", short: "RISER FX", description: "Riser, Fall, Sirenen und Alarme: ein gemeinsamer Verlauf in Takten steuert Tonhöhe, Lautstärke, Filter und Breite – mit Unison-Stack, Noise, Pulsieren und Verzerrung." },
+  { id: "keys", label: "Keys", short: "KEYS", description: "Modellierte Tasteninstrumente: Tine-, Reed-E-Piano und Clavinet, Tonewheel-, Transistor-, Pfeifen- und Harmonium-Orgel, Cembalo, Celesta und Spieluhr sowie ein Flügel aus Saiten, Hämmern und Resonanzboden – mit Rotary-Speaker und Tremolo." },
   { id: "acoustic", label: "Acoustic Instruments", short: "ACOUSTIC", description: "Physikalisch modellierte Streicher und Bläser – Bogen, Rohrblatt, Luftstrahl und Lippen – dazu gestrichenes Metall und Glas sowie präparierte Saiten, mit Korpus, Vibrato und Ensemble." },
   {
     id: "kicks",
@@ -1168,6 +1171,7 @@ const PROGRAMMED_PRESETS: Patch[] = [
   ...makeTechKickSoundBank(makePatch),
   ...makeRiserSoundBank(makePatch),
   ...makeAcousticSoundBank(makePatch),
+  ...makeKeysSoundBank(makePatch),
   ...makeMiSoundBank(makePatch),
 ];
 const INIT_PRESET = makePatch({

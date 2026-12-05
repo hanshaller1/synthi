@@ -34,6 +34,8 @@ const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickM
   "rsRetrigger",
   // Acoustic Instruments: the instrument model.
   "acModel",
+  // Keys: the instrument model and its variant.
+  "kyModel", "kyPiano", "kyMallet", "kyRegister",
   // Plaits, Braids, Rings: the machine and the Rings polyphony (voice layout).
   "plMachine", "brMachine", "rgMachine", "rgPoly"]);
 const WHOLE = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, "unison", "wavetable", "harmonics", "spectralPeak",
