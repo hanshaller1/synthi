@@ -1,6 +1,7 @@
 // Lifecycle helpers of the effect graphs and the pool of shared send
 // effects (see effects.ts and worklet-rack.ts).
 import type { FxSlot } from "./model";
+import { insertByTime } from "./time-order";
 type Context = AudioContext | OfflineAudioContext;
 type Activity = { at: number; active: boolean };
 /** Wet activity over time, mirroring the wet gain's automation timeline:
@@ -9,8 +10,7 @@ export class ActivityTimeline {
   private events: Activity[] = [];
   record(at: number, active: boolean, cancelLater: boolean) {
     if (cancelLater) this.events = this.events.filter((e) => e.at < at);
-    this.events.push({ at, active });
-    this.events.sort((a, b) => a.at - b.at);
+    insertByTime(this.events, { at, active });
   }
   /** Drop history before `now`, keeping the state that is still in effect. */
   prune(now: number) {

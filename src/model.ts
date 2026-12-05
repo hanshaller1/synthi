@@ -824,7 +824,8 @@ export function patternTimeline(pattern: Pattern, includeOutside = false): Patte
  * trigs replace the track's steps, which stay stored and come back when it
  * is switched off. Generated trigs play `note`, `velocity` and `gate`; a
  * generated trig that is edited (locks, note, …) becomes a stored step
- * ("pressed") and stays a regular trig when the mode is switched off. */
+ * ("pressed") and stays a regular trig when the mode is switched off.
+ * Resetting it puts back the stored step it replaced (`originals`). */
 export type EuclidOp = "or" | "xor" | "and" | "sub";
 export const EUCLID_OPS: [EuclidOp, string, string][] = [
   ["or", "OR", "Alle Trigs beider Generatoren"],
@@ -841,10 +842,14 @@ export type Euclid = {
   note: number; velocity: number; gate: number;
   /** Positions of generated trigs that were edited: their stored step plays. */
   pressed: number[];
+  /** The stored steps those edits replaced, taken at the first edit, by
+   * position (only pressed ones): resetting the trig puts its step back.
+   * Projects saved before have none; such a trig is only switched off. */
+  originals: { index: number; step: Step }[];
 };
 export const makeEuclid = (): Euclid => ({
   enabled: false, pulses1: 4, pulses2: 0, rotate1: 0, rotate2: 0, rotate: 0, op: "or",
-  note: 48, velocity: .8, gate: .65, pressed: [],
+  note: 48, velocity: .8, gate: .65, pressed: [], originals: [],
 });
 /** `pulses` pulses as evenly as possible on `steps` steps, the first on step
  * 1 (Bjorklund): E(3, 8) is x..x..x., E(5, 8) x.xx.xx. */
@@ -904,7 +909,8 @@ export const stepEditable = (pattern: Pattern, index: number) =>
   !pattern.euclid?.enabled || (index < pattern.length && euclidMask(pattern.euclid, pattern.length)[index]);
 /** Edits one step. With the Euclidean sequencer on, only a generated trig
  * takes edits: it becomes a stored ("pressed") trig, starting from what it
- * played; `on: false` returns it to the generator's values. */
+ * played, and the step stored there is kept in `originals`; `on: false`
+ * returns it to the generator's values and puts that step back. */
 export function editStep(pattern: Pattern, index: number, partial: Partial<Step>): Pattern {
   const e = pattern.euclid;
   if (!e?.enabled) return { ...pattern, steps: pattern.steps.map((s, k) => (k === index ? { ...s, ...partial } : s)) };
@@ -912,12 +918,15 @@ export function editStep(pattern: Pattern, index: number, partial: Partial<Step>
   const pressed = e.pressed.includes(index);
   if (partial.on === false) {
     if (!pressed) return pattern;
-    return { ...pattern, euclid: { ...e, pressed: e.pressed.filter((i) => i !== index) },
-      steps: pattern.steps.map((s, k) => (k === index ? { ...s, on: false } : s)) };
+    const original = e.originals.find((o) => o.index === index)?.step;
+    return { ...pattern, euclid: { ...e, pressed: e.pressed.filter((i) => i !== index), originals: e.originals.filter((o) => o.index !== index) },
+      steps: pattern.steps.map((s, k) => (k === index ? original ?? { ...s, on: false } : s)) };
   }
-  const base = pressed ? pattern.steps[index] : euclidTemplate(e);
+  const base = pressed ? pattern.steps[index] : euclidTemplate(e), stored = pattern.steps[index];
   const next: Step = { ...base, ...partial, on: true, trigless: false, slide: false, span: 1 };
-  return { ...pattern, euclid: pressed ? e : { ...e, pressed: [...e.pressed, index].sort((a, b) => a - b) },
+  const originals = e.originals.filter((o) => o.index !== index);
+  return { ...pattern, euclid: pressed ? e : { ...e, pressed: [...e.pressed, index].sort((a, b) => a - b),
+      originals: stored ? [...originals, { index, step: stored }].sort((a, b) => a.index - b.index) : originals },
     steps: pattern.steps.map((s, k) => (k === index ? next : s)) };
 }
 /** Switches the Euclidean sequencer on or off. Off with `convert` makes the
@@ -929,15 +938,30 @@ export function setEuclid(pattern: Pattern, on: boolean, convert = false): Patte
   if (on) {
     const first = pattern.steps.slice(0, pattern.length).find((s) => s.on && !s.trigless);
     const base = e ?? { ...makeEuclid(), ...(first ? { note: first.note, velocity: first.velocity, gate: first.gate } : {}) };
-    return { ...pattern, euclid: { ...base, enabled: true, pressed: [] } };
+    return { ...pattern, euclid: { ...base, enabled: true, pressed: [], originals: [] } };
   }
   if (!e?.enabled) return pattern;
   const steps = convert ? playedPattern(pattern).steps.map((s, i) => (i < pattern.length ? s : pattern.steps[i])) : pattern.steps;
-  return { ...pattern, steps, euclid: { ...e, enabled: false, pressed: [] } };
+  return { ...pattern, steps, euclid: { ...e, enabled: false, pressed: [], originals: [] } };
 }
-function sanitizeEuclid(value: unknown): Euclid | undefined {
+/** The pattern with all its stored steps replaced (generate, clear). An
+ * edited Euclid trig keeps playing its slot; reset, it leaves the new step. */
+export function replaceSteps(pattern: Pattern, steps: Step[]): Pattern {
+  const e = pattern.euclid;
+  return { ...pattern, steps, ...(e ? { euclid: { ...e, originals: e.pressed.map((index) => ({ index, step: steps[index] })) } } : {}) };
+}
+function sanitizeEuclid(value: unknown, legacyLfos?: unknown): Euclid | undefined {
   if (!isRecord(value)) return undefined;
   const base = makeEuclid(), int = (v: unknown, min: number, max: number, fallback: number) => Math.round(num(v, min, max, fallback));
+  const pressed = Array.isArray(value.pressed)
+    ? [...new Set(value.pressed.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < MAX_STEPS))].sort((a, b) => a - b) : [];
+  // Stored steps of pressed positions, checked like the pattern's own steps;
+  // the first one per position counts.
+  const slots: unknown[] = [];
+  if (Array.isArray(value.originals))
+    for (const o of value.originals)
+      if (isRecord(o) && pressed.includes(o.index as number) && isRecord(o.step) && slots[o.index as number] === undefined) slots[o.index as number] = o.step;
+  const stored = sanitizeSteps(slots, legacyLfos);
   return {
     enabled: value.enabled === true,
     pulses1: int(value.pulses1, 0, MAX_STEPS, base.pulses1), pulses2: int(value.pulses2, 0, MAX_STEPS, base.pulses2),
@@ -945,8 +969,8 @@ function sanitizeEuclid(value: unknown): Euclid | undefined {
     rotate: int(value.rotate, 1 - MAX_STEPS, MAX_STEPS - 1, 0),
     op: EUCLID_OPS.some(([op]) => op === value.op) ? value.op as EuclidOp : "or",
     note: int(value.note, 0, 127, base.note), velocity: num(value.velocity, .01, 1, base.velocity), gate: num(value.gate, .05, 4, base.gate),
-    pressed: Array.isArray(value.pressed)
-      ? [...new Set(value.pressed.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < MAX_STEPS))].sort((a, b) => a - b) : [],
+    pressed,
+    originals: pressed.filter((index) => slots[index] !== undefined).map((index) => ({ index, step: stored[index] })),
   };
 }
 export function stepAtPosition(pattern: Pattern, position: number): PatternStep {
@@ -1833,10 +1857,13 @@ export function normalizeTrackSampleLocks(track: Track, previous?: Track): Track
   const patterns = track.patterns.map((pattern, i) => {
     if (patch.sampleSlices === previous?.patch.sampleSlices && pattern === previous?.patterns[i]) return pattern;
     const steps = normalize(pattern.steps), notes = normalize(pattern.notes);
-    const saved = pattern.pianoBackup;
+    const saved = pattern.pianoBackup, euclid = pattern.euclid;
     const savedSteps = saved ? normalize(saved.steps) : undefined, savedNotes = saved ? normalize(saved.notes) : undefined;
-    if (steps === pattern.steps && notes === pattern.notes && savedSteps === saved?.steps && savedNotes === saved?.notes) return pattern;
-    return { ...pattern, steps, notes, ...(saved ? { pianoBackup: { ...saved, steps: savedSteps!, notes: savedNotes! } } : {}) };
+    const originals = euclid ? normalize(euclid.originals.map((o) => o.step)) : undefined;
+    const sameOriginals = !euclid || originals!.every((step, k) => step === euclid.originals[k].step);
+    if (steps === pattern.steps && notes === pattern.notes && savedSteps === saved?.steps && savedNotes === saved?.notes && sameOriginals) return pattern;
+    return { ...pattern, steps, notes, ...(saved ? { pianoBackup: { ...saved, steps: savedSteps!, notes: savedNotes! } } : {}),
+      ...(euclid && !sameOriginals ? { euclid: { ...euclid, originals: euclid.originals.map((o, k) => ({ index: o.index, step: originals![k] })) } } : {}) };
   });
   return patch === track.patch && patterns.every((pattern, i) => pattern === track.patterns[i])
     ? track : { ...track, patch, patterns };
@@ -1977,7 +2004,7 @@ export function sanitizeProject(value: unknown): Project {
         };
         const memory = sanitizeChordMemory(item.chordMemory);
         if (memory) pat.chordMemory = memory;
-        const euclid = sanitizeEuclid(item.euclid);
+        const euclid = sanitizeEuclid(item.euclid,legacyLfos);
         if (euclid) pat.euclid = euclid;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
@@ -1999,6 +2026,7 @@ export function sanitizeProject(value: unknown): Project {
           const migrateNotes = (notes: PianoNote[]) => notes.map((n) => ({ ...n, locks: migrateFmLocks(n.locks, base.patch) }));
           pat.steps = migrateSteps(pat.steps); pat.notes = migrateNotes(pat.notes);
           if (pat.pianoBackup) { pat.pianoBackup.steps = migrateSteps(pat.pianoBackup.steps); pat.pianoBackup.notes = migrateNotes(pat.pianoBackup.notes); }
+          if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrateSteps([o.step])[0] }));
         }
         if (isRecord(v.patch) && v.patch.filterPeakGain === undefined && base.patch.filterType === "multimode" && base.patch.multimodeType === "peak") {
           const migrate = <T extends { locks: Partial<Numbers> }>(items: T[]) => items.map((item) => {
@@ -2008,6 +2036,7 @@ export function sanitizeProject(value: unknown): Project {
           });
           pat.steps = migrate(pat.steps); pat.notes = migrate(pat.notes);
           if (pat.pianoBackup) { pat.pianoBackup.steps = migrate(pat.pianoBackup.steps); pat.pianoBackup.notes = migrate(pat.pianoBackup.notes); }
+          if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrate([o.step])[0] }));
         }
         return pat;
       });

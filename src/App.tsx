@@ -90,6 +90,7 @@ import {
   MAX_PIANO_NOTES,
   editStep,
   makeEuclid,
+  replaceSteps,
   playedPattern,
   setEuclid,
   stepEditable,
@@ -365,7 +366,8 @@ export default function App() {
       ...p,
       tracks: p.tracks.map((t, i) => (i === which ? { ...t, ...partial } : t)),
     }));
-  const changePattern = (which: number, partial: Partial<Pattern>) =>
+  /** Changes the active pattern of a track: values, or a function of it. */
+  const changePattern = (which: number, partial: Partial<Pattern> | ((pat: Pattern) => Pattern)) =>
     updateProject((p) => ({
       ...p,
       tracks: p.tracks.map((t, i) =>
@@ -373,7 +375,7 @@ export default function App() {
           ? {
               ...t,
               patterns: t.patterns.map((pat, j) =>
-                j === p.activePattern ? { ...pat, ...partial } : pat,
+                j === p.activePattern ? (typeof partial === "function" ? partial(pat) : { ...pat, ...partial }) : pat,
               ),
             }
           : t,
@@ -1410,7 +1412,7 @@ export default function App() {
       notify(`Track ${which + 1}: alle Patterns als Piano Roll übernommen.`);
     } else {
       const result = source.patterns.map((pat) => migrateToSteps(pat, effectiveSwing(pat, projectRef.current)));
-      setMigration({ track: which, patterns: source.patterns.map((pat, i) => ({ ...pat, steps: result[i].steps, ...(pat.euclid ? { euclid: { ...pat.euclid, enabled: false, pressed: [] } } : {}), pianoBackup: clone({ notes: pat.notes, steps: pat.steps, length: pat.length, division: pat.division, direction: pat.direction, swingMode:pat.swingMode,swing:pat.swing,swingResolution:pat.swingResolution }) })), reports: result.map((r) => r.report) });
+      setMigration({ track: which, patterns: source.patterns.map((pat, i) => ({ ...pat, steps: result[i].steps, ...(pat.euclid ? { euclid: { ...pat.euclid, enabled: false, pressed: [], originals: [] } } : {}), pianoBackup: clone({ notes: pat.notes, steps: pat.steps, length: pat.length, division: pat.division, direction: pat.direction, swingMode:pat.swingMode,swing:pat.swing,swingResolution:pat.swingResolution }) })), reports: result.map((r) => r.report) });
     }
   };
   const confirmMigration = () => {
@@ -1431,7 +1433,7 @@ export default function App() {
       return { pattern: { ...clone(copied.pattern), notes }, ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
     }
     const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, projectRef.current));
-    return { pattern: { ...clone(copied.pattern), steps: result.steps, ...(copied.pattern.euclid ? { euclid: { ...copied.pattern.euclid, enabled: false, pressed: [] } } : {}) }, report: result.report };
+    return { pattern: { ...clone(copied.pattern), steps: result.steps, ...(copied.pattern.euclid ? { euclid: { ...copied.pattern.euclid, enabled: false, pressed: [], originals: [] } } : {}) }, report: result.report };
   };
   const migrationNote = (reports: MigrationReport[]) => {
     const total = reports.reduce((sum, r) => ({ dropped: sum.dropped + r.dropped, timing: sum.timing + r.timing, lengths: sum.lengths + r.lengths, expression: sum.expression + r.expression }), { dropped: 0, timing: 0, lengths: 0, expression: 0 });
@@ -1517,7 +1519,7 @@ export default function App() {
         velocity: 0.45 + Math.random() * 0.5,
         probability: Math.random() > 0.8 ? 0.7 : 1,
       }));
-    changePattern(track, { steps: generated });
+    changePattern(track, (pat) => replaceSteps(pat, generated));
     notify("Pattern generiert · C-Moll-Pentatonik.");
   };
   const allPresets = [...PRESETS, ...userPresets].filter(
@@ -2077,7 +2079,7 @@ export default function App() {
               }}
               onClear={() => {
                 checkpoint();
-                changePattern(track, current.mode === "piano" ? { notes: [] } : { steps: Array.from({ length: MAX_STEPS }, makeStep) });
+                changePattern(track, current.mode === "piano" ? { notes: [] } : (pat) => replaceSteps(pat, Array.from({ length: MAX_STEPS }, makeStep)));
                 notify(
                   `Pattern von Track ${track + 1} geleert. Undo ist verfügbar.`,
                 );

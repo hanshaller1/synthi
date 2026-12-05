@@ -1360,7 +1360,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                           className="small-button"
                           disabled={!pattern.euclid?.pressed.includes(selectedStep)}
                           title={editable
-                            ? "Euklid-Modus: Der Trig kommt vom Generator. Zurücksetzen verwirft seine eigenen Werte und Locks; er spielt dann wieder Note, Velocity und Gate aus EUCLID."
+                            ? "Euklid-Modus: Der Trig kommt vom Generator. Zurücksetzen verwirft seine eigenen Werte und Locks; er spielt dann wieder Note, Velocity und Gate aus EUCLID, und der zuvor an dieser Position gespeicherte Step ist wieder da."
                             : "Euklid-Modus: An dieser Position setzt der Generator keinen Trig."}
                           onClick={() => change({ on: false })}
                         >

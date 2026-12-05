@@ -1,4 +1,5 @@
 import { controlFrame } from "./lfo-phase";
+import { insertByTime } from "./time-order";
 
 type Kernel = {
   [key:string]:any;
@@ -10,6 +11,13 @@ type Kernel = {
 };
 export type ControlSnapshot={sources:Record<string,number>;phases:number[];origin:number};
 export type ControlEvent={type:string;at:number;frame?:number;[key:string]:any};
+/** First index of `events` (in time, so also in frame order) after `frame`,
+ * or their length: where the kernel continues after that frame. */
+function firstAfter(events:ControlEvent[],frame:number){
+  let low=0,high=events.length;
+  while(low<high){const mid=(low+high)>>>1;if(events[mid].frame!>frame)high=mid;else low=mid+1;}
+  return low;
+}
 
 // Sequencer lookahead can already have queued configs with the old matrix.
 // Remove only the affected routes, retaining per-step values and note events.
@@ -51,7 +59,7 @@ export class ControlTimeline {
   event(event:ControlEvent){
     const e={...event,frame:controlFrame(event.at,this.sampleRate)};
     if (event.removedRoutes) removeScheduledModulationRoutes(this.events, e.at, event.removedRoutes);
-    this.events.push(e);this.events.sort((a,b)=>a.at-b.at);
+    insertByTime(this.events,e);
     this.invalidate(e.frame);
     if(this.events.length>256)this.compact(true);
   }
@@ -62,16 +70,14 @@ export class ControlTimeline {
     this.checkpoints=this.checkpoints.filter(c=>c.frame<frame);
     for(const block of this.history.keys())if((block+1)*128>frame)this.history.delete(block);
     if(this.frame>=frame)this.rewind(frame-1);
-    else this.cursor=this.events.findIndex(e=>e.frame!>this.frame);
-    if(this.cursor<0)this.cursor=this.events.length;
+    else this.cursor=firstAfter(this.events,this.frame);
   }
   private rewind(frame:number){
     const saved=this.checkpoints.filter(c=>c.frame<=frame).at(-1)??(this.baseline&&this.baseline.frame<=frame?this.baseline:undefined);
     this.kernel=this.make();
     if(saved){this.kernel.restore(saved.state);this.frame=saved.frame;}
     else this.frame=this.birth-1;
-    this.cursor=this.events.findIndex(e=>e.frame!>this.frame);
-    if(this.cursor<0)this.cursor=this.events.length;
+    this.cursor=firstAfter(this.events,this.frame);
   }
   private syncClock(){
     if(this.clock&&this.clockRevision!==this.clock.revision){
@@ -141,8 +147,7 @@ export class ControlTimeline {
     this.baseline=baseline;this.birth=baseline.frame;
     this.checkpoints=this.checkpoints.filter(c=>c.frame>=this.birth);
     this.events=this.events.filter(e=>e.frame!>this.birth);
-    this.cursor=this.events.findIndex(e=>e.frame!>this.frame);
-    if(this.cursor<0)this.cursor=this.events.length;
+    this.cursor=firstAfter(this.events,this.frame);
     for(const block of this.history.keys())if((block+1)*128<=this.birth)this.history.delete(block);
   }
   dispose(){this.disposed=true;this.clock?.children.delete(this);this.events=[];this.checkpoints=[];this.baseline=undefined;this.history.clear();}

@@ -48,8 +48,10 @@ export class ControlPlanner {
   }
   initial(p:Patch){this.options={...this.options,config:modulationConfig(p,[])};this.timeline.replaceInitial(()=>new ControlKernel(this.options));}
   event(event:ControlEvent){this.timeline.event(event);}
-  update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
-    this.event({type:'config',config:modulationConfig(p,[]),at,trigger,removedRoutes});
+  update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){this.config(modulationConfig(p,[]),at,trigger,removedRoutes);}
+  /** A config event, `modulationConfig(p, [])` of the patch, built by the caller. */
+  config(config:ReturnType<typeof modulationConfig>,at:number,trigger=false,removedRoutes?:readonly string[]){
+    this.event({type:'config',config,at,trigger,removedRoutes});
   }
   expression(key:string,value:number,at:number){this.event({type:'expression',key,value,at});}
   snapshot(time:number){return this.timeline.at(time);}
@@ -79,7 +81,11 @@ class PhaseModulation extends AudioWorkletProcessor {
       if(data.type==='telemetry'){this.reporting=data.enabled;this.k.reporting=data.enabled;this.samples=0;return;}
       if(data.type==='panic')this.events=this.events.filter(e=>e.at<data.at||!(['note','release','lfoTrigger','clockReset'].includes(e.type)||e.trigger));
       if(data.removedRoutes)removeScheduledRoutes(this.events,data.at,data.removedRoutes);
-      this.events.push(data);this.events.sort((a,b)=>a.at-b.at);
+      // In time order without re-sorting: an export posts every event ahead.
+      let low=0,high=this.events.length;
+      if(typeof data.at==='number'&&data.at===data.at)while(low<high){const mid=(low+high)>>>1;if(this.events[mid].at<=data.at)low=mid+1;else high=mid;}
+      else low=high;
+      this.events.splice(low,0,data);
     };
   }
   // Writes the current ramps of all outputs for block samples [from, to).
@@ -225,8 +231,11 @@ export class Modulator {
   private send(event:ControlEvent){const frame=controlFrame(event.at,this.context.sampleRate);this.nodeRef?.port.postMessage({...event,frame});this.control?.event(event);}
   expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at=this.context.currentTime){this.send({type:"expression",key,value,at});}
   update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
-    this.nodeRef?.port.postMessage({type:"config",config:modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
-    this.control?.update(p,at,trigger,removedRoutes);
+    // Without outputs of its own (a track clock) both get the same config: the
+    // message is a copy and the CPU timeline never changes it.
+    const config=this.ids.length?undefined:modulationConfig(p,[]);
+    this.nodeRef?.port.postMessage({type:"config",config:config??modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
+    if(config)this.control?.config(config,at,trigger,removedRoutes);else this.control?.update(p,at,trigger,removedRoutes);
   }
   note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}
   release(at:number,id?:number){this.send({type:"release",id,at});}
