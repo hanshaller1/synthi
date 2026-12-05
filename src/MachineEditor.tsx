@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Upload } from "lucide-react";
-import { ChoiceCell, DisplaySlot, MachineStepper, ParamGrid, SectionStack, SectionTabs } from "./machine-ui";
+import { ChoiceCell, DesignStepper, DisplaySlot, MachineStepper, ParamGrid, SectionStack, SectionTabs } from "./machine-ui";
 import type { MachineEditor, Section } from "./machine-ui";
 import { TONAL_SELECTS, machineSpec } from "./machine-layouts";
 import {
@@ -12,7 +12,6 @@ import { MI_FAMILIES } from "./mi-config";
 import { AcousticDisplay, RiserDisplay, acousticCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
 import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
-import { Select } from "./components";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
@@ -65,38 +64,44 @@ function slots(props: Props): Slot[] {
   }
 }
 
-/** Sound designs of the Siren & Riser; a patch that matches none shows as its own. */
+/** Sound designs of the Siren & Riser for the selected mode; a patch that
+ * matches none shows as its own. */
 function RiserDesignSelect({ props }: { props: Props }) {
-  const current = matchingRiserDesign(props.patch);
-  return <Select label="Klangentwurf" value={current} onChange={(value) => {
-      const index = +value;
-      if (index < 0 || !props.onPatch) return;
+  const found = matchingRiserDesign(props.patch);
+  const mode = Math.round(props.patch.rsMode);
+  const designs = RISER_DESIGNS.flatMap((design, index) => Math.round(design.values.rsMode ?? 0) === mode ? [index] : []);
+  const current = designs.includes(found) ? found : -1;
+  return <DesignStepper current={current} designs={designs} onApply={(index) => {
+      if (!props.onPatch) return;
       props.onCheckpoint();
       // As the factory presets: the design opens the track's envelope too.
       props.onPatch({ ...RISER_VOICE, ...riserDesignValues(index) });
     }}>
     {current < 0 && <option value={-1}>Eigener Entwurf</option>}
-    {RISER_DESIGNS.map((design, index) => <option key={design.name} value={index} title={design.description}>{design.name}</option>)}
-  </Select>;
+    {designs.map((index) => <option key={index} value={index} title={RISER_DESIGNS[index].description}>{RISER_DESIGNS[index].name}</option>)}
+  </DesignStepper>;
 }
 
-/** Sound designs of the Acoustic Instruments, grouped by family. */
+/** Sound designs of the Acoustic Instruments for the selected model,
+ * grouped by family. */
 function AcousticDesignSelect({ props }: { props: Props }) {
-  const current = matchingAcousticDesign(props.patch);
-  const groups = [...new Set(ACOUSTIC_DESIGNS.map((design) => design.group))];
-  return <Select label="Klangentwurf" value={current} onChange={(value) => {
-      const index = +value;
-      if (index < 0 || !props.onPatch) return;
+  const found = matchingAcousticDesign(props.patch);
+  const model = Math.round(props.patch.acModel);
+  const designs = ACOUSTIC_DESIGNS.flatMap((design, index) => Math.round(design.values.acModel ?? 0) === model ? [index] : []);
+  const current = designs.includes(found) ? found : -1;
+  const groups = [...new Set(designs.map((index) => ACOUSTIC_DESIGNS[index].group))];
+  return <DesignStepper current={current} designs={designs} onApply={(index) => {
+      if (!props.onPatch) return;
       props.onCheckpoint();
       // As the factory presets: the design opens the track's envelope too.
       props.onPatch({ ...ACOUSTIC_VOICE, ...acousticDesignValues(index) });
     }}>
     {current < 0 && <option value={-1}>Eigener Entwurf</option>}
     {groups.map((group) => <optgroup key={group} label={group}>
-      {ACOUSTIC_DESIGNS.map((design, index) => design.group === group
-        && <option key={design.name} value={index} title={design.description}>{design.name}</option>)}
+      {designs.filter((index) => ACOUSTIC_DESIGNS[index].group === group).map((index) =>
+        <option key={index} value={index} title={ACOUSTIC_DESIGNS[index].description}>{ACOUSTIC_DESIGNS[index].name}</option>)}
     </optgroup>)}
-  </Select>;
+  </DesignStepper>;
 }
 
 /** Column 01: display(s), machine or algorithm menu and the playing controls. */

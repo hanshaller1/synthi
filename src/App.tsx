@@ -1007,10 +1007,19 @@ export default function App() {
     setLockMode(false);
     notify(`${preset.name} geladen.`);
   };
+  // The arrows step through the presets of the track's engine only, so a
+  // Cello stays an Acoustic Instruments sound.
   const cyclePreset = (offset: number) => {
-    const all = [...PRESETS, ...userPresets],
-      index = all.findIndex((p) => p.name === patch.name);
-    loadPreset(all[(index + offset + all.length) % all.length]);
+    const all = [...PRESETS, ...userPresets].filter((p) => p.engine === patch.engine);
+    if (!all.length) return;
+    const index = all.findIndex((p) => p.name === patch.name);
+    loadPreset(all[index < 0 ? (offset > 0 ? 0 : all.length - 1) : (index + offset + all.length) % all.length]);
+  };
+  // The library opens on the presets of the track's engine; "All engines"
+  // in its filter shows the rest.
+  const openLibrary = () => {
+    setEngineFilter(patch.engine);
+    setModal("library");
   };
   const openSavePreset = () => {
     setPresetName(patch.name);
@@ -1024,7 +1033,7 @@ export default function App() {
       await writeStored("presets", next);
       setUserPresets(next);
       changePatch({ name: preset.name });
-      setModal("library");
+      openLibrary();
       notify("Preset in deiner Library gespeichert.");
     } catch {
       notify(
@@ -1728,7 +1737,7 @@ export default function App() {
               </div>
               <button
                 className="text-button browse-sounds"
-                onClick={() => setModal("library")}
+                onClick={openLibrary}
                 aria-label="Sound-Bibliothek öffnen"
                 title="Sound-Bibliothek öffnen"
               >
@@ -1769,7 +1778,7 @@ export default function App() {
                 );
                 if (!midiConnected) setModal("midi");
               }}
-              onLibrary={() => setModal("library")}
+              onLibrary={openLibrary}
               onSave={openSavePreset}
               onRandom={randomizePatch}
               onRandomPanel={randomizePanel}

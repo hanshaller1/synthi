@@ -169,6 +169,13 @@ export const BASE_PARAMS = {
   decay: [0.01, 4, 0.32],
   sustain: [0, 1, 0.5],
   release: [0.01, 8, 0.45],
+  // Hold after the attack; its lowest setting (1 ms) is off.
+  ampHold: [0.001, 2, 0.001],
+  ampAttackCurve: [-100, 100, 0],
+  ampDecayCurve: [-100, 100, 0],
+  ampReleaseCurve: [-100, 100, 0],
+  // Spreads the notes sounding together across the stereo field.
+  panSpread: [0, 1, 0],
   filterAttack: [0.002, 4, 0.006],
   filterDecay: [0.01, 4, 0.4],
   filterSustain: [0, 1, 0.15],
@@ -287,6 +294,11 @@ const TARGET_SPEC = {
   decay: destination("Amp decay", "Amp envelope", true),
   sustain: destination("Amp sustain", "Amp envelope", true),
   release: destination("Amp release", "Amp envelope", true),
+  ampHold: destination("Amp hold", "Amp envelope", true),
+  ampAttackCurve: destination("Amp attack curve", "Amp envelope", true),
+  ampDecayCurve: destination("Amp decay curve", "Amp envelope", true),
+  ampReleaseCurve: destination("Amp release curve", "Amp envelope", true),
+  panSpread: destination("Voice pan spread", "Amplifier", true),
 };
 export const MOD_TARGETS = TARGET_SPEC as typeof TARGET_SPEC & Record<DynamicParam,ReturnType<typeof destination>>;
 // Event targets are sampled on the note/step timeline; continuous controls are smoothed.

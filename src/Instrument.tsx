@@ -22,6 +22,7 @@ import {
   Waves,
 } from "lucide-react";
 import {
+  Disclosure,
   EnvelopeGraph,
   IconButton,
   Knob,
@@ -71,6 +72,9 @@ type Props = {
   relations: ReactNode;
   relationCount: number;
 };
+const signedCurve = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`;
+/** Amp hold: the lowest setting is off. */
+const holdFormat = (v: number) => v <= .0011 ? "Off" : formatTime(v);
 const sourceNames=Object.fromEntries(Object.entries(MOD_SOURCES).map(([id,m])=>[id,m.label])) as Record<ModSource,string>;
 const knobUnits: Partial<Record<Param, ComponentProps<typeof Knob>["units"]>> = {
   resonance: { unit: "%", factor: 5 },
@@ -306,8 +310,23 @@ export default function Instrument(props: Props) {
                   sustain: props.locks.sustain ?? p.sustain,
                   release: props.locks.release ?? p.release,
                 }}
+                hold={props.locks.ampHold ?? p.ampHold}
+                curves={{
+                  attack: props.locks.ampAttackCurve ?? p.ampAttackCurve,
+                  decay: props.locks.ampDecayCurve ?? p.ampDecayCurve,
+                  release: props.locks.ampReleaseCurve ?? p.ampReleaseCurve,
+                }}
               />
               {ampAdsr}
+              <Disclosure title="Envelope Shape">
+                <div className="knob-grid envelope-knobs">
+                  {knob("ampHold", "Hold", holdFormat, true)}
+                  {knob("ampAttackCurve", "Attack curve", signedCurve)}
+                  {knob("ampDecayCurve", "Decay curve", signedCurve)}
+                  {knob("ampReleaseCurve", "Release curve", signedCurve)}
+                </div>
+                <p className="filter-hint">Negative Kurven beginnen schneller, positive langsamer. Release in dB: 0 ist der bisherige Ausklang.</p>
+              </Disclosure>
               <div className="amp-divider" />
               <div className="knob-grid output-knobs">
                 {knob("level", "Level")}
@@ -317,6 +336,7 @@ export default function Instrument(props: Props) {
                     : `${Math.round(Math.abs(v) * 100)} ${v < 0 ? "L" : "R"}`,
                 )}
                 {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
+                {knob("panSpread", "Spread", percent, false, undefined, "Voice pan spread: verteilt gleichzeitig gehaltene Noten im Stereobild")}
               </div>
             </section>
           </div>

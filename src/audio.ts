@@ -46,6 +46,7 @@ import { VoiceFilter } from "./filters";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
+import { ampEnvelope } from "./modulation-math";
 import { PARAMS, MOD_TARGETS } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
@@ -73,6 +74,10 @@ type Voice = {
   updateRoutes: (routes: Modulation[], time: number) => void;
   filter: VoiceFilter;
   panner: StereoPannerNode;
+  /** Voice pan spread: the stereo position this note took among the notes
+   * held with it (PAN_SPREAD_SLOTS) and the offset it adds to the pan. */
+  panSlot: number;
+  panOffset: number;
   sources: Source[];
   nodes: AudioNode[];
   gates: AudioParam[];
@@ -182,11 +187,21 @@ const slideSteps = (seconds: number) => Math.max(1, Math.min(16, Math.floor(seco
 export const MAX_TRACK_VOICES = 8;
 export const MAX_VOICES = 24;
 
-function envelopeAt(e: Envelope, elapsed: number) {
-  if (elapsed < e.attack) return Math.max(EPS, elapsed / e.attack);
-  if (elapsed < e.attack + e.decay)
-    return 1 + ((e.sustain - 1) * (elapsed - e.attack)) / e.decay;
-  return Math.max(EPS, e.sustain);
+/** Voice pan spread: positions of the notes held together, the first one in
+ * the middle, the next ones alternately left and right. */
+const PAN_SPREAD_SLOTS = [0, -1, 1, -.5, .5, -.75, .75, -.25, .25];
+/** The amplifier envelope of a patch: ADSR with hold and curves. */
+type AmpShape = Envelope & { hold: number; attackCurve: number; decayCurve: number; releaseCurve: number };
+const ampShape = (p: Patch): AmpShape => ({
+  attack: p.attack, decay: p.decay, sustain: p.sustain, release: p.release,
+  hold: p.ampHold, attackCurve: p.ampAttackCurve, decayCurve: p.ampDecayCurve, releaseCurve: p.ampReleaseCurve,
+});
+/** Hold in seconds: its lowest setting is off (as in ampEnvelope). */
+const holdTime = (e: AmpShape) => e.hold > .0011 ? e.hold : 0;
+/** Held level `elapsed` seconds after the note start (ampEnvelope). */
+function envelopeAt(e: AmpShape, elapsed: number) {
+  return Math.max(EPS, ampEnvelope(e.attack, e.decay, e.sustain, e.release, Math.max(0, elapsed), Infinity,
+    e.hold, e.attackCurve, e.decayCurve, e.releaseCurve));
 }
 const filterEnvelopeAt = filterFrequencyAt;
 // Curve zero uses the original ramp endpoints exactly. Curved segments use
@@ -240,18 +255,41 @@ function holdParameter(
     else param.linearRampToValueAtTime(fallback, time);
   }
 }
-function scheduleEnvelope(
-  param: AudioParam,
-  e: Envelope,
-  start: number,
-  scale = 1,
-) {
-  param.setValueAtTime(EPS, start);
-  param.linearRampToValueAtTime(Math.max(EPS, scale), start + e.attack);
-  param.linearRampToValueAtTime(
-    Math.max(EPS, e.sustain * scale),
-    start + e.attack + e.decay,
-  );
+/** Attack, hold and decay of the amplifier from `now` on, for a note that
+ * started at `origin` (later for a paraphonic key joining a held chord);
+ * `fresh` starts the note from silence. Straight phases are single linear
+ * ramps, exactly the original envelope; curved phases are 48 ramp points,
+ * like the filter envelope's. */
+function scheduleEnvelope(param: AudioParam, e: AmpShape, origin: number, scale = 1, now = origin, fresh = true) {
+  const elapsed = Math.max(0, now - origin), hold = holdTime(e);
+  if (fresh) param.setValueAtTime(EPS, origin);
+  const segment = (from: number, duration: number, curve: number, a: number, b: number) => {
+    if (duration <= 0 || elapsed >= from + duration) return;
+    const begin = Math.max(0, (elapsed - from) / duration), count = curve === 0 ? 1 : 48;
+    for (let i = 1; i <= count; i++) {
+      const x = begin + (1 - begin) * i / count;
+      param.linearRampToValueAtTime(Math.max(EPS, (a + (b - a) * ampEnvelopeBend(x, curve)) * scale), origin + from + x * duration);
+    }
+  };
+  segment(0, e.attack, e.attackCurve, 0, 1);
+  segment(e.attack, hold, 0, 1, 1);
+  segment(e.attack + hold, e.decay, e.decayCurve, 1, e.sustain);
+}
+/** The curve of ampEnvelope (and of the filter envelope). */
+const ampEnvelopeBend = (x: number, curve: number) => {
+  const k = Math.max(-100, Math.min(100, curve)) * .06;
+  return Math.abs(k) < .00001 ? x : Math.expm1(k * x) / Math.expm1(k);
+};
+/** Release from `from` (the held level) to silence over `length` seconds:
+ * curve 0 is the original exponential ramp, other curves bend its decibel
+ * course (ampEnvelope). */
+function scheduleAmpRelease(param: AudioParam, at: number, from: number, length: number, curve: number) {
+  if (curve === 0) { param.exponentialRampToValueAtTime(EPS, at + length); return; }
+  const level = Math.max(EPS, from);
+  for (let i = 1; i <= 64; i++) {
+    const x = i / 64;
+    param.linearRampToValueAtTime(Math.max(EPS, level * (EPS / level) ** ampEnvelopeBend(x, curve)), at + length * x);
+  }
 }
 /** LFOs that native nodes reproduce: FREE LFOs read the track clock's phase
  * through a WaveShaper with the waveform, TRIG LFOs are oscillators started
@@ -706,7 +744,7 @@ export class SynthEngine {
       (v) => v.track === track.id && v.end > t,
     )) {
       if (previous?.level !== p.level) voice.updateLevel(p.level, t);
-      if(voice.patch.modVersion===2&&previous?.pan!==p.pan){voice.panner.pan.cancelScheduledValues(t);voice.panner.pan.setTargetAtTime(p.pan,t,.02);}
+      if(voice.patch.modVersion===2&&previous?.pan!==p.pan){voice.panner.pan.cancelScheduledValues(t);voice.panner.pan.setTargetAtTime(Math.max(-1,Math.min(1,p.pan+voice.panOffset)),t,.02);}
       if (voice.time <= t && voice.releaseAt > t) { voice.updateFm(p, previous, t); voice.updateBases(p, previous, t); }
       if(voice.modulator||voice.control||voice.modulationPatch.mods.length||p.mods.length){
         if (voice.modulationPatch.mods !== p.mods) voice.updateRoutes(p.mods, t);
@@ -835,7 +873,7 @@ export class SynthEngine {
       }
     }
     if (previous.level !== next.level) voice.updateLevel(next.level, t);
-    if (voice.patch.modVersion === 2 && previous.pan !== next.pan) { voice.panner.pan.cancelScheduledValues(t); voice.panner.pan.setTargetAtTime(next.pan, t, .02); }
+    if (voice.patch.modVersion === 2 && previous.pan !== next.pan) { voice.panner.pan.cancelScheduledValues(t); voice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, next.pan + voice.panOffset)), t, .02); }
     if (held) { voice.updateFm(next, previous, t); voice.updateBases(next, previous, t); }
     if (voice.modulator || voice.control || voice.modulationPatch.mods.length) {
       const edits = Object.fromEntries(keys.filter((id) => !PARAMETER_REGISTRY[id as Param].trigger && (voice.releaseAt > t || PARAMETER_REGISTRY[id as Param].scope !== "voice" || id === "level" || id === "pan"))
@@ -1327,16 +1365,19 @@ export class SynthEngine {
     filter.setNote(note, start);
     filter.connect(amp);
     volume.gain.value = p.level;
+    // Voice pan spread: a note takes the first free position among the notes
+    // still held on this track (not their release tails), so a single line
+    // stays in the middle and a chord fans out. Monophonic voices stay put.
+    const panSlot = p.voiceMode === "mono" ? 0
+      : PAN_SPREAD_SLOTS.findIndex((_, slot) => !held.some((v) => v.panSlot === slot));
+    const panOffset = p.panSpread * (PAN_SPREAD_SLOTS[panSlot] ?? 0);
+    // With modulation version 1 the track bus carries the pan; the voice
+    // panner only adds the spread.
+    if (p.modVersion === 2 || panOffset !== 0) panner.pan.setValueAtTime(Math.max(-1, Math.min(1, (p.modVersion === 2 ? p.pan : 0) + panOffset)), start);
     // Modulation multiplies the envelope: it cannot reopen a silent/released note.
-    if(p.modVersion===2)panner.pan.setValueAtTime(p.pan,start);
     amp.connect(tremolo).connect(volume).connect(panner);
     panner.connect(isPara ? bus.paraFilter.input : bus.input);
-    const env: Envelope = {
-      attack: p.attack,
-      decay: p.decay,
-      sustain: p.sustain,
-      release: p.release,
-    };
+    const env = ampShape(p);
     if (isPara) amp.gain.setValueAtTime(velocity * 0.24, start);
     else if (legato)
       amp.gain.setValueAtTime(
@@ -1362,20 +1403,9 @@ export class SynthEngine {
         const shared = bus.paraPatch ?? p,
           origin = bus.paraStart,
           elapsed = start - origin;
-        const sharedEnv = {
-          attack: shared.attack,
-          decay: shared.decay,
-          sustain: shared.sustain,
-          release: shared.release,
-        };
+        const sharedEnv = ampShape(shared);
         holdParameter(bus.paraAmp.gain, start, envelopeAt(sharedEnv, elapsed), false, true);
-        if (start < origin + shared.attack)
-          bus.paraAmp.gain.linearRampToValueAtTime(1, origin + shared.attack);
-        if (start < origin + shared.attack + shared.decay)
-          bus.paraAmp.gain.linearRampToValueAtTime(
-            Math.max(EPS, shared.sustain),
-            origin + shared.attack + shared.decay,
-          );
+        scheduleEnvelope(bus.paraAmp.gain, sharedEnv, origin, 1, start, false);
         holdParameter(bus.paraFilter.frequency, start, filterEnvelopeAt(shared, elapsed), true, true);
         scheduleFilterAD(bus.paraFilter.frequency, shared, origin, start);
         if (duration === undefined)
@@ -2289,7 +2319,7 @@ export class SynthEngine {
     const meterOutputs=()=>Object.fromEntries(Object.entries(routeOutputs).map(([id,outputs])=>[id,controls.has(id)?[controls.get(id)!.meterSource]:outputs]));
     const triggerIds=[...new Set(patch.mods.filter(r=>r.amount&&PARAMETER_REGISTRY[r.target as Param]?.trigger&&!Object.hasOwn(DYNAMIC_META,r.target)).map(r=>r.target))];
     const sampledModulation:ModulationReading={values:Object.fromEntries(triggerIds.map(id=>[id,getParameter(p,id)])),bases:Object.fromEntries(triggerIds.map(id=>[id,getParameter(patch,id)])),sources:{},time:start};
-    const voice: Voice = { effectId, modulator, control,
+    const voice: Voice = { effectId, modulator, control, panSlot: Math.max(0, panSlot), panOffset,
       extendModulation: (next, at) => {
         if (!modulator) return;
         prepareTargets(next, at);
@@ -2505,7 +2535,11 @@ export class SynthEngine {
       holdParameter(amp.gain, releaseAt, Math.max(EPS, value), false, true);
       // The final paraphonic voice is released by the shared bus envelope.
       // Releasing both gains would square the envelope and shorten its decay.
-      if (!isPara || others.length) amp.gain.exponentialRampToValueAtTime(EPS, releaseAt + releaseLength);
+      if (!isPara || others.length) {
+        // A paraphonic key handing over to the held chord fades in 25 ms.
+        if (isPara) amp.gain.exponentialRampToValueAtTime(EPS, releaseAt + releaseLength);
+        else scheduleAmpRelease(amp.gain, releaseAt, value, releaseLength, p.ampReleaseCurve);
+      }
       if (isPara) {
         const priority = others.at(-1);
         if (priority) bus.paraFilter.setNote(priority.note, releaseAt);
@@ -2531,28 +2565,9 @@ export class SynthEngine {
         }
         if (Number.isFinite(latest)) {
           const shared = bus.paraPatch ?? p;
-          holdParameter(
-            bus.paraAmp.gain,
-            latest,
-            Math.max(
-              EPS,
-              envelopeAt(
-                {
-                  attack: shared.attack,
-                  decay: shared.decay,
-                  sustain: shared.sustain,
-                  release: shared.release,
-                },
-                latest - bus.paraStart,
-              ),
-            ),
-            false,
-            true,
-          );
-          bus.paraAmp.gain.exponentialRampToValueAtTime(
-            EPS,
-            latest + shared.release,
-          );
+          const level = Math.max(EPS, envelopeAt(ampShape(shared), latest - bus.paraStart));
+          holdParameter(bus.paraAmp.gain, latest, level, false, true);
+          scheduleAmpRelease(bus.paraAmp.gain, latest, level, shared.release, shared.ampReleaseCurve);
           scheduleFilterRelease(bus.paraFilter.frequency, shared, latest, filterEnvelopeAt(shared, latest - bus.paraStart));
         }
       }

@@ -231,22 +231,23 @@ export const TECH_KICK_SPEC: MachineSpec = {
 };
 export const TECH_SAMPLE_SECTION: Readonly<Record<string, Param>> = { Sample: "tkSample" };
 
-/* Siren & Riser: column 01 holds what the shared curve does (length, pitch,
-   curve, rate, filter and volume range, width), the Character tabs the
-   sound source, filter and noise, the pulse and drive and timing. The mode
-   menu sits under the display (machineSelectors). */
+/* Siren & Riser: column 01 holds what the shared curve does (pitch, curve,
+   rate, filter and volume range, width) and the drive, the Character tabs
+   the sound source, filter and noise, the pulse and the timing: length in
+   bars or seconds and the amplitude. The mode menu sits under the display
+   (machineSelectors). */
 export const RISER_SPEC: MachineSpec = {
   tabs: true,
-  primary: [["rsLength", "Length"], ["rsTune", "Tune"], ["rsRange", "Range"], ["rsShape", "Curve"],
-    ["rsRate", "Rate"], ["rsFilterRange", "Filter"], ["rsAmpCurve", "Volume"], ["rsWidth", "Width"]],
+  primary: [["rsTune", "Tune"], ["rsRange", "Range"], ["rsShape", "Curve"], ["rsRate", "Rate"],
+    ["rsFilterRange", "Filter"], ["rsAmpCurve", "Volume"], ["rsWidth", "Width"], ["rsDrive", "Drive"]],
   sections: [
     sec("Osc", { title: "Oscillator", cells: [["rsWave", "Wave"], ["rsTimbre", "Timbre"], ["rsTimbreCurve", "Timbre ↗"], ["rsOsc", "Level"]] },
       { title: "Stack", cells: [["rsVoices", "Unison"], ["rsDetune", "Detune"], ["rsWidthCurve", "Width ↗"], ["rsSub", "Sub"]] }),
     sec("Filter", { title: "Filter", cells: [["rsFilterType", "Type"], ["rsCutoff", "Cutoff"], ["rsReso", "Reso"]] },
       { title: "Noise", cells: [["rsNoise", "Level"], ["rsNoiseColor", "Color"]] }),
     sec("Pulse", { title: "Pulse", cells: [["rsPulseRate", "Rate"], ["rsPulseDepth", "Depth"], ["rsPulseShape", "Shape"], ["rsPulseAccel", "Accel"]] },
-      { title: "Drive", cells: [["rsDrive", "Drive"], ["rsDriveType", "Type"]] }),
-    sec("Time", { title: "Length", cells: [["rsSync", "Mode"], ["rsSeconds", "Seconds"], ["rsAccel", "Rate accel"]] },
+      { title: "Drive", cells: [["rsDriveType", "Type"]] }),
+    sec("Time", { title: "Length", cells: [["rsSync", "Mode"], ["rsLength", "Length"], ["rsSeconds", "Seconds"], ["rsAccel", "Rate accel"]] },
       { title: "Amp", cells: [["rsAttack", "Attack"], ["rsRelease", "Release"], ["rsLevel", "Level"], ["rsRetrigger", "Retrigger"]] }),
   ],
 };
@@ -258,7 +259,6 @@ export const RISER_SPEC: MachineSpec = {
    shown, each once. */
 function acousticSpec(p: Patch): MachineSpec {
   const model = Math.round(p.acModel);
-  const conical = Math.round(p.acBore) >= 1;
   const layouts: readonly (readonly Cell[])[] = [
     [
       ["acPressure", "Force", "Bow force"], ["acSpeed", "Speed", "Bow speed"], ["acPosition", "Bow pos", "Bow position"], ["acBright", "Bright"],
@@ -266,7 +266,7 @@ function acousticSpec(p: Patch): MachineSpec {
     ],
     [
       ["acPressure", "Breath"], ["acReed", "Reed", "Reed stiffness"], ["acBright", "Bright"], ["acNoise", "Air"], ["acGrowl", "Growl"],
-      ["acVibrato", "Vibrato"], ...(conical ? [["acPosition", "Mouth", "Mouthpiece position"] as Cell] : []), ["acDrive", "Drive"],
+      ["acVibrato", "Vibrato"], ["acPosition", "Mouth", "Mouthpiece position"], ["acDrive", "Drive"],
     ],
     [
       ["acPressure", "Breath"], ["acJet", "Jet", "Jet length / overblow"], ["acBright", "Bright"], ["acNoise", "Air"],
@@ -333,17 +333,15 @@ function plaitsSpec(p: Patch): MachineSpec {
     case 1: {
       const supports = speechSupports(p.plHarmonics, p.plOutMix);
       if (supports.words) primary[2] = ["plMorph", "Word", "Morph · word segment"];
-      return { primary, sections: [one("Voice / Articulation", [["pspFine", "Formant fine"],
-        ...(supports.words ? [["pspRate", "Rate"], ["pspIntonation", "Intonation"]] as const : []),
-        ...(supports.brightness ? [["pspBright", "Brightness"]] as const : []),
-        ...(supports.breath ? [["pspBreath", "Breath"]] as const : [])],
+      return { primary, sections: [one("Voice / Articulation", [["pspFine", "Formant fine"], ["pspRate", "Rate"], ["pspIntonation", "Intonation"],
+        ["pspBright", "Brightness"], ["pspBreath", "Breath"]],
         supports.words ? undefined : "Rate und Intonation wirken bei den Wortbanken (HARMONICS ab 44 %).")] };
     }
     case 2: {
       const continuous = p.pmdMode >= .5;
       if (continuous) primary[1] = ["plTimbre", "Density", "Timbre · dust density"];
       return { primary, sections: [one("Resonator / Exciter", [["pmdMode", "Mode"], ["pmdPosition", "Position"], ["pmdBright", "Exc. bright"],
-        ...(continuous ? [["pmdDust", "Dust"]] as const : []), ["pmdLevel", "Level"], ["pmdHf", "HF damp"]])] };
+        ["pmdDust", "Dust"], ["pmdLevel", "Level"], ["pmdHf", "HF damp"]])] };
     }
     case 3: return { primary, sections: [one("Formants", [["pgfF1", "F1 offset"], ["pgfF2", "F2 offset"], ["pgfL1", "F1 level"], ["pgfL2", "F2 level"], ["pgfKey", "Keytrack"], ["pgfPhase", "Phase"]])] };
     case 4: {
@@ -351,7 +349,7 @@ function plaitsSpec(p: Patch): MachineSpec {
       // or with a diffusion offset.
       const diffusing = p.plMorph < .5 || p.pptDiff > 0;
       return { primary, sections: [one("Particles / Resonance", [["pptAmp", "Amp rnd"], ["pptReso", "Reso"], ["pptDiff", "Diffusion"],
-        ...(diffusing ? [["pptDamp", "Damping"]] as const : []), ["pptStereo", "Stereo"]],
+        ["pptDamp", "Damping"], ["pptStereo", "Stereo"]],
         diffusing ? undefined : "Damping wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0.")] };
     }
     default: return { primary, sections: [one("Grains", [["pswTrigger", "Note-on"], ["pswDuration", "Duration"], ["pswOverlap", "Overlap"], ["pswJitter", "Jitter"],
@@ -393,6 +391,38 @@ function ringsSpec(p: Patch): MachineSpec {
     one("Coupled Reverb", [["rkvAmount", "Amount"], ["rkvDecay", "Decay"], ["rkvDamp", "Damping"], ["rkvMod", "Mod depth"], level, stereo]),
   ];
   return { primary, sections: [sections[machine] ?? sections[0]] };
+}
+
+/** Controls that stay on the panel but do nothing in the current setting,
+ * with the reason: the panel shows them dimmed and locked instead of hiding
+ * them, so the layout does not jump when a mode changes. */
+export function inactiveControls(p: Patch): ReadonlyMap<Param, string> {
+  const inactive = new Map<Param, string>();
+  switch (p.engine) {
+    case "plaits":
+      switch (Math.round(p.plMachine)) {
+        case 1: {
+          const supports = speechSupports(p.plHarmonics, p.plOutMix);
+          if (!supports.words) for (const id of ["pspRate", "pspIntonation"] as const) inactive.set(id, "wirkt nur bei den Wortbanken (HARMONICS ab 44 %)");
+          if (!supports.brightness) inactive.set("pspBright", "wirkt bei Formant-Filter und SAM");
+          if (!supports.breath) inactive.set("pspBreath", "wirkt bei SAM und LPC");
+          break;
+        }
+        case 2: if (p.pmdMode < .5) inactive.set("pmdDust", "wirkt nur im Modus Continuous"); break;
+        case 4: if (!(p.plMorph < .5 || p.pptDiff > 0)) inactive.set("pptDamp", "wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0"); break;
+      }
+      break;
+    case "riser":
+      inactive.set(p.rsSync >= .5 ? "rsLength" : "rsSeconds", p.rsSync >= .5 ? "wirkt nur im Modus Bars" : "wirkt nur im Modus Seconds");
+      // Riser and Fall run once over their length: no cycles to set or speed up.
+      if (Math.round(p.rsMode) < 2) for (const id of ["rsRate", "rsAccel"] as const) inactive.set(id, "wirkt nur bei Sirenen und Alarmen");
+      break;
+    case "acoustic":
+      if (Math.round(p.acModel) === 1 && Math.round(p.acBore) < 1) inactive.set("acPosition", "wirkt nur bei konischer Bohrung");
+      if (Math.round(p.acArtic) !== 1) inactive.set("acTremRate", "wirkt nur bei Tremolo");
+      break;
+  }
+  return inactive;
 }
 
 export function machineSpec(p: Patch): MachineSpec {

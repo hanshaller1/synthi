@@ -464,27 +464,37 @@ export function Knob({
     </div>
   );
 }
-/** Shared geometry keeps the filter and amplifier envelope views identical. */
+/** Shared geometry keeps the filter and amplifier envelope views identical.
+ * The amplifier adds its hold after the attack. Its release runs in decibels
+ * (ampEnvelope): the view draws the course of that fade from the sustain
+ * level down, so the straight setting stays a straight line and the curves
+ * read as they sound. */
 export function EnvelopeGraph({
   env,
   kind,
   curves = { attack: 0, decay: 0, release: 0 },
+  hold = 0,
 }: {
   env: Envelope;
   kind: "amp" | "filter";
   curves?: { attack: number; decay: number; release: number };
+  /** Amplifier hold in seconds (its lowest setting, up to 1.1 ms, is off). */
+  hold?: number;
 }) {
-  const hold = Math.max(.15, (env.attack + env.decay + env.release) * .25);
-  const releaseAt = env.attack + env.decay + hold, total = releaseAt + env.release;
+  const held = hold > .0011 ? hold : 0;
+  const sustained = Math.max(.15, (env.attack + held + env.decay + env.release) * .25);
+  const releaseAt = env.attack + held + env.decay + sustained, total = releaseAt + env.release;
   const x = (time: number) => 29 + time / total * 265, y = (value: number) => 70 - value * 60;
   const points = [`M${x(0)},${y(0)}`];
   let from = 0;
-  [env.attack, env.decay, hold, env.release].forEach((duration, phase) => {
+  [env.attack, held, env.decay, sustained, env.release].forEach((duration, phase) => {
+    if (duration <= 0) return;
     for (let i = 1; i <= 48; i++) {
       const t = i / 48;
       const value = phase === 0 ? filterCurve(t, curves.attack)
-        : phase === 1 ? 1 + (env.sustain - 1) * filterCurve(t, curves.decay)
-        : phase === 2 ? env.sustain : env.sustain * (1 - filterCurve(t, curves.release));
+        : phase === 1 ? 1
+        : phase === 2 ? 1 + (env.sustain - 1) * filterCurve(t, curves.decay)
+        : phase === 3 ? env.sustain : env.sustain * (1 - filterCurve(t, curves.release));
       points.push(`L${x(from + duration * t).toFixed(3)},${y(value).toFixed(3)}`);
     }
     from += duration;
@@ -495,11 +505,11 @@ export function EnvelopeGraph({
         <line x1="29" x2="294" y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".15" strokeDasharray="2 3" />
         <text className="adsr-envelope-axis" x="23" y={y(v) + 3} textAnchor="end">{v * 100}%</text>
       </g>)}
-      {[env.attack, env.attack + env.decay, releaseAt].map((t) => <line key={t} x1={x(t)} x2={x(t)} y1="10" y2="70" stroke="currentColor" opacity=".15" />)}
+      {[env.attack, ...(held ? [env.attack + held] : []), env.attack + held + env.decay, releaseAt].map((t) => <line key={t} x1={x(t)} x2={x(t)} y1="10" y2="70" stroke="currentColor" opacity=".15" />)}
       <path d={points.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
     </svg>
     <div className="adsr-envelope-values">
-      <span>A {formatTime(env.attack)}</span><span>D {formatTime(env.decay)}</span><span>S {percent(env.sustain)}</span><span>R {formatTime(env.release)}</span>
+      <span>A {formatTime(env.attack)}</span>{held > 0 && <span>H {formatTime(held)}</span>}<span>D {formatTime(env.decay)}</span><span>S {percent(env.sustain)}</span><span>R {formatTime(env.release)}</span>
     </div>
   </div>;
 }

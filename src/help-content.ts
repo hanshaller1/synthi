@@ -818,10 +818,17 @@ export const AMP_HELP: readonly HelpSection[] = [
     { name: "Sustain", text: "Pegel, der gehalten wird, solange die Taste gedrückt bleibt." },
     { name: "Release", text: "Ausklingzeit nach dem Loslassen. Machines mit eigener Hüllkurve (z. B. Drums im One-shot) klingen innerhalb dieser Grenzen aus." },
   ] },
+  { title: "Envelope Shape", intro: "Einklappbare Gruppe unter der Hüllkurve: formt den Verlauf, ohne die Zeiten zu ändern. Alle vier Regler werden bei jedem Anschlag übernommen und lassen sich wie Attack modulieren.", items: [
+    { name: "Hold", text: "Hält nach dem Attack den vollen Pegel, bevor der Decay beginnt – mehr Körper für kurze Percussion und Stabs. Wirkt nur, wenn Sustain unter 100 % liegt. Ganz links ist Hold aus." },
+    { name: "Attack curve", text: "Form des Anstiegs: negativ steigt schnell an und läuft weich in den vollen Pegel ein, positiv beginnt langsam und steigt am Ende steil. 0 ist linear wie bisher." },
+    { name: "Decay curve", text: "Form des Abfalls zum Sustain: negativ fällt zuerst schnell und läuft weich aus (natürlich, perkussiv), positiv hält den Pegel länger und fällt am Ende. 0 ist linear wie bisher." },
+    { name: "Release curve", text: "Form des Ausklangs in dB: negativ fällt sofort stark ab und hinterlässt einen langen, leisen Schweif, positiv hält den Pegel länger und endet abrupt. 0 ist der bisherige exponentielle Ausklang (anders als beim Filter, wo 0 linear ist). Die Grafik zeigt diesen dB-Verlauf, deshalb erscheint 0 als Gerade." },
+  ] },
   { title: "Ausgang", items: [
     { name: "Level", text: "Lautstärke des Tracks." },
     { name: "Pan", text: "Stereoposition von links bis rechts." },
     { name: "Transpose", text: "Transponiert den ganzen Track in Halbtönen." },
+    { name: "Spread", text: "Voice Pan Spread: verteilt gleichzeitig gehaltene Noten im Stereobild – die erste bleibt in der Mitte, weitere wechseln nach links und rechts. Ein Akkord wird breit, jede einzelne Note bleibt schlank; eine einzelne Melodielinie bleibt in der Mitte. Unison Width verteilt dagegen die Layer derselben Note. Im Monophonic-Modus wirkt Spread nicht. Wird beim Anschlag übernommen." },
   ] },
   { title: "Hinweise", items: [
     { name: "Stimmenmodus", text: "Im Synthesizer-Kopf: Polyphonic spielt mehrere Noten, Paraphonic teilt Filter und Amp, Monophonic spielt eine Note mit Glide und Legato." },

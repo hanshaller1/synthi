@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { Upload } from "lucide-react";
-import { Disclosure, Select } from "./components";
-import { ChoiceCell, GroupBlock, ParamGrid, Tabs, roomyPanel } from "./machine-ui";
-import type { Cell, Group, MachineEditor, Section } from "./machine-ui";
+import { Select } from "./components";
+import { ChoiceCell, DesignStepper, ParamGrid, TabGroups, Tabs } from "./machine-ui";
+import type { Cell, MachineEditor, Section } from "./machine-ui";
 import { TECH_KICK_SPEC } from "./machine-layouts";
 import {
   TECH_DESIGNS, TECH_KICK_VOICE, TECH_LAYERS, TECH_LAYER_KEYS, TECH_SAMPLE_MAX_SECONDS, TK_CONTROLS,
@@ -172,9 +172,8 @@ function DesignSelect({ props }: { props: TechKickProps }) {
   const current = matchingTechDesign(p);
   const text = current < 0 ? "Eigene Einstellung: weicht von allen Klangentwürfen ab." : TECH_DESIGNS[current].description;
   return <div className="tech-design">
-    <Select label="Klangentwurf" value={current} onChange={(value) => {
-      const index = +value;
-      if (index < 0 || !props.onPatch) return;
+    <DesignStepper current={current} designs={TECH_DESIGNS.map((_, index) => index)} onApply={(index) => {
+      if (!props.onPatch) return;
       props.onCheckpoint();
       // As the factory presets: the design brings its amplifier and filter
       // settings, so the track's previous envelope cannot blunt the punch.
@@ -182,7 +181,7 @@ function DesignSelect({ props }: { props: TechKickProps }) {
     }}>
       {current < 0 && <option value={-1}>Eigener Entwurf</option>}
       {TECH_DESIGNS.map((design, index) => <option key={design.name} value={index}>{design.name}</option>)}
-    </Select>
+    </DesignStepper>
     <p className="tech-design-text" title={text}>{text}</p>
   </div>;
 }
@@ -404,19 +403,6 @@ function SampleTools({ props }: { props: TechKickProps }) {
   </div>;
 }
 
-/** A tab's groups. Titled groups fold like the sections of the other
- * machines: all open in tall windows, only the first in short ones. */
-function TabGroups({ section, props }: { section: Section; props: TechKickProps }) {
-  const roomy = roomyPanel();
-  let titled = 0;
-  return <>{section.groups.map((group: Group, i) => {
-    if (!group.title) return <GroupBlock key={i} group={group} editor={props} />;
-    const open = roomy || titled++ === 0;
-    return <Disclosure key={`${section.title}-${group.title}`} title={group.title} className="machine-section" initiallyOpen={open}>
-      <GroupBlock group={{ ...group, title: undefined }} editor={props} />
-    </Disclosure>;
-  })}</>;
-}
 /** Character column of the Tech Kick: waveform, then the selected layer. */
 export function TechKickCharacter(props: TechKickProps) {
   const tab = useSelectedTab();
@@ -425,6 +411,6 @@ export function TechKickCharacter(props: TechKickProps) {
   return <>
     <TechKickWaveform patch={props.patch} tempo={props.tempo} />
     <Tabs label="Tech-Kick-Layer" active={tab} onActive={setSelectedTab}
-      tabs={sections.map((section) => ({ title: section.title, content: <TabGroups section={section} props={props} /> }))} />
+      tabs={sections.map((section) => ({ title: section.title, content: <TabGroups section={section} editor={props} /> }))} />
   </>;
 }

@@ -30,7 +30,7 @@ export function sourceValue(p:Patch,source:ModSource,time:number,start:number,no
   }
   const elapsed=Math.max(0,time-start),release=releaseAt-start;
   if(source==="filterEnv"){const held=filterAdsrAt(p,Math.max(0,Math.min(time,releaseAt)-start));return time>releaseAt?filterAdsrReleaseAt(p,held,time-releaseAt):held;}
-  if(source==="ampEnv")return ampEnvelope(p.attack,p.decay,p.sustain,p.release,elapsed,release);
+  if(source==="ampEnv")return ampEnvelope(p.attack,p.decay,p.sustain,p.release,elapsed,release,p.ampHold,p.ampAttackCurve,p.ampDecayCurve,p.ampReleaseCurve);
   if(source==="modEnv1"||source==="modEnv2"){const v=(key:string)=>getParameter(p,source+key);return modulationEnvelope(v("Attack"),v("Decay"),v("Sustain"),v("Release"),v("AttackCurve"),v("DecayCurve"),v("ReleaseCurve"),elapsed,release);}
   throw new Error("LFO-Snapshots benötigen die gemeinsame Kontrollzeitachse.");
 }

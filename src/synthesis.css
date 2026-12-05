@@ -280,8 +280,8 @@
   align-items: start;
   gap: 8px 4px;
 }
-.machine-grid > .knob-control { grid-column: auto / span 2; min-width: 0; }
-.machine-grid > .choice-cell.wide { grid-column: auto / span 4; align-self: center; }
+.machine-grid > .knob-control, .machine-grid > .machine-cell-inactive > .knob-control { grid-column: auto / span 2; min-width: 0; }
+.machine-grid > .choice-cell.wide, .machine-grid > .machine-cell-inactive > .choice-cell.wide { grid-column: auto / span 4; align-self: center; }
 .studio-viewport .instrument .machine-grid .knob {
   width: min(100%, var(--studio-knob-size)) !important;
   height: auto !important;
@@ -304,6 +304,9 @@
 .machine-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .machine-group + .machine-group { padding-top: 6px; border-top: 1px dashed #3d413b; }
 .machine-group-title { font: 8px var(--mono); letter-spacing: .6px; color: #8fb4bf; }
+/* A control that does nothing in the current mode: in place, dimmed and locked. */
+.machine-cell-inactive { display: contents; }
+.machine-cell-inactive > * { opacity: .32; filter: grayscale(1); pointer-events: none; }
 .choice-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .choice-cell > span { overflow: hidden; color: var(--muted); font: 9px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
 .studio-viewport .choice-cell .select-wrap, .studio-viewport .choice-cell select { width: 100%; min-width: 0; }

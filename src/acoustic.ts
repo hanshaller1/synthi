@@ -171,6 +171,7 @@ export const ACOUSTIC_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, AC_C
 export const ACOUSTIC_VOICE = {
   cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .002, decay: .3, sustain: 1, release: 2.5,
+  ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 } satisfies Partial<Patch>;
 
 type Design = { name: string; group: string; description: string; values: Partial<Record<AcousticParam, number>> };

@@ -10,6 +10,7 @@ import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
 import { TECH_IMPORTED_INDEX, TECH_SAMPLE_GROUPS } from "./tech-kick";
 import { oneShotDecay } from "./elektron-controls";
 import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
+import { inactiveControls } from "./machine-layouts";
 import { clamp } from "./model";
 import type { MidiTarget, Param, Patch } from "./model";
 
@@ -132,12 +133,15 @@ function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
   const [id, short, named] = cellParts(cell);
   const def = controlDef(id);
   const full = named ?? def?.label ?? id;
-  if (def?.options && def.options.length > STEPPED_LIMIT) return <ChoiceCell id={id} label={short} editor={editor} className="wide" />;
   const [min, max] = def?.range ?? [0, 1];
   const discrete = def?.options || def?.unit === "number" || def?.unit === "bits";
   const description = def?.hint ? `${full} – ${def.hint}` : short && short !== full ? full : undefined;
-  return <>{editor.knob(id, short ?? full, controlFormat(id), !def?.options && min > 0 && max / min >= 100,
-    discrete ? 1 : undefined, description)}</>;
+  const control = def?.options && def.options.length > STEPPED_LIMIT ? <ChoiceCell id={id} label={short} editor={editor} className="wide" />
+    : editor.knob(id, short ?? full, controlFormat(id), !def?.options && min > 0 && max / min >= 100, discrete ? 1 : undefined, description);
+  // A control that does nothing in the current setting stays in place, dimmed
+  // and locked, instead of disappearing (inactiveControls).
+  const why = inactiveControls(editor.patch).get(id);
+  return why ? <div className="machine-cell-inactive" inert aria-disabled="true" aria-label={`${full}: ${why}`}>{control}</div> : <>{control}</>;
 }
 
 /** Cells per row and the width of a long menu, in encoder cells. */
@@ -212,11 +216,27 @@ export function Tabs({ tabs, label, initial = 0, active: controlled, onActive }:
     <div className="section-tab-panel" role="tabpanel" aria-label={tabs[current].title}>{tabs[current].content}</div>
   </div>;
 }
+/** A tab's groups. Titled groups fold like the sections of the other
+ * machines: all open in tall windows, only the first in short ones. */
+export function TabGroups({ section, editor }: { section: Section; editor: MachineEditor }) {
+  const roomy = roomyPanel();
+  let titled = 0;
+  return <>
+    {section.groups.map((group, i) => {
+      if (!group.title) return <GroupBlock key={i} group={group} editor={editor} />;
+      const open = roomy || titled++ === 0;
+      return <Disclosure key={`${section.title}-${group.title}`} title={group.title} className="machine-section" initiallyOpen={open}>
+        <GroupBlock group={{ ...group, title: undefined }} editor={editor} />
+      </Disclosure>;
+    })}
+    {section.note && <p className="engine-hint">{section.note}</p>}
+  </>;
+}
 export function SectionTabs({ sections, label, editor, initial, active, onActive }: {
   sections: readonly Section[]; label: string; editor: MachineEditor; initial?: number; active?: number; onActive?: (index: number) => void;
 }) {
   return <Tabs label={label} initial={initial} active={active} onActive={onActive}
-    tabs={sections.map((section) => ({ title: section.title, content: <SectionBody section={section} editor={editor} /> }))} />;
+    tabs={sections.map((section) => ({ title: section.title, content: <TabGroups section={section} editor={editor} /> }))} />;
 }
 
 /** Tall windows open every group; short ones only the first, so the column fits. */
@@ -240,6 +260,25 @@ export function MachineStepper({ id, label, editor }: { id: Param; label: string
       <MachineSelectOptions id={id} patch={editor.patch} />
     </Select>
     <IconButton label={`${label}: nächste`} onClick={() => step(1)}><ChevronRight size={14} /></IconButton>
+  </div>;
+}
+
+/** Menu of sound designs with previous / next buttons, like the machine
+ * menu. The buttons step through `designs` (the design indices the menu
+ * offers); from a patch that matches none of them they go to the first or
+ * the last one. */
+export function DesignStepper({ current, designs, onApply, children, label = "Klangentwurf" }: {
+  current: number; designs: readonly number[]; onApply: (index: number) => void; children: ReactNode; label?: string;
+}) {
+  const step = (delta: number) => {
+    if (!designs.length) return;
+    const at = designs.indexOf(current);
+    onApply(designs[at < 0 ? (delta > 0 ? 0 : designs.length - 1) : (at + delta + designs.length) % designs.length]);
+  };
+  return <div className="machine-stepper">
+    <IconButton label={`${label}: vorheriger`} onClick={() => step(-1)}><ChevronLeft size={14} /></IconButton>
+    <Select label={label} value={current} onChange={(value) => { if (+value >= 0) onApply(+value); }}>{children}</Select>
+    <IconButton label={`${label}: nächster`} onClick={() => step(1)}><ChevronRight size={14} /></IconButton>
   </div>;
 }
 

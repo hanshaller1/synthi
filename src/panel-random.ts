@@ -54,6 +54,13 @@ const RANGES: Record<string, (p: Patch) => number> = {
   noise: () => sometimes(.4, () => between(.02, .45)),
   resonance: () => between(0, 14),
   glide: () => time(.6),
+  // Amp envelope shape: mostly off or gentle, decays leaning to the natural
+  // fast-then-slow curve; spread on some draws only.
+  ampHold: () => Math.random() < .35 ? time(.3, .005) : .001,
+  ampAttackCurve: () => between(-50, 30),
+  ampDecayCurve: () => between(-70, 20),
+  ampReleaseCurve: () => between(-40, 30),
+  panSpread: () => sometimes(.4, () => between(.2, .8)),
 };
 for (const i of [1, 2, 3]) {
   RANGES[`lfo.${i}.rate`] = () => time(12, .05);

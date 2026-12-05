@@ -16,7 +16,7 @@ type ControlRange={min:number;max:number;scale:"linear"|"log";event?:boolean;opt
 const controlMetadata:Record<string,ControlRange>=Object.fromEntries(Object.entries(PARAMETER_REGISTRY).map(([id,m])=>[id,{min:m.min,max:m.max,scale:m.scale,event:m.trigger,options:m.options}]));
 const generatorIds=Object.keys(PARAMETER_REGISTRY).filter(id=>PARAMETER_REGISTRY[id as keyof typeof PARAMETER_REGISTRY].scope==="generator");
 const rangeIds=[...new Set(Object.values(MOD_SOURCES).flatMap(raw=>{const m:ModSourceMeta=raw;return [m.depth,m.polarity,m.parameter].filter((id):id is string=>!!id);}))];
-const envelopeIds=["attack","decay","sustain","release","filterAttack","filterDecay","filterSustain","filterRelease","filterAttackCurve","filterDecayCurve","filterReleaseCurve"];
+const envelopeIds=["attack","decay","sustain","release","ampHold","ampAttackCurve","ampDecayCurve","ampReleaseCurve","filterAttack","filterDecay","filterSustain","filterRelease","filterAttackCurve","filterDecayCurve","filterReleaseCurve"];
 export function modulationConfig(p:Patch,ids:readonly string[]){
   const allRoutes=p.mods.filter(r=>r.amount!==0).map(r=>{const m=DYNAMIC_META[r.target as keyof typeof DYNAMIC_META];return {...r,key:modulationRouteKey(r),target:m?.canonical??r.target,condition:m?.canonical?{slot:m.slot,variant:m.variant}:undefined};});
   // Only expose destinations belonging to this processor. Keep the generator
