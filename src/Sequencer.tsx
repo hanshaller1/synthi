@@ -82,8 +82,8 @@ const chordBadge = (s: Step) => {
   const name = chordName(stepNotes(s).map((n) => n.note));
   return name ? name.replace(/^[A-G]♯?/, "").replace(/\/.*$/, "") || "maj" : `+${stepNotes(s).length - 1}`;
 };
-/** Microtiming in the grid, as Elektron counts it: 1/384 (1/24 of a step),
- * signed: "+12", "−8"; off that grid in percent of the step. */
+/** Microtiming in the grid, in 24ths of a grid position, signed: "+12",
+ * "−8"; off that grid in percent of the step. */
 const microText = (micro: number, span: number) => {
   const ticks = microTicks(micro, span);
   return Math.abs(ticks - Math.round(ticks)) > 1e-6 ? `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro * span) * 100)}%` : `${micro > 0 ? "+" : "−"}${Math.abs(Math.round(ticks))}`;
@@ -552,7 +552,7 @@ export default function Sequencer(p: Props) {
       <button type="button" className="small-button" disabled={!p.stepsClipboard} onClick={markOps.paste} title={`Einfügen ab Track ${track + 1}, Step ${selectedStep + 1} (Strg+V)`}>Einfügen ab {selectedStep + 1}</button>
       <button type="button" className="small-button" disabled={!marked.size} onClick={markOps.duplicate} title="Dahinter duplizieren (Strg+D)">Duplizieren</button>
       <button type="button" className="small-button" disabled={!marked.size} onClick={() => markOps.clear()} title="Trigs entfernen (Entf)">Löschen</button>
-      <span className="step-marks-micro" title="Micro timing der markierten Noten-Trigs um 1/384 (Strg+←/→; mit Shift alle Trigs des Tracks)">
+      <span className="step-marks-micro" title="Micro timing der markierten Noten-Trigs um 1/24 einer Rasterposition (Strg+←/→; mit Shift alle Trigs des Tracks)">
         Micro
         <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing früher" onClick={() => markOps.nudge(-1, false)}>‹</button>
         <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing später" onClick={() => markOps.nudge(1, false)}>›</button>
@@ -816,7 +816,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         MICRO
         <input
           aria-label="Step microtiming"
-          title={`Micro timing wie bei Elektron in 1/384 (1/24 einer Rasterposition, unabhängig von der Länge), bis ±23/384 · ${Math.round(step.micro * selectedSpan * 100)} % einer Rasterposition · Doppelklick: 0`}
+          title={`Micro timing in 24steln einer Rasterposition (unabhängig von der Länge), bis ±23/24 · ${microLabel(step.micro, selectedSpan)} = ${Math.round(step.micro * selectedSpan * 100)} % einer Rasterposition ≈ ${Math.round(Math.abs(step.micro * selectedSpan) * 240000 / (project.tempo * pattern.division))} ms bei ${project.tempo} BPM · Doppelklick: 0`}
           onDoubleClick={() => change({ micro: STEP_DEFAULTS.micro })}
           type="range"
           min={-23}

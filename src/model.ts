@@ -572,7 +572,7 @@ function sanitizeChordMemory(value: unknown): number[][] | undefined {
 }
 export const MAX_STEPS = 128;
 /** Step microtiming as on Elektron machines: in 1/24 of a grid position
- * (1/384 of a bar of 1/16 steps), up to 23/24 early or late, whatever the
+ * (shown as 24ths, see microLabel), up to 23/24 early or late, whatever the
  * step's length. Stored as a fraction of the step's length (span), so the
  * editors convert: ticks = micro × span × 24. MICRO_LIMIT: in positions. */
 export const MICRO_TICKS = 24;
@@ -583,15 +583,14 @@ export const microFromTicks = (ticks: number, span: number) =>
 /** The stored limit for a step of `span`; older projects allowed ±45 % of
  * any step, which stays. */
 export const microLimit = (span: number) => Math.max(0.45, MICRO_LIMIT / span);
-const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-/** "+1/32", "−23/384", "0": the offset as Elektron shows it; values set off
- * the 1/384 grid (older projects) in percent of a grid position. */
+/** "+14/24", "−3/24", "0": the offset in 24ths of a grid position, whatever
+ * the pattern's resolution; values set off that grid (older projects) in
+ * percent of a grid position. */
 export function microLabel(micro: number, span = 1) {
   const ticks = microTicks(micro, span), n = Math.round(ticks);
   if (Math.abs(ticks - n) > 1e-6) return `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro * span) * 100)} %`;
   if (!n) return "0";
-  const d = gcd(Math.abs(n), 384);
-  return `${n > 0 ? "+" : "−"}${Math.abs(n) / d}/${384 / d}`;
+  return `${n > 0 ? "+" : "−"}${Math.abs(n)}/${MICRO_TICKS}`;
 }
 export const SCALES = {
   major: { label: "Major", intervals: [0, 2, 4, 5, 7, 9, 11] },

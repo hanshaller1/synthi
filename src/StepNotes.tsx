@@ -6,7 +6,7 @@ import type { ChordNote, Pattern, Step } from "./model";
 import { CHORD_SHAPES, CHORD_TYPES, chordName, chordNotes, scaleLabel, voicings } from "./chords";
 
 /** The notes of one step, as the NOTE EDIT menu of the Digitone II: every
- * note with its own NOTE, TIME (micro timing in 1/384), LEN and VEL, plus
+ * note with its own NOTE, TIME (micro timing in 24ths of a grid position), LEN and VEL, plus
  * chords from types or the pattern's scale, voicings, strum and the
  * pattern's chord memory. Note 1 is the step's own note. */
 type Item = { note: number; root: boolean; c?: ChordNote };
@@ -15,7 +15,7 @@ const BLACK = [1, 3, 6, 8, 10];
 
 export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }: {
   step: Step;
-  /** The length the step plays with: TIME is in 1/384 of a grid position. */
+  /** The length the step plays with: TIME is in 24ths of a grid position. */
   span: number;
   pattern: Pattern;
   onChange: (patch: Partial<Step>) => void;
@@ -125,7 +125,7 @@ export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }
       <button type="button" className="small-button" aria-label="Tastatur eine Oktave höher" disabled={low >= 91} onClick={() => setLow(Math.min(91, low + 12))}>›</button>
     </div>
     <table className="step-note-list">
-      <thead><tr><th>Note</th><th title="Micro timing in 1/384 (1/24 einer Rasterposition), −23 bis +23">Time</th><th title="Länge in Prozent des Steps">Len %</th><th>Vel %</th><th /></tr></thead>
+      <thead><tr><th>Note</th><th title="Micro timing in 24steln einer Rasterposition, −23 bis +23">Time</th><th title="Länge in Prozent des Steps">Len %</th><th>Vel %</th><th /></tr></thead>
       <tbody>
         {[...notes].sort((a, b) => b.note - a.note).map((n) => {
           const c = n.root ? undefined : step.chord.find((x) => x.offset === n.note - step.note);
@@ -176,8 +176,8 @@ export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }
         {[1, 2, 3].map((o) => <button key={o} type="button" className="small-button" title={`Bass Oct −${o}: Note 1 ${o} Oktave${o > 1 ? "n" : ""} tiefer dazu (ab vier Noten wird Note 1 versetzt)`} onClick={() => bass(o)}>Bass −{o}</button>)}
       </span>
       <span className="step-note-group" role="group" aria-label="Strum">
-        <Select label="Strum-Abstand je Note in 1/384" value={strum} onChange={(v) => setStrum(+v)}>
-          {STRUM_TICKS.map((t) => <option key={t} value={t}>{t}/384</option>)}
+        <Select label="Strum-Abstand je Note in 24steln einer Rasterposition" value={strum} onChange={(v) => setStrum(+v)}>
+          {STRUM_TICKS.map((t) => <option key={t} value={t}>{t}/24</option>)}
         </Select>
         <button type="button" className="small-button" disabled={notes.length < 2} title="Strum aufwärts: die Noten nacheinander von unten, über TIME" onClick={() => applyStrum(true)}>Strum ↑</button>
         <button type="button" className="small-button" disabled={notes.length < 2} title="Strum abwärts: die Noten nacheinander von oben, über TIME" onClick={() => applyStrum(false)}>Strum ↓</button>
