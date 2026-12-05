@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
 import { Disclosure, IconButton, NumberInput, Select } from "./components";
-import { MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
+import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, newNoteId } from "./sequence";
 import { inScale, scalePitch } from "./piano-tools";
@@ -167,7 +167,7 @@ export default function PianoRoll(p: Props) {
   const liveVelocity = velocityNote ? notes.find((note) => note.id === velocityNote)?.velocity : undefined;
   const previewDraft = (value: PianoNote[] | null) => { draftRef.current = value; setDraft(value); };
   const commit = (value: PianoNote[]) => {
-    if (value.length > 4096) { setMessage("Maximal 4096 Noten pro Pattern."); return; }
+    if (value.length > MAX_PIANO_NOTES) { setMessage(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern.`); return; }
     p.onChange(value); setMessage("");
   };
   const editSelected = (partial: Partial<PianoNote>) => {

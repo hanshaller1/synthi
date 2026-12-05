@@ -87,6 +87,7 @@ import {
   relationTargets,
   MAX_STEPS,
   MAX_STEP_NOTES,
+  MAX_PIANO_NOTES,
   editStep,
   makeEuclid,
   playedPattern,
@@ -166,6 +167,8 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Largest project file "Open project" accepts. */
+const MAX_PROJECT_FILE_MB = 64;
 /** A track's pattern on a clipboard, with the mode it was written in. */
 type CopiedPattern = { pattern: Pattern; mode: EditorMode };
 
@@ -655,7 +658,7 @@ export default function App() {
         if (recordRef.current) {
           const pat = t.patterns[p.activePattern];
           if (t.mode === "piano") {
-            if (pat.notes.length >= 4096) { notify("Maximal 4096 Noten pro Pattern."); return; }
+            if (pat.notes.length >= MAX_PIANO_NOTES) { notify(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern.`); return; }
             if (!recordedNotes.current.size) checkpoint();
             const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which) : null) ?? transportRef.current?.position(which);
             const start = clamp(position ? position.step % pat.length : selectedStep, 0, pat.length - .001);
@@ -807,7 +810,9 @@ export default function App() {
   }, [recording]);
 
   useEffect(() => {
-    let cancelled = false;
+    // `keepStored`: an unreadable stored project could not be copied aside,
+    // so autosave stays off and does not replace it.
+    let cancelled = false, keepStored = false;
     void Promise.all([
       readStored<unknown>("project"),
       readStored<Patch[]>("presets"),
@@ -816,8 +821,27 @@ export default function App() {
       readStored<unknown>("audioOutput"),
       readStored<unknown>("chordInput"),
     ])
-      .then(([p, presets, mapping, latency, output, chords]) => {
+      .then(async ([p, presets, mapping, latency, output, chords]) => {
         if (cancelled) return;
+        // A stored project this version cannot read is kept under its own key
+        // before autosave may replace it; the other settings still load.
+        let restored: Project | null = null;
+        if (p) {
+          try {
+            restored = sanitizeProject(p);
+          } catch (error) {
+            const reason = errorMessage(error).replace(/\.$/, "");
+            try {
+              await writeStored("projectRecovery", p);
+            } catch {
+              keepStored = true;
+            }
+            if (cancelled) return;
+            notify(keepStored
+              ? `Das gespeicherte Projekt ließ sich nicht laden (${reason}). Automatisches Speichern bleibt aus, damit es nicht überschrieben wird.`
+              : `Das gespeicherte Projekt ließ sich nicht laden (${reason}). Es bleibt als Sicherung im Browser erhalten; gestartet wird mit dem Demo-Projekt.`);
+          }
+        }
         if (chords !== undefined) setChordInput(sanitizeChordInput(chords));
         if (typeof output === "string" && output.length < 512) {
           outputRef.current = output;
@@ -827,7 +851,6 @@ export default function App() {
           latencyRef.current = latency as LatencyMode;
           setLatencyMode(latency as LatencyMode);
         }
-        const restored = p ? sanitizeProject(p) : null;
         if (restored) setProject(restored);
         if (Array.isArray(presets)) setUserPresets(presets.map(sanitizePatch));
         if (Array.isArray(mapping))
@@ -849,7 +872,9 @@ export default function App() {
         ),
       )
       .finally(() => {
-        if (!cancelled) setLoaded(true);
+        if (cancelled) return;
+        if (keepStored) setSaveState("error");
+        else setLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -1272,6 +1297,8 @@ export default function App() {
     try {
       await writeStored("project", project);
       setSaveState("saved");
+      // Saved on purpose: autosave, if it was held back at start, resumes.
+      setLoaded(true);
       notify("Projekt lokal gespeichert.");
     } catch {
       setSaveState("error");
@@ -1280,18 +1307,23 @@ export default function App() {
       );
     }
   };
+  /** Returns whether the file can be opened again; a larger one is still
+   * written as a backup. */
   const exportJson = () => {
-    download(
-      new Blob([JSON.stringify(project, null, 2)], {
-        type: "application/json",
-      }),
-      `${project.name.replace(/[^a-z0-9_-]/gi, "-")}.phase.json`,
-    );
+    const file = new Blob([JSON.stringify(project, null, 2)], {
+      type: "application/json",
+    });
+    download(file, `${project.name.replace(/[^a-z0-9_-]/gi, "-")}.phase.json`);
+    if (file.size > MAX_PROJECT_FILE_MB * 1024 * 1024) {
+      notify(`Projekt exportiert, aber ${Math.ceil(file.size / 1024 / 1024)} MB groß: „Open project“ öffnet höchstens ${MAX_PROJECT_FILE_MB} MB. Samples kürzen oder entfernen, damit es sich wieder öffnen lässt.`);
+      return false;
+    }
     notify("Projekt inklusive Samples exportiert.");
+    return true;
   };
   const importFile = async (file: File) => {
-    if (file.size > 64 * 1024 * 1024) {
-      notify("Die Projektdatei ist zu groß (maximal 64 MB).");
+    if (file.size > MAX_PROJECT_FILE_MB * 1024 * 1024) {
+      notify(`Die Projektdatei ist zu groß (maximal ${MAX_PROJECT_FILE_MB} MB).`);
       return;
     }
     try {
@@ -1362,11 +1394,19 @@ export default function App() {
   };
   const changeMode = (which: number, mode: EditorMode) => {
     if (projectRef.current.tracks[which].mode === mode) return;
-    stop(); setLockMode(false); setRecording(false); recordRef.current = false;
     const source = projectRef.current.tracks[which];
-    if (mode === "piano") {
+    // Chords and retrigs can yield more notes than a piano-roll pattern holds;
+    // such a pattern could not be loaded again, so the change is refused.
+    const converted = mode === "piano" ? source.patterns.map((pat) => ({ ...pat, notes: stepsToNotes(playedPattern(pat)) })) : undefined;
+    const full = converted ? converted.findIndex((pat) => pat.notes.length > MAX_PIANO_NOTES) : -1;
+    if (converted && full >= 0) {
+      notify(`Track ${which + 1}: Pattern A0${full + 1} ergäbe ${converted[full].notes.length} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Akkorde oder Retrigs reduzieren.`);
+      return;
+    }
+    stop(); setLockMode(false); setRecording(false); recordRef.current = false;
+    if (converted) {
       checkpoint();
-      changeTrack(which, { mode, patterns: source.patterns.map((pat) => ({ ...pat, notes: stepsToNotes(playedPattern(pat)) })) });
+      changeTrack(which, { mode, patterns: converted });
       notify(`Track ${which + 1}: alle Patterns als Piano Roll übernommen.`);
     } else {
       const result = source.patterns.map((pat) => migrateToSteps(pat, effectiveSwing(pat, projectRef.current)));
@@ -1383,10 +1423,13 @@ export default function App() {
   /** A copied pattern for a track: same mode as copied, steps shown as
    * notes on a piano-roll track, and piano notes turned into steps on a
    * step track by the same migration as a track-mode change. */
-  const adoptPattern = (target: Track, copied: CopiedPattern) => {
+  const adoptPattern = (target: Track, copied: CopiedPattern): { pattern: Pattern; report?: MigrationReport; tooMany?: number } => {
     if (target.mode === copied.mode) return { pattern: clone(copied.pattern) };
-    if (target.mode === "piano")
-      return { pattern: { ...clone(copied.pattern), notes: stepsToNotes(playedPattern(copied.pattern)) } };
+    if (target.mode === "piano") {
+      const notes = stepsToNotes(playedPattern(copied.pattern));
+      // `tooMany`: more notes than a piano-roll pattern holds; not pasted.
+      return { pattern: { ...clone(copied.pattern), notes }, ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
+    }
     const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, projectRef.current));
     return { pattern: { ...clone(copied.pattern), steps: result.steps, ...(copied.pattern.euclid ? { euclid: { ...copied.pattern.euclid, enabled: false, pressed: [] } } : {}) }, report: result.report };
   };
@@ -1429,6 +1472,10 @@ export default function App() {
     if (!copied) return;
     const target = pasteTarget(), t = projectRef.current.tracks[which];
     const adopted = adoptPattern(t, copied);
+    if (adopted.tooMany) {
+      notify(`Die Sequenz ergäbe ${adopted.tooMany} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Nichts eingefügt.`);
+      return;
+    }
     checkpoint();
     changeTrack(which, { patterns: t.patterns.map((pat, j) => (j === target ? adopted.pattern : pat)) });
     // Locks of an engine's own parameters may do nothing on another engine.
@@ -2007,6 +2054,11 @@ export default function App() {
                 const adopted = projectRef.current.tracks.map((t, i) =>
                   t.mode === editor ? adoptPattern(t, clipboard.tracks[i]) : null);
                 if (!adopted.some(Boolean)) return;
+                const full = adopted.findIndex((a) => a?.tooMany);
+                if (full >= 0) {
+                  notify(`Track ${full + 1}: das Pattern ergäbe ${adopted[full]!.tooMany} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Nichts eingefügt.`);
+                  return;
+                }
                 checkpoint();
                 updateProject((p) => ({
                   ...p,
@@ -2451,7 +2503,7 @@ export default function App() {
                   </span>
                 </p>
                 <div>
-                  <button className="primary" autoFocus onClick={() => { exportJson(); newProject(pendingNew, true); }}>
+                  <button className="primary" autoFocus onClick={() => { if (exportJson()) newProject(pendingNew, true); }}>
                     <Download size={15} /> Speichern und neu
                   </button>
                   <button onClick={() => newProject(pendingNew)}>Ohne Speichern</button>

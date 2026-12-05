@@ -52,13 +52,15 @@ export const KY_CONTROLS = {
   kyModel: choice("Model", KEYS_MODELS),
   kyTone: pct("Tone", .5),
   kyHardness: pct("Hardness", .5),
-  kyVelocity: pct("Velocity", .7),
+  // Read only when a key is struck: sampled at the trig like a choice, so a
+  // route such as Velocity → Bell acts on the attack it shapes.
+  kyVelocity: ctl("Velocity", [0, 1, .7], undefined, true),
   kyDecay: pct("Decay", .5),
   kyRelease: time("Release", .1, 4, .005),
   kyNoise: pct("Mechanics", .3),
   // Electric pianos and clavinet
   kyPickup: pct("Pickup", .5),
-  kyBell: pct("Bell", .5),
+  kyBell: ctl("Bell", [0, 1, .5], undefined, true),
   kyPickups: choice("Pickups", KEYS_PICKUPS, 2),
   kyMute: pct("Mute", 0),
   // Harpsichord, mallets, piano

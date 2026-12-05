@@ -95,6 +95,9 @@ type Voice = {
   modulator?: Modulator;
   control?: ControlPlanner;
   filterEnvelope: Patch;
+  /** The cutoff a live edit or lock trig moved the held voice's filter to
+   * (without its envelope): a later note-off releases from there. */
+  liveCutoff?: number;
   modulationPatch: Patch;
   sampledModulation: ModulationReading;
   grainReadings: Map<AudioBufferSourceNode,GrainModulationReading>;
@@ -739,6 +742,10 @@ export class SynthEngine {
     // Locks may change without a patch edit; sequencer steps apply the policy.
     b.setSendPolicy(track.id === this.sampledTrack ? {} : sendPolicy(track));
     if (previous === p && this.audible[track.id] === audible && !tempoChanged) return;
+    // Slide sub-steps not yet written carry the routes of their trig; they
+    // take the edited matrix, or a deleted route would return with them.
+    const slide = previous && previous.mods !== p.mods ? this.busSlides.get(track.id) : undefined;
+    if (slide) for (const step of slide.steps) { step.patch = { ...step.patch, mods: p.mods }; step.previous = { ...step.previous, mods: p.mods }; }
     if (previous?.level !== p.level || this.audible[track.id] !== audible) {
       b.levelControl.offset.cancelScheduledValues(t);
       b.levelControl.offset.setTargetAtTime(audible ? 1 : 0, t, 0.02);
@@ -770,6 +777,7 @@ export class SynthEngine {
       if (voice.patch.voiceMode !== "para" && previous?.cutoff !== p.cutoff) {
         voice.filter.frequency.cancelScheduledValues(t);
         voice.filter.frequency.setTargetAtTime(p.cutoff, t, 0.025);
+        voice.liveCutoff = p.cutoff;
       }
       if (voice.patch.voiceMode !== "para" && previous?.resonance !== p.resonance) {
         voice.filter.Q.cancelScheduledValues(t);
@@ -787,8 +795,10 @@ export class SynthEngine {
         const edits=Object.fromEntries(Object.keys(PARAMS).filter(id=>!PARAMETER_REGISTRY[id as Param].trigger&&(voice.releaseAt>t||PARAMETER_REGISTRY[id as Param].scope!=="voice"||id==="level"||id==="pan")&&getParameter(p,id)!==getParameter(previous??voice.basePatch,id)).map(id=>[id,getParameter(p,id)]));
         const base = setParameters({ ...voice.patch, lfos: p.lfos, mods: p.mods }, edits);
         if (!voice.modulator) voice.updateNative?.(base, t);
-        if (voice.modulator) { voice.extendModulation?.(base, t); voice.modulator.update(base, t); }
-        else voice.control?.update(base, t);
+        // Configs already scheduled on the voice (lock trigs, slides) drop
+        // the deleted routes too, as the track clock and effects do above.
+        if (voice.modulator) { voice.extendModulation?.(base, t); voice.modulator.update(base, t, false, removedRoutes); }
+        else voice.control?.update(base, t, false, removedRoutes);
         voice.patch = base;
         voice.modulationPatch = base;
         voice.updateModulationMeter(t);
@@ -861,6 +871,8 @@ export class SynthEngine {
     const count = until !== undefined && until > at ? slideSteps(until - at) : 0;
     const time = (i: number) => at + (until! - at) * (i - 1) / count;
     const locked = this.stepLocked.get(track) ?? new Map<Voice, Patch>();
+    // Voices that ended before this grid point have nothing left to return.
+    for (const voice of [...locked.keys()]) if (voice.end <= at) locked.delete(voice);
     // A slide comes only with a lock trig, so it never meets the early return below.
     const para = this.filtersReady && patch.voiceMode === "para" && (!!lockTrig || locked.size > 0);
     if (count) {
@@ -902,6 +914,7 @@ export class SynthEngine {
       if (voice.patch.voiceMode !== "para" && previous.cutoff !== next.cutoff) {
         voice.filter.frequency.cancelScheduledValues(t);
         voice.filter.frequency.setTargetAtTime(next.cutoff, t, 0.025);
+        voice.liveCutoff = next.cutoff;
       }
       if (voice.patch.voiceMode !== "para" && previous.resonance !== next.resonance) {
         voice.filter.Q.cancelScheduledValues(t);
@@ -1073,6 +1086,7 @@ export class SynthEngine {
     const index = this.voices.indexOf(voice);
     if (index < 0) return;
     this.voices.splice(index, 1);
+    this.stepLocked.get(voice.track)?.delete(voice);
     this.lastVoiceEnd[voice.track] = Math.max(this.lastVoiceEnd[voice.track] ?? -Infinity, Math.min(voice.end, this.context.currentTime));
     if (voice.busGates.length && !this.disposed) this.renderParaOwnership(voice.track);
     if (voice.cleanupTimer !== undefined) {
@@ -1138,8 +1152,9 @@ export class SynthEngine {
   }
   /** Upcoming choke instants per track, for voices planned after the choke. */
   private chokeTimes = new Map<number, number[]>();
-  /** Live notes: the tracks a held note was layered onto, for its release. */
-  private heldLayers = new Map<string, number[]>();
+  /** Live notes: the voices a held note started on the tracks it layers, for
+   * its release; a note played on such a track itself keeps sounding. */
+  private heldLayers = new Map<string, Voice[]>();
   private startTime(when: number) {
     const c = this.context;
     return controlFrame(Math.max(when, c.currentTime), c.sampleRate) / c.sampleRate;
@@ -1234,13 +1249,14 @@ export class SynthEngine {
     const tracks = this.project?.tracks;
     const ids = tracks?.[track] ? layeredTracks(tracks, track) : [track];
     let failure: unknown;
-    const held: number[] = [];
+    const held: Voice[] = [];
     for (const id of ids) {
       const sound = id === track ? patch : this.trackPatches[id];
       if (!sound) continue;
       try {
-        if (this.trigger(id, note, velocity, sound, when, duration, options.configure)) {
-          held.push(id);
+        const voice = this.trigger(id, note, velocity, sound, when, duration, options.configure);
+        if (voice) {
+          if (id !== track) held.push(voice);
           options.played?.(id);
         }
       } catch (error) {
@@ -1248,7 +1264,9 @@ export class SynthEngine {
         failure ??= error;
       }
     }
-    if (duration === undefined) this.heldLayers.set(`${track}:${note}`, held.filter((id) => id !== track));
+    // A second press of a held note adds its layer voices: one release ends all.
+    const key = `${track}:${note}`;
+    if (duration === undefined) this.heldLayers.set(key, [...(this.heldLayers.get(key) ?? []), ...held]);
     if (failure !== undefined) throw failure;
   }
   /** Releases a held note of `track`, with the layers it was played on. */
@@ -1256,7 +1274,10 @@ export class SynthEngine {
     const key = `${track}:${note}`, layers = this.heldLayers.get(key) ?? [];
     this.heldLayers.delete(key);
     this.noteOff(track, note, when);
-    for (const id of layers) this.noteOff(id, note, when);
+    // A mono track has one voice and its held-note fallback: released by pitch.
+    for (const voice of layers)
+      if (voice.patch.voiceMode === "mono") this.noteOff(voice.track, note, when);
+      else if (!voice.released) voice.release(when);
   }
   noteOn(
     track: number,
@@ -2617,7 +2638,10 @@ export class SynthEngine {
           scheduleFilterRelease(bus.paraFilter.frequency, shared, latest, filterEnvelopeAt(shared, latest - bus.paraStart));
         }
       }
-      if (!isPara) scheduleFilterRelease(filter.frequency, envelopePatch, releaseAt, filterEnvelopeAt(envelopePatch, releaseAt - start));
+      // After a live cutoff edit the filter sits at that cutoff without its
+      // envelope; releasing from the trig's envelope would jump back.
+      const releaseFilter = voice.liveCutoff === undefined ? envelopePatch : { ...envelopePatch, cutoff: voice.liveCutoff, filterAmount: 0 };
+      if (!isPara) scheduleFilterRelease(filter.frequency, releaseFilter, releaseAt, filterEnvelopeAt(releaseFilter, releaseAt - start));
       for (const { param, scale } of filterEnvParams)
         scheduleFilterRelease(param, p, releaseAt, Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, false);
       const end = releaseAt + releaseLength + 0.05;
@@ -3227,10 +3251,15 @@ function effectTail(patch: Patch,tempo:number) {
   if(enabled("delayMode"))for(const mode of modes("delayMode")){
     const id=(key:string)=>`fx.delayMode.${mode}.${key}`;
     if(upper(id("mix"))<=0)continue;
-    const seconds=upper(id("sync"))>=.5?60/tempo*upper(id("division")):upper(id("time"));
+    // A modulated sync switch may play either time: the longer one is reserved.
+    const either=(division:string,time:string)=>{
+      const synced=60/tempo*upper(id(division)),free=upper(id(time));
+      return routed(id("sync"))?Math.max(synced,free):getParameter(patch,id("sync"))>=.5?synced:free;
+    };
+    const seconds=either("division","time");
     // A held repeat loops for as long as its gate: the tail renders one more slice.
     if(mode==="repeat"){delay=Math.max(delay,Math.min(FX_DELAY_LIMIT_SECONDS,seconds)+upper(id("fade"))+.01);continue;}
-    const right=mode==="pingpong"?(upper(id("sync"))>=.5?60/tempo*upper(id("rightDivision")):upper(id("rightTime"))):mode==="digital"?Math.abs(upper(id("stereoOffset"))):0;
+    const right=mode==="pingpong"?either("rightDivision","rightTime"):mode==="digital"?Math.abs(upper(id("stereoOffset"))):0;
     const time=Math.min(FX_DELAY_LIMIT_SECONDS,Math.max(seconds+(mode==="digital"?right:0),right)+.006);
     delay=Math.max(delay,delayTail(time,Math.min(.92,upper(id("feedback"))))+(mode==="multitap"?Math.min(FX_DELAY_LIMIT_SECONDS,time*upper(id("spacing"))*2):0));
   }
@@ -3243,6 +3272,11 @@ function effectTail(patch: Patch,tempo:number) {
   // The modulation delay itself also retains a short signal tail.
   return delay+reverb+(patch.fxEnabled.modulationMode?.12:0);
 }
+/** Longest WAV export. Its float render buffer and the 16-bit file take
+ * about 12 bytes per stereo frame: 30 minutes are close to 1 GB. */
+const MAX_RENDER_SECONDS = 30 * 60;
+const renderTooLong = (seconds: number) =>
+  new Error(`Der Export wäre ${Math.ceil(seconds / 60)} Minuten lang, möglich sind höchstens ${MAX_RENDER_SECONDS / 60}. Weniger Takte oder eine kürzere Kette wählen.`);
 /** Renders the active pattern for `bars` bars, or with `chain` the pattern
  * chain from its first entry: for `bars` bars or, with `bars` 0, one pass. */
 export async function renderProject(
@@ -3251,15 +3285,17 @@ export async function renderProject(
   fill = false,
   chain = false,
 ): Promise<AudioBuffer> {
+  const quarter = 60 / project.tempo,
+    segments = playbackSegments(project, bars * 32, chain),
+    seconds = segments[segments.length - 1].end * quarter / 8;
+  // Checked before any decoding, planning or allocation.
+  if (seconds > MAX_RENDER_SECONDS) throw renderTooLong(seconds);
   const samples = new Map<string,AudioBuffer>();
   const imported = [...new Set(project.tracks.flatMap(({patch})=>patchSamplePayloads(patch)))];
   if(imported.length){
     const decoder=new OfflineAudioContext(1,1,44100);
     await Promise.all(imported.map(async(data)=>samples.set(data,await decodeSample(decoder,data))));
   }
-  const quarter = 60 / project.tempo,
-    segments = playbackSegments(project, bars * 32, chain),
-    seconds = segments[segments.length - 1].end * quarter / 8;
   const events: PendingEvent[] = [];
   const audible = audibleTracks(project.tracks);
   let end = seconds;
@@ -3382,6 +3418,7 @@ export async function renderProject(
     if (master.reverbEnabled && master.reverb > 0)
       end += master.reverbSize + 0.02;
   }
+  if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);
   const ctx = new OfflineAudioContext(2, Math.ceil((end + 0.1) * 44100), 44100),
     engine = new SynthEngine(ctx, samples);
   try {

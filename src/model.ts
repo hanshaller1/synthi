@@ -528,6 +528,8 @@ const LEGACY_CHORDS: Record<string, number[]> = { single: [], major: [4, 7], min
 /** At most this many notes on one step (Note 1 and 15 more), as many as a
  * Digitone II MIDI track sends per step; a sound plays up to its voices. */
 export const MAX_STEP_NOTES = 16;
+/** At most this many piano-roll notes in one pattern (editing, tools, import). */
+export const MAX_PIANO_NOTES = 4096;
 export const CHORD_MEMORY_SLOTS = 16;
 export type StepNote = { note: number; velocity: number; gate: number; micro: number; root: boolean };
 /** Every note a step plays, Note 1 first, then the further notes in their
@@ -1793,7 +1795,7 @@ function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
 }
 function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
   if (!Array.isArray(value)) return [];
-  if (value.length > 4096) throw new Error("Maximal 4096 Piano-Roll-Noten pro Pattern.");
+  if (value.length > MAX_PIANO_NOTES) throw new Error(`Maximal ${MAX_PIANO_NOTES} Piano-Roll-Noten pro Pattern.`);
   const ids = new Set<string>();
   return value.filter(isRecord).map((n, k) => {
     let id = typeof n.id === "string" ? n.id.slice(0, 100) : `import-${k}`;

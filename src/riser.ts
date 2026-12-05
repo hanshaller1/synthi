@@ -137,11 +137,13 @@ export function riserSeconds(p: Patch, tempo: number) {
 /** Lowest tempo the app allows: live voices are bounded for it, since the
  * tempo may fall while a long riser plays (the voice ends itself on time). */
 const SLOWEST_TEMPO = 20;
-/** Upper bound of the sound's length: the curve plus the release. */
-export function riserLength(p: Patch, tempo: number, live = false) {
-  const seconds = !live ? riserSeconds(p, tempo) : p.rsSync < .5 ? riserSeconds(p, SLOWEST_TEMPO) : RS_CONTROLS.rsSeconds.range[1];
-  const release = live ? RS_CONTROLS.rsRelease.range[1] : p.rsRelease;
-  return seconds + release + .03;
+/** Upper bound of the sound's length: the curve plus the release. `varies`:
+ * the controls modulated while the sound plays (the DSP reads their current
+ * value); choices are sampled at the trig and need no bound. */
+export function riserLength(p: Patch, tempo: number, live = false, varies: (key: RiserParam) => boolean = () => false) {
+  const upper = (key: "rsSeconds" | "rsRelease") => live || varies(key) ? RS_CONTROLS[key].range[1] : p[key];
+  const seconds = !live ? (p.rsSync >= .5 ? upper("rsSeconds") : riserSeconds(p, tempo)) : p.rsSync < .5 ? riserSeconds(p, SLOWEST_TEMPO) : upper("rsSeconds");
+  return seconds + upper("rsRelease") + .03;
 }
 
 export const RISER_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, RS_CONTROLS[key].range[2]])) as Record<RiserParam, number>;

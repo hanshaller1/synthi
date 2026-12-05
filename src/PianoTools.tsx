@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dices } from "lucide-react";
 import { IconButton, Modal, NumberInput, Select } from "./components";
-import { SCALES } from "./model";
+import { MAX_PIANO_NOTES, SCALES } from "./model";
 import type { Pattern, PianoNote } from "./model";
 import { generateNotes, humanizeNotes, transformNotes } from "./piano-tools";
 import type { GenerateOptions, Transform } from "./piano-tools";
@@ -35,7 +35,7 @@ export default function PianoTools({ pattern, selection, page, onClose, onApply 
         const byId = new Map(changed.map((n) => [n.id, n]));
         result = pattern.notes.map((n) => byId.get(n.id) ?? n);
       }
-      if (result.length > 4096) throw new Error("Maximal 4096 Noten pro Pattern. Bereich oder Dichte reduzieren.");
+      if (result.length > MAX_PIANO_NOTES) throw new Error(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern. Bereich oder Dichte reduzieren.`);
       setPreview(result); setError(""); return result;
     } catch (e) { setError((e as Error).message); setPreview(null); return null; }
   };

@@ -109,7 +109,7 @@ export function elektronOneShot(p: Patch, maxForLive = false, tempo = 120): numb
   // Tech Kick is always a one-shot: it lasts as long as its longest layer.
   if (p.engine === "techKick") return techKickLength(p, varies) + .015;
   // Siren & Riser: its length in bars follows the tempo; live voices end themselves.
-  if (p.engine === "riser") return riserLength(p, tempo, maxForLive) + .015;
+  if (p.engine === "riser") return riserLength(p, tempo, maxForLive, varies) + .015;
   if (p.engine === "tonal") {
     // Gate is held by the note; One shot plays the machine's decay to its end,
     // independent of the trig length (see elTonal in elektron-tonal-dsp.ts).
