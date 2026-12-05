@@ -759,3 +759,25 @@ body, #root { overflow: hidden; }
 .chord-input-memory { display: grid; gap: 6px; }
 .chord-input-memory > div { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 .chord-input-memory > span { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Euclidean sequencer: generated trigs are blue, as on the Digitone II. */
+.step.euclid { box-shadow: inset 0 -3px 0 #6fa8dc; }
+.step.euclid:not(.marked)::after { content: ""; position: absolute; right: 3px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: #8cc2f0; pointer-events: none; }
+.euclid { display: inline-flex; }
+.euclid > button.on { color: #10202c; background: #8cc2f0; border-color: #8cc2f0; }
+.euclid-panel { position: fixed; z-index: 60; width: 392px; display: grid; gap: 10px; padding: 12px; border: 1px solid var(--panel-line); border-radius: 4px; background: var(--surface-raised, #2c2f2b); box-shadow: 0 6px 18px #0007; font: 9px var(--mono); color: var(--muted); }
+.euclid-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.euclid-panel > header strong { color: var(--text); font-weight: 500; letter-spacing: 1px; }
+.euclid-panel > header .small-button.on { color: #10202c; background: #8cc2f0; border-color: #8cc2f0; }
+.euclid-body { display: grid; grid-template-columns: 140px 1fr; gap: 12px; align-items: start; }
+.euclid-ring { width: 140px; height: 140px; }
+.euclid-ring circle { fill: #4b4f48; }
+.euclid-ring circle.one.hit { fill: #c9cdbf; }
+.euclid-ring circle.two.hit { fill: #e5ac86; }
+.euclid-ring circle.result.hit { fill: #8cc2f0; }
+.euclid-ring text { fill: var(--text); font: 10px var(--mono); }
+.euclid-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.euclid-controls > label { display: grid; gap: 4px; min-width: 0; }
+.euclid-controls input[type="number"] { width: 100%; min-width: 0; }
+.euclid-controls .select-wrap { min-width: 0; }
+.euclid-panel p { margin: 0; line-height: 1.5; }
+.euclid-panel footer { display: flex; justify-content: flex-end; }

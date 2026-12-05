@@ -1,4 +1,4 @@
-import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, playedPattern, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -154,8 +154,10 @@ export function earlyLocks(notes: readonly { offset: number; nominalOffset: numb
   return last && Object.keys(last.locks).length ? last.locks : undefined;
 }
 /** Offsets and durations use the track's grid unit; both playback paths use this. */
-export function sequenceFrame(track: Track, pattern: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState,
+export function sequenceFrame(track: Track, raw: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState,
   conditions?: { state: ConditionState; tick: number }): SequenceFrame {
+  // A step track plays its Euclidean sequence while that is on.
+  const pattern = track.mode === "step" ? playedPattern(raw) : raw;
   if (track.mode === "step" || matchesSteps(pattern)) {
     const { index, span, advance, cycle, trigger } = playbackStep(pattern, position);
     const s = pattern.steps[index], offset = swingOffset(position + s.micro * span, pattern.division, swing) + s.micro * span;

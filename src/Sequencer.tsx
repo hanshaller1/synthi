@@ -23,6 +23,8 @@ import {
   MAX_STEPS,
   STEP_SPANS,
   makeStep,
+  playedPattern,
+  stepEditable,
   stepNotes,
   clamp,
   clone,
@@ -36,6 +38,7 @@ import {
   trackTitle,
 } from "./model";
 import type {
+  Euclid,
   EditorMode,
   Pattern,
   PatternStep,
@@ -50,6 +53,7 @@ import PianoRoll from "./PianoRoll";
 import { ConditionSelect } from "./ConditionSelect";
 import { lengthenSteps } from "./sequence";
 import { StepNotes } from "./StepNotes";
+import { EuclidPanel } from "./EuclidPanel";
 import { chordName } from "./chords";
 import { LockControls } from "./ParameterLocks";
 import type { TrackPlaybackState } from "./track-playback";
@@ -146,6 +150,9 @@ type Props = {
   onPasteStep: (track: number, index: number, step: Step) => void;
   /** Plays one step (all its notes and locks) on its track. */
   onPreviewStep: (track: number, step: Step) => void;
+  /** The Euclidean sequencer of the track's active pattern: settings, or
+   * on/off (one undo step), off with `convert` keeping its trigs. */
+  onEuclid: (track: number, change: { patch?: Partial<Euclid>; on?: boolean; convert?: boolean }) => void;
   /** Several steps at once, one undo step; `patch` replaces those fields. */
   onSteps: (edits: { track: number; index: number; patch: Partial<Step> }[]) => void;
   stepsClipboard: StepsClip | null;
@@ -154,7 +161,11 @@ type Props = {
 export default function Sequencer(p: Props) {
   const { project, track, selectedStep, page } = p,
     pattern = project.tracks[track].patterns[project.activePattern],
-    step = pattern.steps[selectedStep];
+    // As played: with the Euclidean sequencer on, its trigs (see playedPattern).
+    shownPattern = project.tracks[track].mode === "step" ? playedPattern(pattern) : pattern,
+    euclidOn = project.tracks[track].mode === "step" && !!pattern.euclid?.enabled,
+    step = shownPattern.steps[selectedStep],
+    editable = stepEditable(pattern, selectedStep);
   const [editor, setEditor] = useState<EditorMode>(project.tracks[track].mode);
   useEffect(() => {
     setEditor(project.tracks[track].mode);
@@ -287,7 +298,7 @@ export default function Sequencer(p: Props) {
       const drag = paint.current;
       if (!drag || event.pointerId !== drag.pointer) return;
       const { project: current, onStep } = latest.current;
-      const pat = current.tracks[drag.track].patterns[drag.pattern];
+      const raw = current.tracks[drag.track].patterns[drag.pattern], pat = playedPattern(raw);
       if (drag.velocity === undefined && !drag.active && drag.note) {
         const box = drag.start.getBoundingClientRect(), dx = event.clientX - drag.x, dy = event.clientY - drag.y;
         if (drag.start.isConnected && event.clientX >= box.left && event.clientX < box.right &&
@@ -307,6 +318,8 @@ export default function Sequencer(p: Props) {
         if (pat.steps[drag.index].velocity !== velocity) onStep(drag.track, drag.index, { velocity }, drag.pattern);
         return;
       }
+      // Euclidean mode: the generator places the trigs.
+      if (raw.euclid?.enabled) return;
       const x = event.clientX;
       if (!drag.active) {
         const box = drag.start.getBoundingClientRect();
@@ -377,7 +390,7 @@ export default function Sequencer(p: Props) {
   // One shared 1/64-note scale; never normalize each track independently.
   const timelines = project.tracks.map((t) => {
     const pat = t.patterns[project.activePattern];
-    return patternTimeline(pat, true);
+    return patternTimeline(t.mode === "step" ? playedPattern(pat) : pat, true);
   });
   // A page is one bar (64 sixty-fourth notes) on the shared time axis, so
   // 1/8, 1/16 and 1/32 tracks show 8, 16 and 32 steps in the same window.
@@ -430,7 +443,7 @@ export default function Sequencer(p: Props) {
     return { micro: scale(step.micro), chord: step.chord.map((c) => (c.micro === undefined ? c : { ...c, micro: scale(c.micro) })) };
   };
   // Marked steps: Strg+C / X / V / D, Entf, Strg+A, Strg+←/→ (micro timing).
-  const stepAt = (t: number, i: number) => project.tracks[t].patterns[project.activePattern].steps[i];
+  const stepAt = (t: number, i: number) => playedPattern(project.tracks[t].patterns[project.activePattern]).steps[i];
   /** The length a step plays with (cut at the pattern end): micro timing
    * is stored relative to it. */
   const spanOf = (t: number, i: number) => timelines[t].find((e) => e.index === i)?.span ?? stepAt(t, i).span;
@@ -551,7 +564,7 @@ export default function Sequencer(p: Props) {
   /** One trig of track `ti` in a row showing its steps [first, until),
    * `unit` grid columns per step. */
   const stepButton = (ti: number, entry: PatternStep, first: number, until: number, unit: number) => {
-    const pat = project.tracks[ti].patterns[project.activePattern];
+    const raw = project.tracks[ti].patterns[project.activePattern], pat = playedPattern(raw), euclid = !!raw.euclid?.enabled;
     const { index, span, slots } = entry,
       start = Math.max(index, first) * unit,
       end = Math.min(index + span, until) * unit,
@@ -567,14 +580,16 @@ export default function Sequencer(p: Props) {
     const dragging = velocityStep?.track === ti && velocityStep.index === index;
     // Microtiming moves note trigs only; lock trigs act on the grid point.
     const micro = s.on && !s.trigless && !continuation && Math.abs(microTicks(s.micro, span)) >= .5;
-    const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
+    const instructions = euclid
+      ? `Euklid-Modus: Die Trigs setzt der Generator (EUCLID).${note ? " Klicken und nach oben/unten ziehen: Velocity (Shift: fein) ·" : ""} Shift/Rechtsklick: Note & P-Locks des generierten Trigs · Strg + Klick: markieren`
+      : `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
     return (
       <button
         key={index}
         style={{
           gridColumn: `${start - first * unit + 1} / span ${end - start}`,
         }}
-        className={`step ${s.on ? "enabled" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
         aria-pressed={s.on}
         title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
@@ -623,6 +638,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           selectStep();
           if (marked.size) setMarked(new Set());
           if (e.shiftKey) setEditorOpen(true);
+          else if (euclid) setMarkStatus(`Track ${ti + 1} ist im Euklid-Modus: Trigs setzt der Generator (EUCLID). Generierte Trigs lassen sich bearbeiten und locken.`);
           else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
         }}
         onContextMenu={(e) => {
@@ -715,7 +731,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
     </div>
   );
   const stepEditor = (
-    <div className="step-editor">
+    <div className="step-editor" inert={euclidOn && !editable} title={euclidOn && !editable ? "Euklid-Modus: An dieser Position setzt der Generator keinen Trig." : undefined}>
       <div className="step-editor-label">
         <span className="eyebrow">TRIG EDITOR</span>
         <strong>Step {String(selectedStep + 1).padStart(2, "0")}</strong>
@@ -738,6 +754,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         LENGTH
         <Select
           label="Step length"
+          disabled={euclidOn}
           value={step.endless && !step.trigless ? "max" : step.span}
           onChange={(v) => change({ ...(v === "max" ? { endless: true, span: 1 } : { span: +v, endless: false }), ...keepMicro(v === "max" ? 1 : +v) })}
         >
@@ -845,6 +862,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
             className={`small-button ${step.trigless ? "on" : ""}`}
             aria-pressed={step.trigless}
             title="Lock-Trig: spielt keine Note. Die Parameter-Locks des Steps wirken an seiner Position bis zum nächsten Step auf Track-FX und auf noch klingende Stimmen."
+            disabled={euclidOn}
             onClick={() => change(step.trigless ? { trigless: false, slide: false } : { trigless: true, on: true })}
           >
             LOCK
@@ -1107,7 +1125,8 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                     lengthEdit.current = { track, pattern: project.activePattern, length: pattern.length, steps: pattern.steps };
                   }}
                   onChange={(length) => {
-                    if (project.tracks[track].mode !== "step") { p.onPattern(track, { length }); return; }
+                    // The Euclidean sequencer spreads its pulses over any length.
+                    if (project.tracks[track].mode !== "step" || pattern.euclid?.enabled) { p.onPattern(track, { length }); return; }
                     // Measured from the length the edit started at, so that
                     // stepping 16 → 32 with the arrows repeats like typing 32.
                     const edit = lengthEdit.current;
@@ -1146,6 +1165,9 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
               >
                 <RotateCcw size={13} />
               </IconButton>
+              {editor === "step" && project.tracks[track].mode === "step" && <EuclidPanel track={track} pattern={pattern}
+                onChange={(patch) => p.onEuclid(track, { patch })}
+                onSwitch={(on, convert) => p.onEuclid(track, { on, convert })} />}
             </fieldset>
             {editor === "step" && (
               <div className="step-view" role="group" aria-label="Step-Ansicht">
@@ -1332,7 +1354,19 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                     onClose={closeEditor}
                   >
                     <div className="step-dialog-switch">
-                      {step.on ? (
+                      {euclidOn ? (
+                        <button
+                          type="button"
+                          className="small-button"
+                          disabled={!pattern.euclid?.pressed.includes(selectedStep)}
+                          title={editable
+                            ? "Euklid-Modus: Der Trig kommt vom Generator. Zurücksetzen verwirft seine eigenen Werte und Locks; er spielt dann wieder Note, Velocity und Gate aus EUCLID."
+                            : "Euklid-Modus: An dieser Position setzt der Generator keinen Trig."}
+                          onClick={() => change({ on: false })}
+                        >
+                          <RotateCcw size={12} /> Zurücksetzen
+                        </button>
+                      ) : step.on ? (
                         <button
                           type="button"
                           className="small-button"
@@ -1364,7 +1398,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       <button
                         type="button"
                         className="small-button"
-                        disabled={!clip || outside}
+                        disabled={!clip || outside || !editable}
                         title={pasteTitle}
                         onClick={pasteStep}
                       >
@@ -1396,7 +1430,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       </span>
                     </div>
                     {stepEditor}
-                    {!step.trigless && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
+                    {!step.trigless && editable && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
                       onChange={change}
                       onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
                       onPreview={() => p.onPreviewStep(track, step)} />}

@@ -33,11 +33,10 @@ export function transfer(x: number, mode: string, v: Values) {
   if (mode === "diode") {
     const bias = v.bias ?? 0.1,
       a = v.asymmetry ?? 0.6;
-    return (
-      (Math.tanh((x + bias) * drive * (x < 0 ? 1 - a * 0.8 : 1)) -
-        Math.tanh(bias * drive)) *
-      0.8
-    );
+    // Asymmetric below the biased operating point and continuous there
+    // (see fx-dsp: a jump at x = 0 made quiet signals as loud as loud ones).
+    const shape = (z: number) => Math.tanh(z < 0 ? z * (1 - a * 0.8) : z);
+    return (shape((x + bias) * drive) - shape(bias * drive)) * 0.8;
   }
   return Math.tanh(x * drive * (1 + (v.warmth ?? 0) * 0.5)) / Math.tanh(drive);
 }

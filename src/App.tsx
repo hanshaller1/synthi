@@ -87,6 +87,11 @@ import {
   relationTargets,
   MAX_STEPS,
   MAX_STEP_NOTES,
+  editStep,
+  makeEuclid,
+  playedPattern,
+  setEuclid,
+  stepEditable,
   stepNotes,
   SCALES,
   ENGINES,
@@ -182,7 +187,8 @@ export default function App() {
     return () => { current = false; };
   }, []);
   const selectedStep = stepAtPosition(
-    project.tracks[track].patterns[project.activePattern], selectedPosition,
+    // As shown: with the Euclidean sequencer every position is a step.
+    project.tracks[track].mode === "step" ? playedPattern(project.tracks[track].patterns[project.activePattern]) : project.tracks[track].patterns[project.activePattern], selectedPosition,
   ).index;
   const [hold, setHold] = useState(false);
   const holdRef = useRef(false);
@@ -336,25 +342,15 @@ export default function App() {
     },
     [updateProject, notify],
   );
+  /** Edits one step; with the Euclidean sequencer only a generated trig
+   * (see editStep). */
   const changeStep = useCallback(
     (which: number, index: number, partial: Partial<Step>, pattern?: number) => {
       updateProject((p) => ({
         ...p,
         tracks: p.tracks.map((t, i) =>
           i === which
-            ? {
-                ...t,
-                patterns: t.patterns.map((pat, j) =>
-                  j === (pattern ?? p.activePattern)
-                    ? {
-                        ...pat,
-                        steps: pat.steps.map((s, k) =>
-                          k === index ? { ...s, ...partial } : s,
-                        ),
-                      }
-                    : pat,
-                ),
-              }
+            ? { ...t, patterns: t.patterns.map((pat, j) => (j === (pattern ?? p.activePattern) ? editStep(pat, index, partial) : pat)) }
             : t,
         ),
       }));
@@ -388,10 +384,12 @@ export default function App() {
         );
         return;
       }
-      const s =
-        project.tracks[track].patterns[project.activePattern].steps[
-          selectedStep
-        ];
+      const pat = project.tracks[track].patterns[project.activePattern];
+      if (!stepEditable(pat, selectedStep)) {
+        notify("Im Euklid-Modus lassen sich nur generierte Trigs locken.");
+        return;
+      }
+      const s = playedPattern(pat).steps[selectedStep];
       changeStep(track, selectedStep, {
         on: true,
         locks: { ...s.locks, [key]: value },
@@ -667,15 +665,18 @@ export default function App() {
               unit: 240 / p.tempo / pat.division, live: !!position });
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === p.activePattern ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
-            const head = playheads.get()[which], entry = stepAtPosition(pat, (head < 0 ? selectedStep : head) % pat.length);
+            const shown = playedPattern(pat), head = playheads.get()[which], entry = stepAtPosition(shown, (head < 0 ? selectedStep : head) % pat.length);
             const capture = chordCapture.current, now = performance.now();
             if (capture && capture.track === which && capture.pattern === p.activePattern && capture.held.size > 0
               && (head < 0 || capture.index === entry.index || now - capture.time < 80)) {
               // A further note of a chord: onto the step of its first note.
               capture.held.add(note);
-              const s = pat.steps[capture.index], offset = note - s.note;
+              const s = playedPattern(projectRef.current.tracks[which].patterns[p.activePattern]).steps[capture.index], offset = note - s.note;
               if (offset !== 0 && !s.chord.some((c) => c.offset === offset) && s.chord.length < MAX_STEP_NOTES - 1)
                 changeStep(which, capture.index, { chord: [...s.chord, { offset }] }, capture.pattern);
+            } else if (!stepEditable(pat, entry.index)) {
+              // Euclidean mode: notes go only onto generated trigs.
+              if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             } else {
               chordCapture.current = { track: which, pattern: p.activePattern, index: entry.index, held: new Set([note]), time: now };
               changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity, chord: [] });
@@ -1095,7 +1096,7 @@ export default function App() {
   const current = project.tracks[track],
     patch = current.patch,
     currentPattern = current.patterns[project.activePattern],
-    currentStep = currentPattern.steps[selectedStep];
+    currentStep = playedPattern(currentPattern).steps[selectedStep];
   const selectTrack = (i: number) => {
     setTrack(i);
     setLockMode(false);
@@ -1175,8 +1176,12 @@ export default function App() {
   /** Random or default values for panels; while a step is locked they become
    * its locks. */
   const setPanelValues = (draw: (patch: Patch) => Record<string, number | string | boolean>) => {
-    const step = lockMode && project.tracks[track].mode === "step"
-      ? project.tracks[track].patterns[project.activePattern].steps[selectedStep] : undefined;
+    const lockedPattern = project.tracks[track].patterns[project.activePattern];
+    if (lockMode && project.tracks[track].mode === "step" && !stepEditable(lockedPattern, selectedStep)) {
+      notify("Im Euklid-Modus lassen sich nur generierte Trigs locken.");
+      return;
+    }
+    const step = lockMode && project.tracks[track].mode === "step" ? playedPattern(lockedPattern).steps[selectedStep] : undefined;
     const values = draw(step ? setParameters(patch, step.locks) : patch);
     checkpoint();
     if (!step) {
@@ -1361,11 +1366,11 @@ export default function App() {
     const source = projectRef.current.tracks[which];
     if (mode === "piano") {
       checkpoint();
-      changeTrack(which, { mode, patterns: source.patterns.map((pat) => ({ ...pat, notes: stepsToNotes(pat) })) });
+      changeTrack(which, { mode, patterns: source.patterns.map((pat) => ({ ...pat, notes: stepsToNotes(playedPattern(pat)) })) });
       notify(`Track ${which + 1}: alle Patterns als Piano Roll übernommen.`);
     } else {
       const result = source.patterns.map((pat) => migrateToSteps(pat, effectiveSwing(pat, projectRef.current)));
-      setMigration({ track: which, patterns: source.patterns.map((pat, i) => ({ ...pat, steps: result[i].steps, pianoBackup: clone({ notes: pat.notes, steps: pat.steps, length: pat.length, division: pat.division, direction: pat.direction, swingMode:pat.swingMode,swing:pat.swing,swingResolution:pat.swingResolution }) })), reports: result.map((r) => r.report) });
+      setMigration({ track: which, patterns: source.patterns.map((pat, i) => ({ ...pat, steps: result[i].steps, ...(pat.euclid ? { euclid: { ...pat.euclid, enabled: false, pressed: [] } } : {}), pianoBackup: clone({ notes: pat.notes, steps: pat.steps, length: pat.length, division: pat.division, direction: pat.direction, swingMode:pat.swingMode,swing:pat.swing,swingResolution:pat.swingResolution }) })), reports: result.map((r) => r.report) });
     }
   };
   const confirmMigration = () => {
@@ -1381,9 +1386,9 @@ export default function App() {
   const adoptPattern = (target: Track, copied: CopiedPattern) => {
     if (target.mode === copied.mode) return { pattern: clone(copied.pattern) };
     if (target.mode === "piano")
-      return { pattern: { ...clone(copied.pattern), notes: stepsToNotes(copied.pattern) } };
+      return { pattern: { ...clone(copied.pattern), notes: stepsToNotes(playedPattern(copied.pattern)) } };
     const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, projectRef.current));
-    return { pattern: { ...clone(copied.pattern), steps: result.steps }, report: result.report };
+    return { pattern: { ...clone(copied.pattern), steps: result.steps, ...(copied.pattern.euclid ? { euclid: { ...copied.pattern.euclid, enabled: false, pressed: [] } } : {}) }, report: result.report };
   };
   const migrationNote = (reports: MigrationReport[]) => {
     const total = reports.reduce((sum, r) => ({ dropped: sum.dropped + r.dropped, timing: sum.timing + r.timing, lengths: sum.lengths + r.lengths, expression: sum.expression + r.expression }), { dropped: 0, timing: 0, lengths: 0, expression: 0 });
@@ -2038,6 +2043,15 @@ export default function App() {
                 changeStep(which, index, step);
               }}
               onPreviewStep={(which, step) => void previewStep(which, step)}
+              onEuclid={(which, change) => {
+                // Switching is one undo step; settings change like other pattern settings.
+                if (!change.patch) checkpoint();
+                updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => i !== which ? t : { ...t,
+                  patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : change.patch
+                    ? { ...pat, euclid: { ...(pat.euclid ?? makeEuclid()), ...change.patch } }
+                    : setEuclid(pat, !!change.on, change.convert)) }) }));
+                if (change.convert) notify(`Track ${which + 1}: Euklid-Folge als Trigs übernommen. Undo ist verfügbar.`);
+              }}
               stepsClipboard={stepsClipboard}
               onStepsClipboard={setStepsClipboard}
               onSteps={(edits) => {
@@ -2046,7 +2060,7 @@ export default function App() {
                   const mine = edits.filter((e) => e.track === i);
                   if (!mine.length) return t;
                   return { ...t, patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : { ...pat,
-                    steps: pat.steps.map((s, k) => mine.reduce((step, e) => (e.index === k ? { ...step, ...e.patch } : step), s)) }) };
+                    ...mine.reduce((edited, e) => editStep(edited, e.index, e.patch), pat) }) };
                 }) }));
               }}
             />

@@ -41,7 +41,10 @@ class PhaseFxModel {
     if(this.mode==='hard'){const t=v.threshold,s=v.symmetry??0;return fxClamp(x*drive,-t*(1-Math.max(0,s)*.95),t*(1+Math.min(0,s)*.95));}
     if(this.mode==='fold')return 2/Math.PI*Math.asin(Math.sin((x+v.bias)*v.folds*Math.PI/2*(1+v.drive*2)));
     if(this.mode==='crush'){const levels=Math.pow(2,Math.round(v.bits));return Math.round(fxClamp(x*(1+v.drive*3),-1,1)*levels)/levels;}
-    const bias=v.bias,a=v.asymmetry;return (Math.tanh((x+bias)*drive*(x<0?1-a*.8:1))-Math.tanh(bias*drive))*.8;
+    // Diode: the bias shifts the operating point; the side below it is
+    // flatter (asymmetry). The curve is continuous at that point, so a quiet
+    // signal stays quiet (it used to jump there at every zero crossing).
+    const bias=v.bias,k=1-v.asymmetry*.8,f=(z)=>Math.tanh(z<0?z*k:z);return (f((x+bias)*drive)-f(bias*drive))*.8;
   }
   sat(left,right,v){
     const input=this.incoming;input[0]=left;input[1]=right;const out=this.returned;const update=this.crushCount<=0;

@@ -146,6 +146,8 @@ const elektronKnobUnits: Partial<Record<NonNullable<(typeof ELEKTRON_CONTROLS)[k
 type DomKnobUnit = NonNullable<ComponentProps<typeof Knob>["units"]>;
 export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
+  /** Track effect slots switched on, shown on the Effects tab. */
+  const activeEffects = Object.values(p.fxEnabled).filter(Boolean).length;
   const knob = (
     key: Param,
     label: string,
@@ -226,6 +228,9 @@ export default function Instrument(props: Props) {
               {t.label}
               {t.id === "modulation" && p.mods.length > 0 && (
                 <small>{p.mods.length}<span className="sr-only"> Modulationsrouten</span></small>
+              )}
+              {t.id === "effects" && activeEffects > 0 && (
+                <small>{activeEffects}<span className="sr-only"> aktive Effekte</span></small>
               )}
               {t.id === "relations" && props.relationCount > 0 && (
                 <small>{props.relationCount}<span className="sr-only"> Track Relations</span></small>

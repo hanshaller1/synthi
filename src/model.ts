@@ -634,6 +634,8 @@ export type Pattern = {
   pianoPlayback?: { start: number; end: number; loop: boolean };
   /** CHORD MEMORY: chords to play from the keyboard and to put on steps. */
   chordMemory?: number[][];
+  /** The Euclidean sequencer of this track's pattern (see Euclid). */
+  euclid?: Euclid;
   pianoBackup?: { notes: PianoNote[]; steps: Step[]; length: number; division: number; direction: Pattern["direction"]; swingMode?:Pattern["swingMode"];swing?:number;swingResolution?:8|16 };
 };
 export function pianoRange(pattern: Pattern) {
@@ -812,6 +814,138 @@ export function patternTimeline(pattern: Pattern, includeOutside = false): Patte
     index += slots;
   }
   return result;
+}
+/** Euclidean sequencer, as SEQUENCER MENU (EUCLIDEAN MODE) of the Digitone
+ * II: two pulse generators spread their pulses as evenly as possible over
+ * the pattern's length (Bjorklund), each with its own rotation, combined by
+ * a Boolean operator and rotated together. While it is on, the generated
+ * trigs replace the track's steps, which stay stored and come back when it
+ * is switched off. Generated trigs play `note`, `velocity` and `gate`; a
+ * generated trig that is edited (locks, note, …) becomes a stored step
+ * ("pressed") and stays a regular trig when the mode is switched off. */
+export type EuclidOp = "or" | "xor" | "and" | "sub";
+export const EUCLID_OPS: [EuclidOp, string, string][] = [
+  ["or", "OR", "Alle Trigs beider Generatoren"],
+  ["xor", "XOR", "Trigs beider Generatoren, außer wo beide auf denselben Step fallen"],
+  ["and", "AND", "Nur Steps, auf die beide Generatoren fallen"],
+  ["sub", "SUB", "Trigs von Generator 1, außer wo Generator 2 auf denselben Step fällt"],
+];
+export type Euclid = {
+  enabled: boolean;
+  pulses1: number; pulses2: number;
+  /** Rotation of generator 1, 2 and of the result, in steps; positive is later. */
+  rotate1: number; rotate2: number; rotate: number;
+  op: EuclidOp;
+  note: number; velocity: number; gate: number;
+  /** Positions of generated trigs that were edited: their stored step plays. */
+  pressed: number[];
+};
+export const makeEuclid = (): Euclid => ({
+  enabled: false, pulses1: 4, pulses2: 0, rotate1: 0, rotate2: 0, rotate: 0, op: "or",
+  note: 48, velocity: .8, gate: .65, pressed: [],
+});
+/** `pulses` pulses as evenly as possible on `steps` steps, the first on step
+ * 1 (Bjorklund): E(3, 8) is x..x..x., E(5, 8) x.xx.xx. */
+export function euclidRhythm(pulses: number, steps: number): boolean[] {
+  const n = Math.max(0, Math.round(steps)), k = clamp(Math.round(pulses), 0, n);
+  if (!n) return [];
+  if (k === 0 || k === n) return Array(n).fill(k === n);
+  let a: number[][] = Array.from({ length: k }, () => [1]), b: number[][] = Array.from({ length: n - k }, () => [0]);
+  while (b.length > 1) {
+    const m = Math.min(a.length, b.length), rest = a.length > m ? a.slice(m) : b.slice(m);
+    a = a.slice(0, m).map((group, i) => [...group, ...b[i]]);
+    b = rest;
+  }
+  return [...a.flat(), ...b.flat()].map((x) => x === 1);
+}
+/** Moves every hit `by` steps later (negative: earlier), around the length. */
+const rotateRhythm = (hits: boolean[], by: number) => {
+  const n = hits.length, shift = n ? ((Math.round(by) % n) + n) % n : 0;
+  return hits.map((_, i) => hits[(i - shift + n) % n]);
+};
+/** Which of the pattern's `length` positions hold a generated trig. */
+export function euclidMask(e: Euclid, length: number): boolean[] {
+  const one = rotateRhythm(euclidRhythm(e.pulses1, length), e.rotate1);
+  const two = rotateRhythm(euclidRhythm(e.pulses2, length), e.rotate2);
+  const combined = one.map((a, i) => {
+    const b = two[i];
+    return e.op === "or" ? a || b : e.op === "xor" ? a !== b : e.op === "and" ? a && b : a && !b;
+  });
+  return rotateRhythm(combined, e.rotate);
+}
+/** What a generated trig that was never edited plays. */
+export const euclidTemplate = (e: Euclid): Step =>
+  ({ ...makeStep(), on: true, note: e.note, velocity: e.velocity, gate: e.gate });
+const played = new WeakMap<Pattern, Pattern>();
+/** The pattern as a step track plays and shows it: with the Euclidean
+ * sequencer on, one position per step, the generated trigs on and every
+ * other step silent (its data stays stored). The same object while the
+ * pattern is unchanged. */
+export function playedPattern(pattern: Pattern): Pattern {
+  const e = pattern.euclid;
+  if (!e?.enabled) return pattern;
+  const cached = played.get(pattern);
+  if (cached) return cached;
+  const mask = euclidMask(e, pattern.length), pressed = new Set(e.pressed), template = euclidTemplate(e);
+  const steps = pattern.steps.map((s, i) => {
+    if (i >= pattern.length) return s;
+    if (!mask[i]) return s.on || s.span !== 1 ? { ...s, on: false, trigless: false, slide: false, span: 1 } : s;
+    return pressed.has(i) ? { ...s, on: true, trigless: false, slide: false, span: 1 } : template;
+  });
+  const result = { ...pattern, steps };
+  played.set(pattern, result);
+  return result;
+}
+/** Whether position `index` of the pattern takes edits: always without the
+ * Euclidean sequencer, with it only a generated trig. */
+export const stepEditable = (pattern: Pattern, index: number) =>
+  !pattern.euclid?.enabled || (index < pattern.length && euclidMask(pattern.euclid, pattern.length)[index]);
+/** Edits one step. With the Euclidean sequencer on, only a generated trig
+ * takes edits: it becomes a stored ("pressed") trig, starting from what it
+ * played; `on: false` returns it to the generator's values. */
+export function editStep(pattern: Pattern, index: number, partial: Partial<Step>): Pattern {
+  const e = pattern.euclid;
+  if (!e?.enabled) return { ...pattern, steps: pattern.steps.map((s, k) => (k === index ? { ...s, ...partial } : s)) };
+  if (!stepEditable(pattern, index)) return pattern;
+  const pressed = e.pressed.includes(index);
+  if (partial.on === false) {
+    if (!pressed) return pattern;
+    return { ...pattern, euclid: { ...e, pressed: e.pressed.filter((i) => i !== index) },
+      steps: pattern.steps.map((s, k) => (k === index ? { ...s, on: false } : s)) };
+  }
+  const base = pressed ? pattern.steps[index] : euclidTemplate(e);
+  const next: Step = { ...base, ...partial, on: true, trigless: false, slide: false, span: 1 };
+  return { ...pattern, euclid: pressed ? e : { ...e, pressed: [...e.pressed, index].sort((a, b) => a - b) },
+    steps: pattern.steps.map((s, k) => (k === index ? next : s)) };
+}
+/** Switches the Euclidean sequencer on or off. Off with `convert` makes the
+ * generated sequence the track's steps and removes the earlier trigs (FUNC
+ * while switching off). On without settings yet takes note, velocity and
+ * length from the first note trig. */
+export function setEuclid(pattern: Pattern, on: boolean, convert = false): Pattern {
+  const e = pattern.euclid;
+  if (on) {
+    const first = pattern.steps.slice(0, pattern.length).find((s) => s.on && !s.trigless);
+    const base = e ?? { ...makeEuclid(), ...(first ? { note: first.note, velocity: first.velocity, gate: first.gate } : {}) };
+    return { ...pattern, euclid: { ...base, enabled: true, pressed: [] } };
+  }
+  if (!e?.enabled) return pattern;
+  const steps = convert ? playedPattern(pattern).steps.map((s, i) => (i < pattern.length ? s : pattern.steps[i])) : pattern.steps;
+  return { ...pattern, steps, euclid: { ...e, enabled: false, pressed: [] } };
+}
+function sanitizeEuclid(value: unknown): Euclid | undefined {
+  if (!isRecord(value)) return undefined;
+  const base = makeEuclid(), int = (v: unknown, min: number, max: number, fallback: number) => Math.round(num(v, min, max, fallback));
+  return {
+    enabled: value.enabled === true,
+    pulses1: int(value.pulses1, 0, MAX_STEPS, base.pulses1), pulses2: int(value.pulses2, 0, MAX_STEPS, base.pulses2),
+    rotate1: int(value.rotate1, 1 - MAX_STEPS, MAX_STEPS - 1, 0), rotate2: int(value.rotate2, 1 - MAX_STEPS, MAX_STEPS - 1, 0),
+    rotate: int(value.rotate, 1 - MAX_STEPS, MAX_STEPS - 1, 0),
+    op: EUCLID_OPS.some(([op]) => op === value.op) ? value.op as EuclidOp : "or",
+    note: int(value.note, 0, 127, base.note), velocity: num(value.velocity, .01, 1, base.velocity), gate: num(value.gate, .05, 4, base.gate),
+    pressed: Array.isArray(value.pressed)
+      ? [...new Set(value.pressed.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < MAX_STEPS))].sort((a, b) => a - b) : [],
+  };
 }
 export function stepAtPosition(pattern: Pattern, position: number): PatternStep {
   const timeline = patternTimeline(pattern, true);
@@ -1326,7 +1460,7 @@ export function isInitPatch(patch: Patch): boolean {
   return known;
 }
 const patternHasContent = (pattern: Pattern) =>
-  pattern.steps.some((step) => step.on) || pattern.notes.length > 0 ||
+  !!pattern.euclid?.enabled || pattern.steps.some((step) => step.on) || pattern.notes.length > 0 ||
   !!pattern.pianoBackup && (pattern.pianoBackup.steps.some((step) => step.on) || pattern.pianoBackup.notes.length > 0);
 /** A track slot nobody has used yet: no name, no trigs or notes in any
  * pattern, the init sound (never edited, or loaded again unchanged) and no
@@ -1841,6 +1975,8 @@ export function sanitizeProject(value: unknown): Project {
         };
         const memory = sanitizeChordMemory(item.chordMemory);
         if (memory) pat.chordMemory = memory;
+        const euclid = sanitizeEuclid(item.euclid);
+        if (euclid) pat.euclid = euclid;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
           pat.pianoPlayback = { start, end: Math.round(num(item.pianoPlayback.end, start + 1, pat.length, pat.length)), loop: item.pianoPlayback.loop !== false };

@@ -47,7 +47,7 @@ import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS } from "./model";
+import { PARAMS, MOD_TARGETS, playedPattern } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -3051,7 +3051,7 @@ export class Transport {
       const pat = track.patterns[index];
       const units = track.mode === "piano"
         ? Math.max(0, ...pat.notes.map((n) => -n.micro))
-        : Math.max(0, ...pat.steps.slice(0, pat.length).map((s) => -Math.min(s.micro, ...s.chord.map((c) => c.micro ?? s.micro)) * s.span));
+        : Math.max(0, ...playedPattern(pat).steps.slice(0, pat.length).filter((s) => s.on).map((s) => -Math.min(s.micro, ...s.chord.map((c) => c.micro ?? s.micro)) * s.span));
       return units * 240 / project.tempo / pat.division;
     })));
   }
