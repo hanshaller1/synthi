@@ -3,7 +3,8 @@ import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, Layers, Scissors, TrendingDown } from "lucide-react";
 import type { SynthEngine } from "./audio";
-import { ENGINES, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
+import { ENGINES, FADER_MAX, FADER_MIN, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle } from "./model";
+import { Slider } from "./components";
 import type { RelationKind, Track } from "./model";
 
 const trackList = (ids: number[]) => ids.map((id) => `T${String(id + 1).padStart(2, "0")}`).join(", ");
@@ -99,6 +100,10 @@ function TrackMenu({ title, x, y, items, onClose }: {
   );
 }
 
+/** A fader position for tooltips and screen readers. */
+const faderText = (db: number) => db <= FADER_MIN ? "−∞ dB" : `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
+/** The same in the rack's narrow value column, without the unit. */
+const faderShort = (db: number) => db <= FADER_MIN ? "−∞" : `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db) >= 10 ? Math.round(Math.abs(db)) : Math.abs(db).toFixed(1)}`;
 type Props = {
   tracks: Track[];
   /** The pattern whose length each chip shows. */
@@ -107,6 +112,8 @@ type Props = {
   engine?: SynthEngine | null;
   onSelect: (index: number) => void;
   onSwitch: (index: number, key: "mute" | "solo") => void;
+  /** New fader position of a track in dB (see Track.fader). */
+  onFader: (index: number, db: number) => void;
   /** New name of a track; empty restores the preset name. */
   onRename: (index: number, name: string) => void;
   /** What the track clipboards hold, for the context menu; null when empty. */
@@ -117,7 +124,7 @@ type Props = {
   onPasteSequence: (index: number) => void;
 };
 
-export default function InstrumentRack({ tracks, activePattern, selected, engine, onSelect, onSwitch, onRename, clipboard,
+export default function InstrumentRack({ tracks, activePattern, selected, engine, onSelect, onSwitch, onFader, onRename, clipboard,
   onCopySound, onPasteSound, onCopySequence, onPasteSequence }: Props) {
   // Right-click (or the context-menu key) on a track: copy and paste its
   // sound or sequence, rename it.
@@ -264,10 +271,17 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
         </div>
         <div className="rack-track-level">
           <RelationBadges tracks={tracks} index={i} />
-          <span className="rack-track-meter" title="Live-Pegel nach Track-Effekten" aria-hidden="true">
-            <span ref={(node) => { bars.current[i] = node; }} />
+          <span className="rack-track-fader">
+            <span className="rack-track-meter" aria-hidden="true">
+              <span ref={(node) => { bars.current[i] = node; }} />
+            </span>
+            {/* A mixer control of the track, not of its sound: it stays out of
+                the modulation matrix and step locks (see Track.fader). */}
+            <Slider modulation={false} aria-label={`Fader · ${label}`} value={track.fader} min={FADER_MIN} max={FADER_MAX} step={.5}
+              format={faderText} title={`Fader ${faderText(track.fader)} · nach den Track-Effekten, Doppelklick: 0 dB. Die Leiste zeigt den Live-Pegel.`}
+              onChange={(db) => onFader(i, db)} onDoubleClick={() => onFader(i, 0)} />
           </span>
-          <output aria-label={`Level · ${label}`} title="Eingestellter Level">{Math.round(track.patch.level * 100)}%</output>
+          <output aria-hidden="true">{faderShort(track.fader)}</output>
         </div>
       </div>;
     })}

@@ -47,7 +47,7 @@ import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS, playedPattern } from "./model";
+import { PARAMS, MOD_TARGETS, faderGain, playedPattern } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -432,6 +432,12 @@ export class SynthEngine {
   /** End of the last removed voice per track, see trackSignalEnd(). */
   private lastVoiceEnd: number[] = [];
   private trackTempos: (number | undefined)[] = [];
+  /** Gain of each track's fader (see Track.fader). It scales the bus level
+   * control, which also feeds the shared sends (see createBus), so the
+   * shared delay and reverb follow the fader like mute. */
+  private faders: (number | undefined)[] = [];
+  /** When each bus level was first set, see updateTrack(). */
+  private levelSince: (number | undefined)[] = [];
   private project?: Project;
   private preparation?: { project: Project; promise: Promise<void> };
   private filtersReady = false;
@@ -741,17 +747,27 @@ export class SynthEngine {
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
     // Locks may change without a patch edit; sequencer steps apply the policy.
     b.setSendPolicy(track.id === this.sampledTrack ? {} : sendPolicy(track));
-    if (previous === p && this.audible[track.id] === audible && !tempoChanged) return;
+    const fader = faderGain(track.fader);
+    if (previous === p && this.audible[track.id] === audible && this.faders[track.id] === fader && !tempoChanged) return;
     // Slide sub-steps not yet written carry the routes of their trig; they
     // take the edited matrix, or a deleted route would return with them.
     const slide = previous && previous.mods !== p.mods ? this.busSlides.get(track.id) : undefined;
     if (slide) for (const step of slide.steps) { step.patch = { ...step.patch, mods: p.mods }; step.previous = { ...step.previous, mods: p.mods }; }
-    if (previous?.level !== p.level || this.audible[track.id] !== audible) {
+    if (previous?.level !== p.level || this.audible[track.id] !== audible || this.faders[track.id] !== fader) {
       b.levelControl.offset.cancelScheduledValues(t);
-      b.levelControl.offset.setTargetAtTime(audible ? 1 : 0, t, 0.02);
+      // The first setting of a bus applies at once: an export starts its notes
+      // right away and must not hear the default level glide away. A second
+      // update at that instant (prepare() restores every track) cancelled
+      // that value, so it sets it at once again.
+      const since = this.levelSince[track.id];
+      if (since === undefined || t <= since) {
+        b.levelControl.offset.setValueAtTime(audible ? fader : 0, t);
+        this.levelSince[track.id] = t;
+      } else b.levelControl.offset.setTargetAtTime(audible ? fader : 0, t, 0.02);
     }
     b.setAudible(audible, t);
     this.audible[track.id] = audible;
+    this.faders[track.id] = fader;
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
@@ -814,7 +830,7 @@ export class SynthEngine {
     this.scheduleLfoParameters(track,patch,when);
     const b = this.buses[track];
     const values: [AudioParam, number][] = [
-      [b.levelControl.offset, this.audible[track] ? 1 : 0],
+      [b.levelControl.offset, this.audible[track] ? this.faders[track] ?? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);

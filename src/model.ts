@@ -658,8 +658,15 @@ export type Track = {
   label: string;
   /** The sound was never edited since the slot was created empty. */
   pristine: boolean;
+  /** Mixer fader after the track's effects and sends, in dB: 0 leaves the
+   * track as it is, FADER_MIN is silent. Part of the mix, not of the sound,
+   * so presets and sound edits keep it. */
+  fader: number;
 };
 export const TRACK_LABEL_MAX = 40;
+export const FADER_MIN = -60, FADER_MAX = 6;
+/** Gain of a fader position: silent at FADER_MIN. */
+export const faderGain = (db: number) => db <= FADER_MIN ? 0 : 10 ** (db / 20);
 /** The name a track shows: the user's name, else its preset name. */
 export const trackTitle = (track: Pick<Track, "label" | "name">) => track.label || track.name;
 /** Track relations: a trig of a track can also play other tracks (layer),
@@ -1542,6 +1549,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
         relations: makeRelations(),
         label: "",
         pristine: template === "empty",
+        fader: 0,
       };
     },
   );
@@ -1973,6 +1981,8 @@ export function sanitizeProject(value: unknown): Project {
     base.mode = v.mode === "piano" ? "piano" : "step";
     base.relations = sanitizeRelations(v.relations, i, (value.tracks as unknown[]).length);
     base.label = typeof v.label === "string" ? v.label.trim().slice(0, TRACK_LABEL_MAX) : "";
+    // Projects saved before the fader existed play at 0 dB, as before.
+    base.fader = num(v.fader, FADER_MIN, FADER_MAX, 0);
     // Projects saved before `pristine` existed: an init track counts as
     // untouched; parameter defaults may have changed since it was saved.
     base.pristine = typeof v.pristine === "boolean" ? v.pristine

@@ -1781,6 +1781,9 @@ export default function App() {
             onSelect={selectTrack} onSwitch={(index, key) => {
               checkpoint();
               changeTrack(index, { [key]: !projectRef.current.tracks[index][key] });
+            }} onFader={(index, fader) => {
+              // Like the master volume: a mixer move, no undo step per tick.
+              if (fader !== projectRef.current.tracks[index].fader) changeTrack(index, { fader });
             }} onRename={(index, text) => {
               // An empty name shows the preset name again.
               const label = text.trim().slice(0, TRACK_LABEL_MAX);
