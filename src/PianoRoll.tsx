@@ -10,7 +10,9 @@ import PianoTools from "./PianoTools";
 import { LockControls } from "./ParameterLocks";
 
 type Props = {
-  pattern: Pattern; patch: Patch; color: string; playing: boolean; playhead: number;
+  pattern: Pattern; patch: Patch; color: string; playing: boolean;
+  /** The step the sequencer reports, where the position is not known (see playheads.ts). */
+  playhead: () => number;
   playbackState: "stopped" | "playing" | "paused";
   onPlay: () => void; onPause: () => void; onStop: () => void;
   onPlayback: (range: NonNullable<Pattern["pianoPlayback"]>) => void;
@@ -349,7 +351,7 @@ export default function PianoRoll(p: Props) {
     let id = 0;
     const draw = () => {
       const value = latest.current.getPosition();
-      const head = value ?? latest.current.playhead;
+      const head = value ?? latest.current.playhead();
       if (playline.current) {
         playline.current.style.display = (latest.current.playing || latest.current.playbackState === "paused") && head >= 0 ? "block" : "none";
         playline.current.style.left = `${KEY + clamp(head, 0, latest.current.pattern.length) * zoom}px`;

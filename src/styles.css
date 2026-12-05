@@ -2112,8 +2112,8 @@ h1 > i {
   outline-offset: 2px;
   z-index: 3;
 }
-.step.playhead,
-.step.playhead:hover:not(:disabled) {
+.step[data-playhead],
+.step[data-playhead]:hover:not(:disabled) {
   background: #d4d8c6;
   color: #272a26;
   border-color: #e4e8d9;

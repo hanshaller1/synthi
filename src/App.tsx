@@ -18,11 +18,15 @@ import { TECH_IMPORTED_INDEX } from "./tech-kick";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import DebugPanel from "./DebugPanel";
+import { debugMonitor } from "./debug-monitor";
+import { playheads, usePlayhead } from "./playheads";
 import {
   ArrowDownToLine,
   ArrowRight,
   AudioLines,
+  Bug,
   Check,
   ChevronDown,
   Circle,
@@ -142,6 +146,11 @@ const WORKSPACES = [
 ] as const;
 type Workspace = (typeof WORKSPACES)[number]["id"];
 
+/** The title bar's trig counter: it alone follows the playhead. */
+function TrigPosition({ track }: { track: number }) {
+  const head = usePlayhead(track);
+  return <span>{String(Math.max(0, head) + 1).padStart(2, "0")}</span>;
+}
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -176,11 +185,9 @@ export default function App() {
   const [preview, setPreview] = useState<TrackPlaybackState>({ track: -1, state: "stopped" });
   const [playing, setPlaying] = useState(false),
     [audioReady, setAudioReady] = useState(false),
+    [debugOpen, setDebugOpen] = useState(false),
     [audioBusy, setAudioBusy] = useState(false),
     [recording, setRecording] = useState(false),
-    [playheads, setPlayheads] = useState(
-      Array(TRACK_COUNT).fill(-1) as number[],
-    ),
     [lockMode, setLockMode] = useState(false),
     [fill, setFill] = useState(false);
   const [octave, setOctave] = useState(3),
@@ -240,7 +247,6 @@ export default function App() {
     projectRef = useRef(project),
     trackRef = useRef(track),
     recordRef = useRef(recording),
-    headsRef = useRef(playheads),
     octaveRef = useRef(octave),
     modalRef = useRef(modal),
     learnRef = useRef(midiLearn),
@@ -257,7 +263,6 @@ export default function App() {
   projectRef.current = project;
   trackRef.current = track;
   recordRef.current = recording;
-  headsRef.current = playheads;
   octaveRef.current = octave;
   modalRef.current = modal;
   learnRef.current = midiLearn;
@@ -415,7 +420,7 @@ export default function App() {
     engineRef.current?.restore(projectRef.current);
     setPlaying(false);
     setCuedPattern(null);
-    setPlayheads(Array(TRACK_COUNT).fill(-1));
+    playheads.clear();
   }, [releaseLiveNotes]);
   /** A finished sample take stops the sequencer and a playing piano track;
    * the take is complete before, so the stop is not in the recording. */
@@ -464,16 +469,12 @@ export default function App() {
         previewRef.current = preview;
         preview.onState = (state) => {
           setPreview(state);
-          if (state.state === "stopped") setPlayheads((prev) => prev.map((head, i) => i === state.track ? -1 : head));
+          if (state.state === "stopped") playheads.clear(state.track);
         };
         preview.onSilence = releaseLiveNotes;
-        preview.onPosition = (track, step) => setPlayheads((prev) => prev[track] === step ? prev : prev.map((head, i) => i === track ? step : head));
+        preview.onPosition = (track, step) => playheads.set(track, step);
         engine.update(projectRef.current);
-        transport.onStep = (e) => {
-          setPlayheads((prev) =>
-            prev.map((x, i) => (i === e.track ? e.step : x)),
-          );
-        };
+        transport.onStep = (e) => playheads.set(e.track, e.step);
         // The editor follows the pattern that is heard. A switch is no edit:
         // it neither adds an undo step nor drops the redo history.
         transport.onPattern = (e) => {
@@ -554,7 +555,7 @@ export default function App() {
     if (!engine) return;
     const running = engine.context.state === "running";
     setPlaying(false);
-    setPlayheads(Array(TRACK_COUNT).fill(-1));
+    playheads.clear();
     closeAudio();
     if (running) await ensureAudio().catch(() => {});
   }, [closeAudio, ensureAudio]);
@@ -627,7 +628,7 @@ export default function App() {
               unit: 240 / p.tempo / pat.division, live: !!position });
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === p.activePattern ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
-            const head = headsRef.current[which], entry = stepAtPosition(pat, (head < 0 ? selectedStep : head) % pat.length);
+            const head = playheads.get()[which], entry = stepAtPosition(pat, (head < 0 ? selectedStep : head) % pat.length);
             changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity });
             if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
           }
@@ -1367,6 +1368,23 @@ export default function App() {
   void midiVersion;
   const closeModal = useCallback(() => { setModal(null); setPendingNew(null); }, []);
 
+  // Debug monitor: runs while switched on and audio runs; the project goes
+  // into its export, so a report says what played.
+  const debugOn = useSyncExternalStore(debugMonitor.subscribe, () => debugMonitor.getState().enabled);
+  useEffect(() => {
+    debugMonitor.connect(audioReady ? engineRef.current : null, latencyRef.current, () => {
+      const p = projectRef.current;
+      return {
+        tempo: p.tempo, swing: p.swing, master: p.master, activePattern: p.activePattern,
+        tracks: p.tracks.map((t, i) => ({
+          track: i + 1, name: t.label || t.name, engine: t.patch.engine, voiceMode: t.patch.voiceMode, unison: t.patch.unison,
+          level: t.patch.level, mute: t.mute, solo: t.solo, modulations: t.patch.mods.length,
+          attack: t.patch.attack, release: t.patch.release, panSpread: t.patch.panSpread,
+        })),
+      };
+    });
+  }, [audioReady]);
+
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
@@ -1485,9 +1503,7 @@ export default function App() {
           <div className="position-display">
             <span>{String(track + 1).padStart(2, "0")}</span>
             <b>:</b>
-            <span>
-              {String(Math.max(0, playheads[track]) + 1).padStart(2, "0")}
-            </span>
+            <TrigPosition track={track} />
             <small>TRACK / TRIG</small>
           </div>
         </div>
@@ -1559,6 +1575,13 @@ export default function App() {
                 ? "EXPORT TO SAVE"
                 : "SAVING…"}
           </span>
+          <IconButton
+            label={debugOn ? "Debug-Monitor (läuft)" : "Debug-Monitor"}
+            active={debugOpen || debugOn}
+            onClick={() => setDebugOpen((open) => !open)}
+          >
+            <Bug size={14} />
+          </IconButton>
           <IconButton
             label="Bedienung und Tastenkürzel"
             onClick={() => setModal("help")}
@@ -1826,7 +1849,6 @@ export default function App() {
               setStep={setSelectedStep}
               page={page}
               setPage={setPage}
-              playheads={playheads}
               playing={playing || preview.state === "playing"}
               recording={recording}
               lockMode={lockMode}
@@ -2518,6 +2540,7 @@ export default function App() {
         </Modal>
       )}
 
+      {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
       {modal === "help" && (
         <Modal
           title="A few keys to get going."
@@ -2621,6 +2644,7 @@ export default function App() {
               <p>Sampler: One-shot, Gate oder Loop; bis zu 32 gleiche Slices, Velocity → Start, Loop Crossfade und Ping-pong. Time Stretch trennt Dauer von Tonhöhe; Duration wirkt in diesem Modus, starke Dehnungen können körnig klingen. One-shot ignoriert das Loslassen und plant sein Ende aus Slice-Länge und Anschlagstonhöhe. Physical: Pick Hardness, Pickup, Anregungsdauer, Body-Frequenz/Q, Steifigkeit, kontinuierlicher Bogen und drei gekoppelte Saiten.</p>
               <p><b>LKTRN Kicks</b> bietet acht Bassdrum-Machines. Das Display zeigt Amplitude, Pitch-Sweep und Transient; ◀/▶ wechseln die Machine. Die Spielregler stehen direkt darunter, Character gruppiert die zusätzlichen Klangparameter. Noise, Unison, Filter, Amplifier und Track FX lassen sich mit jeder Machine verwenden.</p>
               <p><b>LKTRN Snare</b> bietet sieben Snares, zwei Rimshots und einen Clap. <b>LKTRN Hats</b> enthält dreizehn Machines für Hi-Hats, Cymbals, Ride, Cowbells und metallische Percussion. Für jede Machine gibt es ein Factory-Preset.</p>
+              <p><b>Debug-Monitor:</b> Der Käfer vor dem ? öffnet ein schwebendes Fenster. Eingeschaltet protokolliert es Aussetzer, Last und Uhr des Audio-Threads, Übersteuerung, Sprünge, NaN und Gleichanteil in Master und Tracks, abgeschnittene Stimmen, zu spät geplante Noten, lange Tasks, Speicher und Garbage Collection. Kopieren liefert eine Zusammenfassung, Speichern das vollständige Log als JSON.</p>
               <p>Rechtsklick öffnet das Parameter-Menü mit MIDI Learn und Modulationszuweisung. Neue Parameter sind in Presets, Projekten, Undo/Redo, Locks, Matrix und WAV integriert. Mit „Anschlag“ markierte Ziele greifen ab der nächsten Note. Alte Sounds behalten ihren Legacy-Pfad; neue Klangfunktionen benötigen AudioWorklet. Sieben zusätzliche Expansion-Sounds stehen im Soundbrowser.</p>
             </section>
             <section>

@@ -318,15 +318,6 @@ export default function Instrument(props: Props) {
                 }}
               />
               {ampAdsr}
-              <Disclosure title="Envelope Shape">
-                <div className="knob-grid envelope-knobs">
-                  {knob("ampHold", "Hold", holdFormat, true)}
-                  {knob("ampAttackCurve", "Attack curve", signedCurve)}
-                  {knob("ampDecayCurve", "Decay curve", signedCurve)}
-                  {knob("ampReleaseCurve", "Release curve", signedCurve)}
-                </div>
-                <p className="filter-hint">Negative Kurven beginnen schneller, positive langsamer. Release in dB: 0 ist der bisherige Ausklang.</p>
-              </Disclosure>
               <div className="amp-divider" />
               <div className="knob-grid output-knobs">
                 {knob("level", "Level")}
@@ -338,6 +329,15 @@ export default function Instrument(props: Props) {
                 {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
                 {knob("panSpread", "Spread", percent, false, undefined, "Voice pan spread: verteilt gleichzeitig gehaltene Noten im Stereobild")}
               </div>
+              <Disclosure title="Envelope Shape">
+                <div className="knob-grid envelope-knobs">
+                  {knob("ampHold", "Hold", holdFormat, true)}
+                  {knob("ampAttackCurve", "Attack curve", signedCurve)}
+                  {knob("ampDecayCurve", "Decay curve", signedCurve)}
+                  {knob("ampReleaseCurve", "Release curve", signedCurve)}
+                </div>
+                <p className="filter-hint">Negative Kurven beginnen schneller, positive langsamer. Release in dB: 0 ist der bisherige Ausklang.</p>
+              </Disclosure>
             </section>
           </div>
           <button

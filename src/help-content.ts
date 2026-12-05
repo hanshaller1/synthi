@@ -818,7 +818,7 @@ export const AMP_HELP: readonly HelpSection[] = [
     { name: "Sustain", text: "Pegel, der gehalten wird, solange die Taste gedrückt bleibt." },
     { name: "Release", text: "Ausklingzeit nach dem Loslassen. Machines mit eigener Hüllkurve (z. B. Drums im One-shot) klingen innerhalb dieser Grenzen aus." },
   ] },
-  { title: "Envelope Shape", intro: "Einklappbare Gruppe unter der Hüllkurve: formt den Verlauf, ohne die Zeiten zu ändern. Alle vier Regler werden bei jedem Anschlag übernommen und lassen sich wie Attack modulieren.", items: [
+  { title: "Envelope Shape", intro: "Einklappbare Gruppe unter Level, Pan, Transpose und Spread: formt den Verlauf, ohne die Zeiten zu ändern. Alle vier Regler werden bei jedem Anschlag übernommen und lassen sich wie Attack modulieren.", items: [
     { name: "Hold", text: "Hält nach dem Attack den vollen Pegel, bevor der Decay beginnt – mehr Körper für kurze Percussion und Stabs. Wirkt nur, wenn Sustain unter 100 % liegt. Ganz links ist Hold aus." },
     { name: "Attack curve", text: "Form des Anstiegs: negativ steigt schnell an und läuft weich in den vollen Pegel ein, positiv beginnt langsam und steigt am Ende steil. 0 ist linear wie bisher." },
     { name: "Decay curve", text: "Form des Abfalls zum Sustain: negativ fällt zuerst schnell und läuft weich aus (natürlich, perkussiv), positiv hält den Pegel länger und fällt am Ende. 0 ist linear wie bisher." },

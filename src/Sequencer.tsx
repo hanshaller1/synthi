@@ -39,7 +39,8 @@ import type {
   Project,
   Step,
 } from "./model";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
 import { LockControls } from "./ParameterLocks";
@@ -88,7 +89,6 @@ type Props = {
   setStep: (i: number) => void;
   page: number;
   setPage: (p: number) => void;
-  playheads: number[];
   playing: boolean;
   recording: boolean;
   lockMode: boolean;
@@ -133,6 +133,40 @@ export default function Sequencer(p: Props) {
   }, [track, project.tracks[track].mode]);
   const modeMatches =
     editor === "step" || project.tracks[track].mode === editor;
+  // The playheads move on every step: they are marked here in the DOM, not
+  // rendered (see playheads.ts). A step button gets data-playhead, a piano
+  // track's preview its line; after every render again, as React builds new
+  // rows (page, fold, pattern) without them.
+  const root = useRef<HTMLElement>(null), playingRef = useRef(p.playing);
+  playingRef.current = p.playing;
+  const paintPlayheads = useCallback(() => {
+    const element = root.current;
+    if (!element) return;
+    const heads = playheads.get(), playing = playingRef.current;
+    for (const lane of element.querySelectorAll<HTMLElement>(".steps[data-track]")) {
+      const head = playing ? heads[Number(lane.dataset.track)] ?? -1 : -1;
+      for (const button of lane.children)
+        button.toggleAttribute("data-playhead", head >= 0 && (button as HTMLElement).dataset.step === String(head));
+    }
+    for (const lane of element.querySelectorAll<HTMLElement>(".piano-step-preview[data-track]")) {
+      const mark = lane.querySelector<HTMLElement>(":scope > b");
+      if (!mark) continue;
+      const head = playing ? heads[Number(lane.dataset.track)] ?? -1 : -1;
+      const first = Number(lane.dataset.first), width = Number(lane.dataset.width);
+      const shown = head >= first && head < first + width;
+      mark.toggleAttribute("data-on", shown);
+      if (shown) mark.style.left = `${((head - first) / width) * 100}%`;
+    }
+  }, []);
+  useLayoutEffect(paintPlayheads);
+  useEffect(() => {
+    // Several tracks move at once: one paint per frame.
+    let frame = 0;
+    const unsubscribe = playheads.subscribe(() => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; paintPlayheads(); });
+    });
+    return () => { unsubscribe(); cancelAnimationFrame(frame); };
+  }, [paintPlayheads]);
   const canEdit = project.tracks[track].mode === editor;
   const visibleTracks =
     editor === "step"
@@ -376,7 +410,7 @@ export default function Sequencer(p: Props) {
         style={{
           gridColumn: `${start - first * unit + 1} / span ${end - start}`,
         }}
-        className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${p.playing && p.playheads[ti] === index ? "playhead" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
         aria-pressed={s.on}
         title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
@@ -450,6 +484,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
       return (
         <div
           className="piano-step-preview"
+          data-track={ti} data-first={first} data-width={width}
           role="img"
           aria-label={`${trackTitle(t)}: Piano-Roll-Noten, schreibgeschützt`}
         >
@@ -473,14 +508,12 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                 />
               );
             })}
-          {p.playing && p.playheads[ti] >= first && p.playheads[ti] < until && (
-            <b style={{ left: `${((p.playheads[ti] - first) / width) * 100}%` }} />
-          )}
+          <b />
         </div>
       );
     }
     return (
-      <div className="steps" style={columns(width * unit)}>
+      <div className="steps" data-track={ti} style={columns(width * unit)}>
         {timelines[ti]
           .filter((entry) => entry.index < until && entry.index + entry.span > first)
           .map((entry) => stepButton(ti, entry, first, until, unit))}
@@ -682,7 +715,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
     </div>
   );
   return (
-    <section className="sequencer studio-panel" id="workspace-panel-sequencer"
+    <section ref={root} className="sequencer studio-panel" id="workspace-panel-sequencer"
       role="tabpanel" aria-labelledby="workspace-tab-sequencer">
       <PanelHeader
         context={
@@ -1005,7 +1038,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                   p.playing &&
                   (p.preview.state !== "playing" || p.preview.track === track)
                 }
-                playhead={p.playheads[track]}
+                playhead={() => playheads.get()[track]}
                 playbackState={
                   p.preview.track === track ? p.preview.state : "stopped"
                 }

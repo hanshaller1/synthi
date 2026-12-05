@@ -639,6 +639,39 @@ export class SynthEngine {
       },
     };
   }
+  /** Debug monitor (debug-monitor.ts): counters since the engine started and
+   * a listener for single events. Both cost nothing while debug is off. */
+  readonly debugCounters = { notes: 0, lateNotes: 0, maxLate: 0, cuts: 0 };
+  debugListener?: (kind: "cut" | "late", detail: Record<string, unknown>) => void;
+  /** Where the debug meters listen: the track mix before and after the master
+   * chain, and every track's output. */
+  debugTapPoints() {
+    return { masterIn: this.mixInput as AudioNode, masterOut: this.limiter.output as AudioNode, tracks: this.buses.map((bus) => bus.pan as AudioNode) };
+  }
+  /** The engine's load right now, for the debug monitor. */
+  debugStats() {
+    const now = this.context.currentTime, perTrack = Array(TRACK_COUNT).fill(0) as number[];
+    let held = 0, releasing = 0, layers = 0, sources = 0, nodes = 0;
+    for (const voice of this.voices) {
+      if (voice.end <= now) continue;
+      perTrack[voice.track]++;
+      if (voice.releaseAt > now) held++; else releasing++;
+      if (isElektronEngine(voice.patch.engine)) layers += elektronLayerCost(voice.patch);
+      sources += voice.sources.length;
+      nodes += voice.nodes.length;
+    }
+    let sampleBytes = 0;
+    for (const buffer of [...this.sampleCache.values(), ...this.builtins.values(), ...this.techBuiltins.values()])
+      sampleBytes += buffer.length * buffer.numberOfChannels * 4;
+    return {
+      voices: held + releasing, held, releasing, perTrack, machineLayers: layers, sources, voiceNodes: nodes,
+      cleanupTimers: this.cleanupTimers.size, lfoClocks: this.lfoClocks.size,
+      samples: this.sampleCache.size + this.builtins.size + this.techBuiltins.size, sampleMB: sampleBytes / 1048576,
+      effects: this.effectStats,
+      limiterReduction: this.limiter.reduction, compressorReduction: this.masterProcessor.points.compressor.reduction,
+      ...this.debugCounters,
+    };
+  }
   /** Running effect graphs: per-track insert stages and shared send instances. */
   get effectStats() {
     return { insertStages: this.buses.reduce((sum, bus) => sum + bus.builtStages, 0), sharedInstances: this.sharedFx.size };
@@ -1080,6 +1113,8 @@ export class SynthEngine {
   }
   /** Ends a voice within a few milliseconds from `at` (voice limit, choke). */
   private cutVoice(victim: Voice, at: number) {
+    this.debugCounters.cuts++;
+    this.debugListener?.("cut", { track: victim.track, engine: victim.patch.engine, note: victim.note, released: victim.releaseAt <= at, at });
     victim.release(at);
     victim.stolen = true;
     holdParameter(victim.amp.gain, at, Math.max(EPS, victim.amp.gain.value));
@@ -1230,6 +1265,14 @@ export class SynthEngine {
     triggerLfo = true,
   ): Voice {
     const c=this.context,start=controlFrame(Math.max(when,c.currentTime),c.sampleRate)/c.sampleRate;
+    // Debug: a note scheduled for a time that already passed starts late.
+    this.debugCounters.notes++;
+    if (when < c.currentTime - .002) {
+      const late = c.currentTime - when;
+      this.debugCounters.lateNotes++;
+      this.debugCounters.maxLate = Math.max(this.debugCounters.maxLate, late);
+      this.debugListener?.("late", { track, note, late });
+    }
     const attackSeed=triggerLfo?++this.attackSerial[track]:this.attackSerial[track],effectId=++this.voiceSerial;
     // Granular voices always keep a planner: the grain scheduler samples it for
     // every new grain, including routes added while the note is held.

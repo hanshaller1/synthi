@@ -408,6 +408,7 @@ body, #root { overflow: hidden; }
 .piano-step-preview > span { position: absolute; right: 6px; top: 3px; z-index: 2; font: 7px var(--mono); letter-spacing: 1px; color: var(--muted); opacity: .65; pointer-events: none; }
 .piano-step-preview > i { position: absolute; height: 3px; min-width: 2px; background: var(--step-color); border-radius: 1px; }
 .piano-step-preview > i.outside { opacity: .2 !important; }
+.piano-step-preview > b:not([data-on]) { display: none; }
 .piano-step-preview > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); box-shadow: 0 0 5px #e5ac8660; }
 
 /* Lock controls remain full size in the editor, inspector and context dialog. */
@@ -672,3 +673,33 @@ body, #root { overflow: hidden; }
 .parameter-menu-route-controls output { font: 10px var(--mono); text-align: right; color: #bdc4b2; }
 .knob-readout { cursor: text; }
 .knob-readout:hover { color: var(--accent); }
+
+/* Debug monitor (DebugPanel.tsx): floats above the studio, playing goes on. */
+.debug-panel {
+  position: fixed; right: 14px; bottom: 14px; z-index: 900; width: min(640px, calc(100vw - 28px)); max-height: min(78vh, 820px);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; overflow: auto; resize: both;
+  background: #1e2120; border: 1px solid #4a4f48; border-radius: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55);
+  font: 11px var(--mono); color: var(--text);
+}
+.debug-head { display: flex; align-items: center; gap: 10px; position: sticky; top: -12px; margin: -12px -14px 0; padding: 10px 14px; background: #1e2120; border-bottom: 1px solid var(--line); z-index: 1; }
+.debug-head h3 { margin: 0; font: 600 12px Inter, sans-serif; letter-spacing: .3px; }
+.debug-actions { display: flex; gap: 4px; margin-left: auto; }
+.debug-switch { padding: 4px 10px; border: 1px solid var(--line); border-radius: 3px; background: transparent; color: var(--muted); font: 600 10px var(--mono); cursor: pointer; }
+.debug-switch.on { border-color: #d9796b; color: #ffb3a6; background: rgba(217, 121, 107, .14); }
+.debug-hint { margin: 0; color: var(--muted); line-height: 1.5; font: 11px Inter, sans-serif; }
+.debug-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.debug-panel h4 { margin: 4px 0 6px; font: 600 9px var(--mono); letter-spacing: .6px; text-transform: uppercase; color: #8fb4bf; }
+.debug-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; border-bottom: 1px dashed #2f3330; }
+.debug-row span { color: var(--muted); white-space: nowrap; }
+.debug-row b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.debug-row.alert b, .debug-meters tr.alert td, .debug-log li.error { color: #ff9b8a; }
+.debug-meters table { width: 100%; border-collapse: collapse; }
+.debug-meters th, .debug-meters td { padding: 2px 4px; text-align: right; font-weight: 400; border-bottom: 1px dashed #2f3330; }
+.debug-meters thead th { color: var(--muted); font-size: 9px; }
+.debug-meters tbody th { text-align: left; color: var(--muted); }
+.debug-meters tr.warn td, .debug-log li.warn { color: #e8c37d; }
+.debug-log ol { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+.debug-log li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed #2f3330; line-height: 1.4; }
+.debug-log li.info { color: #c9cec4; }
+.debug-log time { flex: none; color: var(--muted); }
+@media (max-width: 760px) { .debug-grid { grid-template-columns: 1fr; } }
