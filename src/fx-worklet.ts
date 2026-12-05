@@ -14,7 +14,7 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
     super();this.slot=options.processorOptions.slot;this.structure='';this.valueSets={};this.arrays={};this.parameterNames={};
     for(const mode of phaseFxModes[this.slot]){this.valueSets[mode]={};this.arrays[mode]=[];this.parameterNames[mode]=phaseFxControls[mode].map(key=>'fx.'+this.slot+'.'+mode+'.'+key);}
     this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;this.quiet=0;
-    this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}else if(data.type==='telemetry'){this.reporting=data.enabled;this.telemetry=0;}};
+    this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}else if(data.type==='telemetry'){this.reporting=data.enabled;this.telemetry=0;}else if(data.type==='align'){this.alignAt=data.at;}};
   }
   read(mode,i){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode];for(let k=0;k<keys.length;k++){const key=keys[k],a=arrays[k],target=a[a.length===1?0:i];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*Math.min(1,1/(sampleRate*.004));}return v;}
   reset(model,mode,v){model.reset(mode,Math.round(v.stages??4));model.voices=Math.round(v.voices??2);model.springCount=Math.round(v.springCount??2);model.oversampling=v.oversampling??0;}
@@ -28,6 +28,9 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
     if(this.disposed)return false;
     const output=outputs[0],input=inputs[0]??[],count=output[0].length,requested=phaseFxModes[this.slot][Math.round(p.algorithm[0])];
     for(const mode of phaseFxModes[this.slot])for(let k=0;k<this.parameterNames[mode].length;k++)this.arrays[mode][k]=p[this.parameterNames[mode][k]];
+    // Transport start: a BPM-synced modulation effect restarts its wave on the
+    // first beat (block accurate), so it sits on the beat like the LFOs.
+    if(this.alignAt!==undefined&&currentTime+count/sampleRate>this.alignAt){this.alignAt=undefined;if(this.slot==='modulationMode'&&(this.valueSets[this.model.mode].sync??0)>=.5)for(const m of [this.model,this.idle,this.previous])if(m)m.phase=0;}
     const desired=this.read(requested,0),structure=requested+':'+(desired.stages??0)+':'+(desired.springCount??0)+':'+(desired.voices??0)+':'+(desired.oversampling??0);
     if(!this.structure){this.structure=structure;this.reset(this.model,requested,desired);}
     if(structure!==this.structure&&!this.previous){
@@ -99,6 +102,8 @@ export class WorkletFxStage {
     set("algorithm",(FX_SLOT_MODES[this.slot] as readonly string[]).indexOf(p[this.slot]));set("bypass",Number(!p.fxEnabled[this.slot]));set("tempo",tempo);
     for(const mode of FX_SLOT_MODES[this.slot]){const values=fxValues(p,mode);for(const c of FX_CONTROLS[mode])set(`fx.${this.slot}.${mode}.${c.key}`,values[c.key]??c.default);}
   }
+  /** Restart a BPM-synced modulation wave at `at` (transport start). */
+  align(at:number){this.input.port.postMessage({type:"align",at});}
   /** The next live update sets every value again (after suspend). */
   forget(){this.live.clear();}
   cancel(at:number){for(const param of this.input.parameters.values())param.cancelScheduledValues(at);this.live.clear();}

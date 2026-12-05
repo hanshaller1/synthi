@@ -405,7 +405,10 @@ export class SynthEngine {
   finishScheduling(){const plans=this.offlineGrains;this.offlineGrains=[];for(const plan of plans)plan();}
   private attackSerial=Array(TRACK_COUNT).fill(0) as number[];
   private clockSink?:GainNode;
-  resetLfoClocks(at:number,track?:number){for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}}
+  resetLfoClocks(at:number,track?:number){
+    for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}
+    this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
+  }
   readonly context: Context;
   readonly analyser: AnalyserNode;
   readonly master: GainNode;
@@ -3048,7 +3051,7 @@ export class Transport {
       const pat = track.patterns[index];
       const units = track.mode === "piano"
         ? Math.max(0, ...pat.notes.map((n) => -n.micro))
-        : Math.max(0, ...pat.steps.slice(0, pat.length).map((s) => -s.micro * s.span));
+        : Math.max(0, ...pat.steps.slice(0, pat.length).map((s) => -Math.min(s.micro, ...s.chord.map((c) => c.micro ?? s.micro)) * s.span));
       return units * 240 / project.tempo / pat.division;
     })));
   }

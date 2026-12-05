@@ -20,18 +20,22 @@ import {
 import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
 import {
   CHAIN_MAX,
-  CHORDS,
   MAX_STEPS,
   STEP_SPANS,
-  CONDITION_GROUPS,
   makeStep,
+  stepNotes,
+  clamp,
+  clone,
+  microFromTicks,
+  microLimit,
+  microTicks,
+  microLabel,
   patternTimeline,
   stepLengthLabel,
   noteName,
   trackTitle,
 } from "./model";
 import type {
-  Condition,
   EditorMode,
   Pattern,
   PatternStep,
@@ -43,6 +47,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
+import { ConditionSelect } from "./ConditionSelect";
+import { lengthenSteps } from "./sequence";
+import { StepNotes } from "./StepNotes";
+import { chordName } from "./chords";
 import { LockControls } from "./ParameterLocks";
 import type { TrackPlaybackState } from "./track-playback";
 
@@ -60,8 +68,22 @@ const FOLD_STEPS = 16, FOLD_ROWS = MAX_STEPS / FOLD_STEPS, FOLD_UNITS = 2;
 const STEP_DEFAULTS = makeStep();
 /** A copied step and where it came from. */
 export type StepClip = { step: Step; track: number; index: number };
-/** Microtiming in percent of the step, signed: "+12", "−8". */
-const microText = (micro: number) => `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro) * 100)}`;
+/** Several steps (Strg+C): each relative to the top left marked step, as
+ * the Digitone II pastes held trigs from the destination trig on. */
+export type StepsClip = { cells: { track: number; at: number; step: Step }[] };
+const markKey = (track: number, index: number) => `${track}:${index}`;
+/** A chord on a step in the grid: its symbol ("m7", "/E") or the count of
+ * its further notes ("+3"). */
+const chordBadge = (s: Step) => {
+  const name = chordName(stepNotes(s).map((n) => n.note));
+  return name ? name.replace(/^[A-G]♯?/, "").replace(/\/.*$/, "") || "maj" : `+${stepNotes(s).length - 1}`;
+};
+/** Microtiming in the grid, as Elektron counts it: 1/384 (1/24 of a step),
+ * signed: "+12", "−8"; off that grid in percent of the step. */
+const microText = (micro: number, span: number) => {
+  const ticks = microTicks(micro, span);
+  return Math.abs(ticks - Math.round(ticks)) > 1e-6 ? `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro * span) * 100)}%` : `${micro > 0 ? "+" : "−"}${Math.abs(Math.round(ticks))}`;
+};
 
 type TrackSwitch = "mute" | "solo";
 /** Track indices whose mute or solo is queued with Shift + click. */
@@ -122,6 +144,12 @@ type Props = {
   onStepClipboard: (clip: StepClip) => void;
   /** Replaces a step with a pasted one; undoable. */
   onPasteStep: (track: number, index: number, step: Step) => void;
+  /** Plays one step (all its notes and locks) on its track. */
+  onPreviewStep: (track: number, step: Step) => void;
+  /** Several steps at once, one undo step; `patch` replaces those fields. */
+  onSteps: (edits: { track: number; index: number; patch: Partial<Step> }[]) => void;
+  stepsClipboard: StepsClip | null;
+  onStepsClipboard: (clip: StepsClip) => void;
 };
 export default function Sequencer(p: Props) {
   const { project, track, selectedStep, page } = p,
@@ -138,6 +166,8 @@ export default function Sequencer(p: Props) {
   // track's preview its line; after every render again, as React builds new
   // rows (page, fold, pattern) without them.
   const root = useRef<HTMLElement>(null), playingRef = useRef(p.playing);
+  // The pattern length field: where its current edit started (see LENGTH).
+  const lengthEdit = useRef<{ track: number; pattern: number; length: number; steps: Step[] } | null>(null);
   playingRef.current = p.playing;
   const paintPlayheads = useCallback(() => {
     const element = root.current;
@@ -174,6 +204,11 @@ export default function Sequencer(p: Props) {
       : project.tracks.filter((t) => t.mode === editor);
   const [editorOpen, setEditorOpen] = useState(false);
   const closeEditor = useCallback(() => setEditorOpen(false), []);
+  /** Marked steps (Strg + Klick, Strg + Shift + Klick: range) for copy,
+   * paste, duplicate, clear and micro timing; "track:index". */
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const [markStatus, setMarkStatus] = useState("");
+  useEffect(() => { setMarked(new Set()); setMarkStatus(""); }, [project.activePattern, editor]);
   // "Kopiert" on the copy button for a moment after copying a step.
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -384,6 +419,135 @@ export default function Sequencer(p: Props) {
   const editableSteps = timelines[track];
   const selection = editableSteps.findIndex((s) => s.index === selectedStep);
   const change = (patch: Partial<Step>) => p.onStep(track, selectedStep, patch);
+  /** Micro timing of the selected step is relative to the length it plays
+   * with; a new LENGTH keeps the time (Elektron: micro timing does not
+   * depend on the note length). */
+  const playedSpan = (span: number) => (selectedStep < pattern.length ? Math.min(span, pattern.length - selectedStep) : span);
+  const selectedSpan = playedSpan(step.span);
+  const keepMicro = (span: number): Partial<Step> => {
+    const factor = selectedSpan / playedSpan(span), limit = microLimit(span);
+    const scale = (m: number) => clamp(m * factor, -limit, limit);
+    return { micro: scale(step.micro), chord: step.chord.map((c) => (c.micro === undefined ? c : { ...c, micro: scale(c.micro) })) };
+  };
+  // Marked steps: Strg+C / X / V / D, Entf, Strg+A, Strg+←/→ (micro timing).
+  const stepAt = (t: number, i: number) => project.tracks[t].patterns[project.activePattern].steps[i];
+  /** The length a step plays with (cut at the pattern end): micro timing
+   * is stored relative to it. */
+  const spanOf = (t: number, i: number) => timelines[t].find((e) => e.index === i)?.span ?? stepAt(t, i).span;
+  const plural = (n: number) => `${n} Step${n === 1 ? "" : "s"}`;
+  /** The marked steps, or the selected one. */
+  const markedCells = (): [number, number][] => marked.size
+    ? [...marked].map((k) => k.split(":").map(Number) as [number, number]).filter(([t]) => project.tracks[t]?.mode === "step")
+    : [[track, selectedStep]];
+  const clipOf = (cells: [number, number][]): StepsClip => {
+    const top = Math.min(...cells.map(([t]) => t)), left = Math.min(...cells.map(([, i]) => i));
+    return { cells: cells.map(([t, i]) => ({ track: t - top, at: i - left, step: clone(stepAt(t, i)) })) };
+  };
+  const pasteClip = (clip: StepsClip, anchorTrack: number, anchorIndex: number, verb: string) => {
+    const edits: { track: number; index: number; patch: Partial<Step> }[] = [], placed = new Set<string>();
+    let skipped = 0;
+    for (const cell of clip.cells) {
+      const t = anchorTrack + cell.track, i = anchorIndex + cell.at, target = project.tracks[t];
+      if (!target || target.mode !== "step" || i >= target.patterns[project.activePattern].length) { skipped++; continue; }
+      edits.push({ track: t, index: i, patch: clone(cell.step) });
+      placed.add(markKey(t, i));
+    }
+    if (edits.length) p.onSteps(edits);
+    setMarked(placed);
+    setMarkStatus(`${plural(edits.length)} ${verb}${skipped ? ` · ${skipped} hinter der Pattern-Länge oder ohne Step-Track ausgelassen` : ""}.`);
+  };
+  const markOps = {
+    copy: () => {
+      const cells = markedCells();
+      if (!cells.length) return;
+      p.onStepsClipboard(clipOf(cells));
+      setMarkStatus(`${plural(cells.length)} kopiert. Strg+V fügt ab dem ausgewählten Step ein.`);
+    },
+    clear: (cells = markedCells()) => {
+      const edits = cells.filter(([t, i]) => stepAt(t, i).on).map(([t, i]) => ({ track: t, index: i, patch: { on: false, trigless: false, slide: false } }));
+      if (edits.length) p.onSteps(edits);
+      setMarkStatus(`${plural(edits.length)} gelöscht.`);
+    },
+    cut: () => { const cells = markedCells(); if (!cells.length) return; p.onStepsClipboard(clipOf(cells)); markOps.clear(cells); setMarkStatus(`${plural(cells.length)} ausgeschnitten.`); },
+    paste: () => {
+      if (!p.stepsClipboard) { setMarkStatus("Die Zwischenablage ist leer: zuerst Steps kopieren (Strg+C)."); return; }
+      pasteClip(p.stepsClipboard, track, selectedStep, "eingefügt");
+    },
+    duplicate: () => {
+      const cells = markedCells();
+      if (!cells.length) return;
+      // Directly after the marked steps, past the end of a long last step.
+      const top = Math.min(...cells.map(([t]) => t));
+      const end = Math.max(...cells.map(([t, i]) => i + Math.max(1, Math.ceil(stepAt(t, i).span)) - 1));
+      pasteClip(clipOf(cells), top, end + 1, "dupliziert");
+    },
+    selectAll: () => {
+      const length = pattern.length;
+      setMarked(new Set(timelines[track].filter((e) => e.index < length).map((e) => markKey(track, e.index))));
+      setMarkStatus("");
+    },
+    nudge: (ticks: number, all: boolean) => {
+      const cells: [number, number][] = all ? timelines[track].filter((e) => e.index < pattern.length).map((e) => [track, e.index]) : markedCells();
+      const edits = cells.filter(([t, i]) => stepAt(t, i).on && !stepAt(t, i).trigless).map(([t, i]) => {
+        const s = stepAt(t, i), span = spanOf(t, i);
+        const move = (m: number) => microFromTicks(Math.round(microTicks(m, span)) + ticks, span);
+        return { track: t, index: i, patch: { micro: move(s.micro), chord: s.chord.map((c) => (c.micro === undefined ? c : { ...c, micro: move(c.micro) })) } };
+      });
+      if (!edits.length) { setMarkStatus("Micro timing wirkt nur auf Noten-Trigs."); return; }
+      p.onSteps(edits);
+      const first = edits[0];
+      setMarkStatus(`Micro timing ${edits.length > 1 ? `von ${plural(edits.length)} ` : ""}${ticks > 0 ? "später" : "früher"}${edits.length === 1 ? `: ${microLabel(first.patch.micro, spanOf(first.track, first.index))}` : ""}.`);
+    },
+  };
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
+  const markRef = useRef(markOps);
+  markRef.current = markOps;
+  const markedCount = useRef(0);
+  markedCount.current = marked.size;
+  useEffect(() => {
+    const keydown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (editorRef.current !== "step" || !root.current?.getClientRects().length) return;
+      if (el?.closest?.('input,select,textarea,[contenteditable="true"],[data-piano-roll]') || document.querySelector('[role="dialog"]')) return;
+      const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+      if (mod && !e.altKey && (key === "c" || key === "x") && window.getSelection()?.toString()) return;
+      if (mod && !e.altKey && !e.shiftKey && ["c", "x", "v", "d", "a"].includes(key)) {
+        e.preventDefault();
+        if (e.repeat && key !== "v") return;
+        ({ c: markRef.current.copy, x: markRef.current.cut, v: markRef.current.paste, d: markRef.current.duplicate, a: markRef.current.selectAll } as Record<string, () => void>)[key]();
+        return;
+      }
+      if (mod && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        markRef.current.nudge(e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
+        return;
+      }
+      if (!mod && !e.altKey && (e.key === "Delete" || e.key === "Backspace") && markedCount.current) {
+        e.preventDefault();
+        markRef.current.clear();
+      }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
+  const markBar = (marked.size > 0 || markStatus) && editor === "step" && (
+    <div className="step-marks" role="toolbar" aria-label="Markierte Steps">
+      <strong>{marked.size ? `${plural(marked.size)} markiert` : "Steps"}</strong>
+      <button type="button" className="small-button" disabled={!marked.size} onClick={markOps.copy} title="Kopieren (Strg+C)">Kopieren</button>
+      <button type="button" className="small-button" disabled={!marked.size} onClick={markOps.cut} title="Ausschneiden (Strg+X)">Ausschneiden</button>
+      <button type="button" className="small-button" disabled={!p.stepsClipboard} onClick={markOps.paste} title={`Einfügen ab Track ${track + 1}, Step ${selectedStep + 1} (Strg+V)`}>Einfügen ab {selectedStep + 1}</button>
+      <button type="button" className="small-button" disabled={!marked.size} onClick={markOps.duplicate} title="Dahinter duplizieren (Strg+D)">Duplizieren</button>
+      <button type="button" className="small-button" disabled={!marked.size} onClick={() => markOps.clear()} title="Trigs entfernen (Entf)">Löschen</button>
+      <span className="step-marks-micro" title="Micro timing der markierten Noten-Trigs um 1/384 (Strg+←/→; mit Shift alle Trigs des Tracks)">
+        Micro
+        <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing früher" onClick={() => markOps.nudge(-1, false)}>‹</button>
+        <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing später" onClick={() => markOps.nudge(1, false)}>›</button>
+      </span>
+      {markStatus && <span className="step-marks-status" role="status">{markStatus}</span>}
+      <button type="button" className="small-button" aria-label="Markierung aufheben" onClick={() => { setMarked(new Set()); setMarkStatus(""); }}>×</button>
+    </div>
+  );
   /** One trig of track `ti` in a row showing its steps [first, until),
    * `unit` grid columns per step. */
   const stepButton = (ti: number, entry: PatternStep, first: number, until: number, unit: number) => {
@@ -398,23 +562,23 @@ export default function Sequencer(p: Props) {
       if (ti !== track) p.selectTrack(ti);
       p.setStep(index);
     };
-    const duration = stepLengthLabel(span, pat.division);
+    const duration = s.endless && !s.trigless ? "∞" : stepLengthLabel(span, pat.division);
     const note = s.on && !s.trigless && index < pat.length;
     const dragging = velocityStep?.track === ti && velocityStep.index === index;
     // Microtiming moves note trigs only; lock trigs act on the grid point.
-    const micro = s.on && !s.trigless && !continuation && Math.round(Math.abs(s.micro) * 100) > 0;
-    const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: auswählen · Shift/Rechtsklick: Note & P-Locks`;
+    const micro = s.on && !s.trigless && !continuation && Math.abs(microTicks(s.micro, span)) >= .5;
+    const instructions = `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
     return (
       <button
         key={index}
         style={{
           gridColumn: `${start - first * unit + 1} / span ${end - start}`,
         }}
-        className={`step ${s.on ? "enabled" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        className={`step ${s.on ? "enabled" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
         aria-pressed={s.on}
         title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
-${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${micro ? ` · Micro ${microText(s.micro)} %` : ""}${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
+${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) => n.note)) ?? "Akkord"}: ${stepNotes(s).map((n) => noteName(n.note)).join(" ")}` : noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${micro ? ` · Micro ${microLabel(s.micro, span)} (${Math.round(s.micro * span * 100)} % einer Rasterposition)` : ""}${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
         data-step={index}
         onPointerDown={(e) => {
           painted.current = false;
@@ -440,8 +604,24 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
             painted.current = false;
             return;
           }
+          if (e.ctrlKey || e.metaKey) {
+            const next = new Set(marked);
+            if (e.shiftKey) {
+              // A range: every step between the selected step and this one,
+              // over the step-sequencer tracks in between.
+              for (let t = Math.min(track, ti); t <= Math.max(track, ti); t++) {
+                if (project.tracks[t].mode !== "step") continue;
+                for (const entry of timelines[t]) if (entry.index >= Math.min(selectedStep, index) && entry.index <= Math.max(selectedStep, index)) next.add(markKey(t, entry.index));
+              }
+            } else if (next.has(markKey(ti, index))) next.delete(markKey(ti, index));
+            else next.add(markKey(ti, index));
+            setMarked(next);
+            setMarkStatus("");
+            selectStep();
+            return;
+          }
           selectStep();
-          if (e.ctrlKey) return;
+          if (marked.size) setMarked(new Set());
           if (e.shiftKey) setEditorOpen(true);
           else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
         }}
@@ -458,7 +638,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
           {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
         </>}
         {s.on && !s.trigless && <>
-          <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}</span>
+          <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}{s.chord.length > 0 && <span className="step-chord">{chordBadge(s)}</span>}</span>
           <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
           {hasLock && <i className="step-lock" />}
           {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
@@ -467,8 +647,8 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
           {micro && <>
             {/* From the middle: left early, right late, as far as the shift. */}
             <i className="step-micro" aria-hidden="true"
-              style={{ left: `${50 + Math.min(0, s.micro) * 100}%`, width: `${Math.abs(s.micro) * 100}%` }} />
-            <span className="step-micro-value">{microText(s.micro)}</span>
+              style={{ left: `${50 + Math.min(0, s.micro) * 50}%`, width: `${Math.abs(s.micro) * 50}%` }} />
+            <span className="step-micro-value">{microText(s.micro, span)}</span>
           </>}
         </>}
       </button>
@@ -558,14 +738,15 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
         LENGTH
         <Select
           label="Step length"
-          value={step.span}
-          onChange={(v) => change({ span: +v })}
+          value={step.endless && !step.trigless ? "max" : step.span}
+          onChange={(v) => change({ ...(v === "max" ? { endless: true, span: 1 } : { span: +v, endless: false }), ...keepMicro(v === "max" ? 1 : +v) })}
         >
           {STEP_SPANS.map((span) => (
             <option key={span} value={span}>
               {stepLengthLabel(span, pattern.division)}
             </option>
           ))}
+          <option value="max" disabled={step.trigless}>MAX ∞</option>
         </Select>
       </label>
       <label>
@@ -587,7 +768,8 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
         GATE
         <input
           aria-label="Step gate"
-          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.gate * 100)} %`}
+          disabled={step.endless && !step.trigless}
+          title={step.endless && !step.trigless ? "Bei Länge MAX ∞ hält die Note bis zum nächsten Noten-Trig; Gate wirkt nicht." : `Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.gate * 100)} %`}
           onDoubleClick={() => change({ gate: STEP_DEFAULTS.gate })}
           type="range"
           min=".05"
@@ -596,7 +778,7 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
           value={step.gate}
           onChange={(e) => change({ gate: +e.target.value })}
         />
-        <output>{Math.round(step.gate * 100)}%</output>
+        <output>{step.endless && !step.trigless ? "∞" : `${Math.round(step.gate * 100)}%`}</output>
       </label>
       <label>
         CHANCE
@@ -617,19 +799,16 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
         MICRO
         <input
           aria-label="Step microtiming"
-          title={`Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.micro * 100)} %`}
+          title={`Micro timing wie bei Elektron in 1/384 (1/24 einer Rasterposition, unabhängig von der Länge), bis ±23/384 · ${Math.round(step.micro * selectedSpan * 100)} % einer Rasterposition · Doppelklick: 0`}
           onDoubleClick={() => change({ micro: STEP_DEFAULTS.micro })}
           type="range"
-          min="-.45"
-          max=".45"
-          step=".01"
-          value={step.micro}
-          onChange={(e) => change({ micro: +e.target.value })}
+          min={-23}
+          max={23}
+          step="1"
+          value={clamp(Math.round(microTicks(step.micro, selectedSpan)), -23, 23)}
+          onChange={(e) => change({ micro: microFromTicks(+e.target.value, selectedSpan) })}
         />
-        <output>
-          {step.micro > 0 ? "+" : ""}
-          {Math.round(step.micro * 100)}%
-        </output>
+        <output>{microLabel(step.micro, selectedSpan)}</output>
       </label>
       <label>
         RETRIG
@@ -647,38 +826,17 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
       </label>
       <label>
         CONDITION
-        <Select
-          label="Step condition"
-          value={step.condition}
-          onChange={(v) => change({ condition: v as Condition })}
-        >
-          {CONDITION_GROUPS.map((group) => (
-            <optgroup key={group.label} label={group.label}>
-              {group.options.map(([value, label]) => (
-                <option value={value} key={value}>
-                  {label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </Select>
+        <ConditionSelect label="Step condition" value={step.condition} onChange={(condition) => change({ condition })} />
       </label>
-      <label>
-        CHORD
-        <Select
-          label="Step chord"
-          value={step.chord}
-          onChange={(v) => change({ chord: v as Step["chord"] })}
-        >
-          {Object.keys(CHORDS).map((chord) => (
-            <option key={chord} value={chord}>
-              {chord === "single"
-                ? "Single"
-                : chord[0].toUpperCase() + chord.slice(1)}
-            </option>
-          ))}
-        </Select>
-      </label>
+      <div className="step-notes-open">
+        NOTES
+        <button type="button" className="small-button" disabled={step.trigless}
+          title={step.trigless ? "Lock-Trigs spielen keine Noten" : `${stepNotes(step).map((n) => noteName(n.note)).join(" · ")}
+Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
+          onClick={() => setEditorOpen(true)}>
+          {step.chord.length ? chordName(stepNotes(step).map((n) => n.note)) ?? `${stepNotes(step).length} Noten` : "1 Note"}
+        </button>
+      </div>
       <div className="step-trig-kind" role="group" aria-label="Trig-Art">
         TRIG
         <span>
@@ -941,10 +1099,22 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                 LENGTH
                 <NumberInput
                   aria-label="Pattern length"
+                  title="Beim Verlängern werden die Steps wiederholt (aus 1, 5, 9, 13 von 16 werden bei 32 auch 17, 21, 25, 29)."
                   min={1}
                   max={MAX_STEPS}
                   value={pattern.length}
-                  onChange={(length) => p.onPattern(track, { length })}
+                  onFocus={() => {
+                    lengthEdit.current = { track, pattern: project.activePattern, length: pattern.length, steps: pattern.steps };
+                  }}
+                  onChange={(length) => {
+                    if (project.tracks[track].mode !== "step") { p.onPattern(track, { length }); return; }
+                    // Measured from the length the edit started at, so that
+                    // stepping 16 → 32 with the arrows repeats like typing 32.
+                    const edit = lengthEdit.current;
+                    const base = edit && edit.track === track && edit.pattern === project.activePattern
+                      ? edit : { length: pattern.length, steps: pattern.steps };
+                    p.onPattern(track, { length, steps: lengthenSteps(pattern.steps, base.length, length, base.steps) });
+                  }}
                 />
               </label>
               <Select
@@ -1226,10 +1396,15 @@ ${instructions}` : s.on ? `${noteName(s.note)} · ${duration} · ${Math.round(s.
                       </span>
                     </div>
                     {stepEditor}
+                    {!step.trigless && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
+                      onChange={change}
+                      onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
+                      onPreview={() => p.onPreviewStep(track, step)} />}
                     {lockEditor}
                   </Modal>
                 ) : (
                   <>
+                    {markBar}
                     {stepEditor}
                     {(p.lockMode || Object.keys(step.locks).length > 0) &&
                       lockEditor}

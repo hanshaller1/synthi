@@ -68,11 +68,14 @@ import {
 } from "./components";
 import Instrument from "./Instrument";
 import Sequencer from "./Sequencer";
-import type { StepClip } from "./Sequencer";
+import type { StepClip, StepsClip } from "./Sequencer";
 import { activeChain, makeNote, migrateToSteps, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
-import { SynthEngine, Transport, renderProject } from "./audio";
+import { SynthEngine, Transport, lockedPatch, renderProject } from "./audio";
+import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput } from "./chords";
+import type { ChordInput } from "./chords";
+import { ChordInputControls } from "./ChordInput";
 import { effectiveSwing } from "./swing";
 import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
@@ -83,6 +86,8 @@ import {
   relationSources,
   relationTargets,
   MAX_STEPS,
+  MAX_STEP_NOTES,
+  stepNotes,
   SCALES,
   ENGINES,
   LOCK_PARAMS,
@@ -100,6 +105,7 @@ import {
 import type { EditorMode, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
+import { AudioOutputSetting, applyAudioOutput } from "./AudioOutput";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
 
@@ -219,7 +225,8 @@ export default function App() {
     /** A new project waiting for the answer whether to save the current one. */
     [pendingNew, setPendingNew] = useState<"presets" | "empty" | null>(null),
     [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 }),
-    [latencyMode, setLatencyMode] = useState<LatencyMode>("interactive");
+    [latencyMode, setLatencyMode] = useState<LatencyMode>("interactive"),
+    [audioOutput, setAudioOutput] = useState("");
   const [presetName, setPresetName] = useState("");
   const [redoAvailable, setRedoAvailable] = useState(false);
   const [noteClipboard, setNoteClipboard] = useState<PianoNote[]>([]);
@@ -228,6 +235,7 @@ export default function App() {
   const [stepZoom, setStepZoom] = useState(1);
   const [stepFold, setStepFold] = useState(false);
   const [stepClipboard, setStepClipboard] = useState<StepClip | null>(null);
+  const [stepsClipboard, setStepsClipboard] = useState<StepsClip | null>(null);
   // The rack's track clipboards: a track's sound, or its active pattern.
   const [soundClipboard, setSoundClipboard] = useState<{ patch: Patch; name: string; track: number } | null>(null);
   const [sequenceClipboard, setSequenceClipboard] = useState<CopiedPattern & { track: number; source: number; engine: string } | null>(null);
@@ -237,6 +245,17 @@ export default function App() {
   const closeMigration = useCallback(() => setMigration(null), []);
   const redoRef = useRef<Project[]>([]);
   const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean }>());
+  /** Step recording of a chord: notes played together go onto one step. The
+   * step the first note set stays open while any of them is held (live: for
+   * that step or 80 ms). */
+  const chordCapture = useRef<{ track: number; pattern: number; index: number; held: Set<number>; time: number } | null>(null);
+  /** The keyboard's chord mode (Digitone II KEYBOARD SETUP). */
+  const [chordInput, setChordInput] = useState<ChordInput>(CHORD_INPUT_DEFAULT);
+  const chordInputRef = useRef(chordInput);
+  chordInputRef.current = chordInput;
+  /** Keys held by the player and the notes each plays; notes several keys
+   * share sound until the last of them is released. */
+  const keyChords = useRef(new Map<string, number[]>()), noteHolds = useRef(new Map<string, number>());
   const pendingNotes = useRef(new Map<string, symbol>());
   const playRequest = useRef(0);
   const audioInit = useRef<Promise<SynthEngine> | null>(null);
@@ -252,7 +271,8 @@ export default function App() {
     learnRef = useRef(midiLearn),
     bindingsRef = useRef(bindings),
     externalRef = useRef(externalClock),
-    latencyRef = useRef(latencyMode);
+    latencyRef = useRef(latencyMode),
+    outputRef = useRef(audioOutput);
   const toastTimer = useRef<number | undefined>(undefined),
     undoRef = useRef<Project[]>([]),
     keyboardHeld = useRef(new Map<string, { note: number; track: number }>()),
@@ -405,6 +425,9 @@ export default function App() {
     latchedNotes.current.clear();
     pendingNotes.current.clear();
     keyboardHeld.current.clear();
+    keyChords.current.clear();
+    noteHolds.current.clear();
+    chordCapture.current = null;
     midiHeld.current.clear();
     deferredNotes.current.clear();
     liveVoices.current.clear();
@@ -517,7 +540,10 @@ export default function App() {
         });
         // Resume within the user gesture, and share worklet/sample preparation
         // with simultaneous notes instead of exposing a half-ready engine.
-        await Promise.all([context.resume(), engine.prepare(projectRef.current)]);
+        const output = outputRef.current;
+        const [, , routed] = await Promise.all([context.resume(), engine.prepare(projectRef.current),
+          output ? applyAudioOutput(context, output) : Promise.resolve(true)]);
+        if (!routed) notify("Das gewählte Audio-Ausgabegerät ist nicht verfügbar. Es spielt der System-Standard.");
         engine.update(projectRef.current);
       }
       const engine = engineRef.current!;
@@ -559,6 +585,19 @@ export default function App() {
     closeAudio();
     if (running) await ensureAudio().catch(() => {});
   }, [closeAudio, ensureAudio]);
+  /** The output device can change while the context runs. */
+  const changeOutput = useCallback(async (id: string) => {
+    const previous = outputRef.current;
+    if (id === previous) return;
+    const context = engineRef.current?.context;
+    if (context instanceof AudioContext && context.state !== "closed" && !(await applyAudioOutput(context, id))) {
+      notify("Dieses Audio-Ausgabegerät ist nicht verfügbar. Der bisherige Ausgang bleibt aktiv.");
+      return;
+    }
+    outputRef.current = id;
+    setAudioOutput(id);
+    void writeStored("audioOutput", id).catch(() => {});
+  }, [notify]);
   const play = useCallback(async () => {
     if (previewRef.current && previewRef.current.state !== "stopped") stop();
     const request = ++playRequest.current;
@@ -629,8 +668,19 @@ export default function App() {
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === p.activePattern ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
             const head = playheads.get()[which], entry = stepAtPosition(pat, (head < 0 ? selectedStep : head) % pat.length);
-            changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity });
-            if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
+            const capture = chordCapture.current, now = performance.now();
+            if (capture && capture.track === which && capture.pattern === p.activePattern && capture.held.size > 0
+              && (head < 0 || capture.index === entry.index || now - capture.time < 80)) {
+              // A further note of a chord: onto the step of its first note.
+              capture.held.add(note);
+              const s = pat.steps[capture.index], offset = note - s.note;
+              if (offset !== 0 && !s.chord.some((c) => c.offset === offset) && s.chord.length < MAX_STEP_NOTES - 1)
+                changeStep(which, capture.index, { chord: [...s.chord, { offset }] }, capture.pattern);
+            } else {
+              chordCapture.current = { track: which, pattern: p.activePattern, index: entry.index, held: new Set([note]), time: now };
+              changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity, chord: [] });
+              if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
+            }
           }
         }
       } catch (error) {
@@ -651,6 +701,11 @@ export default function App() {
       force = false,
     ) => {
       const key = `${which}:${note}`;
+      const capture = chordCapture.current;
+      if (capture && capture.track === which) {
+        capture.held.delete(note);
+        if (!capture.held.size) chordCapture.current = null;
+      }
       if (!pendingNotes.current.has(key) && !latchedNotes.current.has(key) && liveVoices.current.get(note) !== which) return;
       if (holdRef.current && !force) {
         latchedNotes.current.set(key, { note, track: which, sendMidi });
@@ -676,6 +731,53 @@ export default function App() {
   };
   const noteOnRef = useRef(noteOn);
   noteOnRef.current = noteOn;
+  /** A key of the keyboard, the computer keys or MIDI: one note, or in a
+   * chord mode the chord it stands for (lowest first, so it is Note 1 when
+   * recorded). */
+  const keyDown = useCallback((key: number, velocity = 0.8, which = trackRef.current, sendMidi = true) => {
+    const id = `${which}:${key}`;
+    if (keyChords.current.has(id)) keyUpRef.current(key, which, sendMidi);
+    const p = projectRef.current, pat = p.tracks[which].patterns[p.activePattern];
+    const notes = [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
+    keyChords.current.set(id, notes);
+    for (const n of notes) {
+      const ref = `${which}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
+      noteHolds.current.set(ref, holds + 1);
+      if (!holds) void noteOnRef.current(n, velocity, which, sendMidi);
+    }
+  }, []);
+  const keyUp = useCallback((key: number, which?: number, sendMidi = true) => {
+    const id = which !== undefined ? `${which}:${key}` : [...keyChords.current.keys()].find((k) => k.endsWith(`:${key}`));
+    const notes = id ? keyChords.current.get(id) : undefined;
+    if (!id || !notes) { noteOff(key, which, sendMidi); return; }
+    const track = Number(id.split(":")[0]);
+    keyChords.current.delete(id);
+    for (const n of notes) {
+      const ref = `${track}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
+      if (holds > 1) { noteHolds.current.set(ref, holds - 1); continue; }
+      noteHolds.current.delete(ref);
+      noteOff(n, track, sendMidi);
+    }
+  }, [noteOff]);
+  const keyUpRef = useRef(keyUp), keyDownRef = useRef(keyDown);
+  keyUpRef.current = keyUp;
+  keyDownRef.current = keyDown;
+  const changeChordInput = (next: ChordInput) => {
+    setChordInput(next);
+    void writeStored("chordInput", next).catch(() => {});
+  };
+  /** Plays a step as the sequencer would: all notes with their own velocity,
+   * length and timing, with the step's locks. */
+  const previewStep = async (which: number, step: Step) => {
+    try {
+      const engine = await ensureAudio();
+      const p = projectRef.current, t = p.tracks[which], pat = t.patterns[p.activePattern];
+      const unit = 240 / p.tempo / pat.division * step.span, patch = lockedPatch(t.patch, step.locks);
+      const notes = stepNotes(step), first = Math.min(...notes.map((n) => n.micro)), at = engine.context.currentTime + 0.03;
+      for (const n of notes)
+        engine.play(which, n.note, n.velocity, patch, at + (n.micro - first) * unit, Math.max(0.02, (step.endless ? 1 : n.gate) * unit));
+    } catch { /* ensureAudio shows the error. */ }
+  };
   const undo = useCallback(() => {
     const p = undoRef.current.pop();
     if (p) {
@@ -710,9 +812,16 @@ export default function App() {
       readStored<Patch[]>("presets"),
       readStored<Binding[]>("midiBindings"),
       readStored<unknown>("audioLatency"),
+      readStored<unknown>("audioOutput"),
+      readStored<unknown>("chordInput"),
     ])
-      .then(([p, presets, mapping, latency]) => {
+      .then(([p, presets, mapping, latency, output, chords]) => {
         if (cancelled) return;
+        if (chords !== undefined) setChordInput(sanitizeChordInput(chords));
+        if (typeof output === "string" && output.length < 512) {
+          outputRef.current = output;
+          setAudioOutput(output);
+        }
         if (LATENCY_MODES.some((mode) => mode.id === latency)) {
           latencyRef.current = latency as LatencyMode;
           setLatencyMode(latency as LatencyMode);
@@ -778,7 +887,7 @@ export default function App() {
       const id = `${ch}:${note}`;
       midiHeld.current.set(id, { track: which, note });
       deferredNotes.current.delete(id);
-      void noteOnRef.current(note, velocity, which, false);
+      keyDownRef.current(note, velocity, which, false);
     };
     midi.onOff = (note, ch) => {
       const id = `${ch}:${note}`,
@@ -786,7 +895,7 @@ export default function App() {
       if (!held) return;
       midiHeld.current.delete(id);
       if (sustainRef.current.has(ch)) deferredNotes.current.set(id, held);
-      else noteOff(note, held.track, false);
+      else keyUpRef.current(note, held.track, false);
     };
     midi.onCC = (cc, value, ch) => {
       if (learnRef.current) {
@@ -847,7 +956,7 @@ export default function App() {
           sustainRef.current.delete(ch);
           for (const [id, note] of deferredNotes.current)
             if (id.startsWith(`${ch}:`)) {
-              noteOff(note.note, note.track, false);
+              keyUpRef.current(note.note, note.track, false);
               deferredNotes.current.delete(id);
             }
         }
@@ -946,20 +1055,20 @@ export default function App() {
         const note = octaveRef.current * 12 + noteIndex,
           which = trackRef.current;
         keyboardHeld.current.set(key, { note, track: which });
-        void noteOnRef.current(note, 0.8, which);
+        keyDownRef.current(note, 0.8, which);
       }
     };
     const keyup = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase(),
         held = keyboardHeld.current.get(key);
       if (held) {
-        noteOff(held.note, held.track);
+        keyUpRef.current(held.note, held.track);
         keyboardHeld.current.delete(key);
       }
     };
     const blur = () => {
       for (const held of keyboardHeld.current.values())
-        noteOff(held.note, held.track);
+        keyUpRef.current(held.note, held.track);
       keyboardHeld.current.clear();
     };
     window.addEventListener("keydown", keydown);
@@ -1928,6 +2037,18 @@ export default function App() {
                 checkpoint();
                 changeStep(which, index, step);
               }}
+              onPreviewStep={(which, step) => void previewStep(which, step)}
+              stepsClipboard={stepsClipboard}
+              onStepsClipboard={setStepsClipboard}
+              onSteps={(edits) => {
+                checkpoint();
+                updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => {
+                  const mine = edits.filter((e) => e.track === i);
+                  if (!mine.length) return t;
+                  return { ...t, patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : { ...pat,
+                    steps: pat.steps.map((s, k) => mine.reduce((step, e) => (e.index === k ? { ...step, ...e.patch } : step), s)) }) };
+                }) }));
+              }}
             />
           )}
           {keyboardVisible && (
@@ -1935,8 +2056,13 @@ export default function App() {
               active={activeNotes}
               hold={hold}
               onHold={toggleHold}
-              onDown={(note) => void noteOn(note)}
-              onUp={noteOff}
+              onDown={(note) => keyDown(note)}
+              onUp={(note) => keyUp(note)}
+              chord={<ChordInputControls value={chordInput} onChange={changeChordInput}
+                scale={project.tracks[track].patterns[project.activePattern].scale}
+                memory={project.tracks[track].patterns[project.activePattern].chordMemory}
+                held={[...activeNotes]}
+                onMemory={(chordMemory) => { checkpoint(); changePattern(track, { chordMemory }); }} />}
               octave={octave}
               setOctave={setOctave}
             />
@@ -2486,6 +2612,7 @@ export default function App() {
               ))}
             </div>
           </div>
+          <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
           <label className="toggle-row">
             <span>
               <strong>On-screen keyboard</strong>
@@ -2580,7 +2707,7 @@ export default function App() {
             </section>
             <section>
               <h3>Sequence & lock</h3>
-              <p>Ein Klick schaltet den Step an oder aus. <kbd>Strg</kbd> + Klick wählt den Step aus.</p>
+              <p>Ein Klick schaltet den Step an oder aus. <kbd>Strg</kbd> + Klick markiert Steps (auch über mehrere Tracks), <kbd>Strg</kbd> + <kbd>Shift</kbd> + Klick einen Bereich ab dem ausgewählten Step. Markierte Steps: <kbd>Strg</kbd> + <kbd>C</kbd> / <kbd>X</kbd> kopieren / ausschneiden, <kbd>Strg</kbd> + <kbd>V</kbd> fügt ab dem ausgewählten Step ein, <kbd>Strg</kbd> + <kbd>D</kbd> dupliziert dahinter, <kbd>Entf</kbd> löscht, <kbd>Strg</kbd> + <kbd>A</kbd> markiert alle Steps des Tracks, <kbd>Strg</kbd> + <kbd>←</kbd>/<kbd>→</kbd> verschiebt das Micro timing um 1/384 (mit <kbd>Shift</kbd> alle Trigs des Tracks).</p>
               <p>Auf einen Step klicken, gedrückt halten und nach links oder rechts ziehen: Alle überstrichenen Steps der Spur werden wie der erste an- bzw. ausgeschaltet.</p>
               <p>
                 <kbd>Shift</kbd> + Klick oder Rechtsklick: Step und Parameter-Locks direkt bearbeiten. Lock-Werte mit dem Maus-Slider oder als Zahl einstellen.

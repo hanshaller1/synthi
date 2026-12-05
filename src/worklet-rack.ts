@@ -124,6 +124,7 @@ export class WorkletRack {
   private sendPolicy:Partial<Record<FxSlot,boolean>>={};
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;}
   setAudible(audible:boolean,at:number){for(const send of Object.values(this.sends))send.setAudible(audible,at);}
+  alignModulation(at:number){this.stages.modulationMode.align(at);}
   constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing){
     this.stages=Object.fromEntries(Object.keys(FX_SLOT_MODES).map(slot=>[slot,new WorkletFxStage(context,slot as FxSlot)])) as Record<FxSlot,WorkletFxStage>;
     this.sink=context.createGain();this.sink.gain.value=0;this.sink.connect(output);

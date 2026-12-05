@@ -4124,3 +4124,52 @@ kbd {
   border-radius: 4px;
   color: #25241f;
 }
+/* Trig condition with its "is" / "is not" choice beside it. */
+.condition-select {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.condition-select .condition-polarity select:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.step-editor > label > input[type="range"]:disabled {
+  opacity: .35;
+}
+/* Studio settings: Audio Out. */
+.output-row {
+  border-top: 0;
+  padding-top: 0;
+  flex-wrap: wrap;
+}
+.output-row > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.output-options {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.output-options .select-wrap {
+  min-width: 180px;
+  max-width: 320px;
+}
+.step-editor > label:has(.condition-select) {
+  flex: 1.9;
+}
+.step-editor .condition-select .select-wrap {
+  max-width: none;
+  min-width: 0;
+}
+.step-editor .condition-select .select-wrap:first-child {
+  flex: 1.4 1 62px;
+}
+.step-editor .condition-select .condition-polarity {
+  flex: 1 1 48px;
+}

@@ -756,6 +756,8 @@ export class EffectRack {
   setModulationReporting(enabled:boolean){this.reporting=enabled;this.worklet?.setReporting(enabled);}
   private lfoClock?:Modulator;
   setLfoClock(clock:Modulator){this.lfoClock=clock;}
+  /** Transport start: BPM-synced modulation effects restart on the beat. */
+  alignModulation(at:number){this.worklet?.alignModulation(at);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;
   private legacyFeed:GainNode;private legacyOut:GainNode;private advancedOut:GainNode;private patch?:Patch;private tempo=118;
   constructor(private context:Context,private feedInput:AudioNode,output:AudioNode,private sharing?:FxSharing){

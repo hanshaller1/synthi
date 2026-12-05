@@ -172,6 +172,7 @@ export function Select({
   onLearn,
   parameterId,
   showModulation = false,
+  disabled,
 }: {
   label: string;
   value: string | number;
@@ -181,6 +182,7 @@ export function Select({
   onLearn?: () => void;
   parameterId?: Param;
   showModulation?: boolean;
+  disabled?: boolean;
 }) {
   const menu = useParameterMenu({ label, target: parameterId, learn: onLearn });
   const meta = showModulation && parameterId ? PARAMETER_REGISTRY[parameterId] : undefined;
@@ -192,6 +194,7 @@ export function Select({
       <select
         aria-label={label}
         value={value}
+        disabled={disabled}
         onChange={(e) => { onChange(e.target.value); e.currentTarget.blur(); }}
         title={menu.hint ? title : undefined}
         onContextMenu={menu.onContextMenu}
@@ -685,9 +688,12 @@ export function Keyboard({
   setOctave,
   hold,
   onHold,
+  chord,
 }: {
   hold: boolean;
   onHold: () => void;
+  /** The chord mode controls (see ChordInput). */
+  chord?: ReactNode;
   active: Set<number>;
   onDown: (note: number) => void;
   onUp: (note: number) => void;
@@ -747,6 +753,7 @@ export function Keyboard({
           </button>
         </div>
         <div className="keyboard-options">
+        {chord}
         <button className={`keyboard-hold small-button ${hold ? "on" : ""}`} aria-pressed={hold} title="Hold: gespielte Noten halten · Erneut drücken zum Loslassen" onClick={onHold}>HOLD</button>
         <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={() => setCompact(!compact)}>{compact ? "100 %" : "50 %"}</button>
         </div>

@@ -457,32 +457,53 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
 /** Trig conditions, Elektron style. `A:B`: plays on pass A of every B
  * passes of the pattern; `1st`: only on the first pass since the pattern
  * started; `pre`: when the most recently evaluated condition of this track
- * was true, `nei`: the same for the neighbour (the track before). `!` negates. */
-export type Condition = "always" | "fill" | "!fill" | "1st" | "!1st" | "pre" | "!pre" | "nei" | "!nei" | `${number}:${number}`;
-const RATIO_CONDITIONS: [Condition, string][] = Array.from({ length: 7 }, (_, i) => i + 2)
-  .flatMap((of) => Array.from({ length: of }, (_, i): [Condition, string] => [`${i + 1}:${of}`, `${i + 1} : ${of}`]));
-/** The conditions as the step and note editors group them. */
-export const CONDITION_GROUPS: { label: string; options: [Condition, string][] }[] = [
-  { label: "Immer / Fill", options: [["always", "Always"], ["fill", "Fill"], ["!fill", "Not fill"]] },
-  { label: "Erster Durchlauf", options: [["1st", "1ST"], ["!1st", "!1ST"]] },
-  { label: "Vorherige Bedingung", options: [["pre", "PRE"], ["!pre", "!PRE"], ["nei", "NEI"], ["!nei", "!NEI"]] },
+ * was true, `nei`: the same for the neighbour (the track before). A leading
+ * `!` negates any of them except `always` ("is not" in the editors). */
+export type BaseCondition = "always" | "fill" | "1st" | "pre" | "nei" | `${number}:${number}`;
+export type Condition = BaseCondition | `!${Exclude<BaseCondition, "always">}`;
+const RATIO_CONDITIONS: [BaseCondition, string][] = Array.from({ length: 7 }, (_, i) => i + 2)
+  .flatMap((of) => Array.from({ length: of }, (_, i): [BaseCondition, string] => [`${i + 1}:${of}`, `${i + 1} : ${of}`]));
+/** The conditions as the step and note editors group them; "is" / "is not"
+ * is chosen beside them. */
+export const CONDITION_GROUPS: { label: string; options: [BaseCondition, string][] }[] = [
+  { label: "Immer / Fill", options: [["always", "Always"], ["fill", "Fill"]] },
+  { label: "Erster Durchlauf", options: [["1st", "1ST"]] },
+  { label: "Vorherige Bedingung", options: [["pre", "PRE"], ["nei", "NEI"]] },
   { label: "Durchlauf A : B", options: RATIO_CONDITIONS },
 ];
-export const CONDITIONS: readonly Condition[] = CONDITION_GROUPS.flatMap((group) => group.options.map(([value]) => value));
-export const isCondition = (value: unknown): value is Condition => CONDITIONS.includes(value as Condition);
-export const conditionLabel = (condition: Condition) =>
-  CONDITION_GROUPS.flatMap((group) => group.options).find(([value]) => value === condition)?.[1] ?? condition;
+const BASE_CONDITIONS: readonly BaseCondition[] = CONDITION_GROUPS.flatMap((group) => group.options.map(([value]) => value));
+export const conditionNegated = (condition: Condition) => condition.startsWith("!");
+export const conditionBase = (condition: Condition) => (conditionNegated(condition) ? condition.slice(1) : condition) as BaseCondition;
+/** A condition from its parts; `always` cannot be negated. */
+export const makeCondition = (base: BaseCondition, negated: boolean): Condition => (negated && base !== "always" ? `!${base}` : base) as Condition;
+export const isCondition = (value: unknown): value is Condition => {
+  if (typeof value !== "string") return false;
+  const negated = value.startsWith("!");
+  const base = negated ? value.slice(1) : value;
+  return BASE_CONDITIONS.includes(base as BaseCondition) && !(negated && base === "always");
+};
+export const conditionLabel = (condition: Condition) => {
+  const base = conditionBase(condition);
+  const label = CONDITION_GROUPS.flatMap((group) => group.options).find(([value]) => value === base)?.[1] ?? base;
+  return conditionNegated(condition) ? `!${label}` : label;
+};
 /** Whether a trig's outcome counts for PRE and NEI: a condition or a chance
  * below 100 %, as on Elektron machines. PRE and NEI trigs only read it. */
 export const conditionEvaluated = (condition: Condition, probability: number) =>
-  !["pre", "!pre", "nei", "!nei"].includes(condition) && (condition !== "always" || probability < 1);
+  !["pre", "nei"].includes(conditionBase(condition)) && (condition !== "always" || probability < 1);
 /** What PRE and NEI read: the last counted outcome of this track and of the
  * track before it, at or before the trig's tick. */
 export type ConditionContext = { previous: boolean; neighbor: boolean };
+/** A further note of a step (the step's own note is Note 1), as in the
+ * NOTE EDIT menu of the Digitone II: its pitch as semitones from Note 1 (a
+ * new Note 1 transposes the chord), and optionally its own velocity, length
+ * (gate) and micro timing; without them it follows the trig. */
+export type ChordNote = { offset: number; velocity?: number; gate?: number; micro?: number };
 export type Step = {
   on: boolean;
   note: number;
-  chord: "single" | "major" | "minor" | "fifth" | "seventh";
+  /** The step's further notes, at most MAX_STEP_NOTES - 1. */
+  chord: ChordNote[];
   velocity: number;
   gate: number;
   span: number;
@@ -497,15 +518,79 @@ export type Step = {
   trigless: boolean;
   /** Trigless only: the locked values glide there over the step. */
   slide: boolean;
+  /** Length ∞ (MAX): the note holds until the next note trig of the pattern
+   * starts, in playback order; the only trig of a pattern holds for a whole
+   * pass. The step itself takes one position; gate does not apply. */
+  endless: boolean;
 };
-export const CHORDS: Record<Step["chord"], number[]> = {
-  single: [0],
-  major: [0, 4, 7],
-  minor: [0, 3, 7],
-  fifth: [0, 7],
-  seventh: [0, 3, 7, 10],
-};
+/** The chord choices of older projects, as further notes. */
+const LEGACY_CHORDS: Record<string, number[]> = { single: [], major: [4, 7], minor: [3, 7], fifth: [7], seventh: [3, 7, 10] };
+/** At most this many notes on one step (Note 1 and 15 more), as many as a
+ * Digitone II MIDI track sends per step; a sound plays up to its voices. */
+export const MAX_STEP_NOTES = 16;
+export const CHORD_MEMORY_SLOTS = 16;
+export type StepNote = { note: number; velocity: number; gate: number; micro: number; root: boolean };
+/** Every note a step plays, Note 1 first, then the further notes in their
+ * order; each with the values it plays with. Notes beyond 0–127 and doubled
+ * pitches are left out. */
+export function stepNotes(s: Step): StepNote[] {
+  const notes: StepNote[] = [{ note: s.note, velocity: s.velocity, gate: s.gate, micro: s.micro, root: true }], seen = new Set([s.note]);
+  for (const c of s.chord) {
+    const note = s.note + c.offset;
+    if (note < 0 || note > 127 || seen.has(note)) continue;
+    seen.add(note);
+    notes.push({ note, velocity: c.velocity ?? s.velocity, gate: c.gate ?? s.gate, micro: c.micro ?? s.micro, root: false });
+  }
+  return notes;
+}
+function sanitizeChord(value: unknown, limit: number): ChordNote[] {
+  if (typeof value === "string") return (LEGACY_CHORDS[value] ?? []).map((offset) => ({ offset }));
+  if (!Array.isArray(value)) return [];
+  const seen = new Set([0]), chord: ChordNote[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || chord.length >= MAX_STEP_NOTES - 1) continue;
+    const offset = Math.round(num(item.offset, -127, 127, 0));
+    if (seen.has(offset)) continue;
+    seen.add(offset);
+    const c: ChordNote = { offset };
+    if (typeof item.velocity === "number" && Number.isFinite(item.velocity)) c.velocity = clamp(item.velocity, .01, 1);
+    if (typeof item.gate === "number" && Number.isFinite(item.gate)) c.gate = clamp(item.gate, .05, 4);
+    if (typeof item.micro === "number" && Number.isFinite(item.micro)) c.micro = clamp(item.micro, -limit, limit);
+    chord.push(c);
+  }
+  return chord;
+}
+/** Chord memory of a pattern: up to 16 chords (MIDI notes, ascending). */
+function sanitizeChordMemory(value: unknown): number[][] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return Array.from({ length: CHORD_MEMORY_SLOTS }, (_, i) => Array.isArray(value[i])
+    ? [...new Set((value[i] as unknown[]).filter((n): n is number => typeof n === "number" && Number.isFinite(n)).map((n) => clamp(Math.round(n), 0, 127)))]
+      .sort((a, b) => a - b).slice(0, MAX_STEP_NOTES)
+    : []);
+}
 export const MAX_STEPS = 128;
+/** Step microtiming as on Elektron machines: in 1/24 of a grid position
+ * (1/384 of a bar of 1/16 steps), up to 23/24 early or late, whatever the
+ * step's length. Stored as a fraction of the step's length (span), so the
+ * editors convert: ticks = micro × span × 24. MICRO_LIMIT: in positions. */
+export const MICRO_TICKS = 24;
+export const MICRO_LIMIT = 23 / MICRO_TICKS;
+export const microTicks = (micro: number, span: number) => micro * span * MICRO_TICKS;
+export const microFromTicks = (ticks: number, span: number) =>
+  clamp(Math.round(ticks), -(MICRO_TICKS - 1), MICRO_TICKS - 1) / (MICRO_TICKS * span);
+/** The stored limit for a step of `span`; older projects allowed ±45 % of
+ * any step, which stays. */
+export const microLimit = (span: number) => Math.max(0.45, MICRO_LIMIT / span);
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+/** "+1/32", "−23/384", "0": the offset as Elektron shows it; values set off
+ * the 1/384 grid (older projects) in percent of a grid position. */
+export function microLabel(micro: number, span = 1) {
+  const ticks = microTicks(micro, span), n = Math.round(ticks);
+  if (Math.abs(ticks - n) > 1e-6) return `${micro > 0 ? "+" : "−"}${Math.round(Math.abs(micro * span) * 100)} %`;
+  if (!n) return "0";
+  const d = gcd(Math.abs(n), 384);
+  return `${n > 0 ? "+" : "−"}${Math.abs(n) / d}/${384 / d}`;
+}
 export const SCALES = {
   major: { label: "Major", intervals: [0, 2, 4, 5, 7, 9, 11] },
   minor: { label: "Natural minor", intervals: [0, 2, 3, 5, 7, 8, 10] },
@@ -547,6 +632,8 @@ export type Pattern = {
   notes: PianoNote[];
   scale: ScaleConfig;
   pianoPlayback?: { start: number; end: number; loop: boolean };
+  /** CHORD MEMORY: chords to play from the keyboard and to put on steps. */
+  chordMemory?: number[][];
   pianoBackup?: { notes: PianoNote[]; steps: Step[]; length: number; division: number; direction: Pattern["direction"]; swingMode?:Pattern["swingMode"];swing?:number;swingResolution?:8|16 };
 };
 export function pianoRange(pattern: Pattern) {
@@ -762,6 +849,31 @@ export function playbackStep(pattern: Pattern, position: number, random = Math.r
       (phase === 0 && (pattern.direction !== "pingpong" || timeline.length === 1)),
   };
 }
+/** How long an ∞ step at `position` holds, in grid positions: until the
+ * next note trig starts in playback order. Trigs that cannot play there are
+ * skipped: chance 0, or a Fill, 1ST or A : B condition (with "is not") that
+ * fails on that pass. A trig with a chance or a PRE / NEI condition may play
+ * and ends the note even if it then stays silent. At most eight passes.
+ * Random order has no known next step: undefined. */
+export function endlessLength(pattern: Pattern, position: number, fill = false): number | undefined {
+  if (pattern.direction === "random") return undefined;
+  const length = pattern.length, pingpong = pattern.direction === "pingpong";
+  const cycleLength = pingpong ? Math.max(1, length * 2 - 2) : length;
+  const timeline = patternTimeline(pattern), owner = new Array<number>(length);
+  for (const entry of timeline) owner.fill(entry.index, entry.index, entry.index + entry.slots);
+  let previous = owner[stepIndex(position, length, pattern.direction)];
+  for (let k = 1; k <= 8 * cycleLength; k++) {
+    const at = position + k, index = owner[stepIndex(at, length, pattern.direction)];
+    // The same trigger rule as playbackStep.
+    const trigger = index !== previous || (at % cycleLength === 0 && (!pingpong || timeline.length === 1));
+    previous = index;
+    const s = pattern.steps[index];
+    if (!trigger || !s.on || s.trigless || s.probability <= 0) continue;
+    const base = conditionBase(s.condition);
+    if (base === "pre" || base === "nei" || shouldTrigger({ ...s, probability: 1 }, Math.floor(at / cycleLength), fill, () => 0)) return k;
+  }
+  return 8 * cycleLength;
+}
 export type Project = {
   version: 2;
   name: string;
@@ -894,7 +1006,7 @@ export const clone = <T>(value: T): T => structuredClone(value);
 export const makeStep = (): Step => ({
   on: false,
   note: 48,
-  chord: "single",
+  chord: [],
   velocity: 0.8,
   gate: 0.65,
   span: 1,
@@ -905,6 +1017,7 @@ export const makeStep = (): Step => ({
   locks: {},
   trigless: false,
   slide: false,
+  endless: false,
 });
 export const makePattern = (): Pattern => ({
   swingMode: "global", swing: 0.12, swingResolution: 16,
@@ -1319,18 +1432,18 @@ export function shouldTrigger(
   context?: ConditionContext,
 ): boolean {
   if (!step.on || random() >= step.probability) return false;
-  switch (step.condition) {
+  const base = conditionBase(step.condition);
+  return conditionNegated(step.condition) !== conditionPasses(base, cycle, fill, context);
+}
+function conditionPasses(base: BaseCondition, cycle: number, fill: boolean, context?: ConditionContext) {
+  switch (base) {
     case "always": return true;
     case "fill": return fill;
-    case "!fill": return !fill;
     case "1st": return cycle === 0;
-    case "!1st": return cycle !== 0;
     case "pre": return context?.previous ?? false;
-    case "!pre": return !(context?.previous ?? false);
     case "nei": return context?.neighbor ?? false;
-    case "!nei": return !(context?.neighbor ?? false);
   }
-  const [a, b] = step.condition.split(":").map(Number);
+  const [a, b] = base.split(":").map(Number);
   return cycle % b === a - 1;
 }
 export function stepIndex(
@@ -1529,12 +1642,12 @@ function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
     s.gate = num(q.gate, 0.05, 4, 0.65);
     s.span = STEP_SPANS.includes(Number(q.span)) ? Number(q.span) : 1;
     s.probability = num(q.probability, 0, 1, 1);
-    s.micro = num(q.micro, -0.45, 0.45, 0);
+    s.micro = num(q.micro, -microLimit(s.span), microLimit(s.span), 0);
     s.retrig = Math.round(num(q.retrig, 1, 8, 1));
     s.trigless = q.trigless === true;
     s.slide = s.trigless && q.slide === true;
-    if (typeof q.chord === "string" && Object.hasOwn(CHORDS, q.chord))
-      s.chord = q.chord as Step["chord"];
+    s.endless = q.endless === true;
+    s.chord = sanitizeChord(q.chord, microLimit(s.span));
     if (isCondition(q.condition)) s.condition = q.condition;
     const stepLocks = migrateLfoLocks(q.locks,legacyLfos);
     if (isRecord(stepLocks))
@@ -1726,6 +1839,8 @@ export function sanitizeProject(value: unknown): Project {
           root: Math.round(num(item.scale.root, 0, 11, 0)),
           name: typeof item.scale.name === "string" && Object.hasOwn(SCALES, item.scale.name) ? item.scale.name as ScaleConfig["name"] : "minor",
         };
+        const memory = sanitizeChordMemory(item.chordMemory);
+        if (memory) pat.chordMemory = memory;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
           pat.pianoPlayback = { start, end: Math.round(num(item.pianoPlayback.end, start + 1, pat.length, pat.length)), loop: item.pianoPlayback.loop !== false };

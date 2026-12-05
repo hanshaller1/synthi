@@ -172,10 +172,10 @@ FX_CONTROLS.fold.push(control("postFilter","Post filter",200,20000,20000,"hz",un
 FX_CONTROLS.crush.push(control("sampleRate","Sample rate",500,48000,48000,"hz",undefined,true),control("jitter","Jitter",0,1,0,"percent"));
 FX_CONTROLS.diode.find(c=>c.key==="tone")!.label="Post tone";
 FX_CONTROLS.diode.push(control("preTone","Pre tone",200,20000,20000,"hz",undefined,true));
-FX_CONTROLS.chorus.push(select("voices","Voices",[2,3,4,5,6].map(value=>({value,label:String(value)})),2),control("baseDelay","Base delay",.003,.05,.02,"time",undefined,true),{...phase(),default:180});
-FX_CONTROLS.flanger.push(control("manual","Manual delay",.0003,.012,.004,"time",undefined,true),select("polarity","Feedback polarity",[{value:1,label:"Positive"},{value:-1,label:"Negative"}],1),phase());
+FX_CONTROLS.chorus.push(select("voices","Voices",[2,3,4,5,6].map(value=>({value,label:String(value)})),2),control("baseDelay","Base delay",.003,.05,.02,"time",undefined,true),{...phase(),default:180},...clock());
+FX_CONTROLS.flanger.push(control("manual","Manual delay",.0003,.012,.004,"time",undefined,true),select("polarity","Feedback polarity",[{value:1,label:"Positive"},{value:-1,label:"Negative"}],1),phase(),...clock());
 FX_CONTROLS.vibrato.push(control("phase","Start phase",0,360,0),control("fade","Fade in",0,8,0,"time"),...clock());
-FX_CONTROLS.phaser.push(depth(),control("feedback","Feedback",-.85,.85,0,"percent"),select("stages","Stages",[2,4,6,8].map(value=>({value,label:String(value)})),4));
+FX_CONTROLS.phaser.push(depth(),control("feedback","Feedback",-.85,.85,0,"percent"),select("stages","Stages",[2,4,6,8].map(value=>({value,label:String(value)})),4),...clock());
 FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.options=[{value:0,label:"Sine"},{value:1,label:"Square"},{value:2,label:"Triangle"},{value:3,label:"Saw"}];
 FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.max=3;
 FX_CONTROLS.tremolo.find(c=>c.key==="shape")!.event=true;

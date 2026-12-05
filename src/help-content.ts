@@ -985,7 +985,7 @@ export const CONTROL_HELP: readonly HelpItem[] = [
 /** What each of the four serial slots does. */
 export const FX_SLOT_HELP: Record<FxSlot, string> = {
   saturationMode: "Saturation verzerrt das Signal über eine Kennlinie und fügt Obertöne hinzu – von warmer Sättigung bis zur Bitreduktion. Danach filtert jede Variante mit ihrem Tiefpass (Tone, Post tone bzw. Post filter), entfernt Gleichanteile unter 15 Hz und gleicht den Pegel mit Output trim aus.",
-  modulationMode: "Modulation bewegt das Signal periodisch mit einem eigenen LFO: Chorus, Flanger und Vibrato über eine modulierte Verzögerung, Phaser über Allpass-Stufen, Tremolo über die Lautstärke. Rate bestimmt das Tempo des LFOs; Vibrato und Tremolo lassen sich mit BPM sync an das Songtempo binden.",
+  modulationMode: "Modulation bewegt das Signal periodisch mit einem eigenen LFO: Chorus, Flanger und Vibrato über eine modulierte Verzögerung, Phaser über Allpass-Stufen, Tremolo über die Lautstärke. Rate bestimmt das Tempo des LFOs; alle fünf lassen sich mit BPM sync an das Songtempo binden. Synchronisiert beginnt die Welle beim Start des Sequencers auf der Eins und bleibt im Takt.",
   delayMode: "Delay wiederholt das Signal nach einer einstellbaren Zeit; Feedback führt die Wiederholungen zurück in die Verzögerung. Jede Variante lässt sich mit BPM sync auf Notenwerte des Songtempos legen. Beat repeat wiederholt stattdessen ein Stück des Eingangs, solange sein Gate offen ist.",
   reverbMode: "Reverb erzeugt aus frühen Reflexionen und einem dichten Nachhall einen Raum, der über Decay abklingt. Jede Variante hat Low cut, High cut und Width für das Hallsignal.",
 };
