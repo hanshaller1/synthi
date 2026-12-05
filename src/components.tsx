@@ -6,7 +6,7 @@ import type { Param } from "./model";
 import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent } from "react";
 import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, clamp, noteName } from "./model";
@@ -707,20 +707,26 @@ export function Keyboard({
       (_, i) => octave * 12 + i,
     ),
     whites = notes.filter((n) => ![1, 3, 6, 8, 10].includes(n % 12)),
-    held = useRef(new Set<number>());
+    held = useRef(new Set<number>()),
+    // The latest callback: the parent passes a new function on every render,
+    // and a render (e.g. the pressed key itself) must not release held notes.
+    onUpRef = useRef(onUp);
+  onUpRef.current = onUp;
+  const releaseAll = useCallback(() => {
+    for (const n of held.current) onUpRef.current(n);
+    held.current.clear();
+  }, []);
   useEffect(() => {
-    const up = () => {
-      for (const n of held.current) onUp(n);
-      held.current.clear();
-    };
-    window.addEventListener("pointerup", up);
-    window.addEventListener("blur", up);
+    window.addEventListener("pointerup", releaseAll);
+    window.addEventListener("blur", releaseAll);
     return () => {
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("blur", up);
-      up();
+      window.removeEventListener("pointerup", releaseAll);
+      window.removeEventListener("blur", releaseAll);
+      releaseAll();
     };
-  }, [onUp, octave, octaveCount]);
+  }, [releaseAll]);
+  // Another octave shows other keys: what was held there is released.
+  useEffect(() => releaseAll, [releaseAll, octave, octaveCount]);
   const down = (note: number) => {
     if (!held.current.has(note)) {
       held.current.add(note);
