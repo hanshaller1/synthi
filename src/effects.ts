@@ -759,7 +759,9 @@ export class EffectRack {
   alignModulation(at:number){this.worklet?.alignModulation(at);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;
   private legacyFeed:GainNode;private legacyOut:GainNode;private advancedOut:GainNode;private patch?:Patch;private tempo=118;
-  constructor(private context:Context,private feedInput:AudioNode,output:AudioNode,private sharing?:FxSharing){
+  /** `targets`: AudioParams outside the rack that FX routes drive (the
+   * track's send gains, see WorkletRack). */
+  constructor(private context:Context,private feedInput:AudioNode,output:AudioNode,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[]){
     this.legacyFeed=context.createGain();this.legacyOut=context.createGain();this.advancedOut=context.createGain();this.advancedOut.gain.value=0;
     feedInput.connect(this.legacyFeed);this.legacyOut.connect(output);this.advancedOut.connect(output);this.legacy=new LegacyEffectRack(context,this.legacyFeed,this.legacyOut,sharing);
   }
@@ -767,7 +769,7 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
+    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
       for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){

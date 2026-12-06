@@ -295,13 +295,26 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .master-space .master-section-title { min-height: 32px; gap: 5px; }
 .studio-viewport .master-grid .master-space .master-section-title h3 { font-size: 13px; }
 
-.studio-viewport .master-grid .master-space svg.space-echo-art,
-.studio-viewport .master-grid .master-space svg.space-hall-art { margin: 8px 0; padding: 7px; background: var(--surface-low); border: 1px solid var(--panel-line); border-radius: 4px; }
-/* As tall as the other Master FX graphics (100 px). In a short window echo
- * and hall share what the column leaves besides its ~380 px of titles and
- * knobs, down to 56 px each, instead of making the column scroll. */
-.studio-viewport .master-grid > .master-space:not(.master-output) { container-type: size; }
-.studio-viewport .master-grid .master-space:not(.master-output) svg:is(.space-echo-art, .space-hall-art) { height: clamp(56px, calc(50cqh - 190px), 100px); min-height: 0; flex: 0 0 auto; }
+/* Space: the mix's send effects, Delay and Reverb, one tab each. A tab's
+ * dot lights while its effect is on. */
+.studio-viewport .master-grid .space-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid var(--panel-line); border-radius: 4px; background: var(--surface-low); }
+.studio-viewport .master-grid .space-tab { height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 3px; color: var(--muted); font: 10px var(--mono); letter-spacing: .6px; text-transform: uppercase; }
+.studio-viewport .master-grid .space-tab:hover { color: var(--text); }
+.studio-viewport .master-grid .space-tab.active { color: var(--accent); background: #e5ac8615; box-shadow: inset 0 0 0 1px #9a7957; }
+.studio-viewport .master-grid .space-tab > i { width: 6px; height: 6px; border-radius: 50%; background: #50544e; }
+.studio-viewport .master-grid .space-tab.on > i { background: var(--accent); box-shadow: 0 0 5px var(--accent); }
+.studio-viewport .master-grid .master-space > .space-send { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; }
+.studio-viewport .master-grid .space-send .master-section-title { flex-wrap: nowrap; }
+.studio-viewport .master-grid .space-send .master-section-title .select-wrap { flex: 1; min-width: 0; }
+/* The graphic is as tall as the other Master FX graphics (100 px) where the
+ * column has room; with many controls it gives way instead of scrolling. */
+.studio-viewport .master-grid .space-send .fx-preview { flex: 1 1 0; min-height: 20px; max-height: 100px; margin: 0; display: flex; }
+.studio-viewport .master-grid .space-send .fx-preview figcaption { display: none; }
+.studio-viewport .master-grid .space-send .fx-art { flex: 1; height: auto; min-height: 0; width: 100%; }
+.studio-viewport .master-grid .space-send .fx-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.studio-viewport .master-grid .space-send.off :is(.fx-preview, .fx-options, .master-knobs) { opacity: .5; }
+/* Up to eleven controls (Multi-tap): smaller knobs in tighter rows. */
+.studio-viewport .master-grid .space-send .master-knobs { --studio-knob-size: 40px; gap: 4px 5px; padding: 0; }
 /* Controls sit right under their graphs; the live displays take the rest. */
 /* The displays only take the room the controls leave; in a short window
  * they step aside instead of making the column scroll. */

@@ -876,6 +876,8 @@ export const AMP_HELP: readonly HelpSection[] = [
     { name: "Pan", text: "Stereoposition von links bis rechts." },
     { name: "Transpose", text: "Transponiert den ganzen Track in Halbtönen." },
     { name: "Spread", text: "Voice Pan Spread: verteilt gleichzeitig gehaltene Noten im Stereobild – die erste bleibt in der Mitte, weitere wechseln nach links und rechts. Ein Akkord wird breit, jede einzelne Note bleibt schlank; eine einzelne Melodielinie bleibt in der Mitte. Unison Width verteilt dagegen die Layer derselben Note. Im Monophonic-Modus wirkt Spread nicht. Wird beim Anschlag übernommen." },
+    { name: "Delay send", text: "Schickt den Track in das gemeinsame Delay der Summe (Master FX · Space · Delay): nach Track-Effekten, Fader, Mute/Solo, Ducking und Pan. Mehrere Tracks teilen sich so ein Delay; das eigene Delay der Track Effects bleibt davon unabhängig. Hörbar nur, solange das Space-Delay eingeschaltet ist. Modulierbar und als Parameter-Lock pro Step speicherbar; Würfel und Zurücksetzen lassen die Sends unverändert.", detail: "0–100 %" },
+    { name: "Reverb send", text: "Wie Delay send, in den gemeinsamen Reverb der Summe (Master FX · Space · Reverb).", detail: "0–100 %" },
   ] },
   { title: "Hinweise", items: [
     { name: "Stimmenmodus", text: "Im Synthesizer-Kopf: Polyphonic spielt mehrere Noten, Paraphonic teilt Filter und Amp, Monophonic spielt eine Note mit Glide und Legato." },
@@ -1251,19 +1253,19 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Live", text: LIVE },
     ] },
   ] },
-  masterSpace: { title: "Space", lead: "Echo und Hall für die ganze Summe, nacheinander nach der Stereobreite: erst das Ping-pong-Echo, dann der Hall. Beide schalten getrennt; Mono-Bass in der Output-Spalte legt auch ihren Bass in die Mitte.", sections: [
-    { title: "Ping-pong echo", items: [
-      { name: "ON / BYPASS", text: BYPASS },
-      { name: "Time", text: "Abstand der Wiederholungen.", detail: "40 ms – 1,5 s" },
-      { name: "Feedback", text: "Wie viel jeder Wiederholung zurück ins Echo geht: mehr Feedback, mehr Wiederholungen.", detail: "0–85 %" },
-      { name: "Mix", text: "Pegel des Echos zum trockenen Signal.", detail: "0–100 %" },
-      { name: "Grafik", text: "Wiederholungen über zwei Sekunden: Die gestrichelte Linie am Anfang ist das Original, jede Linie danach eine Wiederholung – nach oben links, nach unten rechts, Abstand nach Time, Höhe nach Feedback. Wiederholungen unter 2 % fehlen. Folgt den Reglern sofort, auch ohne laufendes Audio, und wird blass, wenn das Echo aus ist." },
+  masterSpace: { title: "Space", lead: "Die Send-Effekte der Summe: ein gemeinsames Delay und ein gemeinsamer Reverb, gespeist von den Reglern Delay send und Reverb send im Amplifier jedes Tracks. So laufen mehrere Tracks durch denselben Raum, andere Tracks behalten ihr eigenes Delay oder ihren eigenen Reverb in den Track Effects. Beide Effekte arbeiten parallel; ihre Returns kommen nach der Stereobreite zur Summe, vor Mono-Bass, Master-Pegel und Limiter. Das trockene Signal läuft unverändert weiter.", sections: [
+    { title: "Register Delay und Reverb", items: [
+      { name: "Register", text: "Je ein Register für Delay und Reverb. Der Punkt im Register leuchtet, solange der Effekt eingeschaltet ist." },
+      { name: "Variante", text: "Dieselben Varianten wie in den Track Effects: Delay Digital, Tape, Ping-pong, Multi-tap, Dub und Beat repeat; Reverb Room, Hall, Plate, Spring und Gated. Jede Variante behält ihre eigenen Einstellungen." },
+      { name: "ON / BYPASS", text: `Schaltet den Effekt samt Ausklang sofort ab; die Sends der Tracks bleiben eingestellt. ${BYPASS}` },
+      { name: "Regler", text: "Dieselben Regler und Wertebereiche wie bei Delay und Reverb der Track Effects (siehe deren Hilfe), auch BPM-Sync im Projekttempo." },
+      { name: "Return", text: "Steht dort, wo die Track Effects Mix zeigen: der Pegel, mit dem der Effekt zur Summe kommt. Der Effekt selbst rechnet nur nass, damit kein trockenes Signal doppelt ankommt.", detail: "0–100 %" },
+      { name: "Beat repeat", text: "Als Send-Effekt nur hörbar, solange Repeat an ist: dann wiederholt er das Stück des Send-Signals vor dem Einschalten zusätzlich zum weiterlaufenden Mix." },
+      { name: "Grafik", text: "Dieselbe schematische Vorschau wie in den Track Effects. In niedrigen Fenstern wird sie kleiner, damit alle Regler ohne Scrollen Platz haben." },
     ] },
-    { title: "Wide hall", items: [
-      { name: "ON / BYPASS", text: BYPASS },
-      { name: "Decay", text: "Ausklingzeit des Stereo-Halls.", detail: "0,2–5 s" },
-      { name: "Mix", text: "Pegel des Halls zum trockenen Signal.", detail: "0–100 %" },
-      { name: "Grafik", text: "Ausklang über fünf Sekunden: Hüllkurve der Impulsantwort mit rund 29 ms Einschwingen, danach exponentiell fallend bis zum Ende der Decay-Zeit; die Füllung deutet das Rauschen des Halls an. Folgt den Reglern sofort, auch ohne laufendes Audio, und wird blass, wenn der Hall aus ist." },
+    { title: "Hinweise", items: [
+      { name: "Ältere Projekte", text: "Vor den Sends lagen Echo und Hall als Insert auf der ganzen Summe. War einer davon eingeschaltet, schicken beim Laden alle Tracks voll hinein, und sein früherer Mix wird zum Return. Das bleibt nah am alten Klang, ist aber nicht identisch: Die Effekte hören jetzt die Tracks vor Drive, EQ und Kompressor und das trockene Signal wird nicht mehr abgesenkt. Ein ausgeschalteter Effekt startet mit Return 100 % und ohne Sends." },
+      { name: "Ohne AudioWorklet", text: "Die Send-Effekte brauchen AudioWorklet; ohne bleiben sie stumm." },
     ] },
   ] },
   masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: Mono-Bass bündelt die Tiefen, danach folgt der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [

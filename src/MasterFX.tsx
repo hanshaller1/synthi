@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { CSSProperties } from "react";
 import {
   Flame,
@@ -9,52 +10,99 @@ import {
 } from "lucide-react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
 import { MasterHelp } from "./HelpDialog";
-import { HEAT_MODES, makeMasterFx, trackTitle } from "./model";
+import { FX_OPTIONS, HEAT_MODES, makeMasterFx, spacePatch, trackTitle } from "./model";
 import type { MasterFx, Track } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
+import type { SpaceSlot } from "./master-audio";
+import { fxValues } from "./fx-spec";
+import type { FxControl } from "./fx-spec";
+import { fxControlFormat, visibleFxControls } from "./fx-format";
+import { EffectVisual } from "./FxRack";
+import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
 
-/** Seconds the echo and hall graphics show: the longest echo time and the
- * longest hall decay fit. */
-const ECHO_SPAN = 2, HALL_SPAN = 5;
-/** The ping-pong echo's repeats within ECHO_SPAN: the n-th sounds n delay
- * times after the input with feedback^(n-1), alternately left and right. */
-function echoTaps(time: number, feedback: number) {
-  const taps: { x: number; level: number; left: boolean }[] = [];
-  for (let n = 1; n * time <= ECHO_SPAN && feedback ** (n - 1) >= 0.02; n++)
-    taps.push({ x: (n * time / ECHO_SPAN) * 600, level: feedback ** (n - 1), left: n % 2 === 1 });
-  return taps;
-}
-/** The hall's impulse response as the convolution reverb builds it (see
- * impulse() in effects.ts): a 29 ms fade-in, then exp(-4 t / decay) until the
- * decay time. Fixed pseudo-random heights give it the texture of noise. */
-function hallResponse(decay: number) {
-  const envelope = (t: number) => Math.min(1, t * 35) * Math.exp((-4 * t) / decay);
-  const x = (t: number) => (t / HALL_SPAN) * 600, steps = Math.max(2, Math.round(x(decay) / 3));
-  let noise = "", top = "", bottom = "";
-  for (let i = 0; i <= steps; i++) {
-    const t = (decay * i) / steps, e = envelope(t) * 50, grain = 0.35 + 0.65 * ((Math.sin((i + 1) * 12.9898) * 43758.5453) % 1 + 1) % 1;
-    noise += `M${x(t).toFixed(1)} ${(60 - e * grain).toFixed(1)}V${(60 + e * grain).toFixed(1)}`;
-    top += `${i ? "L" : "M"}${x(t).toFixed(1)} ${(60 - e).toFixed(1)}`;
-    bottom += `${i ? "L" : "M"}${x(t).toFixed(1)} ${(60 + e).toFixed(1)}`;
-  }
-  return { noise, outline: `${top}V60${bottom}V60` };
+const SPACE_TITLES: Record<SpaceSlot, string> = { delayMode: "Delay", reverbMode: "Reverb" };
+const SPACE_SWITCHES = { delayMode: "delayEnabled", reverbMode: "reverbEnabled" } as const;
+/** The controls of a send effect of the mix: those of a track's delay or
+ * reverb slot (FX_CONTROLS) for its variant, with Mix as the return level.
+ * Params (time, feedback, decay …) are fields of MasterFx with the patch's
+ * names, the other controls are in `spaceSettings`. */
+function SpaceControls({ p, slot, tempo, change }: {
+  p: MasterFx;
+  slot: SpaceSlot;
+  tempo: number;
+  change: (v: Partial<MasterFx>) => void;
+}) {
+  const mode = p[slot], values = fxValues(spacePatch(p), mode);
+  const controls = visibleFxControls(mode, values);
+  const defaults = makeMasterFx();
+  const set = (c: FxControl, v: number) => change(c.param
+    ? { [c.param]: v } as Partial<MasterFx>
+    : { spaceSettings: { ...p.spaceSettings, [mode]: { ...p.spaceSettings[mode], [c.key]: v } } });
+  const label = (c: FxControl) => c.key === "mix" ? "Return" : c.label;
+  const choices = controls.filter((c) => c.options || c.button), knobs = controls.filter((c) => !c.options && !c.button);
+  return <>
+    <EffectVisual mode={mode} values={{ ...values, __tempo: tempo }} />
+    {choices.length > 0 && <div className="fx-options">{choices.map((c) => c.button ? (
+      <div className="fx-choice fx-toggle" key={c.key}>
+        <span>{c.label}</span>
+        <button type="button" className={`small-button ${values[c.key] >= 0.5 ? "on" : ""}`} aria-pressed={values[c.key] >= 0.5}
+          aria-label={`${SPACE_TITLES[slot]} ${c.label}`} onClick={() => set(c, values[c.key] >= 0.5 ? 0 : 1)}>
+          <Power size={11} aria-hidden="true" /> {values[c.key] >= 0.5 ? "ON" : "OFF"}
+        </button>
+      </div>
+    ) : (
+      <label className="fx-choice" key={c.key}>
+        <span>{c.label}</span>
+        <Select label={`${SPACE_TITLES[slot]} ${c.label}`} value={values[c.key]} onChange={(v) => set(c, +v)}>
+          {c.options!.map((o) => {
+            const unsupported = slot === "delayMode" && ["division", "rightDivision"].includes(c.key)
+              && !delayDivisionSupported(mode, values, tempo, c.key, o.value);
+            return <option key={o.value} value={o.value} disabled={unsupported}>
+              {o.label}{unsupported ? ` · Limit ${FX_DELAY_LIMIT_SECONDS}s` : ""}
+            </option>;
+          })}
+        </Select>
+      </label>
+    ))}</div>}
+    <div className="master-knobs master-knobs-four">
+      {knobs.map((c) => (
+        <Knob
+          modulation={false}
+          key={c.key}
+          label={label(c)}
+          value={values[c.key]}
+          min={c.min}
+          max={c.max}
+          log={c.log}
+          step={c.step}
+          defaultValue={c.param ? defaults[c.param as keyof MasterFx] as number : c.default}
+          format={fxControlFormat(mode, c)}
+          onChange={(v) => set(c, v)}
+        />
+      ))}
+    </div>
+  </>;
 }
 export default function MasterFX({
   value: p,
   onChange,
   engine,
   tracks,
+  tempo,
 }: {
   value: MasterFx;
   onChange: (value: MasterFx) => void;
+  /** The project tempo, for the synced delay times. */
+  tempo: number;
   /** The tracks a sidechain can listen to. */
   tracks: readonly Pick<Track, "label" | "name">[];
   /** Present while audio runs; the live displays read the master chain. */
   engine?: SynthEngine;
 }) {
   const taps = useMasterTaps(engine);
+  const [spaceTab, setSpaceTab] = useState<SpaceSlot>("delayMode");
   const change = (v: Partial<MasterFx>) => onChange({ ...p, ...v });
   const toggle = (
     key:
@@ -339,60 +387,29 @@ export default function MasterFX({
               <StereoDynamics taps={taps} />
             </MasterScope>
         </section>
-        <section className="module master-module master-space">
+        <section className="module master-module master-space master-sends">
           <div className="module-title">
             <h3><Waves size={12} aria-hidden="true" /> Space</h3>
             <div className="module-actions"><MasterHelp panel="masterSpace" /></div>
           </div>
-            <section>
+            <div className="space-tabs" role="tablist" aria-label="Send-Effekte der Summe">
+              {(["delayMode", "reverbMode"] as const).map((slot) => (
+                <button key={slot} type="button" role="tab" id={`space-tab-${slot}`} aria-controls="space-panel"
+                  aria-selected={spaceTab === slot} className={`space-tab ${spaceTab === slot ? "active" : ""} ${p[SPACE_SWITCHES[slot]] ? "on" : ""}`}
+                  title={`${SPACE_TITLES[slot]}: ${p[SPACE_SWITCHES[slot]] ? "ON" : "BYPASS"}`} onClick={() => setSpaceTab(slot)}>
+                  <i aria-hidden="true" />{SPACE_TITLES[slot]}
+                </button>
+              ))}
+            </div>
+            <section className={`space-send ${p[SPACE_SWITCHES[spaceTab]] ? "" : "off"}`} id="space-panel" role="tabpanel" aria-labelledby={`space-tab-${spaceTab}`}>
               <div className="master-section-title">
-                <h3>Ping-pong echo</h3>
-                {toggle("delayEnabled", "Ping-pong echo")}
+                <Select label={`${SPACE_TITLES[spaceTab]}-Variante`} value={p[spaceTab]}
+                  onChange={(v) => change({ [spaceTab]: v } as Partial<MasterFx>)}>
+                  {FX_OPTIONS[spaceTab].map((o) => <option key={o.id} value={o.id} title={o.description}>{o.label}</option>)}
+                </Select>
+                {toggle(SPACE_SWITCHES[spaceTab], SPACE_TITLES[spaceTab])}
               </div>
-              <svg
-                className={`space-echo-art ${p.delayEnabled ? "" : "off"}`}
-                viewBox="0 0 600 120"
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={`Ping-pong-Echo über ${ECHO_SPAN} s: Wiederholungen alle ${formatTime(p.delayTime)}, Feedback ${percent(p.feedback)}, oben links, unten rechts`}
-              >
-                <path className="fx-grid" d="M0 60H600M150 0V120M300 0V120M450 0V120" />
-                <path className="space-dry" d="M2 10V110" />
-                {echoTaps(p.delayTime, p.feedback).map(({ x, level, left }, i) => (
-                  <path key={i} className="space-tap" d={`M${x.toFixed(1)} 60V${(left ? 60 - level * 50 : 60 + level * 50).toFixed(1)}`} />
-                ))}
-              </svg>
-              <div className="master-knobs">
-                {knob("delayTime", "Time", 0.04, 1.5, formatTime, true)}
-                {knob("feedback", "Feedback", 0, 0.85)}
-                {knob("delay", "Mix", 0, 1)}
-              </div>
-            </section>
-            <section>
-              <div className="master-section-title">
-                <h3>Wide hall</h3>
-                {toggle("reverbEnabled", "Wide hall")}
-              </div>
-              <svg
-                className={`space-hall-art ${p.reverbEnabled ? "" : "off"}`}
-                viewBox="0 0 600 120"
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={`Hall-Ausklang über ${HALL_SPAN} s: Decay ${formatTime(p.reverbSize)}`}
-              >
-                <path className="fx-grid" d="M0 60H600M120 0V120M240 0V120M360 0V120M480 0V120" />
-                {(() => {
-                  const hall = hallResponse(p.reverbSize);
-                  return <>
-                    <path className="space-noise" d={hall.noise} />
-                    <path d={hall.outline} />
-                  </>;
-                })()}
-              </svg>
-              <div className="master-knobs" style={{ "--knobs": 2 } as CSSProperties}>
-                {knob("reverbSize", "Decay", 0.2, 5, formatTime, true)}
-                {knob("reverb", "Mix", 0, 1)}
-              </div>
+              <SpaceControls p={p} slot={spaceTab} tempo={tempo} change={change} />
             </section>
         </section>
         <section className="module master-module master-space master-output">
@@ -419,7 +436,7 @@ export default function MasterFX({
                 {toggle("limiterEnabled", "Limiter")}
               </div>
               <p className="master-description">
-                True-Peak-Limiter mit eigenem Schalter, unabhängig von BYPASS ALL.
+                True-Peak-Limiter; BYPASS ALL lässt ihn aktiv.
               </p>
               <div className="master-knobs">
                 {knob("limiterGain", "Gain", 0, 12, db)}
@@ -438,7 +455,7 @@ export default function MasterFX({
         </section>
       </div>
       <footer className="master-chain">
-        DRIVE → EQ → COMPRESSOR → STEREO → DELAY → REVERB → MONO BASS → MASTER → LIMITER
+        DRIVE → EQ → COMPRESSOR → STEREO → + DELAY / REVERB (SENDS) → MONO BASS → MASTER → LIMITER
       </footer>
     </section>
   );

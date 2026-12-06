@@ -791,21 +791,6 @@
   margin: 15px 0;
   width: 100%;
 }
-/* Echo repeats and hall response follow Time, Feedback and Decay. */
-.master-editor .space-echo-art path.space-tap {
-  stroke-width: 3;
-}
-.master-editor .space-echo-art path.space-dry {
-  opacity: 0.35;
-  stroke-dasharray: 3 3;
-}
-.master-editor .space-hall-art path.space-noise {
-  stroke-width: 1;
-  opacity: 0.45;
-}
-.master-editor :is(.space-echo-art, .space-hall-art).off {
-  opacity: 0.4;
-}
 /* Live displays under the controls of each Master FX stage. */
 .master-scope {
   display: flex;

@@ -13,7 +13,7 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
   constructor(options){
     super();this.slot=options.processorOptions.slot;this.structure='';this.valueSets={};this.arrays={};this.parameterNames={};
     for(const mode of phaseFxModes[this.slot]){this.valueSets[mode]={};this.arrays[mode]=[];this.parameterNames[mode]=phaseFxControls[mode].map(key=>'fx.'+this.slot+'.'+mode+'.'+key);}
-    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;this.quiet=0;
+    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=options.processorOptions.wet?1:0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;this.quiet=0;
     this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}else if(data.type==='telemetry'){this.reporting=data.enabled;this.telemetry=0;}else if(data.type==='align'){this.alignAt=data.at;}};
   }
   read(mode,i){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode];for(let k=0;k<keys.length;k++){const key=keys[k],a=arrays[k],target=a[a.length===1?0:i];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*Math.min(1,1/(sampleRate*.004));}return v;}
@@ -87,7 +87,10 @@ export class WorkletFxStage {
   readonly input:AudioWorkletNode;readonly output:AudioWorkletNode;
   reading?:{mode:string;previousMode?:string;transition:number;values:Record<string,number>;phase:number;age:number;gate:number;time:number;bypass:number;tempo:number;sampleRate:number};
   private reporting=false;
-  constructor(private context:AudioContext|OfflineAudioContext,readonly slot:FxSlot){this.input=this.output=new AudioWorkletNode(context,`phase-track-effect-${slot}`,{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{slot,telemetry:false}});this.input.port.onmessage=({data})=>{if(this.reporting)this.reading=data;};}
+  /** `wet`: the stage only ever plays its effect (Mix 100 %, never bypassed),
+   * as a send instance does. Its mix then starts at 100 % instead of fading
+   * in from the input, which would pass the dry send signal for a moment. */
+  constructor(private context:AudioContext|OfflineAudioContext,readonly slot:FxSlot,wet=false){this.input=this.output=new AudioWorkletNode(context,`phase-track-effect-${slot}`,{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{slot,telemetry:false,wet}});this.input.port.onmessage=({data})=>{if(this.reporting)this.reading=data;};}
   setReporting(enabled:boolean){if(this.reporting===enabled)return;this.reporting=enabled;this.reading=undefined;this.input.port.postMessage({type:"telemetry",enabled});}
   private live=new Map<string,number>();
   /** Sequencer steps (`live` false) queue their values. A live edit replaces

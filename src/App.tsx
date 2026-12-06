@@ -2009,6 +2009,7 @@ export default function App() {
               engine={audioReady ? engineRef.current ?? undefined : undefined}
               value={project.masterFx}
               tracks={project.tracks}
+              tempo={project.tempo}
               onChange={(masterFx) =>
                 updateProject((p) => ({ ...p, masterFx }))
               }

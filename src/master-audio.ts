@@ -1,7 +1,19 @@
-import { EffectRack } from "./effects";
-import { clamp, makePatch } from "./model";
+import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
+import { WorkletFxStage } from "./fx-worklet";
+import { clamp, spacePatch } from "./model";
 import type { MasterFx, Patch } from "./model";
 type Context = AudioContext | OfflineAudioContext;
+/** The send effects of the mix (Space). */
+export const SPACE_SLOTS = ["delayMode", "reverbMode"] as const;
+export type SpaceSlot = (typeof SPACE_SLOTS)[number];
+/** The patch a return's stage plays: its slot on and every variant's Mix at
+ * 100 %, so the stage outputs only the effect; the return level follows it. */
+function returnPatch(space: Patch, slot: SpaceSlot): Patch {
+  const fxSettings = { ...space.fxSettings };
+  for (const mode of FX_SLOT_MODES[slot])
+    if (FX_CONTROLS[mode].some((c) => c.key === "mix" && !c.param)) fxSettings[mode] = { ...fxSettings[mode], mix: 1 };
+  return { ...space, fxEnabled: { ...space.fxEnabled, [slot]: true }, delay: 1, reverb: 1, fxSettings };
+}
 export const EQ_FREQUENCIES = {
   2: [150, 4000],
   3: [120, 1000, 8000],
@@ -70,8 +82,14 @@ export class MasterProcessor {
   private bassHigh: BiquadFilterNode[];
   private bassSum: GainNode;
   private bassLow: BiquadFilterNode[];
-  private space: EffectRack;
-  private spacePatch: Patch;
+  /** Send buses of the tracks into the mix's delay and reverb, see
+   * SynthEngine. They feed `returns`: feed gate -> effect stage (from
+   * upgrade()) -> return level, summed with the mix into the mono bass. */
+  readonly sends: Record<SpaceSlot, GainNode>;
+  private returns: Record<SpaceSlot, { feed: GainNode; level: GainNode; stage?: WorkletFxStage }>;
+  private levels = new Map<AudioParam, number>();
+  private immediate = false;
+  private tempo = 118;
   private curveKey = "";
   /** Where the Master FX displays listen, in signal order. */
   readonly points: { drive: AudioNode; eq: AudioNode; stereo: AudioNode; compressor: { readonly reduction: number } };
@@ -151,8 +169,6 @@ export class MasterProcessor {
     this.matrix[1].connect(merge, 0, 0);
     this.matrix[2].connect(merge, 0, 1);
     this.matrix[3].connect(merge, 0, 1);
-    const spaceInput = gain();
-    merge.connect(spaceInput);
     const processor = this;
     this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: {
       get reduction() { return processor.vcaActive ? processor.detectorReduction : processor.compressor.reduction; },
@@ -184,41 +200,56 @@ export class MasterProcessor {
     this.bassHigh[0].connect(this.bassHigh[1]).connect(this.monoWet);
     this.bassSum.connect(this.bassLow[0]).connect(this.bassLow[1]).connect(this.monoWet);
     this.monoWet.connect(output);
-    this.space = new EffectRack(c, spaceInput, this.spaceOut);
-    this.spacePatch = makePatch({
-      fxEnabled: {
-        saturationMode: false,
-        modulationMode: false,
-        delayMode: false,
-        reverbMode: false,
-      },
-      reverbMode: "hall",
-      delayMode: "pingpong",
-    });
+    // The mix and the returns of its send effects (in parallel) meet here.
+    merge.connect(this.spaceOut);
+    const send = (): [GainNode, { feed: GainNode; level: GainNode }] => {
+      const bus = gain(), feed = gain(), level = gain();
+      feed.gain.value = 0;
+      level.gain.value = 0;
+      bus.connect(feed);
+      level.connect(this.spaceOut);
+      return [bus, { feed, level }];
+    };
+    const [delayBus, delayReturn] = send(), [reverbBus, reverbReturn] = send();
+    this.sends = { delayMode: delayBus, reverbMode: reverbBus };
+    this.returns = { delayMode: delayReturn, reverbMode: reverbReturn };
   }
-  /** Starts the sidechain detector once the worklets are loaded (see
-   * SynthEngine.prepare); until then the native compressor plays. */
+  /** Starts the sidechain detector and the send effects once the worklets
+   * are loaded (see SynthEngine.prepare); until then the native compressor
+   * plays and the send effects stay silent. */
   upgrade() {
-    if (this.detector || this.disposed || !this.c.audioWorklet) return;
-    try {
+    if (this.disposed || !this.c.audioWorklet) return;
+    let changed = false;
+    if (!this.detector) try {
       this.detector = new AudioWorkletNode(this.c, "phase-sidechain-detector", {
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
         channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
         processorOptions: { report: !("startRendering" in this.c) },
       });
-    } catch {
-      return;
+      this.detector.port.onmessage = ({ data }) => { this.detectorReduction = data; };
+      this.sidechainFilter.connect(this.detector).connect(this.vca.gain);
+      changed = true;
+    } catch { /* The native compressor keeps playing. */ }
+    for (const slot of SPACE_SLOTS) {
+      const r = this.returns[slot];
+      if (r.stage) continue;
+      try { r.stage = new WorkletFxStage(this.c, slot, true); } catch { continue; }
+      r.feed.connect(r.stage.input);
+      r.stage.output.connect(r.level);
+      changed = true;
     }
-    this.detector.port.onmessage = ({ data }) => { this.detectorReduction = data; };
-    this.sidechainFilter.connect(this.detector).connect(this.vca.gain);
-    if (this.settings) this.update(this.settings);
+    // The new stages start at their levels: an export renders from here.
+    this.immediate = true;
+    if (changed && this.settings) this.update(this.settings, this.tempo);
+    this.immediate = false;
   }
   /** The bus of the sidechain track (after its effects and fader), or none. */
   setSidechain(track: AudioNode | undefined) {
     this.sidechainTrack = track;
   }
-  update(p: MasterFx) {
+  update(p: MasterFx, tempo = this.tempo) {
     this.settings = p;
+    this.tempo = tempo;
     const time = this.c.currentTime;
     const set = (param: AudioParam, value: number) =>
       param.setTargetAtTime(value, time, 0.02);
@@ -285,21 +316,33 @@ export class MasterProcessor {
     set(this.monoWet.gain, mono ? 1 : 0);
     for (const filter of [...this.bassHigh, ...this.bassLow]) set(filter.frequency, p.monoBassFrequency);
     this.routeMonoBass(mono);
-    const old = this.spacePatch;
-    this.spacePatch = {
-      ...old,
-      delay: p.delay,
-      delayTime: p.delayTime,
-      feedback: p.feedback,
-      reverb: p.reverb,
-      reverbSize: p.reverbSize,
-      fxEnabled: {
-        ...old.fxEnabled,
-        delayMode: p.enabled && p.delayEnabled,
-        reverbMode: p.enabled && p.reverbEnabled,
-      },
-    };
-    this.space.updateEffects(this.spacePatch, old, time);
+    this.updateSpace(p, time);
+  }
+  /** The send effects: switching one off closes its feed and return at once,
+   * as an insert's bypass did; a track turning its send down lets the tail
+   * ring out. Without its stage (no AudioWorklet) a return stays silent. */
+  private updateSpace(p: MasterFx, time: number) {
+    const space = spacePatch(p);
+    for (const slot of SPACE_SLOTS) {
+      const r = this.returns[slot], on = space.fxEnabled[slot] && !!r.stage;
+      // The variant's Mix is the return level. Beat repeat passes its input
+      // through while Repeat is off: as a return that would only add a dry
+      // copy of the sends, so it sounds only while it repeats.
+      const v = fxValues(space, space[slot]);
+      const level = on && (space[slot] !== "repeat" || v.gate >= 0.5) ? v.mix ?? 0 : 0;
+      this.level(r.feed.gain, on ? 1 : 0, time);
+      this.level(r.level.gain, level, time);
+      r.stage?.update(returnPatch(space, slot), time, this.tempo, true);
+    }
+  }
+  /** Only a changed level is set, so editing other controls leaves a fade
+   * in progress alone. */
+  private level(param: AudioParam, value: number, time: number) {
+    if (this.levels.get(param) === value) return;
+    this.levels.set(param, value);
+    param.cancelScheduledValues(time);
+    if (this.immediate) param.setValueAtTime(value, time);
+    else param.setTargetAtTime(value, time, 0.02);
   }
   private updateSidechain(p: MasterFx, set: (param: AudioParam, value: number) => void) {
     const compressing = p.enabled && p.compressorEnabled;
@@ -372,7 +415,7 @@ export class MasterProcessor {
     if (this.sidechainFeed) try { this.sidechainFeed.disconnect(this.sidechainFilter); } catch { /* Already detached. */ }
     if (this.driveTimer !== undefined) window.clearTimeout(this.driveTimer);
     if (this.monoTimer !== undefined) window.clearTimeout(this.monoTimer);
-    this.space.disposeEffects();
+    for (const slot of SPACE_SLOTS) this.returns[slot].stage?.dispose();
     this.nodes.forEach((node) => node.disconnect());
   }
 }

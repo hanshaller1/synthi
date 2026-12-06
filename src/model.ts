@@ -16,7 +16,7 @@ import { makeMiSoundBank } from "./mi-presets";
 import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./filter-config";
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
 import type { FmAlgorithm } from "./fm-config";
-import { FX_CONTROLS, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultFxSettings } from "./fx-spec";
+import { FX_CONTROLS, FX_SLOT_MODES, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultFxSettings } from "./fx-spec";
 import type { FxSettings } from "./fx-spec";
 export const TRACK_COUNT = 12;
 export const KEYBOARD_OCTAVES = 4;
@@ -178,6 +178,9 @@ export const BASE_PARAMS = {
   ampReleaseCurve: [-100, 100, 0],
   // Spreads the notes sounding together across the stereo field.
   panSpread: [0, 1, 0],
+  // Post-fader sends into the mix's delay and reverb (Master FX · Space).
+  delaySend: [0, 1, 0],
+  reverbSend: [0, 1, 0],
   filterAttack: [0.002, 4, 0.006],
   filterDecay: [0.01, 4, 0.4],
   filterSustain: [0, 1, 0.15],
@@ -301,6 +304,8 @@ const TARGET_SPEC = {
   ampDecayCurve: destination("Amp decay curve", "Amp envelope", true),
   ampReleaseCurve: destination("Amp release curve", "Amp envelope", true),
   panSpread: destination("Voice pan spread", "Amplifier", true),
+  delaySend: destination("Delay send", "Amplifier"),
+  reverbSend: destination("Reverb send", "Amplifier"),
 };
 export const MOD_TARGETS = TARGET_SPEC as typeof TARGET_SPEC & Record<DynamicParam,ReturnType<typeof destination>>;
 // Event targets are sampled on the note/step timeline; continuous controls are smoothed.
@@ -759,13 +764,24 @@ export type MasterFx = {
   /** Dry/wet of the compressor: 1 only compressed, below 1 parallel. */
   compressorMix: number;
   width: number;
+  /** The mix's send effects (Space), fed by the tracks' Delay and Reverb
+   * sends: the same variants and controls as a track's delay and reverb
+   * slot, with the same field names as the patch (see spacePatch). The
+   * variant's Mix is the return level. Non-param controls per variant are
+   * in `spaceSettings`. */
   delayEnabled: boolean;
+  delayMode: Patch["delayMode"];
   delay: number;
   delayTime: number;
   feedback: number;
   reverbEnabled: boolean;
+  reverbMode: Patch["reverbMode"];
   reverb: number;
   reverbSize: number;
+  reverbLowCut: number;
+  reverbHighCut: number;
+  reverbWidth: number;
+  spaceSettings: FxSettings;
   /** Below the crossover both channels carry their sum. */
   monoBassEnabled: boolean;
   monoBassFrequency: number;
@@ -802,12 +818,19 @@ export const makeMasterFx = (): MasterFx => ({
   compressorMix: 1,
   width: 1,
   delayEnabled: false,
-  delay: 0.12,
+  delayMode: "pingpong",
+  // Return levels: the tracks' sends set how much reaches the effects.
+  delay: 1,
   delayTime: 0.375,
   feedback: 0.3,
   reverbEnabled: false,
-  reverb: 0.15,
+  reverbMode: "hall",
+  reverb: 1,
   reverbSize: 2.5,
+  reverbLowCut: 20,
+  reverbHighCut: 20000,
+  reverbWidth: 1,
+  spaceSettings: spaceFxSettings(),
   monoBassEnabled: false,
   monoBassFrequency: 120,
   limiterEnabled: true,
@@ -816,6 +839,26 @@ export const makeMasterFx = (): MasterFx => ({
   limiterCeiling: -1,
   limiterRelease: 0.12,
 });
+/** Default settings of the delay and reverb variants, for the Space sends. */
+function spaceFxSettings(): FxSettings {
+  const all = defaultFxSettings();
+  return Object.fromEntries([...FX_SLOT_MODES.delayMode, ...FX_SLOT_MODES.reverbMode].map((mode) => [mode, all[mode]]));
+}
+let spaceBase: Patch | undefined;
+/** The mix's send effects as a patch of the track effects, which their
+ * controls (fxValues) and the export's tail read. Bypassing all Master FX
+ * switches them off as well. */
+export function spacePatch(m: MasterFx): Patch {
+  spaceBase ??= makePatch();
+  return {
+    ...spaceBase,
+    fxEnabled: { saturationMode: false, modulationMode: false, delayMode: m.enabled && m.delayEnabled, reverbMode: m.enabled && m.reverbEnabled },
+    delayMode: m.delayMode, reverbMode: m.reverbMode,
+    delay: m.delay, delayTime: m.delayTime, feedback: m.feedback,
+    reverb: m.reverb, reverbSize: m.reverbSize, reverbLowCut: m.reverbLowCut, reverbHighCut: m.reverbHighCut, reverbWidth: m.reverbWidth,
+    fxSettings: m.spaceSettings, mods: [],
+  };
+}
 export const STEP_SPANS = [0.5, 1, 1.5, 2, 3, 4, 6, 8];
 export function stepLengthLabel(span: number, division: number) {
   const base = division / span;
@@ -1932,6 +1975,10 @@ export function sanitizeProject(value: unknown): Project {
   p.swing = num(value.swing, 0, 1, 0);
   p.swingResolution = value.swingResolution === 8 ? 8 : 16;
   p.master = num(value.master, 0, 1, 0.7);
+  // Before the sends, echo and hall were inserts on the whole mix. Such a
+  // project sends every track fully into a switched-on one, its Mix becoming
+  // the return level, which keeps the effect on the mix.
+  const sendAll = { delay: false, reverb: false };
   if (isRecord(value.masterFx)) {
     const m = value.masterFx;
     for (const key of [
@@ -1967,6 +2014,9 @@ export function sanitizeProject(value: unknown): Project {
       feedback: [0, 0.85],
       reverb: [0, 1],
       reverbSize: [0.2, 5],
+      reverbLowCut: [20, 2000],
+      reverbHighCut: [500, 20000],
+      reverbWidth: [0, 1],
       monoBassFrequency: [40, 300],
       limiterGain: [0, 12],
       limiterCeiling: [-12, 0],
@@ -1983,6 +2033,26 @@ export function sanitizeProject(value: unknown): Project {
       });
     p.masterFx.driveMode = Math.round(p.masterFx.driveMode);
     p.masterFx.sidechainSource = Math.round(p.masterFx.sidechainSource);
+    const mf = p.masterFx;
+    if ((FX_SLOT_MODES.delayMode as readonly unknown[]).includes(m.delayMode)) mf.delayMode = m.delayMode as MasterFx["delayMode"];
+    if ((FX_SLOT_MODES.reverbMode as readonly unknown[]).includes(m.reverbMode)) mf.reverbMode = m.reverbMode as MasterFx["reverbMode"];
+    if (isRecord(m.spaceSettings))
+      for (const mode of [...FX_SLOT_MODES.delayMode, ...FX_SLOT_MODES.reverbMode]) {
+        const settings = m.spaceSettings[mode];
+        if (isRecord(settings))
+          for (const c of FX_CONTROLS[mode])
+            if (!c.param) {
+              const v = num(settings[c.key], c.min, c.max, c.default);
+              mf.spaceSettings[mode][c.key] = c.options ? c.options.reduce((best, o) => Math.abs(o.value - v) < Math.abs(best - v) ? o.value : best, c.options[0].value) : v;
+            }
+      }
+    if (!("delayMode" in m)) {
+      sendAll.delay = mf.enabled && mf.delayEnabled && mf.delay > 0;
+      sendAll.reverb = mf.enabled && mf.reverbEnabled && mf.reverb > 0;
+      // A Mix that never sounded is no return level: full, as for new projects.
+      if (!sendAll.delay) mf.delay = 1;
+      if (!sendAll.reverb) mf.reverb = 1;
+    }
     if ([2, 3, 8].includes(Number(m.eqBands)))
       p.masterFx.eqBands = Number(m.eqBands) as 2 | 3 | 8;
     for (const key of ["eq2", "eq3", "eq8"] as const)
@@ -2078,6 +2148,9 @@ export function sanitizeProject(value: unknown): Project {
       });
     return normalizeTrackSampleLocks(base);
   });
+  if (sendAll.delay || sendAll.reverb)
+    for (const track of p.tracks)
+      track.patch = { ...track.patch, ...(sendAll.delay && { delaySend: 1 }), ...(sendAll.reverb && { reverbSend: 1 }) };
   return p;
 }
 export function encodeWav(buffer: AudioBuffer): Blob {

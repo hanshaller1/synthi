@@ -27,7 +27,8 @@ import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { techFactorySample } from "./tech-kick";
 import { techSampleData } from "./tech-kick-samples";
-import { MasterProcessor } from "./master-audio";
+import { MasterProcessor, SPACE_SLOTS } from "./master-audio";
+import type { SpaceSlot } from "./master-audio";
 import { MasterLimiter } from "./master-limiter";
 import { MasterTaps } from "./master-taps";
 import {
@@ -47,7 +48,7 @@ import { prepareFilterWorklet } from "./filter-worklet";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS, faderGain, playedPattern } from "./model";
+import { PARAMS, MOD_TARGETS, faderGain, playedPattern, spacePatch } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -129,6 +130,9 @@ type Bus = EffectRack & {
    * the insert effects and on the shared FX sends alike. */
   duck: GainNode;
   pan: StereoPannerNode;
+  /** Post-fader sends into the mix's delay and reverb (Master FX · Space),
+   * after the mute/solo, ducking and pan. */
+  sends: Record<SpaceSlot, GainNode>;
   paraStart: number;
   paraPatch: Patch | null;
   paraVelocity:number;
@@ -554,7 +558,16 @@ export class SynthEngine {
       meter = { splitter, channels };
     }
     const signalEnd = (slot: FxSlot) => this.trackSignalEnd(track, slot);
-    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }), {
+    const sends = Object.fromEntries(SPACE_SLOTS.map((slot) => {
+      const send = c.createGain();
+      send.gain.value = 0;
+      pan.connect(send).connect(this.masterProcessor.sends[slot]);
+      return [slot, send];
+    })) as Record<SpaceSlot, GainNode>;
+    // FX routes to a send level drive its gain, see WorkletRack.
+    const sendTargets = (id: string) => id === "delaySend" ? [sends.delayMode.gain] : id === "reverbSend" ? [sends.reverbMode.gain] : [];
+    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }, sendTargets), {
+      sends,
       input,
       duck,
       meter,
@@ -718,7 +731,7 @@ export class SynthEngine {
     this.tempo = project.tempo;
     // The compressor's sidechain hears a track's bus after its effects and fader.
     this.masterProcessor.setSidechain(this.buses[project.masterFx.sidechainSource]?.pan);
-    this.masterProcessor.update(project.masterFx);
+    this.masterProcessor.update(project.masterFx, this.tempo);
     this.limiter.update(project.masterFx);
     this.master.gain.setTargetAtTime(
       project.master,
@@ -803,6 +816,14 @@ export class SynthEngine {
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
+    for (const [slot, id] of [["delayMode", "delaySend"], ["reverbMode", "reverbSend"]] as const)
+      if (previous?.[id] !== p[id]) {
+        const gain = b.sends[slot].gain;
+        gain.cancelScheduledValues(t);
+        // The first setting applies at once, as the level above.
+        if (previous === undefined) gain.setValueAtTime(p[id], t);
+        else gain.setTargetAtTime(p[id], t, 0.02);
+      }
     if (tempoChanged) b.effectExpression("tempo",this.tempo,t);
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
@@ -864,6 +885,8 @@ export class SynthEngine {
     const values: [AudioParam, number][] = [
       [b.levelControl.offset, this.audible[track] ? this.faders[track] ?? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
+      [b.sends.delayMode.gain, patch.delaySend],
+      [b.sends.reverbMode.gain, patch.reverbSend],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
     b.scheduleEffects(patch, when);
@@ -2890,6 +2913,7 @@ export class SynthEngine {
       b.levelControl.disconnect();
       b.duck.disconnect();
       b.pan.disconnect();
+      for (const send of Object.values(b.sends)) send.disconnect();
       b.meter?.splitter.disconnect();
       b.meter?.channels.forEach((channel) => channel.disconnect());
     }
@@ -3479,13 +3503,9 @@ export async function renderProject(
       state.voices.push(voice);state.ring=Math.max(state.ring,ring);state.tail=tail;ringing.set(event.track,state);
     }
   } finally {for(const clock of clocks.values())clock.dispose();}
-  const master = project.masterFx;
-  if (master.enabled) {
-    if (master.delayEnabled && master.delay > 0)
-      end += delayTail(master.delayTime, master.feedback);
-    if (master.reverbEnabled && master.reverb > 0)
-      end += master.reverbSize + 0.02;
-  }
+  // The send effects of the mix ring out after the tracks: the same bound as
+  // a track's delay and reverb (their Mix is the return level).
+  end += effectTail(spacePatch(project.masterFx), project.tempo);
   if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);
   const ctx = new OfflineAudioContext(2, Math.ceil((end + 0.1) * 44100), 44100),
     engine = new SynthEngine(ctx, samples);

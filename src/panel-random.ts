@@ -37,7 +37,9 @@ const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickM
   // Keys: the instrument model and its variant.
   "kyModel", "kyPiano", "kyMallet", "kyRegister",
   // Plaits, Braids, Rings: the machine and the Rings polyphony (voice layout).
-  "plMachine", "brMachine", "rgMachine", "rgPoly"]);
+  "plMachine", "brMachine", "rgMachine", "rgPoly",
+  // The sends into the mix's delay and reverb belong to the mix.
+  "delaySend", "reverbSend"]);
 const WHOLE = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, "unison", "wavetable", "harmonics", "spectralPeak",
   "grainDensity", "sampleReverse", "ddPhaseC"]);
 

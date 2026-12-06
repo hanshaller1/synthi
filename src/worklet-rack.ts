@@ -32,7 +32,7 @@ function sharedWorkletTail(slot:ShareableSlot,mode:string,v:Values,tempo:number)
 class SharedWorkletFx implements SharedEngine {
   readonly senders=new Set<ShareSender>();lastUse=0;tail:number;readonly input:AudioWorkletNode;private stage:WorkletFxStage;private out:GainNode;
   constructor(private context:Context,public key:string,readonly slot:ShareableSlot,readonly mode:string,private v:Values,private tempo:number,private output:AudioNode){
-    this.stage=new WorkletFxStage(context,slot);this.input=this.stage.input;this.out=context.createGain();this.stage.output.connect(this.out).connect(output);
+    this.stage=new WorkletFxStage(context,slot,true);this.input=this.stage.input;this.out=context.createGain();this.stage.output.connect(this.out).connect(output);
     // Fixed settings take effect immediately.
     this.set(v,tempo,(param,value)=>{param.value=value;});this.tail=sharedWorkletTail(slot,mode,v,tempo);
   }
@@ -125,7 +125,9 @@ export class WorkletRack {
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;}
   setAudible(audible:boolean,at:number){for(const send of Object.values(this.sends))send.setAudible(audible,at);}
   alignModulation(at:number){this.stages.modulationMode.align(at);}
-  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing){
+  /** `targets`: AudioParams outside the stages that FX routes drive, the
+   * track's send gains (see EffectRack). */
+  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[]){
     this.stages=Object.fromEntries(Object.keys(FX_SLOT_MODES).map(slot=>[slot,new WorkletFxStage(context,slot as FxSlot)])) as Record<FxSlot,WorkletFxStage>;
     this.sink=context.createGain();this.sink.gain.value=0;this.sink.connect(output);
     if(sharing)for(const slot of SHAREABLE_SLOTS){
@@ -176,6 +178,7 @@ export class WorkletRack {
     }
   }
   setReporting(enabled:boolean){this.reporting=enabled;this.mod?.setReporting(enabled);for(const stage of Object.values(this.stages))stage.setReporting(enabled);}
+  private destinations(id:string){return [...Object.values(this.stages).flatMap(stage=>stage.parameters(id)),...this.targets?.(id)??[]];}
   private ids(p:Patch){return [...new Set(p.mods.filter(r=>PARAMETER_REGISTRY[r.target as keyof typeof PARAMETER_REGISTRY]?.scope==="fx").map(r=>DYNAMIC_META[r.target as keyof typeof DYNAMIC_META]?.canonical??r.target))];}
   update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[]){
     this.tempo=tempo;
@@ -192,7 +195,7 @@ export class WorkletRack {
       // no track clock are needed until the first route appears.
       if(ids.length){
         this.mod=new Modulator(this.context,p,ids,at,60,0,true,1,this.clock);this.mod.node.connect(this.sink,0);this.mod.setReporting(this.reporting);
-        for(const id of ids)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
+        for(const id of ids)for(const destination of this.destinations(id))this.mod.connect(id,destination);
         this.mod.expression("tempo",tempo,at);for(const [key,value] of Object.entries(this.expressions))this.mod.expression(key as "wheel",value,at);
         // A route added while notes sound: the control kernel still needs them.
         for(const [noteId,n] of this.notes)if(n.release===undefined||n.release>at){this.mod.note(noteId,n.note,n.velocity,n.at,n.seed);if(n.release!==undefined)this.mod.release(n.release,noteId);}
@@ -204,7 +207,7 @@ export class WorkletRack {
       this.mod.dispose();this.mod=undefined;
     }else{
       const added=this.mod.extend(ids);
-      if(added)for(const id of added)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);
+      if(added)for(const id of added)for(const destination of this.destinations(id))this.mod.connect(id,destination);
       else if(this.context instanceof AudioContext&&this.retry===undefined)this.retry=window.setTimeout(()=>{this.retry=undefined;if(this.previous)this.update(this.previous,this.context.currentTime);},60);
       this.mod.update(p,at,step,removedRoutes);
     }
@@ -236,6 +239,8 @@ export class WorkletRack {
       values[`fx.${slot}.transition`]=actual.transition;
       for(const key of ["phase","age","gate","bypass","tempo","sampleRate"] as const)values[`fx.${slot}.${key}`]=actual[key];
     }
+    // The send gains follow the modulator's values directly.
+    for(const id of Object.keys(values))if(this.targets?.(id).length)confirmed.push(id);
     return {...reading,values,variants,time,confirmed};
   }
   dispose(){if(this.retry!==undefined)window.clearTimeout(this.retry);this.mod?.dispose();this.sink.disconnect();if(this.order.length)this.input.disconnect(this.head(this.order[0]));for(const stage of Object.values(this.stages))stage.dispose();for(const send of Object.values(this.sends))send.dispose();for(const node of [...Object.values(this.pre),...Object.values(this.gates),...Object.values(this.dries),...Object.values(this.post)])node.disconnect();}
