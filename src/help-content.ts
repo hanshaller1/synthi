@@ -1236,7 +1236,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Attack", text: "Wie schnell der Kompressor auf Pegel über dem Threshold reagiert. Längere Zeiten lassen Transienten durch.", detail: "1–100 ms" },
       { name: "Release", text: "Wie schnell er danach wieder loslässt.", detail: "20 ms – 1 s" },
       { name: "Makeup", text: "Gleicht den Pegelverlust der Kompression aus.", detail: "−6 … +12 dB" },
-      { name: "Sidechain", text: "Worauf der Kompressor hört (SCS): Off · Mix ist die Summe selbst, ein Track sein Bus nach Effekten und Fader. Mit der Kick als Quelle senkt jeder Schlag die ganze Summe (Pumpen); ein stummer Track regelt nicht." },
+      { name: "SC (Sidechain)", text: "Worauf der Kompressor hört (SCS): Off ist die Summe selbst, T1–T12 der Bus dieses Tracks nach Effekten und Fader. Mit der Kick als Quelle senkt jeder Schlag die ganze Summe (Pumpen); ein stummer Track regelt nicht." },
       { name: "SC filter", text: "Filtert das Sidechain-Signal vor der Erkennung (SCF): links Tiefpass, der Kompressor reagiert vor allem auf Bass und pumpt; rechts Hochpass, er reagiert weniger auf Bass. Mitte: aus.", detail: "LP 80 Hz … Off … HP 2 kHz" },
       { name: "Mix", text: "Mischt das unkomprimierte Signal dazu (Parallelkompression); 100 % ist nur das komprimierte. Mit Sidechain Off, SC filter Off und Mix 100 % arbeitet der bisherige Kompressor, sonst ein eigener Detektor ohne Vorausschau, damit trocken und komprimiert zeitgleich bleiben.", detail: "0–100 %" },
     ] },

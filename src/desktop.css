@@ -264,12 +264,12 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .heat-mode-select select { width: 100%; }
 .studio-viewport .master-grid .heat-mode-select select { font-size: 12px; }
 .studio-viewport .master-grid .master-description { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.studio-viewport .master-grid .master-sidechain { display: flex; align-items: center; gap: 8px; }
-/* The sidechain row takes its room from the compressor curve. */
-.studio-viewport .master-grid .master-dynamics .compressor-art { flex-basis: 80px; height: 80px; min-height: 80px; max-height: 80px; }
+.studio-viewport .master-grid .master-description-row { display: flex; align-items: flex-start; gap: 8px; }
+.studio-viewport .master-grid .master-description-row .master-description { flex: 1; min-width: 0; margin: 0; }
+.studio-viewport .master-grid .master-sidechain { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
 .studio-viewport .master-grid .master-sidechain > span { color: var(--muted); font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
-.studio-viewport .master-grid .master-sidechain .select-wrap { flex: 1; min-width: 0; }
-.studio-viewport .master-grid .master-sidechain select { width: 100%; font-size: 12px; }
+.studio-viewport .master-grid .master-sidechain .select-wrap { flex: 0 0 auto; }
+.studio-viewport .master-grid .master-sidechain select { width: 64px; font-size: 12px; }
 .studio-viewport .master-grid .heat-graph,
 .studio-viewport .master-grid .eq-graph,
 .studio-viewport .master-grid .compressor-art { flex: 0 0 100px; height: 100px; min-height: 100px; max-height: 100px; }

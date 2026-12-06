@@ -289,16 +289,18 @@ export default function MasterFX({
                 <MasterHelp panel="masterDynamics" />
               </div>
             </div>
-            <p className="master-description">
-              Kompression vor dem Limiter. Breite: 0 % Mono · 100 % Stereo · 200 % erweitert.
-            </p>
-            <div className="master-sidechain">
-              <span aria-hidden="true">Sidechain</span>
-              <Select label="Sidechain-Quelle des Kompressors" value={p.sidechainSource}
-                onChange={(v) => change({ sidechainSource: Number(v) })}>
-                <option value={-1}>Off · Mix</option>
-                {tracks.map((track, i) => <option key={i} value={i}>{`T${String(i + 1).padStart(2, "0")} · ${trackTitle(track)}`}</option>)}
-              </Select>
+            <div className="master-description-row">
+              <p className="master-description">
+                Kompression vor dem Limiter, danach die Stereobreite.
+              </p>
+              <div className="master-sidechain" title="Sidechain: worauf der Kompressor hört (Off: die Summe)">
+                <span aria-hidden="true">SC</span>
+                <Select label="Sidechain-Quelle des Kompressors" value={p.sidechainSource}
+                  onChange={(v) => change({ sidechainSource: Number(v) })}>
+                  <option value={-1}>Off</option>
+                  {tracks.map((track, i) => <option key={i} value={i} title={trackTitle(track)}>{`T${i + 1}`}</option>)}
+                </Select>
+              </div>
             </div>
             <div className="compressor-art">
               <svg
