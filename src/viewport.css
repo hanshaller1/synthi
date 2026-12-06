@@ -528,7 +528,9 @@ body,
   min-height: 0;
 }
 .studio-viewport .keyboard-controls {
-  width: 100px;
+  /* Room for CHORD, HOLD and the height toggle side by side: the keys give
+     up about a pixel each. */
+  width: 140px;
   padding: 9px;
 }
 .studio-viewport .keyboard-controls .eyebrow {
