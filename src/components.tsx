@@ -7,7 +7,7 @@ import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent } from "react";
+import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
@@ -21,12 +21,41 @@ export const percent = (v: number) => `${Math.round(v * 100)}%`;
  * number can be deleted and retyped (e.g. 16 → 32) without being clamped
  * after every keystroke. Spinner clicks and arrow keys apply immediately;
  * an empty or invalid entry restores the value, Escape discards the draft. */
-export function NumberInput({ value, min, max, step = 1, onChange, ...input }:
+export function NumberInput({ value, min, max, step = 1, onChange, drag = false, ...input }:
   Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max" | "step" | "type" | "onChange" | "onBlur" | "onKeyDown"> & {
   value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
+  /** Press and drag up or down to change the value (Shift: finer); a click
+   * without moving edits the text as before. */
+  drag?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
+  const dragging = useRef<{ y: number; value: number; moved: boolean } | null>(null);
+  // About 150 px for the whole range, at least 1 and at most 6 px per step.
+  const pixels = Math.max(1, Math.min(6, 150 / Math.max(1, (max - min) / step)));
+  const dragHandlers = drag ? {
+    onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
+      if (e.button !== 0 || document.activeElement === e.currentTarget) return;
+      e.preventDefault();
+      dragging.current = { y: e.clientY, value, moved: false };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLInputElement>) => {
+      const d = dragging.current;
+      if (!d || !e.buttons) return;
+      if (!d.moved && Math.abs(e.clientY - d.y) < 3) return;
+      d.moved = true;
+      const next = clamp(+(d.value + Math.round((d.y - e.clientY) / (pixels * (e.shiftKey ? 4 : 1))) * step).toFixed(6), min, max);
+      if (next !== value) onChange(next);
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => {
+      const d = dragging.current;
+      dragging.current = null;
+      // A click without dragging opens the field for typing.
+      if (d && !d.moved) { e.currentTarget.focus(); e.currentTarget.select(); }
+    },
+    onPointerCancel: () => { dragging.current = null; },
+  } : {};
   const shown = entryText(value, step);
   const apply = (text: string) => {
     const parsed = Number(text.trim().replace(",", "."));
@@ -34,7 +63,7 @@ export function NumberInput({ value, min, max, step = 1, onChange, ...input }:
     const next = clamp(+(Math.round(parsed / step) * step).toFixed(6), min, max);
     if (next !== value) onChange(next);
   };
-  return <input {...input} type="number" min={min} max={max} step={step} value={draft ?? shown}
+  return <input {...input} {...dragHandlers} data-drag={drag || undefined} type="number" min={min} max={max} step={step} value={draft ?? shown}
     onChange={(e) => {
       const native = e.nativeEvent as InputEvent;
       // Steps from the spinner or arrow keys carry no text input type.

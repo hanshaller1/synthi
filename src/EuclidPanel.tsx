@@ -35,7 +35,7 @@ export function EuclidPanel({ track, pattern, onChange, onSwitch }: {
       r={hit ? Math.min(4.2, 120 / n) : Math.min(2, 60 / n)} />;
   });
   const rotation = (label: string, key: "rotate1" | "rotate2" | "rotate", title: string) => <label title={title}>{label}
-    <NumberInput aria-label={title} min={1 - Math.max(1, n)} max={Math.max(1, n) - 1} value={e[key]} onChange={(v) => onChange({ [key]: v })} />
+    <NumberInput drag aria-label={title} min={1 - Math.max(1, n)} max={Math.max(1, n) - 1} value={e[key]} onChange={(v) => onChange({ [key]: v })} />
   </label>;
   return <div className="euclid" ref={root}>
     <button type="button" className={`small-button ${on ? "on" : ""}`} aria-expanded={open}
@@ -61,10 +61,10 @@ export function EuclidPanel({ track, pattern, onChange, onSwitch }: {
         </svg>
         <div className="euclid-controls">
           <label title="Pulse generator 1: Anzahl Trigs">PL1
-            <NumberInput aria-label="Pulse generator 1" min={0} max={n} value={Math.min(e.pulses1, n)} onChange={(v) => onChange({ pulses1: v })} />
+            <NumberInput drag aria-label="Pulse generator 1" min={0} max={n} value={Math.min(e.pulses1, n)} onChange={(v) => onChange({ pulses1: v })} />
           </label>
           <label title="Pulse generator 2: Anzahl Trigs">PL2
-            <NumberInput aria-label="Pulse generator 2" min={0} max={n} value={Math.min(e.pulses2, n)} onChange={(v) => onChange({ pulses2: v })} />
+            <NumberInput drag aria-label="Pulse generator 2" min={0} max={n} value={Math.min(e.pulses2, n)} onChange={(v) => onChange({ pulses2: v })} />
           </label>
           {rotation("RO1", "rotate1", "Rotation generator 1: positiv später, negativ früher")}
           {rotation("RO2", "rotate2", "Rotation generator 2: positiv später, negativ früher")}
@@ -80,14 +80,14 @@ export function EuclidPanel({ track, pattern, onChange, onSwitch }: {
             </Select>
           </label>
           <label title="Velocity der generierten Trigs in %">VEL
-            <NumberInput aria-label="Velocity der Euklid-Trigs" min={1} max={100} value={Math.round(e.velocity * 100)} onChange={(v) => onChange({ velocity: v / 100 })} />
+            <NumberInput drag aria-label="Velocity der Euklid-Trigs" min={1} max={100} value={Math.round(e.velocity * 100)} onChange={(v) => onChange({ velocity: v / 100 })} />
           </label>
           <label title="Gate der generierten Trigs in % des Steps">GATE
-            <NumberInput aria-label="Gate der Euklid-Trigs" min={5} max={400} value={Math.round(e.gate * 100)} onChange={(v) => onChange({ gate: v / 100 })} />
+            <NumberInput drag aria-label="Gate der Euklid-Trigs" min={5} max={400} value={Math.round(e.gate * 100)} onChange={(v) => onChange({ gate: v / 100 })} />
           </label>
         </div>
       </div>
-      <p>{EUCLID_OPS.find(([op]) => op === e.op)?.[2]}. Länge über LENGTH ({n} Steps). Generierte Trigs lassen sich im Step-Dialog bearbeiten und locken; bearbeitete bleiben beim Ausschalten als normale Trigs.</p>
+      <p>{EUCLID_OPS.find(([op]) => op === e.op)?.[2]}. Zahlenfelder: gedrückt halten und nach oben oder unten ziehen (Shift: fein), Klick zum Eintippen. Länge über LENGTH ({n} Steps). Generierte Trigs lassen sich im Step-Dialog bearbeiten und locken; bearbeitete bleiben beim Ausschalten als normale Trigs.</p>
       <footer>
         <button type="button" className="small-button" disabled={!on}
           title="Die Euklid-Folge als normale Trigs übernehmen und den Euklid-Modus ausschalten. Die vorherigen Trigs des Patterns werden dabei entfernt (Undo möglich)."

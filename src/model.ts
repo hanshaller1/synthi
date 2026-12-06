@@ -931,7 +931,7 @@ export const stepEditable = (pattern: Pattern, index: number) =>
  * returns it to the generator's values and puts that step back. */
 export function editStep(pattern: Pattern, index: number, partial: Partial<Step>): Pattern {
   const e = pattern.euclid;
-  if (!e?.enabled) return { ...pattern, steps: pattern.steps.map((s, k) => (k === index ? { ...s, ...partial } : s)) };
+  if (!e?.enabled) return { ...pattern, steps: pattern.steps.map((s, k) => (k === index ? changedStep(s, partial) : s)) };
   if (!stepEditable(pattern, index)) return pattern;
   const pressed = e.pressed.includes(index);
   if (partial.on === false) {
@@ -946,6 +946,14 @@ export function editStep(pattern: Pattern, index: number, partial: Partial<Step>
   return { ...pattern, euclid: pressed ? e : { ...e, pressed: [...e.pressed, index].sort((a, b) => a - b),
       originals: stored ? [...originals, { index, step: stored }].sort((a, b) => a.index - b.index) : originals },
     steps: pattern.steps.map((s, k) => (k === index ? next : s)) };
+}
+/** A step after an edit. Removing a trig clears the step (note, locks,
+ * length, chance, …), and switching on an empty step alone starts from a
+ * new one: a new trig never inherits the values of a removed one. */
+function changedStep(s: Step, partial: Partial<Step>): Step {
+  if (partial.on === false && s.on) return { ...makeStep(), ...partial };
+  if (partial.on === true && !s.on && Object.keys(partial).length === 1) return { ...makeStep(), on: true };
+  return { ...s, ...partial };
 }
 /** Switches the Euclidean sequencer on or off. Off with `convert` makes the
  * generated sequence the track's steps and removes the earlier trigs (FUNC

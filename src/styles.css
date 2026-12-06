@@ -108,6 +108,11 @@ input[type="range"]:focus-visible {
 input[type="number"] {
   appearance: textfield;
 }
+/* Number fields that change by dragging (see NumberInput). */
+input[type="number"][data-drag]:not(:focus) {
+  cursor: ns-resize;
+  user-select: none;
+}
 input::-webkit-outer-spin-button,
 input::-webkit-inner-spin-button {
   -webkit-appearance: none;
