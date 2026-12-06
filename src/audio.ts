@@ -285,6 +285,20 @@ const ampEnvelopeBend = (x: number, curve: number) => {
   const k = Math.max(-100, Math.min(100, curve)) * .06;
   return Math.abs(k) < .00001 ? x : Math.expm1(k * x) / Math.expm1(k);
 };
+/** Amp gain below which a releasing voice is inaudible (−80 dB). */
+const RELEASE_FLOOR = 1e-4;
+/** How long the amp release of scheduleAmpRelease stays above RELEASE_FLOOR:
+ * a voice ends there instead of at EPS (−100 dB), so long releases hold
+ * fewer voices. Exact for the exponential ramp; for a bent release the first
+ * of its 64 points at or below the floor. */
+function audibleRelease(from: number, length: number, curve: number) {
+  const level = Math.max(EPS, from);
+  if (level <= RELEASE_FLOOR) return 0;
+  const share = Math.log(level / RELEASE_FLOOR) / Math.log(level / EPS);
+  if (curve === 0) return length * share;
+  for (let i = 1; i <= 64; i++) if (ampEnvelopeBend(i / 64, curve) >= share) return length * i / 64;
+  return length;
+}
 /** Release from `from` (the held level) to silence over `length` seconds:
  * curve 0 is the original exponential ramp, other curves bend its decibel
  * course (ampEnvelope). */
@@ -2697,7 +2711,8 @@ export class SynthEngine {
       if (!isPara) scheduleFilterRelease(filter.frequency, releaseFilter, releaseAt, filterEnvelopeAt(releaseFilter, releaseAt - start));
       for (const { param, scale } of filterEnvParams)
         scheduleFilterRelease(param, p, releaseAt, Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, false);
-      const end = releaseAt + releaseLength + 0.05;
+      // A paraphonic voice keeps its full release: the shared bus envelope may still carry it.
+      const end = releaseAt + (isPara ? releaseLength : audibleRelease(value, releaseLength, p.ampReleaseCurve)) + 0.05;
       voice.end = end;grainVoiceEnd=end;
       if (isPara) this.renderParaOwnership(track, releaseAt);
       for (const gate of gates) {
