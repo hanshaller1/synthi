@@ -546,12 +546,21 @@ export default function App() {
         });
         // Resume within the user gesture, and share worklet/sample preparation
         // with simultaneous notes instead of exposing a half-ready engine.
+        let outputNoted = false;
+        const outputMissing = () => {
+          if (outputNoted) return;
+          outputNoted = true;
+          notify("Das gewählte Audio-Ausgabegerät ist nicht verfügbar. Es spielt der System-Standard.");
+        };
+        // A device the context was created for but could not open leaves it
+        // on the system default: its sinkId turns "" and it fires "error",
+        // possibly only after the start below.
+        if (output) context.addEventListener("error", () => { if (outputRef.current === output && !playsOn(context, output)) outputMissing(); });
         const [, , switched] = await Promise.all([context.resume(), engine.prepare(projectRef.current),
           output && !playsOn(context, output) ? applyAudioOutput(context, output) : Promise.resolve(true)]);
-        // A device the context was created for but could not open leaves it
-        // on the system default (its sinkId turns ""): try switching once.
+        // Already fallen back: try switching once.
         const routed = switched && (!output || playsOn(context, output) || await applyAudioOutput(context, output));
-        if (!routed) notify("Das gewählte Audio-Ausgabegerät ist nicht verfügbar. Es spielt der System-Standard.");
+        if (!routed) outputMissing();
         engine.update(projectRef.current);
       }
       const engine = engineRef.current!;
