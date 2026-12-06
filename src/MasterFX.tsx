@@ -63,7 +63,8 @@ export default function MasterFX({
       | "compressorEnabled"
       | "delayEnabled"
       | "reverbEnabled"
-      | "monoBassEnabled",
+      | "monoBassEnabled"
+      | "limiterEnabled",
     label: string,
   ) => (
     <button
@@ -415,10 +416,10 @@ export default function MasterFX({
             <section>
               <div className="master-section-title">
                 <h3>Limiter</h3>
-                <span className="tag">TRUE PEAK</span>
+                {toggle("limiterEnabled", "Limiter")}
               </div>
               <p className="master-description">
-                Bleibt auch bei BYPASS ALL aktiv und schützt den Ausgang.
+                True-Peak-Limiter mit eigenem Schalter, unabhängig von BYPASS ALL.
               </p>
               <div className="master-knobs">
                 {knob("limiterGain", "Gain", 0, 12, db)}

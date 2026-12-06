@@ -1192,7 +1192,7 @@ export const FX_DELAY_LIMIT_HELP: HelpItem = {
 export type MasterPanel = "masterHeat" | "masterEq" | "masterDynamics" | "masterSpace" | "masterOutput";
 const METER = "Pegel in dBFS von −48 bis +6: Der kräftige Balken ist der RMS-Pegel (grün bis −9 dB, gelb bis 0 dB, rot darüber), der blasse Balken die Spitze, der Strich das Peak-Hold, das 1,5 s stehen bleibt und rechts als Zahl steht (rot über 0 dB).";
 const LIVE = "Die Live-Anzeigen laufen, sobald Audio läuft; vorher steht dort „Audio starten für Live-Anzeige“. Sie starten den Ton nie selbst und pausieren in einem verborgenen Browser-Tab. Wird das Fenster zu niedrig, blenden sie sich aus, statt die Spalte scrollen zu lassen.";
-const BYPASS = "Schaltet nur diese Stufe. MASTER FX ON / BYPASS ALL im Kopf schaltet alle Stufen außer dem Limiter.";
+const BYPASS = "Schaltet nur diese Stufe. MASTER FX ON / BYPASS ALL im Kopf schaltet alle Stufen außer dem Limiter, der seinen eigenen Schalter hat.";
 
 export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sections: readonly HelpSection[] }> = {
   masterHeat: { title: "Heat / Drive", lead: "Die erste Stufe des Master-Busses sättigt die Summe aller Tracks, angelehnt an das Bedienkonzept des Analog Heat MK II, ohne die Hardware zu emulieren. Signalweg: Low cut → Kennlinie → Tone, dann mit dem trockenen Signal gemischt (Dry / Wet) und mit Output angepasst.", sections: [
@@ -1271,7 +1271,8 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "ON / BYPASS", text: BYPASS },
       { name: "Crossover", text: "Trennfrequenz einer Linkwitz-Riley-Weiche (24 dB/Oktave): Darunter werden links und rechts zur Mitte summiert, darüber bleibt das Stereobild. Die Bänder ergeben zusammen einen flachen Frequenzgang. Wirkt auch auf den Bass aus Echo und Hall.", detail: "40–300 Hz" },
     ] },
-    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Er bleibt auch bei BYPASS ALL aktiv und schützt den Ausgang; ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
+    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus; BYPASS ALL lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
+      { name: "ON / BYPASS", text: "Nimmt den Limiter samt Gain heraus. Ohne ihn können Spitzen über 0 dBFS clippen; die LIM-Anzeige bleibt dann leer." },
       { name: "Gain", text: "Hebt den Pegel vor dem Limiter an. Mehr Gain macht lauter, aber auch dichter.", detail: "0–12 dB" },
       { name: "Ceiling", text: "Höchster Ausgangspegel, auch zwischen den Samples (dBTP).", detail: "−12 … 0 dBTP" },
       { name: "Release", text: "Wie schnell der Limiter nach einer Spitze wieder loslässt: kurz klingt lauter, lang ruhiger.", detail: "10 ms – 1 s" },

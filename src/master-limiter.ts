@@ -68,11 +68,16 @@ registerProcessor('phase-master-limiter',PhaseMasterLimiter);
 
 /** The output limiter after the master gain. Once the worklet module is
  * loaded the true-peak limiter replaces the former DynamicsCompressor, which
- * stays, with its fixed settings, where AudioWorklet is missing. */
+ * stays, with its fixed settings, where AudioWorklet is missing. Its bypass
+ * crossfades to the unprocessed signal, without the limiter's gain. */
 export class MasterLimiter {
-  /** Takes the master gain; the limiter's input gain is applied here. */
+  /** Takes the master gain. */
   readonly input: GainNode;
   readonly output: GainNode;
+  /** The limiter's input gain, in front of the limiter. */
+  private gain: GainNode;
+  private wet: GainNode;
+  private dry: GainNode;
   private compressor: DynamicsCompressorNode;
   private worklet?: AudioWorkletNode;
   private peakReduction = 0;
@@ -81,16 +86,23 @@ export class MasterLimiter {
   constructor(private c: Context) {
     this.input = c.createGain();
     this.output = c.createGain();
+    this.gain = c.createGain();
+    this.wet = c.createGain();
+    this.dry = c.createGain();
+    this.dry.gain.value = 0;
     const compressor = this.compressor = c.createDynamicsCompressor();
     compressor.threshold.value = -8;
     compressor.knee.value = 6;
     compressor.ratio.value = 16;
     compressor.attack.value = 0.003;
     compressor.release.value = 0.15;
-    this.input.connect(compressor).connect(this.output);
+    this.input.connect(this.gain).connect(compressor).connect(this.wet).connect(this.output);
+    this.input.connect(this.dry).connect(this.output);
   }
-  /** Current gain reduction in dB (0 or below), for the level display. */
+  /** Current gain reduction in dB (0 or below), for the level display; none
+   * while bypassed. */
   get reduction() {
+    if (this.settings && !this.settings.limiterEnabled) return 0;
     return this.worklet ? this.peakReduction : this.compressor.reduction;
   }
   upgrade() {
@@ -106,23 +118,29 @@ export class MasterLimiter {
       return;
     }
     node.port.onmessage = ({ data }) => { this.peakReduction = data; };
-    this.input.disconnect();
+    this.gain.disconnect();
     this.compressor.disconnect();
-    this.input.connect(node).connect(this.output);
+    this.gain.connect(node).connect(this.wet);
     this.worklet = node;
     if (this.settings) this.apply(this.settings, true);
   }
   update(p: MasterFx) {
+    // The first settings apply at once, so an export starts with them.
+    this.apply(p, !this.settings);
     this.settings = p;
-    if (this.worklet) this.apply(p, false);
   }
   private apply(p: MasterFx, now: boolean) {
-    const node = this.worklet!, time = this.c.currentTime;
+    const time = this.c.currentTime;
     const set = (param: AudioParam, value: number) => {
       if (now) param.setValueAtTime(value, time);
       else param.setTargetAtTime(value, time, 0.02);
     };
-    set(this.input.gain, 10 ** (p.limiterGain / 20));
+    set(this.wet.gain, p.limiterEnabled ? 1 : 0);
+    set(this.dry.gain, p.limiterEnabled ? 0 : 1);
+    // The fallback compressor keeps its fixed settings and unity gain.
+    const node = this.worklet;
+    if (!node) return;
+    set(this.gain.gain, 10 ** (p.limiterGain / 20));
     set(node.parameters.get("ceiling")!, p.limiterCeiling);
     set(node.parameters.get("release")!, p.limiterRelease);
   }
@@ -133,8 +151,6 @@ export class MasterLimiter {
       this.worklet.port.postMessage("dispose");
       this.worklet.disconnect();
     }
-    this.input.disconnect();
-    this.compressor.disconnect();
-    this.output.disconnect();
+    for (const node of [this.input, this.gain, this.compressor, this.wet, this.dry, this.output]) node.disconnect();
   }
 }

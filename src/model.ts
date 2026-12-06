@@ -769,8 +769,9 @@ export type MasterFx = {
   /** Below the crossover both channels carry their sum. */
   monoBassEnabled: boolean;
   monoBassFrequency: number;
-  /** Output limiter: input gain (dB), true-peak ceiling (dBTP) and release
-   * (s). It protects the output and stays on when Master FX are bypassed. */
+  /** Output limiter: its own switch, input gain (dB), true-peak ceiling
+   * (dBTP) and release (s). Bypassing all Master FX leaves it as it is. */
+  limiterEnabled: boolean;
   limiterGain: number;
   limiterCeiling: number;
   limiterRelease: number;
@@ -809,6 +810,7 @@ export const makeMasterFx = (): MasterFx => ({
   reverbSize: 2.5,
   monoBassEnabled: false,
   monoBassFrequency: 120,
+  limiterEnabled: true,
   // The former limiter added about 3.4 dB of automatic makeup gain.
   limiterGain: 3,
   limiterCeiling: -1,
@@ -1940,6 +1942,7 @@ export function sanitizeProject(value: unknown): Project {
       "delayEnabled",
       "reverbEnabled",
       "monoBassEnabled",
+      "limiterEnabled",
     ] as const)
       if (typeof m[key] === "boolean") p.masterFx[key] = m[key];
     const ranges = {
