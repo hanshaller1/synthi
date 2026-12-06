@@ -197,6 +197,11 @@ export class WorkletRack {
         // A route added while notes sound: the control kernel still needs them.
         for(const [noteId,n] of this.notes)if(n.release===undefined||n.release>at){this.mod.note(noteId,n.note,n.velocity,n.at,n.seed);if(n.release!==undefined)this.mod.release(n.release,noteId);}
       }
+    }else if(!ids.length&&this.context instanceof AudioContext){
+      // The last FX route was removed live: its control worklet and the hold
+      // on the track clock go, until a route appears again (see above).
+      if(this.retry!==undefined){window.clearTimeout(this.retry);this.retry=undefined;}
+      this.mod.dispose();this.mod=undefined;
     }else{
       const added=this.mod.extend(ids);
       if(added)for(const id of added)for(const stage of Object.values(this.stages))for(const destination of stage.parameters(id))this.mod.connect(id,destination);

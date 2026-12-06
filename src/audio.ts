@@ -188,6 +188,8 @@ const slideSteps = (seconds: number) => Math.max(1, Math.min(16, Math.floor(seco
 
 /** Voice limits, including voices in their release phase. */
 export const MAX_TRACK_VOICES = 8;
+/** Decoded imports the project does not use that stay cached, in bytes. */
+const SPARE_SAMPLE_BYTES = 64 * 1024 * 1024;
 export const MAX_VOICES = 24;
 
 /** Voice pan spread: positions of the notes held together, the first one in
@@ -709,6 +711,20 @@ export class SynthEngine {
     );
     const audible = audibleTracks(project.tracks, this.previewTrack);
     project.tracks.forEach((t) => this.updateTrack(t, audible[t.id]));
+    if (this.context instanceof AudioContext) this.pruneSamples(project);
+  }
+  /** Decoded imports the project no longer uses (replaced samples, closed
+   * projects) are dropped, except the latest up to SPARE_SAMPLE_BYTES: undo
+   * or reloading a preset then finds them still decoded. Sounding voices
+   * keep their own buffers. */
+  private pruneSamples(project: Project) {
+    const used = new Set(project.tracks.flatMap(({ patch }) => patchSamplePayloads(patch)));
+    let spare = 0;
+    for (const [data, buffer] of [...this.sampleCache].reverse()) {
+      if (used.has(data)) continue;
+      spare += buffer.length * buffer.numberOfChannels * 4;
+      if (spare > SPARE_SAMPLE_BYTES) this.sampleCache.delete(data);
+    }
   }
   restore(project: Project) {
     this.trackPatches = [];
@@ -2497,6 +2513,24 @@ export class SynthEngine {
             control.bias.setTargetAtTime(min + half - value, time, .015);
           }
         }
+        // Transpose and unison detune of a held voice, as FM and the engine
+        // worklets follow them (updateFm): the native, spectral and sample
+        // sources shift their pitch offsets like a legato retune. Granular
+        // reads the transpose for each new grain (updateFm).
+        const shift = (param: AudioParam, cents: number) => {
+          const offset = (pitchOffsets.get(param) ?? 0) + cents;
+          pitchOffsets.set(param, offset);
+          param.cancelScheduledValues(time); param.setTargetAtTime(offset + this.bends[track], time, .015);
+        };
+        if (previous && previous.tune !== next.tune && p.engine !== "granular") {
+          const delta = (next.tune - previous.tune) * 100;
+          pitchShift += delta;
+          for (const param of pitch)
+            if (param !== fmSource?.detune && !engineSources.some((source) => source.detune === param)) shift(param, delta);
+        }
+        if (previous && previous.unisonDetune !== next.unisonDetune && p.engine !== "fm")
+          for (const { param, weight } of bindings.unisonDetune ?? [])
+            if (weight && param instanceof AudioParam && pitchOffsets.has(param)) shift(param, (next.unisonDetune - previous.unisonDetune) * weight);
       },
       updateFm: (next, previous, time) => {
         if (next.engine !== p.engine) return;

@@ -69,7 +69,7 @@ import {
 import Instrument from "./Instrument";
 import Sequencer from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
-import { activeChain, makeNote, migrateToSteps, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, stepNoteLength, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
 import { SynthEngine, Transport, lockedPatch, renderProject } from "./audio";
@@ -94,6 +94,7 @@ import {
   playedPattern,
   setEuclid,
   stepEditable,
+  endlessLength,
   stepNotes,
   SCALES,
   ENGINES,
@@ -774,14 +775,28 @@ export default function App() {
   };
   /** Plays a step as the sequencer would: all notes with their own velocity,
    * length and timing, with the step's locks. */
-  const previewStep = async (which: number, step: Step) => {
+  /** Plays step `index` as the sequencer does (see sequenceFrame), without
+   * its chance and condition: every note of every retrig, MAX held up to the
+   * next trig of a forward pass, and the step's locks on the track effects.
+   * `span`: the length the step plays with. */
+  const previewStep = async (which: number, step: Step, index: number, span: number) => {
     try {
       const engine = await ensureAudio();
-      const p = projectRef.current, t = p.tracks[which], pat = t.patterns[p.activePattern];
-      const unit = 240 / p.tempo / pat.division * step.span, patch = lockedPatch(t.patch, step.locks);
-      const notes = stepNotes(step), first = Math.min(...notes.map((n) => n.micro)), at = engine.context.currentTime + 0.03;
-      for (const n of notes)
-        engine.play(which, n.note, n.velocity, patch, at + (n.micro - first) * unit, Math.max(0.02, (step.endless ? 1 : n.gate) * unit));
+      const p = projectRef.current, t = p.tracks[which], pat = playedPattern(t.patterns[p.activePattern]);
+      const unit = 240 / p.tempo / pat.division, patch = lockedPatch(t.patch, step.locks);
+      const forward = pat.direction === "forward" ? pat : { ...pat, direction: "forward" as const };
+      const hold = step.endless && index < pat.length ? endlessLength(forward, index) : undefined;
+      const notes = stepNotes(step), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
+      let end = at;
+      for (let r = 0; r < step.retrig; r++) for (const n of notes) {
+        const when = at + (n.micro * span + r * span / step.retrig - first) * unit;
+        const gate = Math.max(0.02, stepNoteLength({ ...step, gate: n.gate, micro: n.micro }, span, r, hold) * unit);
+        engine.play(which, n.note, n.velocity, patch, when, gate, { configure: true });
+        end = Math.max(end, when + gate);
+      }
+      // The track takes its sound back once the step has played; while the
+      // sequencer runs, its next grid point does that.
+      if (!playing && Object.keys(step.locks).length) engine.scheduleTrack(which, t.patch, end);
     } catch { /* ensureAudio shows the error. */ }
   };
   const undo = useCallback(() => {
@@ -2099,7 +2114,7 @@ export default function App() {
                 checkpoint();
                 changeStep(which, index, step);
               }}
-              onPreviewStep={(which, step) => void previewStep(which, step)}
+              onPreviewStep={(which, step, index, span) => void previewStep(which, step, index, span)}
               onEuclid={(which, change) => {
                 // Switching is one undo step; settings change like other pattern settings.
                 if (!change.patch) checkpoint();

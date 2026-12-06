@@ -9,7 +9,11 @@ const LOOKAHEAD = .12;
 export type TrackPlaybackState = { track: number; state: "stopped" | "playing" | "paused" };
 type Segment = {
   at: number; from: number; end: number; unit: number; cycle: number; absolute: number;
-  emitted: Set<string>; chances: Map<string, boolean>;
+  emitted: Set<string>;
+  /** Per note group (or single note) of this pass: whether it plays. Chance
+   * and condition are decided together, once for the whole group, as in the
+   * main transport (sequenceFrame). */
+  decisions: Map<string, boolean>;
   /** Per grid cell: the locks the last note pulled ahead of it and played left on the bus. */
   early: Map<number, Partial<Numbers>>;
 };
@@ -80,7 +84,7 @@ export class TrackPlayback {
   }
   private segment(from: number, at: number, cycle: number, absolute: number) {
     const p = this.getProject(), pattern = p.tracks[this.track].patterns[this.patternIndex];
-    const s: Segment = { at, from, end: pianoRange(pattern).end, unit: 240 / p.tempo / pattern.division, cycle, absolute, emitted: new Set(), chances: new Map(), early: new Map() };
+    const s: Segment = { at, from, end: pianoRange(pattern).end, unit: 240 / p.tempo / pattern.division, cycle, absolute, emitted: new Set(), decisions: new Map(), early: new Map() };
     this.segments.push(s);
     this.events(s, pattern);
     return s;
@@ -92,9 +96,6 @@ export class TrackPlayback {
     for (const n of pattern.notes) {
       const key = `note:${n.id}`;
       if (n.start >= s.end || n.start >= pattern.length) continue;
-      const group = n.group ?? n.id;
-      if (!s.chances.has(group)) s.chances.set(group, Math.random() < n.probability);
-      if (!s.chances.get(group)) continue;
       const absolute = s.absolute + n.start - s.from + n.micro;
       const start = n.start + n.micro + swingOffset(absolute, pattern.division, this.swingAt(absolute));
       const end = Math.min(s.end, start + n.duration), clipped = Math.max(s.from, start);
@@ -132,7 +133,7 @@ export class TrackPlayback {
     this.swing = swing;
   }
   private refreshEvents(pattern: Pattern, skipBefore: number) {
-    // Keep emitted keys and probability decisions; rebuild only our own queue.
+    // Keep emitted keys and group decisions; rebuild only our own queue.
     this.pending = [];
     for (const s of this.segments) this.events(s, pattern, skipBefore);
   }
@@ -197,10 +198,16 @@ export class TrackPlayback {
         this.engine.scheduleTrack(this.track, locks && Object.keys(locks).length ? lockedPatch(track.patch, locks) : track.patch, at);
         continue;
       }
-      const n = event.note;
-      const passed = shouldTrigger({ ...makeStep(), on: true, probability: 1, condition: n.condition }, event.segment.cycle, this.fill, () => 0,
-        { previous: this.conditions.latest(this.track), neighbor: false });
-      if (conditionEvaluated(n.condition, n.probability)) this.conditions.record(this.track, event.at, passed);
+      const n = event.note, group = n.group ?? n.id;
+      // A failed chance counts for PRE like a failed condition, and a chord
+      // plays or stays silent as a whole.
+      let passed = event.segment.decisions.get(group);
+      if (passed === undefined) {
+        passed = shouldTrigger({ ...makeStep(), on: true, probability: n.probability, condition: n.condition }, event.segment.cycle, this.fill, Math.random,
+          { previous: this.conditions.latest(this.track), neighbor: false });
+        if (conditionEvaluated(n.condition, n.probability)) this.conditions.record(this.track, event.at, passed);
+        event.segment.decisions.set(group, passed);
+      }
       if (track.mute || !passed) continue;
       if (event.cell !== undefined) event.segment.early.set(event.cell, n.locks);
       const patch = lockedPatch(track.patch, n.locks);

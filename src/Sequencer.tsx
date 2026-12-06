@@ -149,7 +149,8 @@ type Props = {
   /** Replaces a step with a pasted one; undoable. */
   onPasteStep: (track: number, index: number, step: Step) => void;
   /** Plays one step (all its notes and locks) on its track. */
-  onPreviewStep: (track: number, step: Step) => void;
+  /** Plays step `index` as the sequencer would; `span`: its played length. */
+  onPreviewStep: (track: number, step: Step, index: number, span: number) => void;
   /** The Euclidean sequencer of the track's active pattern: settings, or
    * on/off (one undo step), off with `convert` keeping its trigs. */
   onEuclid: (track: number, change: { patch?: Partial<Euclid>; on?: boolean; convert?: boolean }) => void;
@@ -1433,7 +1434,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                     {!step.trigless && editable && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
                       onChange={change}
                       onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
-                      onPreview={() => p.onPreviewStep(track, step)} />}
+                      onPreview={() => p.onPreviewStep(track, step, selectedStep, selectedSpan)} />}
                     {lockEditor}
                   </Modal>
                 ) : (
