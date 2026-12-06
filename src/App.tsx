@@ -113,7 +113,7 @@ import {
 import type { EditorMode, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
-import { AudioOutputSetting, applyAudioOutput } from "./AudioOutput";
+import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
 
@@ -487,7 +487,9 @@ export default function App() {
       setAudioBusy(true);
     const initialize = async () => {
       if (!engineRef.current || engineRef.current.context.state === "closed") {
-        const context = new AudioContext({ latencyHint: latencyRef.current }),
+        // The chosen output plays from the start, see createAudioContext().
+        const output = outputRef.current;
+        const context = createAudioContext(latencyRef.current, output),
           engine = new SynthEngine(context),
           transport = new Transport(engine, () => projectRef.current);
         engineRef.current = engine;
@@ -544,9 +546,11 @@ export default function App() {
         });
         // Resume within the user gesture, and share worklet/sample preparation
         // with simultaneous notes instead of exposing a half-ready engine.
-        const output = outputRef.current;
-        const [, , routed] = await Promise.all([context.resume(), engine.prepare(projectRef.current),
-          output ? applyAudioOutput(context, output) : Promise.resolve(true)]);
+        const [, , switched] = await Promise.all([context.resume(), engine.prepare(projectRef.current),
+          output && !playsOn(context, output) ? applyAudioOutput(context, output) : Promise.resolve(true)]);
+        // A device the context was created for but could not open leaves it
+        // on the system default (its sinkId turns ""): try switching once.
+        const routed = switched && (!output || playsOn(context, output) || await applyAudioOutput(context, output));
         if (!routed) notify("Das gewählte Audio-Ausgabegerät ist nicht verfügbar. Es spielt der System-Standard.");
         engine.update(projectRef.current);
       }

@@ -233,13 +233,19 @@ export class Modulator {
   /** The configs queued in the processor and the CPU timeline, in time
    * order, with the key of the patch they came from (see update()). */
   private queued:{at:number;key:string;trigger:boolean}[]=[];
-  private configCache?:{patch:Patch;ids:string;key:string;config:ReturnType<typeof modulationConfig>};
+  /** `config`: the CPU timeline's config (no outputs), `posted`: the one the
+   * processor gets, with this modulator's outputs. Its routes and base values
+   * are a superset of `config`'s, so the key, built from it, changes with
+   * either: an edited route amount or base value is never skipped. */
+  private configCache?:{patch:Patch;ids:string;key:string;config:ReturnType<typeof modulationConfig>;posted:ReturnType<typeof modulationConfig>};
   update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
     const ids=this.ids.join("|");
     let cached=this.configCache;
     if(!cached||cached.patch!==p||cached.ids!==ids){
-      const config=modulationConfig(p,[]);
-      cached=this.configCache={patch:p,ids,config,key:`${ids}#${JSON.stringify(config,(_,v)=>typeof v==="number"&&!Number.isFinite(v)?String(v):v)}`};
+      // Without outputs of its own (a track clock) both are the same config:
+      // the message is a copy and the CPU timeline never changes it.
+      const config=modulationConfig(p,[]),posted=this.ids.length?modulationConfig(p,[...this.ids]):config;
+      cached=this.configCache={patch:p,ids,config,posted,key:`${ids}#${JSON.stringify(posted,(_,v)=>typeof v==="number"&&!Number.isFinite(v)?String(v):v)}`};
     }
     // The sequencer writes every step's patch, mostly the same one. A config
     // equal to the one in effect at its time changes nothing but, as a
@@ -258,9 +264,7 @@ export class Modulator {
       return;
     }
     this.queued.splice(low,0,{at,key:cached.key,trigger});
-    // Without outputs of its own (a track clock) both get the same config: the
-    // message is a copy and the CPU timeline never changes it.
-    this.nodeRef?.port.postMessage({type:"config",config:this.ids.length?modulationConfig(p,this.ids):cached.config,at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
+    this.nodeRef?.port.postMessage({type:"config",config:cached.posted,at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
     this.control?.config(cached.config,at,trigger,removedRoutes);
   }
   note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}

@@ -38,6 +38,7 @@ import {
   clamp,
   layeredTracks,
   midiHz,
+  relationSources,
   relationTargets,
   stepIndex,
 } from "./model";
@@ -127,7 +128,8 @@ type Bus = EffectRack & {
   /** Mute/solo gain of the bus. It also gates the bus's shared FX sends. */
   levelControl: ConstantSourceNode;
   /** Ducking by other tracks: scales the mute/solo gain, so it acts after
-   * the insert effects and on the shared FX sends alike. */
+   * the insert effects. A duck target never uses shared FX instances (see
+   * SynthEngine.sharingPolicy), where it would only lower their input. */
   duck: GainNode;
   pan: StereoPannerNode;
   /** Post-fader sends into the mix's delay and reverb (Master FX · Space),
@@ -146,9 +148,12 @@ const NOISE_GAIN = 0.1;
 const FX_LOCK_SLOTS = new Map<string, FxSlot>(Object.entries(FX_SLOT_MODES).flatMap(([slot, modes]) =>
   modes.flatMap((mode) => FX_CONTROLS[mode].flatMap((c) => c.param ? [[c.param, slot as FxSlot] as const] : []))));
 const sendPolicies = new WeakMap<Track["patterns"], Map<number, Partial<Record<FxSlot, boolean>>>>();
+/** No reverb/delay of the track runs as a shared send. */
+const NO_SHARING: Partial<Record<FxSlot, boolean>> = Object.freeze({});
 /** Which of a track's reverb/delay may run as a shared send: a locked step
  * must never turn the insert into a send, so no lock may change the effect,
- * the switching of any effect or (matrix v1) the bus panning. */
+ * the switching of any effect, (matrix v1) the bus panning or a send level
+ * into Master FX · Space (the shared instance's output bypasses the bus). */
 function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   const version = track.patch.modVersion, byVersion = sendPolicies.get(track.patterns) ?? new Map();
   sendPolicies.set(track.patterns, byVersion);
@@ -158,7 +163,7 @@ function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   for (const pattern of track.patterns)
     for (const locks of [...pattern.steps.map((step) => step.locks), ...pattern.notes.map((note) => note.locks)])
       for (const key of Object.keys(locks ?? {})) {
-        if (key === "pan" && version !== 2 || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
+        if (key === "pan" && version !== 2 || key === "delaySend" || key === "reverbSend" || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
         const slot = key.startsWith("fx.") ? key.split(".")[1] as FxSlot : FX_LOCK_SLOTS.get(key);
         if (slot) policy[slot] = false;
       }
@@ -776,12 +781,37 @@ export class SynthEngine {
     const t = this.context.currentTime;
     for (const id of changed) {
       if (id === null) continue;
-      const current = this.project?.tracks[id], patch = this.trackPatches[id];
-      if (!current) continue;
-      this.buses[id].setSendPolicy(id === this.sampledTrack ? {} : sendPolicy(current));
-      // updateTrack skips an unchanged patch; the sends follow the policy here.
-      if (patch) this.buses[id].updateEffects(patch, patch, t);
+      const current = this.project?.tracks[id];
+      if (current) this.applySharing(current, t);
     }
+  }
+  /** The send policy last given to each bus, see applySharing(). */
+  private sharing: (Partial<Record<FxSlot, boolean>> | undefined)[] = [];
+  /** Which of the track's reverb/delay may run as a shared instance. The
+   * output of a shared instance goes straight into the mix and its input is
+   * taken behind the bus gain, so everything that has to hear or shape the
+   * track's effect after its fader keeps the insert: sampling the track, the
+   * Master FX sidechain listening to it, its sends into Master FX · Space
+   * (also those a lock opens, see sendPolicy) and ducking by another track,
+   * which would otherwise lower only what enters a ringing tail. */
+  private sharingPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
+    const project = this.project, p = track.patch;
+    if (track.id === this.sampledTrack || p.delaySend > 0 || p.reverbSend > 0) return NO_SHARING;
+    if (project && (project.masterFx.sidechainSource === track.id || relationSources(project.tracks, track.id, "duck").length)) return NO_SHARING;
+    return sendPolicy(track);
+  }
+  /** Sets the track's send policy. Returns whether it allows other slots
+   * than before: the effects must then be updated to re-route, also when
+   * the patch is unchanged (`reroute` does that with the current patch). */
+  private applySharing(track: Track, at: number, reroute = true) {
+    const policy = this.sharingPolicy(track), bus = this.buses[track.id], previous = this.sharing[track.id];
+    if (!bus || previous === policy) return false;
+    this.sharing[track.id] = policy;
+    bus.setSendPolicy(policy);
+    if (!!previous?.delayMode === !!policy.delayMode && !!previous?.reverbMode === !!policy.reverbMode) return false;
+    const patch = this.trackPatches[track.id];
+    if (reroute && patch) bus.updateEffects(patch, patch, at);
+    return true;
   }
   updateTrack(track: Track, audible = !track.mute) {
     const p = track.patch,
@@ -790,10 +820,14 @@ export class SynthEngine {
       previous = this.trackPatches[track.id];
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
-    // Locks may change without a patch edit; sequencer steps apply the policy.
-    b.setSendPolicy(track.id === this.sampledTrack ? {} : sendPolicy(track));
+    // Locks, relations, the sidechain source or the send levels may change
+    // the policy without a patch edit; a change re-routes the effects at once.
+    const rerouted = this.applySharing(track, t, false);
     const fader = faderGain(track.fader);
-    if (previous === p && this.audible[track.id] === audible && this.faders[track.id] === fader && !tempoChanged) return;
+    if (previous === p && this.audible[track.id] === audible && this.faders[track.id] === fader && !tempoChanged) {
+      if (rerouted) b.updateEffects(p, p, t);
+      return;
+    }
     // Slide sub-steps not yet written carry the routes of their trig; they
     // take the edited matrix, or a deleted route would return with them.
     const slide = previous && previous.mods !== p.mods ? this.busSlides.get(track.id) : undefined;
@@ -1255,10 +1289,14 @@ export class SynthEngine {
   private duck(track: number, at: number) {
     const tracks = this.project?.tracks, relation = tracks?.[track]?.relations?.duck;
     if (!tracks || !relation || relation.depth <= 0) return;
-    const now = this.context.currentTime;
+    // Ducks that are over can go. An export plans every trig ahead with the
+    // clock at 0 and in time order (see renderProject), so there it is the
+    // ducks over before this trig, with a margin: a rebuild from `at` reads
+    // none of them, and the list stays short on a long ducking track.
+    const horizon = this.context instanceof AudioContext ? this.context.currentTime : at - 1;
     const event: DuckEvent = { at, end: at + relation.attack + relation.hold, floor: 1 - relation.depth, attack: relation.attack, release: relation.release };
     for (const target of relationTargets(tracks, track, "duck")) {
-      const list = (this.duckTimes.get(target) ?? []).filter((d) => d.end + d.release > now);
+      const list = (this.duckTimes.get(target) ?? []).filter((d) => d.end + d.release > horizon);
       // A chord repeats the same duck at the same instant: nothing changes.
       if (list.some((d) => Math.abs(d.at - at) < 1e-6 && d.end >= event.end && d.floor <= event.floor && d.attack <= event.attack && d.release >= event.release)) continue;
       list.push(event);
@@ -1274,14 +1312,21 @@ export class SynthEngine {
   private scheduleDuck(target: number, list: DuckEvent[], from: number) {
     const gain = this.buses[target].duck.gain;
     gain.cancelScheduledValues(from);
-    const times = [...new Set(list.flatMap((d) => [d.at, d.end]))].filter((time) => time >= from).sort((a, b) => a - b);
-    let level = NaN;
+    // Ducks over before `from` shape nothing from there on.
+    const active = list.filter((d) => d.end >= from);
+    const times = [...new Set(active.flatMap((d) => [d.at, d.end]))].filter((time) => time >= from).sort((a, b) => a - b);
+    // The curve before `from` stays and heads for the floor held there, with
+    // the attack of the duck that set it: a later, shallower duck must not
+    // take that floor over with its own (shorter) attack.
+    const before = active.filter((d) => d.at < from);
+    let level = before.length ? Math.min(...before.map((d) => d.floor)) : 1;
     for (const time of times) {
-      const held = list.filter((d) => d.at <= time && time < d.end);
+      const held = active.filter((d) => d.at <= time && time < d.end);
       const floor = held.length ? Math.min(...held.map((d) => d.floor)) : 1;
       if (floor === level) continue;
-      const down = Number.isNaN(level) || floor < level;
-      const starting = list.filter((d) => d.at === time), ending = list.filter((d) => d.end === time);
+      const down = floor < level;
+      // Down: a duck starting here set the deeper floor. Up: ducks ended here.
+      const starting = held.filter((d) => d.at === time && d.floor === floor), ending = active.filter((d) => d.end === time);
       const span = down
         ? starting.length ? Math.min(...starting.map((d) => d.attack)) : .008
         : ending.length ? Math.max(...ending.map((d) => d.release)) : .05;

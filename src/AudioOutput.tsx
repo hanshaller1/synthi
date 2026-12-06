@@ -4,9 +4,27 @@ import { Select } from "./components";
 /** The audio output device. Chromium browsers route an AudioContext to any
  * output with setSinkId ("" is the system default); the DOM typings do not
  * know it yet. */
-type SinkContext = AudioContext & { setSinkId?: (sinkId: string) => Promise<void> };
+type SinkContext = AudioContext & { setSinkId?: (sinkId: string) => Promise<void>; sinkId?: unknown };
 export const canChooseOutput = () =>
   typeof AudioContext !== "undefined" && typeof (AudioContext.prototype as SinkContext).setSinkId === "function";
+
+/** A context that plays on the output `id` ("" is the system default) from
+ * its start: switching it later with setSinkId, while it resumes and its
+ * worklets load, makes the browser change devices mid-start, which can drop
+ * out (Bluetooth in particular). A device the browser cannot open leaves
+ * the system default: the constructor throws or, as the specification has
+ * it, the context's sinkId later turns "" (see playsOn()). */
+export function createAudioContext(latencyHint: AudioContextLatencyCategory | number, id: string) {
+  if (id && canChooseOutput())
+    try {
+      return new AudioContext({ latencyHint, sinkId: id } as AudioContextOptions);
+    } catch {
+      /* Unknown or unavailable device: the system default plays. */
+    }
+  return new AudioContext({ latencyHint });
+}
+/** Whether the context already plays on the output `id`. */
+export const playsOn = (context: AudioContext, id: string) => (context as SinkContext).sinkId === id;
 
 /** Sends the context to the output `id`; false if the device is not there
  * (unplugged) or the browser refuses it, and the context then keeps its

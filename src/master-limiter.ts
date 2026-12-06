@@ -78,6 +78,8 @@ export class MasterLimiter {
   private gain: GainNode;
   private wet: GainNode;
   private dry: GainNode;
+  /** Delays the bypass path by the worklet's latency, see upgrade(). */
+  private dryDelay: DelayNode;
   private compressor: DynamicsCompressorNode;
   private worklet?: AudioWorkletNode;
   private peakReduction = 0;
@@ -97,7 +99,9 @@ export class MasterLimiter {
     compressor.attack.value = 0.003;
     compressor.release.value = 0.15;
     this.input.connect(this.gain).connect(compressor).connect(this.wet).connect(this.output);
-    this.input.connect(this.dry).connect(this.output);
+    this.dryDelay = c.createDelay(0.01);
+    this.dryDelay.delayTime.value = 0;
+    this.input.connect(this.dryDelay).connect(this.dry).connect(this.output);
   }
   /** Current gain reduction in dB (0 or below), for the level display; none
    * while bypassed. */
@@ -121,6 +125,10 @@ export class MasterLimiter {
     this.gain.disconnect();
     this.compressor.disconnect();
     this.gain.connect(node).connect(this.wet);
+    // The bypass crossfade must not mix the signal with a copy 1.5 ms later
+    // (a comb filter while it fades): the dry path waits as long as the
+    // worklet, whose audio is the window plus the interpolator's 3 samples.
+    this.dryDelay.delayTime.setValueAtTime((Math.max(16, Math.round(this.c.sampleRate * .0015)) + 3) / this.c.sampleRate, this.c.currentTime);
     this.worklet = node;
     if (this.settings) this.apply(this.settings, true);
   }
@@ -151,6 +159,6 @@ export class MasterLimiter {
       this.worklet.port.postMessage("dispose");
       this.worklet.disconnect();
     }
-    for (const node of [this.input, this.gain, this.compressor, this.wet, this.dry, this.output]) node.disconnect();
+    for (const node of [this.input, this.gain, this.compressor, this.wet, this.dryDelay, this.dry, this.output]) node.disconnect();
   }
 }

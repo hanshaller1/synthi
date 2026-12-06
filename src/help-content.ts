@@ -923,7 +923,7 @@ export const RELATION_HELP: Record<"layer" | "choke" | "duck", { lead: string; s
     { name: "Attack", text: "Zeit, bis der Pegel unten ist (1 ms bis 0,5 s). Kurz für hartes Pumpen; länger für ein weiches Wegblenden." },
     { name: "Hold", text: "Wie lange der Pegel unten bleibt, bevor Release beginnt (0 bis 2 s) – die Gate-Länge des Duckings." },
     { name: "Release", text: "Zeit, bis die Ziele fast wieder ihren vollen Pegel erreicht haben (30 ms bis 2 s)." },
-    { name: "Wo es wirkt", text: "Nach den Insert-Effekten des Ziel-Tracks und auf seinen geteilten Hall-/Delay-Sends, also wie ein Sidechain-Kompressor am Ende des Kanals. Hall- und Delay-Fahnen, die schon im geteilten Effekt sind, klingen weiter." },
+    { name: "Wo es wirkt", text: "Nach den Track-Effekten des Ziel-Tracks, also wie ein Sidechain-Kompressor am Ende des Kanals: Auch Hall- und Delay-Fahnen, die schon klingen, werden mit abgesenkt." },
     { name: "Mehrere Auslöser", text: "Überlappende Ducks – ein neuer Trig während Hold oder zwei duckende Tracks – addieren sich nicht: Es gilt jeweils die tiefste Absenkung, die gerade gehalten wird, und ein späterer Trig verkürzt kein laufendes Hold." },
   ] },
   { title: "Mute, Solo und Anzeige", items: [

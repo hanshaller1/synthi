@@ -3,16 +3,21 @@ import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 export const fxDsp = `
 const fxDelayLimit=${FX_DELAY_LIMIT_SECONDS};
 const fxClamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+// Input envelope of the delays (Digital ducking): per-sample rise and fall
+// that keep their 48 kHz times at every sample rate.
+const fxDelayEnvRise=1-Math.pow(1-.01,48000/sampleRate),fxDelayEnvFall=1-Math.pow(1-.00015,48000/sampleRate);
 // Polyphase 2x oversampling, Blackman-windowed 63-tap half-band FIR.
 const fxHalfband=new Float64Array(63);let fxFirSum=0;
 for(let i=0;i<63;i++){const t=i-31,w=.42-.5*Math.cos(2*Math.PI*i/62)+.08*Math.cos(4*Math.PI*i/62);fxHalfband[i]=t===0?.5:i%2?0:Math.sin(Math.PI*t/2)/(Math.PI*t)*w;fxFirSum+=fxHalfband[i];}
 for(let i=0;i<63;i++)fxHalfband[i]/=fxFirSum;
-// The buffer is allocated on the first written sample: a rack builds all four
-// stages, but a delay that never runs keeps its 16 s lines unallocated.
+// The buffer is allocated on the first written sample that is not silence: a
+// rack builds all four stages, and a send effect of the mix runs from the
+// audio start, but a delay that only ever hears silence keeps its 16 s lines
+// unallocated. Until then the lines read as silence (\`written\` stays 0).
 class PhaseFxLine {
   constructor(seconds){let size=1;while(size<seconds*sampleRate+8)size*=2;this.data=null;this.mask=size-1;this.at=0;this.written=0;}
   read(seconds){const delay=fxClamp(seconds*sampleRate,1,this.mask-3),n=Math.floor(delay),t=delay-n;if(n+1>this.written)return 0;const a=this.data[(this.at-n)&this.mask],b=this.data[(this.at-n-1)&this.mask];return a+(b-a)*t;}
-  write(value){if(!this.data)this.data=new Float32Array(this.mask+1);this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
+  write(value){if(!this.data){if(value===0||!Number.isFinite(value)){this.at=(this.at+1)&this.mask;return;}this.data=new Float32Array(this.mask+1);}this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
   reset(){this.at=0;this.written=0;}
   // Equivalent to writing n zeros: used while the effect is idle.
   skip(n){if(!this.data){this.at=(this.at+n)&this.mask;return;}const size=this.mask+1;if(n>=size)this.data.fill(0);else{const end=this.at+n;if(end<=size)this.data.fill(0,this.at,end);else{this.data.fill(0,this.at);this.data.fill(0,0,end-size);}}this.at=(this.at+n)&this.mask;this.written=Math.min(this.mask+1,this.written+n);}
@@ -127,7 +132,7 @@ class PhaseFxModel {
     if(!this.rpOn&&this.rpBlend<=0||this.rpHeld++<x.mask-this.rpLen-8){x.write(left);y.write(right);}
     if(!this.rpOn&&this.rpBlend<=0){out[0]=left;out[1]=right;this.gate=0;return out;}
     const len=this.rpLen,k=this.rpPos,f=this.rpFade,at=(this.rpStart+k)&x.mask;
-    const w=k<this.rpSkip?0:Math.min(1,(k+1)/f,(len-k)/f)*this.rpGain,a=x.data[at]*w,b=y.data[at]*w;
+    const w=k<this.rpSkip?0:Math.min(1,(k+1)/f,(len-k)/f)*this.rpGain,a=x.data?x.data[at]*w:0,b=y.data?y.data[at]*w:0;
     if(++this.rpPos>=len){this.rpPos=0;this.rpGain*=1-fxClamp(v.decay,0,1);}
     this.rpBlend=this.rpOn?Math.min(1,this.rpBlend+1/f):Math.max(0,this.rpBlend-1/f);
     const blend=this.rpBlend;
@@ -143,7 +148,7 @@ class PhaseFxModel {
     const rightTime=this.mode==='pingpong'?(v.sync>=.5?(v.rightDivision>0?60/tempo*v.rightDivision:time):(v.rightTime>0?v.rightTime:time)):time+(this.mode==='digital'?v.stereoOffset:0);
     const a=this.lines[0].read(fxClamp(time+motion,.001,fxDelayLimit)),b=this.lines[1].read(fxClamp(rightTime-motion,.001,fxDelayLimit));
     const pa=Math.abs(a),pb=Math.abs(b);if(pa>this.probe)this.probe=pa;if(pb>this.probe)this.probe=pb;
-    const envTarget=Math.max(Math.abs(left),Math.abs(right));this.env+=(envTarget-this.env)*(envTarget>this.env?.01:.00015);
+    const envTarget=Math.max(Math.abs(left),Math.abs(right));this.env+=(envTarget-this.env)*(envTarget>this.env?fxDelayEnvRise:fxDelayEnvFall);
     let fa=a,fb=b;
     const hz=this.mode==='tape'?9000-v.age*7800:this.mode==='dub'?v.frequency:v.tone??20000;
     if(this.mode!=='dub'){fa=this.tone(fa,0,hz);fb=this.tone(fb,1,hz);}
@@ -219,7 +224,7 @@ class PhaseFxModel {
     this.samples+=n;const dt=n/sampleRate;
     for(const line of [...this.lines,...(this.pre??[]),...(this.diff??[])])line.skip(n);if(this.early)this.early.skip(n);
     if(this.slot==='modulationMode'){const rate=v.sync>=.5?tempo/60/Math.max(1/24,v.division):v.rate;this.phase=(this.phase+rate*dt)%1;this.age+=dt;}
-    if(this.slot==='delayMode'){this.age+=dt;this.env*=Math.pow(1-.00015,n);}
+    if(this.slot==='delayMode'){this.age+=dt;this.env*=Math.pow(1-fxDelayEnvFall,n);}
     // The gate can open in a skipped silent block: the slice it repeats then
     // holds only the silence the skipped samples recorded.
     if(this.slot==='delayMode'&&this.mode==='repeat'){this.repeatGate(v,tempo);if(this.rpOn)this.rpBlend=1;}
