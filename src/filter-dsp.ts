@@ -172,6 +172,9 @@ export function createFilterDsp() {
     p!: Settings;
     bwConfig = { low: 0, high: 0, loG: 0, hiG: 1 };
     ladderConfig = { n: 4, G: .1, k: 0, compensation: 1, denominator: 1 };
+    // Settings the per-sample path reads, taken once per configure(): reads of
+    // the settings record cost more than the filter arithmetic.
+    widthOn = 0; comb = false; character = 0; morph = 0; compensationGain = 1; filterMix = 1; postOn = false;
     constructor(sr: number, oversampled = false) {
       this.sr = sr; this.oversampled = oversampled; this.rate = sr * (oversampled ? 2 : 1);
       this.osInput = oversampled ? [new Float64Array(32), new Float64Array(32)] : null;
@@ -181,6 +184,9 @@ export function createFilterDsp() {
     }
     configure(p: Settings) {
       this.p = p;
+      this.widthOn = p.baseWidthEnabled; this.comb = p.type === "comb"; this.character = p.character;
+      this.morph = clamp(p.filterMorph * 2, 0, 2); this.compensationGain = 1 + p.filterCompensation * p.resonance / 80;
+      this.filterMix = p.filterMix; this.postOn = p.drivePosition >= .5 && p.drive >= .005;
       if (this.postGain !== p.drive) { this.postGain = p.drive; this.postDrive = 1 + p.drive * 14; this.postNormalization = Math.tanh(this.postDrive); }
       if (this.base !== p.baseWidthBase || this.bandWidth !== p.baseWidthWidth) {
         this.base = p.baseWidthBase; this.bandWidth = p.baseWidthWidth; this.bwConfig = width(p, this.sr);
@@ -249,11 +255,11 @@ export function createFilterDsp() {
     }
     reset() { this.position = 0; this.osInput?.forEach((v) => v.fill(0)); this.osOutput?.forEach((v) => v.fill(0)); this.rings.forEach((r) => r.fill(0)); this.low.fill(0); this.high.fill(0); this.bw.forEach((v) => v.fill(0)); this.ladderStates.forEach((v) => v.fill(0)); this.states.forEach((v) => v.forEach((s) => s.fill(0))); }
     private ladderChannel(x: number, ch: number) {
-      const p = this.p, m = this.topology, l = this.ladderConfig, states = this.ladderStates[ch];
+      const m = this.topology, l = this.ladderConfig, states = this.ladderStates[ch];
       let S = 0;
       for (let i = 0; i < l.n; i++) S += states[i] * this.ladderWeights[i];
       let u = (x - l.k * S) / l.denominator;
-      const strength = p.character === 4 ? u >= 0 ? 1.4 : 1.1 : 1;
+      const strength = this.character === 4 ? u >= 0 ? 1.4 : 1.1 : 1;
       u = Math.tanh(u * strength) / strength;
       let current = u, hp = u, bp = 0;
       for (let i = 0; i < l.n; i++) {
@@ -261,7 +267,7 @@ export function createFilterDsp() {
         states[i] = safe(2 * out - states[i]); current = out;
         hp += this.hpWeights[i + 1] * out; bp += this.bpWeights[i + 1] * out;
       }
-      const morph = clamp(p.filterMorph * 2, 0, 2);
+      const morph = this.morph;
       const y = m.name === "lowpass" ? current : m.name === "highpass" ? hp : m.name === "bandpass" ? bp
         : morph <= 1 ? current * (1 - morph) + bp * morph : bp * (2 - morph) + hp * (morph - 1);
       return y * l.compensation;
@@ -284,9 +290,9 @@ export function createFilterDsp() {
       let x = input, v = x;
       if (b.low) { const out = b.loG * (v - state[0]) + state[0]; state[0] = 2 * out - state[0]; v -= out; }
       if (b.high < this.sr * .499) { const out = b.hiG * (v - state[1]) + state[1]; state[1] = 2 * out - state[1]; v = out; }
-      x += (v - x) * p.baseWidthEnabled;
+      x += (v - x) * this.widthOn;
       let y: number;
-      if (p.type === "comb") {
+      if (this.comb) {
         const whole = this.combWhole[ch], hd = p.combInterpolation >= .5, ring = this.rings[ch], weights = this.combWeights[ch];
         let delayed = 0; for (let j = 0; j < weights.length; j++) delayed += ring[(this.position - whole - j + (hd ? 1 : 0)) & this.mask] * weights[j];
         this.low[ch] += this.alpha * (delayed - this.low[ch]);
@@ -301,7 +307,8 @@ export function createFilterDsp() {
         y = (1 - p.combMix) * x + p.combMix * wet * this.combAmplitude;
       } else {
         const m = this.topology;
-        if ((p.character === 2 || p.character === 4) && m.name !== "peaking" && m.name !== "notch") {
+        const character = this.character;
+        if ((character === 2 || character === 4) && m.name !== "peaking" && m.name !== "notch") {
           y = this.oversampled ? this.oversampleLadder(x, ch) : this.ladderChannel(x, ch);
           if (this.oversampled) x = this.delayedDry[ch];
         } else {
@@ -310,8 +317,8 @@ export function createFilterDsp() {
             const chain = this.coeff[bank];
             let value = x; const state = this.states[ch][bank];
             for (let i = 0; i < m.stages; i++) { const c = chain[i], offset = i * 2;
-              if (p.character === 3 && m.name !== "peaking") {
-                const [k, a1, a2, a3] = this.svf[i], v3 = value - state[offset + 1];
+              if (character === 3 && m.name !== "peaking") {
+                const svf = this.svf[i], k = svf[0], a1 = svf[1], a2 = svf[2], a3 = svf[3], v3 = value - state[offset + 1];
                 const bp = a1 * state[offset] + a2 * v3, lp = state[offset + 1] + a2 * state[offset] + a3 * v3;
                 state[offset] = safe(2 * bp - state[offset]); state[offset + 1] = safe(2 * lp - state[offset + 1]);
                 const hp = value - k * bp - lp, type = m.name === "morph" ? bank === 0 ? "lowpass" : bank === 1 ? "bandpass" : "highpass" : m.name;
@@ -323,13 +330,13 @@ export function createFilterDsp() {
             }
             values[bank] = value;
           }
-          const morph = clamp(p.filterMorph * 2, 0, 2);
+          const morph = this.morph;
           y = m.name === "morph" ? morph <= 1 ? values[0] * (1 - morph) + values[1] * morph : values[1] * (2 - morph) + values[2] * (morph - 1) : values[0];
-          y *= 1 + p.filterCompensation * p.resonance / 80;
+          y *= this.compensationGain;
         }
       }
-      let out = x + (y - x) * p.filterMix;
-      if (p.drivePosition >= .5 && p.drive >= .005) { out = Math.tanh(out * this.postDrive) / this.postNormalization; }
+      let out = x + (y - x) * this.filterMix;
+      if (this.postOn) { out = Math.tanh(out * this.postDrive) / this.postNormalization; }
       return safe(out);
     }
   }

@@ -36,7 +36,11 @@ class PhaseAdvancedFilter extends AudioWorkletProcessor {
     const output=outputs[0], input=inputs[0] || [];
     if(!output || !output.length) return true;
     const varying=this.varying; varying.length=0;
-    for(const key of this.keys) { const a=params[key]; this.settings[key]=a[0]; if(a.length>1) varying.push(key); }
+    // Every parameter is fed by a control source, so it delivers a full block
+    // even while it holds still: only values that change within the block are
+    // read per sample, and only then is the filter configured per sample.
+    for(const key of this.keys) { const a=params[key], first=a[0]; this.settings[key]=first;
+      if(a.length>1) for(let j=1;j<a.length;j++) if(a[j]!==first) { varying.push(key); break; } }
     if(!varying.length) this.core.configure(this.settings);
     for(let i=0;i<output[0].length;i++) {
       if(varying.length) { for(const key of varying) this.settings[key]=params[key][i]; this.core.configure(this.settings); }

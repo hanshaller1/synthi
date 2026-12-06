@@ -162,6 +162,30 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
     if(count>1)out=(out+sum*p.stringCoupling*.25)/(1+p.stringCoupling*.75);
     return this.physicalOutput(out,p);
   }
+  // A Subtractive block whose parameters hold still: the loop below with the
+  // values read once into locals (reads of the parameter record cost more
+  // than the oscillators). The same operations in the same order.
+  subtractiveBlock(out,p){
+    if(p.active<.5){out.fill(0);return;}
+    if(p.frequency!==this.hzFrequency||p.pitch!==this.hzPitch){this.hzFrequency=p.frequency;this.hzPitch=p.pitch;
+      this.hz=phaseEngineClamp(p.frequency*Math.pow(2,p.pitch/1200),.01,sampleRate*.45);}
+    const hz=this.hz;
+    if(!this.started){this.initialize(hz,p,0);this.started=true;}
+    if(p.gate<.5&&this.releaseAt<0){this.releasePitch=phaseEngineAdsr(p,'ringPitch',this.elapsed);this.releaseDepth=phaseEngineAdsr(p,'ringEnv',this.elapsed);this.releaseAt=this.elapsed;}
+    if(hz!==this.oscHz||p.detune!==this.oscDetune||p.osc2Tune!==this.oscTune||p.syncAmount!==this.oscSync){
+      this.oscHz=hz;this.oscDetune=p.detune;this.oscTune=p.osc2Tune;this.oscSync=p.syncAmount;
+      this.f1=phaseEngineOsc1Hz(hz,p);this.f2=phaseEngineOsc2Hz(hz,p);}
+    const step1=this.f1/sampleRate,step2=this.f2/sampleRate,wave1=this.o.wave,wave2=this.o.wave2;
+    const width1=p.pulseWidth,width2=p.pulseWidth2,level1=1-p.mix*.5,mix=p.mix,sync=p.syncAmount,reset=p.osc2Phase,tick=1/sampleRate;
+    let phase1=this.phase1,phase2=this.phase2,tail=this.syncTail,elapsed=this.elapsed;
+    for(let i=0;i<out.length;i++){
+      const value=phaseEngineWave(wave1,phase1,step1,width1)*level1+(phaseEngineWave(wave2,phase2,step2,width2)+tail)*mix*.7;
+      tail*=.25;phase1+=step1;phase2=phaseEngineFract(phase2+step2);
+      if(phase1>=1){phase1-=1;if(sync>1e-5){const before=phaseEngineWave(wave2,phase2,step2,width2);phase2=phaseEngineFract(reset);tail+=before-phaseEngineWave(wave2,phase2,step2,width2);}}
+      out[i]=Number.isFinite(value)?phaseEngineClamp(value,-4,4):0;elapsed+=tick;
+    }
+    this.phase1=phase1;this.phase2=phase2;this.syncTail=tail;this.elapsed=elapsed;
+  }
   process(inputs,outputs,params){
     if(this.disposed)return false;const out=outputs[0][0];if(!out)return true;
     if(params.active.length===1&&params.active[0]===0){out.fill(0);if(this.started){this.port.postMessage('ended');return false;}return true;}
@@ -170,6 +194,7 @@ class PhaseEngineVoice extends AudioWorkletProcessor {
     // only values that change within the block are read per sample.
     for(const key of this.keys){const a=params[key],first=a[0];p[key]=first;
       if(a.length>1){for(let j=1;j<a.length;j++)if(a[j]!==first){varying.push(key);break;}}}
+    if(this.o.engine==='subtractive'&&!varying.length){this.subtractiveBlock(out,p);return true;}
     for(let i=0;i<out.length;i++){
       for(const key of varying)p[key]=params[key][i];
       if(p.active<.5){out[i]=0;continue;}
