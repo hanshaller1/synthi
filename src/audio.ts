@@ -3504,8 +3504,11 @@ export async function renderProject(
     }
   } finally {for(const clock of clocks.values())clock.dispose();}
   // The send effects of the mix ring out after the tracks: the same bound as
-  // a track's delay and reverb (their Mix is the return level).
-  end += effectTail(spacePatch(project.masterFx), project.tempo);
+  // a track's delay and reverb (their Mix is the return level), for an effect
+  // that a played patch (with its locks) sends to or routes its send to.
+  const space = spacePatch(project.masterFx);
+  const sent = (id: "delaySend" | "reverbSend") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
+  end += effectTail({ ...space, fxEnabled: { ...space.fxEnabled, delayMode: space.fxEnabled.delayMode && sent("delaySend"), reverbMode: space.fxEnabled.reverbMode && sent("reverbSend") } }, project.tempo);
   if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);
   const ctx = new OfflineAudioContext(2, Math.ceil((end + 0.1) * 44100), 44100),
     engine = new SynthEngine(ctx, samples);
