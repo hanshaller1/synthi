@@ -2846,6 +2846,10 @@ h1 > i {
   margin-top: 7px;
   line-height: 1.5;
 }
+/* Rows that follow each other share one dividing line. */
+.toggle-row + .toggle-row {
+  border-top: 0;
+}
 .toggle-row input {
   accent-color: #b1b8a3;
   cursor: pointer;
@@ -4145,8 +4149,6 @@ kbd {
 }
 /* Studio settings: Audio Out. */
 .output-row {
-  border-top: 0;
-  padding-top: 0;
   flex-wrap: wrap;
 }
 .output-row > span {
