@@ -13,6 +13,8 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
     if(event.type==='expression')this.params[event.key]=event.value;
     if(event.type==='lfoTrigger'){this.notesEpoch++;this.eventsEpoch++;this.lfoStart=event.at;if(event.seed!==undefined)this.note.seed=event.seed;}
     if(event.type==='clockReset'){this.clockOrigin=event.at;this.freePhase=[0,0,0];this.freeInitialized=[true,true,true];for(const phase of this.freeIntegrators)phase.reset(event.at);}
+    // A step that repeats the config in effect (see Modulator.update).
+    if(event.type==='epoch')this.eventsEpoch++;
     if(event.type==='config'){if(event.trigger||JSON.stringify(event.config.routes.filter((r:any)=>event.config.ranges[r.target]?.event))!==JSON.stringify(this.c.routes.filter((r:any)=>this.c.ranges[r.target]?.event))||Object.entries(event.config.ranges).some(([id,m]:[string,any])=>m.event&&event.config.values[id]!==this.c.values[id]))this.eventsEpoch++;this.c=event.config;this.modeValues={...this.c.modes};this.groupRoutes();}
     if(event.type==='note'){this.lfoStart=event.at;this.eventsEpoch++;this.notesEpoch++;const n={...event,release:Infinity,start:event.at,values:this.c.values};this.notes.push(n);this.note=n;this.reset();}
     if(event.type==='release'){const n=this.notes.find((n:any)=>n.id===event.id);if(n)n.release=event.at;if(!this.track)this.note.release=event.at;const held=this.notes.filter((n:any)=>n.release>now);if(held.length)this.note=held[held.length-1];}

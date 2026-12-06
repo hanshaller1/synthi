@@ -230,12 +230,38 @@ export class Modulator {
   }
   private send(event:ControlEvent){const frame=controlFrame(event.at,this.context.sampleRate);this.nodeRef?.port.postMessage({...event,frame});this.control?.event(event);}
   expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at=this.context.currentTime){this.send({type:"expression",key,value,at});}
+  /** The configs queued in the processor and the CPU timeline, in time
+   * order, with the key of the patch they came from (see update()). */
+  private queued:{at:number;key:string;trigger:boolean}[]=[];
+  private configCache?:{patch:Patch;ids:string;key:string;config:ReturnType<typeof modulationConfig>};
   update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
+    const ids=this.ids.join("|");
+    let cached=this.configCache;
+    if(!cached||cached.patch!==p||cached.ids!==ids){
+      const config=modulationConfig(p,[]);
+      cached=this.configCache={patch:p,ids,config,key:`${ids}#${JSON.stringify(config,(_,v)=>typeof v==="number"&&!Number.isFinite(v)?String(v):v)}`};
+    }
+    // The sequencer writes every step's patch, mostly the same one. A config
+    // equal to the one in effect at its time changes nothing but, as a
+    // trigger, the event epoch (values sampled per step): only that is sent.
+    // A whole config is some kB that the audio thread deserializes and
+    // compares on every step of every track.
+    const now=this.context.currentTime;
+    let first=0;while(first+1<this.queued.length&&this.queued[first+1].at<=now)first++;
+    if(first)this.queued.splice(0,first);
+    // An export queues everything ahead: the first entry after `at`, by
+    // binary search; the one before it is in effect at `at`.
+    let low=0,high=this.queued.length;
+    while(low<high){const mid=(low+high)>>>1;if(this.queued[mid].at<=at)low=mid+1;else high=mid;}
+    if(low>0&&this.queued[low-1].key===cached.key&&!removedRoutes?.length){
+      if(trigger)this.send({type:"epoch",at,trigger:true});
+      return;
+    }
+    this.queued.splice(low,0,{at,key:cached.key,trigger});
     // Without outputs of its own (a track clock) both get the same config: the
     // message is a copy and the CPU timeline never changes it.
-    const config=this.ids.length?undefined:modulationConfig(p,[]);
-    this.nodeRef?.port.postMessage({type:"config",config:config??modulationConfig(p,this.ids),at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
-    if(config)this.control?.config(config,at,trigger,removedRoutes);else this.control?.update(p,at,trigger,removedRoutes);
+    this.nodeRef?.port.postMessage({type:"config",config:this.ids.length?modulationConfig(p,this.ids):cached.config,at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
+    this.control?.config(cached.config,at,trigger,removedRoutes);
   }
   note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}
   release(at:number,id?:number){this.send({type:"release",id,at});}
@@ -243,7 +269,11 @@ export class Modulator {
   pressure(value:number,at:number,note?:number){this.send({type:"pressure",value,at,note});}
   triggerLfo(at:number,seed?:number){this.send({type:"lfoTrigger",at,seed});}
   resetClock(at:number){this.send({type:"clockReset",at});}
-  panic(at:number){this.nodeRef?.port.postMessage({type:"panic",at,frame:controlFrame(at,this.context.sampleRate)});this.control?.timeline.panic(at);}
+  panic(at:number){
+    this.nodeRef?.port.postMessage({type:"panic",at,frame:controlFrame(at,this.context.sampleRate)});this.control?.timeline.panic(at);
+    // Panic drops the trigger configs from `at` on, in both queues.
+    this.queued=this.queued.filter(q=>q.at<at||!q.trigger);
+  }
   dispose(){
     if(this.idleTimer!==undefined){window.clearTimeout(this.idleTimer);this.idleTimer=undefined;}
     if(this.nodeRef&&this.clockNode)try{this.clockNode.disconnect(this.nodeRef);}catch{/* The clock may already be stopped. */}
