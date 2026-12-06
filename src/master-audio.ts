@@ -43,6 +43,26 @@ export class MasterProcessor {
   private eq: BiquadFilterNode[];
   private compressor: DynamicsCompressorNode;
   private makeup: GainNode;
+  /** Compressor paths. The native compressor (`nativeWet`) plays while the
+   * sidechain controls are at their defaults, exactly as before. Otherwise
+   * a detector worklet listens to the filtered sidechain (a track or the mix)
+   * and drives a VCA (`vca`, `vcaWet`) without lookahead, which the dry/wet
+   * mix (`mixWet`, `mixDry`) can blend with the dry signal. */
+  private nativeWet: GainNode;
+  private vca: GainNode;
+  private vcaWet: GainNode;
+  private mixWet: GainNode;
+  private mixDry: GainNode;
+  private sidechainFilter: BiquadFilterNode;
+  private detector?: AudioWorkletNode;
+  private detectorReduction = 0;
+  /** The sidechain track's bus, see setSidechain(). */
+  private sidechainTrack?: AudioNode;
+  /** What feeds the sidechain filter now. */
+  private sidechainFeed?: AudioNode;
+  private vcaActive = false;
+  private settings?: MasterFx;
+  private disposed = false;
   private matrix: GainNode[];
   private spaceOut: GainNode;
   private monoDry: GainNode;
@@ -54,7 +74,7 @@ export class MasterProcessor {
   private spacePatch: Patch;
   private curveKey = "";
   /** Where the Master FX displays listen, in signal order. */
-  readonly points: { drive: AudioNode; eq: AudioNode; stereo: AudioNode; compressor: DynamicsCompressorNode };
+  readonly points: { drive: AudioNode; eq: AudioNode; stereo: AudioNode; compressor: { readonly reduction: number } };
   /** The drive chain (oversampled WaveShaper and filters) only receives the
    * mix while the drive is switched on. */
   private driving = false;
@@ -101,10 +121,26 @@ export class MasterProcessor {
     this.compressor.ratio.value = 1;
     this.compressor.threshold.value = 0;
     this.makeup = gain();
-    this.eq[7].connect(this.compressor).connect(this.makeup);
+    this.nativeWet = gain();
+    this.vca = gain();
+    this.vca.gain.value = 0;
+    this.vcaWet = gain();
+    this.vcaWet.gain.value = 0;
+    this.mixWet = gain();
+    this.mixDry = gain();
+    this.mixDry.gain.value = 0;
+    this.sidechainFilter = node(c.createBiquadFilter());
+    this.sidechainFilter.type = "highpass";
+    this.sidechainFilter.frequency.value = 20;
+    this.sidechainFilter.Q.value = Math.SQRT1_2;
+    const join = gain();
+    this.eq[7].connect(this.compressor).connect(this.nativeWet).connect(this.makeup);
+    this.eq[7].connect(this.vca).connect(this.vcaWet).connect(this.makeup);
+    this.makeup.connect(this.mixWet).connect(join);
+    this.eq[7].connect(this.mixDry).connect(join);
     const split = node(c.createChannelSplitter(2)),
       merge = node(c.createChannelMerger(2));
-    this.makeup.connect(split);
+    join.connect(split);
     this.matrix = Array.from({ length: 4 }, gain);
     // L' = (L+R)/2 + width*(L-R)/2; R' = (L+R)/2 - width*(L-R)/2.
     split.connect(this.matrix[0], 0);
@@ -117,7 +153,10 @@ export class MasterProcessor {
     this.matrix[3].connect(merge, 0, 1);
     const spaceInput = gain();
     merge.connect(spaceInput);
-    this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: this.compressor };
+    const processor = this;
+    this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: {
+      get reduction() { return processor.vcaActive ? processor.detectorReduction : processor.compressor.reduction; },
+    } };
     // Mono bass after delay and reverb, so their low end is centred as well:
     // a Linkwitz-Riley crossover (two Butterworth sections each),
     // L' = HP(L) + LP((L+R)/2), R' = HP(R) + LP((L+R)/2); the bands sum flat.
@@ -157,7 +196,29 @@ export class MasterProcessor {
       delayMode: "pingpong",
     });
   }
+  /** Starts the sidechain detector once the worklets are loaded (see
+   * SynthEngine.prepare); until then the native compressor plays. */
+  upgrade() {
+    if (this.detector || this.disposed || !this.c.audioWorklet) return;
+    try {
+      this.detector = new AudioWorkletNode(this.c, "phase-sidechain-detector", {
+        numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+        channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
+        processorOptions: { report: !("startRendering" in this.c) },
+      });
+    } catch {
+      return;
+    }
+    this.detector.port.onmessage = ({ data }) => { this.detectorReduction = data; };
+    this.sidechainFilter.connect(this.detector).connect(this.vca.gain);
+    if (this.settings) this.update(this.settings);
+  }
+  /** The bus of the sidechain track (after its effects and fader), or none. */
+  setSidechain(track: AudioNode | undefined) {
+    this.sidechainTrack = track;
+  }
   update(p: MasterFx) {
+    this.settings = p;
     const time = this.c.currentTime;
     const set = (param: AudioParam, value: number) =>
       param.setTargetAtTime(value, time, 0.02);
@@ -209,6 +270,7 @@ export class MasterProcessor {
       this.makeup.gain,
       10 ** ((p.enabled && p.compressorEnabled ? p.makeup : 0) / 20),
     );
+    this.updateSidechain(p, set);
     // The Dynamics / Stereo switch bypasses the width together with the
     // compressor, so the whole column is out.
     const width = p.enabled && p.compressorEnabled ? p.width : 1;
@@ -238,6 +300,34 @@ export class MasterProcessor {
       },
     };
     this.space.updateEffects(this.spacePatch, old, time);
+  }
+  private updateSidechain(p: MasterFx, set: (param: AudioParam, value: number) => void) {
+    const compressing = p.enabled && p.compressorEnabled;
+    const vca = !!this.detector && compressing && (p.sidechainSource >= 0 || p.sidechainFilter !== 0 || p.compressorMix < 1);
+    // The detector hears the chosen track; Off hears the mix at the compressor.
+    const feed = vca ? (p.sidechainSource >= 0 ? this.sidechainTrack : this.eq[7]) : undefined;
+    if (feed !== this.sidechainFeed) {
+      if (this.sidechainFeed) try { this.sidechainFeed.disconnect(this.sidechainFilter); } catch { /* Already detached. */ }
+      feed?.connect(this.sidechainFilter);
+      this.sidechainFeed = feed;
+    }
+    this.vcaActive = vca;
+    if (!vca) this.detectorReduction = 0;
+    set(this.nativeWet.gain, vca ? 0 : 1);
+    set(this.vcaWet.gain, vca ? 1 : 0);
+    set(this.mixWet.gain, vca ? p.compressorMix : 1);
+    set(this.mixDry.gain, vca ? 1 - p.compressorMix : 0);
+    const amount = Math.abs(p.sidechainFilter);
+    this.sidechainFilter.type = p.sidechainFilter < 0 ? "lowpass" : "highpass";
+    set(this.sidechainFilter.frequency, p.sidechainFilter < 0 ? 20000 * (80 / 20000) ** amount : 20 * (2000 / 20) ** amount);
+    if (this.detector) {
+      const param = (key: string) => this.detector!.parameters.get(key)!;
+      set(param("threshold"), p.threshold);
+      set(param("ratio"), p.ratio);
+      set(param("knee"), 10);
+      set(param("attack"), p.attack);
+      set(param("release"), p.release);
+    }
   }
   private routeDrive(active: boolean) {
     if (this.driveTimer !== undefined) { window.clearTimeout(this.driveTimer); this.driveTimer = undefined; }
@@ -277,6 +367,9 @@ export class MasterProcessor {
     else detach();
   }
   dispose() {
+    this.disposed = true;
+    if (this.detector) { this.detector.port.onmessage = null; this.detector.port.postMessage("dispose"); this.detector.disconnect(); }
+    if (this.sidechainFeed) try { this.sidechainFeed.disconnect(this.sidechainFilter); } catch { /* Already detached. */ }
     if (this.driveTimer !== undefined) window.clearTimeout(this.driveTimer);
     if (this.monoTimer !== undefined) window.clearTimeout(this.monoTimer);
     this.space.disposeEffects();

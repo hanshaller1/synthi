@@ -15,7 +15,8 @@ export type MasterTapPoints = {
   stereo: AudioNode;
   /** After the output limiter: what is heard. */
   output: AudioNode;
-  compressor: DynamicsCompressorNode;
+  /** The master compressor, native or sidechain detector (see MasterProcessor). */
+  compressor: GainReduction;
   limiter: GainReduction;
 };
 /** Anything that reports its current gain reduction in dB (0 or below). */
@@ -27,7 +28,7 @@ export class MasterTaps {
   readonly output: StereoTap;
   readonly preEq: SpectrumTap;
   readonly postEq: SpectrumTap;
-  readonly compressor: DynamicsCompressorNode;
+  readonly compressor: GainReduction;
   readonly limiter: GainReduction;
   private connected = false;
   constructor(readonly context: BaseAudioContext, points: MasterTapPoints) {

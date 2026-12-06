@@ -749,6 +749,15 @@ export type MasterFx = {
   attack: number;
   release: number;
   makeup: number;
+  /** Sidechain of the compressor, as SCS on Elektron machines: −1 (Off) is
+   * the mix itself, else the index of the track whose bus (after its
+   * effects and fader) drives the gain reduction. */
+  sidechainSource: number;
+  /** Filter on the sidechain before detection (SCF): below 0 a low-pass
+   * down to 80 Hz, above 0 a high-pass up to 2 kHz, 0 flat. */
+  sidechainFilter: number;
+  /** Dry/wet of the compressor: 1 only compressed, below 1 parallel. */
+  compressorMix: number;
   width: number;
   delayEnabled: boolean;
   delay: number;
@@ -787,6 +796,9 @@ export const makeMasterFx = (): MasterFx => ({
   attack: 0.015,
   release: 0.2,
   makeup: 0,
+  sidechainSource: -1,
+  sidechainFilter: 0,
+  compressorMix: 1,
   width: 1,
   delayEnabled: false,
   delay: 0.12,
@@ -1935,6 +1947,9 @@ export function sanitizeProject(value: unknown): Project {
       attack: [0.001, 0.1],
       release: [0.02, 1],
       makeup: [-6, 12],
+      sidechainSource: [-1, TRACK_COUNT - 1],
+      sidechainFilter: [-1, 1],
+      compressorMix: [0, 1],
       width: [0, 2],
       delay: [0, 1],
       delayTime: [0.04, 1.5],
@@ -1956,6 +1971,7 @@ export function sanitizeProject(value: unknown): Project {
         ),
       });
     p.masterFx.driveMode = Math.round(p.masterFx.driveMode);
+    p.masterFx.sidechainSource = Math.round(p.masterFx.sidechainSource);
     if ([2, 3, 8].includes(Number(m.eqBands)))
       p.masterFx.eqBands = Number(m.eqBands) as 2 | 3 | 8;
     for (const key of ["eq2", "eq3", "eq8"] as const)

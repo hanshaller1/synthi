@@ -264,6 +264,12 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .heat-mode-select select { width: 100%; }
 .studio-viewport .master-grid .heat-mode-select select { font-size: 12px; }
 .studio-viewport .master-grid .master-description { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.studio-viewport .master-grid .master-sidechain { display: flex; align-items: center; gap: 8px; }
+/* The sidechain row takes its room from the compressor curve. */
+.studio-viewport .master-grid .master-dynamics .compressor-art { flex-basis: 80px; height: 80px; min-height: 80px; max-height: 80px; }
+.studio-viewport .master-grid .master-sidechain > span { color: var(--muted); font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.studio-viewport .master-grid .master-sidechain .select-wrap { flex: 1; min-width: 0; }
+.studio-viewport .master-grid .master-sidechain select { width: 100%; font-size: 12px; }
 .studio-viewport .master-grid .heat-graph,
 .studio-viewport .master-grid .eq-graph,
 .studio-viewport .master-grid .compressor-art { flex: 0 0 100px; height: 100px; min-height: 100px; max-height: 100px; }
@@ -271,6 +277,8 @@ body, #root { overflow: hidden; }
  * (--knobs, Wide hall and Mono-Bass) are centred and keep that spacing. */
 .studio-viewport .master-grid .master-knobs { display: grid; grid-template-columns: repeat(var(--knobs, 3), calc((100% - 10px) / 3)); justify-content: center; gap: 18px 5px; padding: 5px 0; margin: 0; }
 .studio-viewport .master-grid .master-knobs .knob { width: 46px; height: 46px; }
+/* Dynamics: eight knobs in two rows of four, so the scope keeps its room. */
+.studio-viewport .master-grid .master-knobs.master-knobs-four { grid-template-columns: repeat(4, calc((100% - 15px) / 4)); }
 .studio-viewport .master-grid .knob-label { font-size: 11px; white-space: normal; text-align: center; }
 .studio-viewport .master-grid .master-knobs .knob-control output { font-size: 9px; }
 .studio-viewport .master-grid .eq-band-switch { gap: 3px; }

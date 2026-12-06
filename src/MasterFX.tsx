@@ -9,8 +9,8 @@ import {
 } from "lucide-react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
 import { MasterHelp } from "./HelpDialog";
-import { HEAT_MODES, makeMasterFx } from "./model";
-import type { MasterFx } from "./model";
+import { HEAT_MODES, makeMasterFx, trackTitle } from "./model";
+import type { MasterFx, Track } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
@@ -45,9 +45,12 @@ export default function MasterFX({
   value: p,
   onChange,
   engine,
+  tracks,
 }: {
   value: MasterFx;
   onChange: (value: MasterFx) => void;
+  /** The tracks a sidechain can listen to. */
+  tracks: readonly Pick<Track, "label" | "name">[];
   /** Present while audio runs; the live displays read the master chain. */
   engine?: SynthEngine;
 }) {
@@ -99,6 +102,9 @@ export default function MasterFX({
   const eqKey = p.eqBands === 2 ? "eq2" : p.eqBands === 3 ? "eq3" : "eq8",
     gains = p[eqKey];
   const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
+  // As the audio chain sets the sidechain filter (see MasterProcessor).
+  const sidechainFilter = (v: number) => v === 0 ? "Off"
+    : v < 0 ? `LP ${formatHz(20000 * (80 / 20000) ** -v)}` : `HP ${formatHz(20 * (2000 / 20) ** v)}`;
   return (
     <section className={`master-panel studio-panel ${p.enabled ? "" : "master-bypassed"}`}
       id="workspace-panel-master" role="tabpanel" aria-labelledby="workspace-tab-master">
@@ -284,9 +290,16 @@ export default function MasterFX({
               </div>
             </div>
             <p className="master-description">
-              Stereo-Kompression vor dem Ausgangslimiter. Breite 0 %: Mono · 100
-              %: Stereo · 200 %: erweitert.
+              Kompression vor dem Limiter. Breite: 0 % Mono · 100 % Stereo · 200 % erweitert.
             </p>
+            <div className="master-sidechain">
+              <span aria-hidden="true">Sidechain</span>
+              <Select label="Sidechain-Quelle des Kompressors" value={p.sidechainSource}
+                onChange={(v) => change({ sidechainSource: Number(v) })}>
+                <option value={-1}>Off · Mix</option>
+                {tracks.map((track, i) => <option key={i} value={i}>{`T${String(i + 1).padStart(2, "0")} · ${trackTitle(track)}`}</option>)}
+              </Select>
+            </div>
             <div className="compressor-art">
               <svg
                 viewBox="0 0 400 130"
@@ -309,12 +322,14 @@ export default function MasterFX({
                 />
               </svg>
             </div>
-            <div className="master-knobs">
+            <div className="master-knobs master-knobs-four">
               {knob("threshold", "Threshold", -60, 0, db)}
               {knob("ratio", "Ratio", 1, 12, (v) => `${v.toFixed(1)}:1`)}
               {knob("attack", "Attack", 0.001, 0.1, formatTime, true)}
               {knob("release", "Release", 0.02, 1, formatTime, true)}
               {knob("makeup", "Makeup", -6, 12, db)}
+              {knob("sidechainFilter", "SC filter", -1, 1, sidechainFilter)}
+              {knob("compressorMix", "Mix", 0, 1)}
               {knob("width", "Stereo width", 0, 2)}
             </div>
             <MasterScope title="Stereobild · Gain Reduction" note="Korrelation −1 … +1">

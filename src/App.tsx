@@ -2008,6 +2008,7 @@ export default function App() {
             <MasterFX
               engine={audioReady ? engineRef.current ?? undefined : undefined}
               value={project.masterFx}
+              tracks={project.tracks}
               onChange={(masterFx) =>
                 updateProject((p) => ({ ...p, masterFx }))
               }

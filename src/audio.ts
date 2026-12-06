@@ -702,6 +702,8 @@ export class SynthEngine {
       }
     }
     this.tempo = project.tempo;
+    // The compressor's sidechain hears a track's bus after its effects and fader.
+    this.masterProcessor.setSidechain(this.buses[project.masterFx.sidechainSource]?.pan);
     this.masterProcessor.update(project.masterFx);
     this.limiter.update(project.masterFx);
     this.master.gain.setTargetAtTime(
@@ -1066,6 +1068,7 @@ export class SynthEngine {
     if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){
       this.limiter.upgrade();
+      this.masterProcessor.upgrade();
       if(!this.clockSink){this.clockSink=this.context.createGain();this.clockSink.gain.value=0;this.clockSink.channelCount=1;this.clockSink.channelCountMode="explicit";this.clockSink.channelInterpretation="discrete";this.clockSink.connect(this.mixInput);}
       for(const t of project.tracks){
         if(!this.lfoClocks.has(t.id)){

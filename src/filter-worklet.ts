@@ -15,6 +15,7 @@ import { advancedFilterProcessor } from "./advanced-filter-worklet";
 import { fmProcessor } from "./fm-worklet";
 import { spectralProcessor } from "./spectral-worklet";
 import { debugMeterProcessor } from "./debug-meter-worklet";
+import { sidechainProcessor } from "./sidechain-worklet";
 type Context = AudioContext | OfflineAudioContext;
 const modules = new WeakMap<Context, Promise<void>>();
 
@@ -101,7 +102,7 @@ export function prepareFilterWorklet(context: Context): Promise<void> {
   // Classic and multimode filters still work in contexts without AudioWorklet.
   if (!context.audioWorklet) return Promise.resolve();
   const url = URL.createObjectURL(
-    new Blob([processor, spectralProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, hatProcessor, elektronProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor, limiterProcessor, recorderProcessor, debugMeterProcessor], { type: "text/javascript" }),
+    new Blob([processor, spectralProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, hatProcessor, elektronProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor, limiterProcessor, sidechainProcessor, recorderProcessor, debugMeterProcessor], { type: "text/javascript" }),
   );
   const pending = context.audioWorklet
     .addModule(url)
