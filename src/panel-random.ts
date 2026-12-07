@@ -28,6 +28,8 @@ const VOICE = "Global";
  * root note, which only tells at which pitch the recording sits. */
 const KEPT = new Set<string>(["engine", "tonalMachine", "utilityMachine", "kickMachine", "snareMachine", "hatMachine",
   "sampleId", "grainSampleId", "twSample1", "twSample2", "sampleRoot",
+  // DA_VOICE: what plays (slice, take, source and key mode) stays as chosen.
+  "voiceSlice", "voiceTake", "voiceSource", "voiceKeys",
   // Tech Kick: the sample, the mixer's mute and solo and the retrigger mode.
   "tkSample", "tkKickMute", "tkMatMute", "tkSampleMute", "tkNoiseMute", "tkSolo", "tkChoke",
   // Siren & Riser: the retrigger mode.

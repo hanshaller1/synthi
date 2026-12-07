@@ -68,6 +68,8 @@ type Props = {
   /** Saved recordings, offered in the sampler's sample list under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
+  /** DA_VOICE: plays seconds start–end of a take (undefined: stops). */
+  onVoicePreview: (audio?: string, start?: number, end?: number) => void;
   /** Content of the track relations tab and the number of its relations. */
   relations: ReactNode;
   relationCount: number;
@@ -292,6 +294,7 @@ export default function Instrument(props: Props) {
               onSample={props.onSample}
               customSamples={props.customSamples}
               onCustomSample={props.onCustomSample}
+              onVoicePreview={props.onVoicePreview}
               knob={knob}
               random={random("source")}
               characterTools={panelHasControls(setParameters(p, props.locks), "character") ? random("character") : null}

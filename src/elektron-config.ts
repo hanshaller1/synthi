@@ -8,6 +8,7 @@ import { KEYS_MACHINE, KY_CONTROLS, keysLayerCost, randomizeKeys } from "./keys"
 import { MI_CONTROLS, MI_FAMILIES, isMiEngine, miMaxUnison, miVoiceCost } from "./mi-config";
 import type { MiEngine } from "./mi-config";
 import type { Engine, Numbers, Patch } from "./model";
+import { voicePayloads } from "./voice-model";
 
 export const ELEKTRON_CONTROLS = { ...SY_CONTROLS, ...DN_CONTROLS, ...TK_CONTROLS, ...RS_CONTROLS, ...AC_CONTROLS, ...KY_CONTROLS, ...MI_CONTROLS };
 export type ElektronParam = keyof typeof ELEKTRON_CONTROLS;
@@ -99,7 +100,8 @@ export const twinSelection = (value: number) => twinSamples[Math.floor(value / 2
 export const twinImportedIndex = (twinSamples.length - 1) * 2;
 export const twinPayload = (p: Patch, slot: TwinSlot) => slot === 1 ? p.twinSample1 : p.twinSample2;
 export const patchSamplePayloads = (p: Patch) =>
-  [p.sample, p.twinSample1, p.twinSample2, p.techSample].filter((data): data is string => !!data);
+  [p.sample, p.twinSample1, p.twinSample2, p.techSample, ...(p.engine === "voice" ? voicePayloads(p.voiceBank) : [])]
+    .filter((data): data is string => !!data);
 
 // The machine envelopes control the lifetime of percussive sounds. Infinite
 // decay and looping are held by PHASE's existing gate and release.

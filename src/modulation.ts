@@ -5,7 +5,7 @@ import { lfoNoise, lfoValue } from "./lfo";
 import { ampEnvelope, modulationEnvelope } from "./modulation-math";
 import { MOD_TARGETS, PARAMS, MULTIMODE_FILTERS, clamp } from "./model";
 import type { ModSource, ModTarget, Param, Patch } from "./model";
-import { GRANULAR_SAMPLES, SAMPLER_SAMPLES } from "./catalog";
+import { CLASSIC_SAMPLER_SAMPLES, GRANULAR_SAMPLES, SAMPLER_SAMPLES } from "./catalog";
 import { DYNAMIC_META, getParameter, isDynamicParameter, setParameters } from "./parameter-spec";
 import { PARAMETER_REGISTRY, modulationValue, routeCurve } from "./parameters";
 /** Options of the parameters that are not numbers, in modulation order. */
@@ -50,7 +50,7 @@ export function triggerPatch(patch:Patch,start:number,note:number,velocity:numbe
       else {if(key==="unison"||(FILTER_DISCRETE as readonly string[]).includes(key)||(ENGINE_DISCRETE as readonly string[]).includes(key))value=Math.round(value);Object.assign(p,{[key]:value});}
     }else{
       const key=target as keyof typeof TARGET_CHOICES,options:readonly(string|boolean)[]=key==="filterType"&&!combAvailable?TARGET_CHOICES.filterType.filter(t=>t!=="comb"):key==="multimodeType"&&patch.filterVersion===1?LEGACY_MULTIMODE_TYPES:TARGET_CHOICES[key];
-      let index=options.indexOf(patch[key]);for(const r of patch.mods)if(r.target===target)index+=routeCurve(sourceValue(patch,r.source,start,start,note,velocity,wheel,tempo,Infinity,expression),r.curve)*r.amount*Math.max(1,(options.length-1)/2);
+      let index=options.indexOf(patch[key]);for(const r of patch.mods)if(r.target===target)index+=routeCurve(sourceValue(patch,r.source,start,start,note,velocity,wheel,tempo,Infinity,expression),r.curve)*r.amount*Math.max(1,((key==="sampleId"?CLASSIC_SAMPLER_SAMPLES.length:options.length)-1)/2);
       Object.assign(p,{[target]:options[Math.round(clamp(index,0,options.length-1))]});
     }
   }

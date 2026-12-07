@@ -8,5 +8,8 @@ export default defineConfig({
   build: {
     outDir: "../dist",
     emptyOutDir: true,
+    // The portable HTML inlines only the main script: lazily imported
+    // modules (eSpeak NG for DA_VOICE) stay in it and run on first use.
+    rollupOptions: { output: { inlineDynamicImports: true } },
   },
 });

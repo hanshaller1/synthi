@@ -51,6 +51,8 @@ import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorkl
 import { ampEnvelope } from "./modulation-math";
 import { PARAMS, MOD_TARGETS, faderGain, playedPattern, spacePatch } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
+import { resolveVoicePlay, voicePlaySeconds } from "./voice-model";
+import type { VoicePlay, VoiceRegion } from "./voice-model";
 
 type Context = AudioContext | OfflineAudioContext;
 export async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
@@ -435,6 +437,7 @@ export class SynthEngine {
   private clockSink?:GainNode;
   resetLfoClocks(at:number,track?:number){
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}
+    this.voiceCounters.forEach((_,id)=>{if(track===undefined||id===track)this.voiceCounters[id]=0;});
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
   }
   readonly context: Context;
@@ -445,6 +448,15 @@ export class SynthEngine {
   private masterProcessor: MasterProcessor;
   private sharedFx: SharedFxPool;
   private builtins = new Map<string, AudioBuffer>();
+  /** DA_VOICE: the region buffers notes play (cut from decoded takes, keyed
+   * by take and region), and the take-cycle counter of each track. */
+  private voiceRegions = new Map<string, AudioBuffer>();
+  /** Identity of each decoded take for the region keys (two takes may have
+   * the same length and marks but different sound). */
+  private voiceTakeIds = new WeakMap<AudioBuffer, number>();
+  private voiceTakeSerial = 0;
+  private voiceCounters = Array(TRACK_COUNT).fill(0) as number[];
+  private regionPreview?: { source: AudioBufferSourceNode; gain: GainNode };
   /** Tech Kick factory one-shots: 24 short buffers (about 1.5 MB at 48 kHz if all are used), kept for the context. */
   private techBuiltins = new Map<string, AudioBuffer>();
   private reversed = new WeakMap<AudioBuffer, AudioBuffer>();
@@ -1090,6 +1102,84 @@ export class SynthEngine {
     this.reversed.set(buffer, result);
     return result;
   }
+  /** DA_VOICE plays through the sampler: the slice (or the whole
+   * announcement) a note resolves to becomes a buffer of its own, and the
+   * note a sampler patch on it. Slice mode keeps the original pitch; a take
+   * that is not decoded yet, or a deleted slice, plays a short silence. */
+  private voiceSampler(p: Patch, track: number, note: number): Patch {
+    if (p.engine !== "voice") return p;
+    const play = resolveVoicePlay(p.voiceBank, p, note, this.voiceCounters[track]++, this.tempo);
+    return {
+      ...p, engine: "sampler", sample: this.voiceBuffer(play), sampleName: play.kind === "slice" ? play.region.name : "DA_VOICE",
+      sampleStart: 0, sampleEnd: 1, sampleSlices: 1, sampleSlice: 0,
+      sampleLoop: p.samplePlayback === 3 || p.samplePlayback === 0 && p.sampleLoop,
+      // Slice per key keeps the spoken pitch; chromatic plays it from the root note.
+      sampleRoot: Math.round(p.voiceKeys) === 0 ? note : p.sampleRoot,
+    };
+  }
+  private voiceBuffer(play: VoicePlay): string {
+    const cut = (region: VoiceRegion) => {
+      const take = this.sampleCache.get(region.audio);
+      return take && { take, from: Math.floor(region.start * take.sampleRate), to: Math.ceil(region.end * take.sampleRate), region };
+    };
+    const parts = play.kind === "slice" ? [{ part: cut(play.region), pause: 0 }]
+      : play.kind === "announcement" ? play.parts.map(({ region, pause }) => ({ part: cut(region), pause })) : [];
+    const usable = parts.filter((x): x is { part: NonNullable<ReturnType<typeof cut>>; pause: number } => !!x.part);
+    const rate = usable[0]?.part.take.sampleRate ?? this.context.sampleRate;
+    const takeId = (buffer: AudioBuffer) => {
+      let id = this.voiceTakeIds.get(buffer);
+      if (id === undefined) this.voiceTakeIds.set(buffer, id = ++this.voiceTakeSerial);
+      return id;
+    };
+    const key = "voice:" + (usable.length ? usable.map(({ part, pause }) =>
+      `${takeId(part.take)}/${part.from}/${part.to}/${part.region.fadeIn}/${part.region.fadeOut}/${pause}`).join("|") : "silent");
+    if (this.voiceRegions.has(key)) return key;
+    const sizes = usable.map(({ part }) => Math.max(1, Math.round((part.to - part.from) * rate / part.take.sampleRate)));
+    const length = usable.length ? usable.reduce((n, { pause }, i) => n + sizes[i] + (i < usable.length - 1 ? Math.round(pause * rate) : 0), 0) : Math.round(rate * .01);
+    const buffer = this.context.createBuffer(1, Math.max(1, length), rate), out = buffer.getChannelData(0);
+    let at = 0;
+    usable.forEach(({ part, pause }, k) => {
+      const { take, from, region } = part, ratio = take.sampleRate / rate, n = sizes[k];
+      const fadeIn = Math.max(1, Math.round(region.fadeIn * rate)), fadeOut = Math.max(1, Math.round(region.fadeOut * rate));
+      const channels = Array.from({ length: take.numberOfChannels }, (_, c) => take.getChannelData(c));
+      for (let i = 0; i < n && at + i < out.length; i++) {
+        const x = from + i * ratio, i0 = Math.floor(x), f = x - i0;
+        let sum = 0;
+        for (const d of channels) sum += (d[i0] ?? 0) * (1 - f) + (d[i0 + 1] ?? 0) * f;
+        out[at + i] = sum / channels.length * Math.min(1, (i + 1) / fadeIn, (n - i) / fadeOut);
+      }
+      at += n + (k < usable.length - 1 ? Math.round(pause * rate) : 0);
+    });
+    // Notes keep their own buffer; the cache only saves rebuilding.
+    if (this.voiceRegions.size > 256) this.voiceRegions.clear();
+    this.voiceRegions.set(key, buffer);
+    return key;
+  }
+  /** Plays seconds start–end of a sample payload dry, after the limiter
+   * (heard, not recorded): the DA_VOICE editor's slice and take preview. */
+  async previewRegion(audio: string, start: number, end: number) {
+    const buffer = await this.loadSample(audio);
+    this.stopRegionPreview();
+    const c = this.context, source = c.createBufferSource(), gain = c.createGain();
+    source.buffer = buffer;
+    gain.gain.value = .9;
+    source.connect(gain).connect(this.analyser);
+    const playing = { source, gain };
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+      if (this.regionPreview === playing) this.regionPreview = undefined;
+    };
+    const from = Math.max(0, Math.min(buffer.duration, start));
+    source.start(c.currentTime + .005, from, Math.max(.005, Math.min(buffer.duration, end) - from));
+    this.regionPreview = playing;
+  }
+  stopRegionPreview() {
+    const playing = this.regionPreview;
+    if (!playing) return;
+    this.regionPreview = undefined;
+    try { playing.source.stop(); } catch { /* not started */ }
+  }
   async loadSample(data: string): Promise<AudioBuffer> {
     const cached = this.sampleCache.get(data);
     if (cached) return cached;
@@ -1420,7 +1510,7 @@ export class SynthEngine {
     let control=patch.engine==='granular'||patch.mods.some(r=>MOD_TARGETS[r.target].trigger)
       ?new ControlPlanner(c,patch,start,note,velocity,attackSeed,this.lfoClocks.get(track)?.control,track+1):undefined;
     for(const [key,value]of Object.entries({tempo:this.tempo,wheel:this.modwheel,pressure:this.pressures[track],bend:this.bends[track]/200}))control?.expression(key,value,start);
-    const p=triggerPatch(patch,start,note,velocity,this.modwheel,this.tempo,this.combAvailable,{pressure:this.pressures[track],pitchbend:this.bends[track]/200,seed:attackSeed,control:control?.snapshot.bind(control)}),frequency=midiHz(note+p.tune);
+    const p=this.voiceSampler(triggerPatch(patch,start,note,velocity,this.modwheel,this.tempo,this.combAvailable,{pressure:this.pressures[track],pitchbend:this.bends[track]/200,seed:attackSeed,control:control?.snapshot.bind(control)}),track,note),frequency=midiHz(note+p.tune);
     // Only grains need further CPU snapshots after the attack. Other voices
     // release their temporary planner instead of retaining a parent history.
     if(p.engine!=="granular"){control?.dispose();control=undefined;}
@@ -2027,7 +2117,7 @@ export class SynthEngine {
       }
       if (p.engine === "sampler" || p.engine === "granular") {
         const sample =
-            (p.sample && this.sampleCache.get(p.sample)) ||
+            (p.sample && (this.voiceRegions.get(p.sample) ?? this.sampleCache.get(p.sample))) ||
             this.builtin(
               p.engine === "granular" ? p.grainSampleId : p.sampleId,
             ),
@@ -3527,6 +3617,13 @@ export async function renderProject(
         if (articulation.engine === "hats") audibleGate = hatDuration(articulation);
       }
       if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation, false, project.tempo) ?? audibleGate;
+      if(articulation.engine === "voice" && articulation.samplePlayback === 1){
+        // One-shot words: the slice (or announcement) at the note's speed.
+        const seconds=voicePlaySeconds(resolveVoicePlay(articulation.voiceBank,articulation,n.note,0,project.tempo));
+        const slowest=articulation.unison>1?-articulation.unisonDetune:0;
+        const semitones=Math.round(articulation.voiceKeys)===0?articulation.tune:n.note+articulation.tune-articulation.sampleRoot;
+        audibleGate=seconds*(articulation.sampleStretchMode>=.5?articulation.sampleStretch:1/(2**(semitones/12)*2**((articulation.sampleFine+slowest-articulation.drift*.5)/1200)));
+      }
       if(articulation.engine === "sampler" && articulation.samplePlayback === 1){
         const sampleSeconds=articulation.sample ? samples.get(articulation.sample)?.duration ?? 1 : SAMPLE_LIBRARY.find((s)=>s.id===articulation.sampleId)?.duration ?? 1;
         const region=sampleRegion(articulation,sampleSeconds,n.velocity);

@@ -752,7 +752,10 @@ export default function App() {
     const id = `${which}:${key}`;
     if (keyChords.current.has(id)) keyUpRef.current(key, which, sendMidi);
     const p = projectRef.current, pat = p.tracks[which].patterns[p.activePattern];
-    const notes = [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
+    // DA_VOICE in slice-per-key mode: each key is a word, so chord modes
+    // would fire several words at once; the key plays alone.
+    const sound = p.tracks[which].patch, slicePerKey = sound.engine === "voice" && Math.round(sound.voiceKeys) === 0;
+    const notes = slicePerKey ? [key] : [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
     keyChords.current.set(id, notes);
     for (const n of notes) {
       const ref = `${which}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
@@ -2005,6 +2008,10 @@ export default function App() {
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
               customSamples={customSamples}
+              onVoicePreview={(audio, start = 0, end = 0) => {
+                if (!audio) { engineRef.current?.stopRegionPreview(); return; }
+                void ensureAudio().then((engine) => engine.previewRegion(audio, start, end)).catch((e) => notify(errorMessage(e)));
+              }}
               onCustomSample={(id) => {
                 const sample = customSamples.find((item) => item.id === id), which = track;
                 if (sample) void assignCustomSample(sample, which).then((done) => { if (done) notify(`Custom-Sample geladen: ${sample.name}`); });
@@ -2886,7 +2893,7 @@ export default function App() {
               </p>
               <p>
                 Granular und Sampler enthalten eine interne Textur. Eigene 32
-                Wavetables, 32 Granular-Texturen und 64 Sampler-Sounds sind
+                Wavetables, 32 Granular-Texturen und 88 Sampler-Sounds sind
                 integriert. Eigene Samples über <b>Import sample</b> laden (max.
                 15 MB / 60 s).
               </p>
@@ -2913,6 +2920,23 @@ export default function App() {
               </p>
             </section>
           </div>
+          <section className="help-license">
+            <h3>Lizenz</h3>
+            <p>
+              PHASE · Copyright © 2026 nukular. PHASE ist freie Software: Du darfst sie unter den Bedingungen der
+              GNU General Public License, Version 3 oder (nach deiner Wahl) jeder späteren Version, weitergeben und
+              verändern. Den Lizenztext enthält die Datei <code>LICENSE</code> im Quellcode-Repository; der Quellcode
+              liegt dort vollständig vor.
+            </p>
+            <p>
+              PHASE wird ohne jede Gewährleistung bereitgestellt, auch ohne die stillschweigende Gewährleistung der
+              Marktreife oder der Eignung für einen bestimmten Zweck. Einzelheiten stehen in der GPL.
+            </p>
+            <p>
+              Enthaltener Fremdcode: eSpeak NG (GPL-3.0-or-later) für die Sprachsynthese von DA_VOICE sowie
+              Portierungen von Plaits, Braids und Rings (MIT). Hinweise und Quellen in <code>THIRD_PARTY_NOTICES.md</code>.
+            </p>
+          </section>
           <div className="help-callout">
             <Headphones size={19} />
             <div>

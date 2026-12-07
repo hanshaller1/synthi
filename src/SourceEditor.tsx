@@ -1,6 +1,9 @@
 import EngineExtensions from "./EngineExtensions";
 import { PanelHelp } from "./HelpDialog";
 import { MachineCharacter, MachineSource } from "./MachineEditor";
+import { ListStepper } from "./machine-ui";
+import { VoiceEditor, VoiceWave, sliceRegion } from "./VoiceEditor";
+import { VOICE_FIRST_KEY, VOICE_START, VOICE_VOICE, makeVoiceBank, sliceLabel, visibleSlices } from "./voice-model";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
@@ -12,7 +15,8 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Upload } from "lucide-react";
 import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
-import { ENGINES } from "./model";
+import { noteName } from "./model";
+import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
 import { KEYS_VOICE } from "./keys";
@@ -39,6 +43,7 @@ type Props = {
   /** Saved recordings; the sampler lists them under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
+  onVoicePreview: (audio?: string, start?: number, end?: number) => void;
   knob: KnobFn;
   /** The source column's reset and random buttons. */
   random: ReactNode;
@@ -138,6 +143,7 @@ const characterGroupTitles: Partial<Record<Patch["engine"], string>> = {
   ring: "Carrier / Modulator Mix",
   granular: "Grain Scatter",
   sampler: "Sample Range / Pitch",
+  voice: "Slice Loop",
 };
 
 export default function SourceEditor({
@@ -147,6 +153,7 @@ export default function SourceEditor({
   onSample,
   customSamples,
   onCustomSample,
+  onVoicePreview,
   knob,
   onCheckpoint,
   onLearn,
@@ -155,6 +162,10 @@ export default function SourceEditor({
   characterTools,
 }: Props) {
   const [fmOp, setFmOp] = useState<FmOperator>(1);
+  // DA_VOICE: the editor dialog, and the slice shown in slice-per-key mode
+  // (there the key decides what plays; the menu only shows and auditions).
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [shownSlice, setShownSlice] = useState(0);
   const [fmEnv, setFmEnv] = useState<FmOperator>(2);
   const cents = (v: number) => `${v.toFixed(1)} ct`,
     semitone = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)} st`,
@@ -232,6 +243,13 @@ export default function SourceEditor({
         {knob("sampleFine", "Fine tune", cents)}
       </>
     ),
+    voice: (
+      <>
+        {knob("sampleFine", "Fine tune", cents)}
+        {knob("sampleFade", "Edge fade", formatTime)}
+        {knob("sampleRoot", "Root note", (v) => ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][Math.round(v) % 12] + (Math.floor(v / 12) - 1), false, 1)}
+      </>
+    ),
     physical: (
       <>
         {knob("damping", "Damping")}
@@ -283,6 +301,12 @@ export default function SourceEditor({
         {knob("grainWindow", "Window attack")}
       </>
     ),
+    voice: (
+      <>
+        {knob("sampleLoopStart", "Loop start")}
+        {knob("sampleLoopEnd", "Loop end")}
+      </>
+    ),
     sampler: (
       <>
         {knob("sampleLoopStart", "Loop start")}
@@ -306,28 +330,38 @@ export default function SourceEditor({
   const additiveSpectrum = ADDITIVE_SPECTRA.find((spectrum) =>
     ADDITIVE_KEYS.every((key) => Math.abs(p[key] - spectrum[key]) < 0.00001),
   )?.id ?? "custom";
+  const pickSample = (id: string) => {
+    if (id.startsWith(CUSTOM_PREFIX)) {
+      onCustomSample(id.slice(CUSTOM_PREFIX.length));
+      return;
+    }
+    const sample = samples.find((s) => s.id === id);
+    if (sample)
+      onPatch({
+        sample: null,
+        [p.engine === "granular" ? "grainSampleId" : "sampleId"]: id,
+        sampleName: sample.name,
+        sampleRoot: sample.root,
+        sampleLoop: sample.granular || sample.category === "Pad",
+      } as Partial<Patch>);
+  };
+  const sampleCategories = [...new Set(samples.map((s) => s.category))];
+  // The menu's order: library groups, then this browser's recordings.
+  const sampleOrder = [
+    ...sampleCategories.flatMap((category) => samples.filter((s) => s.category === category).map((s) => s.id)),
+    ...(p.engine === "sampler" ? customSamples.map((sample) => CUSTOM_PREFIX + sample.id) : []),
+  ];
+  const sampleLabel = p.engine === "granular" ? "Granular-Sample" : "Sampler-Sample";
   const sampleSelector = (
+    <ListStepper label={sampleLabel} values={sampleOrder} current={p.sample ? "uploaded" : selectedId}
+      onPick={(id) => { onCheckpoint(); pickSample(id); }}>
     <Select
-      label={p.engine === "granular" ? "Granular-Sample auswählen" : "Sampler-Sample auswählen"}
+      label={`${sampleLabel} auswählen`}
       value={p.sample ? "uploaded" : selectedId}
-      onChange={(id) => {
-        if (id.startsWith(CUSTOM_PREFIX)) {
-          onCustomSample(id.slice(CUSTOM_PREFIX.length));
-          return;
-        }
-        const sample = samples.find((s) => s.id === id);
-        if (sample)
-          onPatch({
-            sample: null,
-            [p.engine === "granular" ? "grainSampleId" : "sampleId"]: id,
-            sampleName: sample.name,
-            sampleRoot: sample.root,
-            sampleLoop: sample.granular || sample.category === "Pad",
-          } as Partial<Patch>);
-      }}
+      onChange={pickSample}
     >
       {p.sample && <option value="uploaded">Imported · {p.sampleName}</option>}
-      {[...new Set(samples.map((s) => s.category))].map((category) => (
+      {sampleCategories.map((category) => (
         <optgroup key={category} label={category}>
           {samples.filter((s) => s.category === category).map((sample) => (
             <option key={sample.id} value={sample.id}>{sample.name}</option>
@@ -342,8 +376,35 @@ export default function SourceEditor({
         </optgroup>
       )}
     </Select>
+    </ListStepper>
   );
-  const singleSelector = p.engine === "wavetable" ? (
+  const bank = p.voiceBank, voiceSlices = bank ? visibleSlices(bank) : [];
+  const sliceMode = Math.round(p.voiceKeys) === 0;
+  const voiceShown = bank && (sliceMode ? voiceSlices.find((s) => s.id === shownSlice) ?? voiceSlices[0]
+    : p.voiceSlice > 0 ? bank.slices.find((s) => s.id === Math.round(p.voiceSlice)) : voiceSlices[0]);
+  const voiceRegion = bank && voiceShown ? sliceRegion(bank, voiceShown) : undefined;
+  const pickSlice = (value: string) => {
+    const id = +value, slice = bank?.slices.find((s) => s.id === id);
+    if (!bank || !slice) return;
+    setShownSlice(id);
+    // Slice per key: the sound keeps no slice (a P-LOCK edit locks it on the step).
+    onParam("voiceSlice", id);
+    const region = sliceRegion(bank, slice);
+    if (region) onVoicePreview(region.take.audio, region.start, region.end);
+  };
+  const voiceSelector = (
+    <ListStepper label="Slice" values={voiceSlices.map((s) => String(s.id))} current={voiceShown ? String(voiceShown.id) : ""} onPick={pickSlice}>
+      <Select label={sliceMode ? "Slice ansehen und vorhören (die Taste wählt, was spielt)" : "Slice auswählen"} value={voiceShown?.id ?? ""} onChange={pickSlice}>
+        {!voiceSlices.length && <option value="">Noch keine Slices</option>}
+        {bank && voiceSlices.map((s, i) => <option key={s.id} value={s.id}>{sliceMode ? `${noteName(VOICE_FIRST_KEY + i)} · ` : ""}{sliceLabel(bank, s.id)}</option>)}
+        {bank && voiceShown && !voiceSlices.includes(voiceShown) && <option value={voiceShown.id}>{sliceLabel(bank, voiceShown.id)}</option>}
+      </Select>
+    </ListStepper>
+  );
+  const singleSelector = p.engine === "voice" ? voiceSelector : p.engine === "wavetable" ? (
+    <ListStepper label="Wavetable"
+      values={WAVETABLE_TYPES.flatMap((type) => WAVETABLES.filter((table) => table.family === type).map((table) => String(table.id)))}
+      current={String(Math.round(p.wavetable))} onPick={(value) => { onCheckpoint(); onParam("wavetable", +value); }}>
     <Select
       label="Wavetable auswählen"
       value={p.wavetable}
@@ -357,6 +418,7 @@ export default function SourceEditor({
         </optgroup>
       ))}
     </Select>
+    </ListStepper>
   ) : isSample ? sampleSelector : p.engine === "physical" ? (
     <Select
       label="Saitenanregung"
@@ -400,9 +462,7 @@ export default function SourceEditor({
       <section className="module oscillator-module source-module" data-engine={p.engine}>
         <div className="module-title">
           <h3><AudioLines size={14} /><span className="sr-only">Klangquelle</span></h3>
-          <Select
-            className="source-engine"
-            label="Syntheseform"
+          <EngineMenu
             value={p.engine}
             onChange={(engine) => {
               if (engine === p.engine) return;
@@ -411,13 +471,9 @@ export default function SourceEditor({
               // Instruments their own onset and tail: the track's envelope
               // opens fully, so a low sustain cannot cut them short.
               onPatch(engine === "riser" ? { engine, ...RISER_VOICE } : engine === "acoustic" ? { engine, ...ACOUSTIC_VOICE }
-                : engine === "keys" ? { engine, ...KEYS_VOICE } : { engine: engine as Patch["engine"] });
+                : engine === "keys" ? { engine, ...KEYS_VOICE } : engine === "voice" ? { engine, ...VOICE_VOICE, ...(p.voiceBank ? {} : { ...VOICE_START, voiceBank: makeVoiceBank() }) } : { engine: engine as Patch["engine"] });
             }}
-          >
-            {ENGINES.map((engine) => (
-              <option key={engine.id} value={engine.id} title={engine.description}>{engine.label}</option>
-            ))}
-          </Select>
+          />
           <div className="module-actions">
             {random}
             <PanelHelp panel="source" patch={p} />
@@ -436,10 +492,12 @@ export default function SourceEditor({
             );
           }) : (
             <SourceSlot
-              label={isSample ? "SAMPLE" : p.engine === "physical" ? "EXCITATION" : p.engine === "additive" ? "SPECTRUM" : "WAVETABLE"}
+              label={p.engine === "voice" ? (voiceShown && bank ? `SLICE · ${sliceLabel(bank, voiceShown.id)}` : "DA_VOICE") : isSample ? "SAMPLE" : p.engine === "physical" ? "EXCITATION" : p.engine === "additive" ? "SPECTRUM" : "WAVETABLE"}
               selector={singleSelector}
             >
-              {isSample ? p.sample ? (
+              {p.engine === "voice" ? voiceRegion ? <VoiceWave take={voiceRegion.take} from={voiceRegion.start} to={voiceRegion.end} />
+                : <div className="imported-sample"><span>{bank?.phrases.length ? "Noch nicht gerendert" : "TEXT & STIMMEN öffnen"}</span></div>
+              : isSample ? p.sample ? (
                 <div className="imported-sample">
                   <Upload size={22} />
                   <span>{p.sampleName}</span>
@@ -523,6 +581,20 @@ export default function SourceEditor({
               )}
             </div>
           )}
+          {p.engine === "voice" && (
+            <div className="source-sample-tools">
+              <button className="small-button on" onClick={() => setVoiceOpen(true)}>TEXT &amp; STIMMEN</button>
+              <button
+                className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
+                onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}
+              >LOOP</button>
+              <button
+                className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
+                onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
+              >REVERSE</button>
+            </div>
+          )}
+          {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
           {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
           </Disclosure>}

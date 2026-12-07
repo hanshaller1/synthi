@@ -287,6 +287,24 @@ export function DesignStepper({ current, designs, onApply, children, label = "Kl
   </div>;
 }
 
+/** A menu with previous / next buttons that step through `values` in menu
+ * order, wrapping around; from a value outside the list (an imported sample)
+ * they go to the first or the last one. `children` is the menu itself. */
+export function ListStepper({ label, values, current, onPick, children }: {
+  label: string; values: readonly string[]; current: string; onPick: (value: string) => void; children: ReactNode;
+}) {
+  const step = (delta: number) => {
+    if (!values.length) return;
+    const at = values.indexOf(current);
+    onPick(values[at < 0 ? (delta > 0 ? 0 : values.length - 1) : (at + delta + values.length) % values.length]);
+  };
+  return <div className="machine-stepper">
+    <IconButton label={`${label}: vorherige`} onClick={() => step(-1)}><ChevronLeft size={14} /></IconButton>
+    {children}
+    <IconButton label={`${label}: nächste`} onClick={() => step(1)}><ChevronRight size={14} /></IconButton>
+  </div>;
+}
+
 /** The display frame shared with the classic oscillators. */
 export function DisplaySlot({ label, caption, children, selector }: {
   label: string; caption: ReactNode; children: ReactNode; selector?: ReactNode;

@@ -1,10 +1,12 @@
-import { SAMPLER_SAMPLES } from "./catalog";
+import { CLASSIC_SAMPLER_SAMPLES } from "./catalog";
 import { analogWaves, choice, ctl, hz, pct, phase, ratio, raw, reset, signed, time, tune, waves } from "./elektron-controls";
 import type { ElektronControl } from "./elektron-controls";
 
 export const TONAL_NAMES = ["SY TONE", "SY DUAL VCO", "SY RAW", "SY BITS", "SY CHIP", "SY SWARM", "SY CHORD", "SY TOY"] as const;
 export const UTILITY_NAMES = ["SP TWINSHOT", "UT NOISE GEN", "UT IMPULSE"] as const;
-export const twinSamples = [...SAMPLER_SAMPLES.map((sample) => ({ id: sample.id, name: sample.name, root: sample.root })),
+/** Slot values are positions in this list (×2, +1 reverse): the classic
+ * sounds only, so "Imported sample" keeps its place in saved projects. */
+export const twinSamples = [...CLASSIC_SAMPLER_SAMPLES.map((sample) => ({ id: sample.id, name: sample.name, root: sample.root })),
   { id: null, name: "Imported sample", root: 60 }];
 const twinChoices = twinSamples.flatMap(({ name }) => [name, name + " · Reverse"]);
 export const chordModes = [

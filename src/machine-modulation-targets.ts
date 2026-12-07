@@ -109,6 +109,13 @@ function classicCategory(p: Patch): TargetCategory | undefined {
       section("Playback / Slices", [["samplePlayback", "Playback mode"], ["sampleSlices", "Slices"], ["sampleSlice", "Slice"], ["sampleVelocityStart", "Velocity → start"]]),
       section("Loop / Stretch", [["sampleLoopCrossfade", "Loop crossfade"], ["samplePingPong", "Loop direction"], ["sampleStretchMode", "Time stretch mode"], ["sampleStretch", "Duration"]]),
     ]);
+    case "voice": return category(name, [
+      section("DA_VOICE", [["voiceSlice", "Slice"], ["voiceTake", "Take"], ["sampleFine", "Fine tune"], ["sampleFade", "Edge fade"], ["sampleRoot", "Root note"]]),
+      section("Wiedergabe", [["voiceSource", "Source"], ["voiceKeys", "Key mode"], ["voiceTakeMode", "Take mode"], ["samplePlayback", "Playback mode"],
+        ["sampleVelocityStart", "Velocity → start"], ["sampleReverse", "Reverse"]]),
+      section("Slice Loop", [["sampleLoopStart", "Loop start"], ["sampleLoopEnd", "Loop end"]]),
+      section("Loop / Stretch", [["sampleLoopCrossfade", "Loop crossfade"], ["samplePingPong", "Loop direction"], ["sampleStretchMode", "Time stretch mode"], ["sampleStretch", "Duration"]]),
+    ]);
     case "physical": {
       const pick = p.excitation === "pick", bow = p.excitation === "bow";
       return category(name, [
@@ -215,9 +222,14 @@ const fxCategories = [
 ] as const satisfies readonly (readonly [FxSlot, string])[];
 
 /** The catalog for a patch; pass the patch with its step locks applied. */
-export function modulationTargetCategories(patch: Patch) {
+/** Targets only a parameter lock can set: DA_VOICE's slice and take are ids,
+ * not values a modulation could move through. */
+export const LOCK_ONLY_TARGETS = new Set<ModTarget>(["voiceSlice", "voiceTake"]);
+export function modulationTargetCategories(patch: Patch, forLocks = false) {
+  const source = machineCategory(patch) ?? classicCategory(patch);
+  const own = source && !forLocks ? { ...source, sections: source.sections.map((s) => ({ ...s, targets: s.targets.filter((t) => !LOCK_ONLY_TARGETS.has(t.id)) })) } : source;
   const categories: TargetCategory[] = [
-    ...[machineCategory(patch) ?? classicCategory(patch)].filter((c): c is TargetCategory => !!c),
+    ...[own].filter((c): c is TargetCategory => !!c),
     globalCategory(patch), filterCategory(patch), amplifierCategory(),
     lfoCategory(patch, 1), lfoCategory(patch, 2), lfoCategory(patch, 3),
     envelopeCategory(1), envelopeCategory(2), macroCategory(),

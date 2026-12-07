@@ -16,8 +16,9 @@ type Props = {
   knob: (key: Param, label: string, format?: (v: number) => string, log?: boolean, step?: number) => ReactNode;
 };
 // Shown elsewhere: Ring's modulator Hz sits in the source column, the bow has
-// its own section and noise color belongs to the voice block of every engine.
-const primaryControls = new Set<EngineParam>(["ringModHz", "bowMode", "bowPressure", "bowSpeed", "noiseColor"]);
+// its own section, noise color belongs to the voice block of every engine and
+// DA_VOICE's slice and take are chosen in the source column and by locks.
+const primaryControls = new Set<EngineParam>(["ringModHz", "bowMode", "bowPressure", "bowSpeed", "noiseColor", "voiceSlice", "voiceTake"]);
 const frequencyControls = new Set<EngineParam>(["bodyFrequency", "ringSidebandCutoff", "grainMotionRate"]);
 const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | DrumEngine | ElektronEngine>, string> = {
   subtractive: "Hard Sync setzt OSC 2 bei jedem Zyklus von OSC 1 zurück. Sync Amount erhöht die Slave-Frequenz. Pulse Width wirkt auf Square.",
@@ -26,6 +27,7 @@ const hints: Record<Exclude<Patch["engine"], "fm" | "physical" | DrumEngine | El
   ring: "Ratio folgt der Note; Fixed Hz bleibt unabhängig von der gespielten Note. DC Bias verschiebt das Modulatorsignal. Hüllkurven gelten ab dem nächsten Anschlag.",
   granular: "Sync ersetzt Density durch das Taktraster. Freeze wiederholt die aktuelle Cloud mit ihren Positionen, Tonhöhen und Panorama-Werten. Änderungen greifen innerhalb des 150-ms-Planungsfensters.",
   sampler: "One-shot spielt den gewählten Slice unabhängig vom Loslassen zu Ende. Gate folgt der Taste; Loop wiederholt den Loop-Bereich. Duration wirkt im Time-Stretch-Modus unabhängig von der Tonhöhe. Starke Dehnungen können körnig klingen.",
+  voice: "Ganze Ansage spielt alle Phrasen mit ihren Pausen. Slice pro Taste legt die Slices ab C3 auf die Tasten, Chromatisch spielt den gewählten Slice in der Tonhöhe der Taste. Take mode wechselt bei jedem Anschlag den Take oder wählt zufällig einen markierten. Playback, Loop und Stretch wirken wie beim Sampler auf den Slice.",
 };
 function format(key: EngineParam): (value: number) => string {
   if (/Attack|Release|Decay|Duration|Crossfade/.test(key) && key !== "ringPitchDepth") return (v) => v === 0 ? "Off" : formatTime(v);

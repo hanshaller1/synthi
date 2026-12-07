@@ -674,3 +674,30 @@
 .tech-sample-preview text { font: 8px var(--mono); fill: #a5b298; }
 .tech-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .studio-viewport .tech-range .small-button { height: 26px; font-size: 10px; justify-content: center; }
+
+/* Engine menu: groups first, the chosen group's engines beside them. */
+.studio-viewport .source-module > .module-title .engine-menu-root { flex: 0 1 172px; min-width: 0; }
+.engine-menu-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; height: 22px;
+  padding: 2px 6px 2px 7px; font: 12px var(--mono); color: var(--accent); background: var(--surface-low);
+  border: 1px solid var(--panel-line); border-radius: 4px; cursor: pointer;
+}
+.engine-menu-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-menu-button svg { flex: none; color: var(--muted); }
+.engine-menu-button:focus-visible, .engine-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.engine-menu { position: fixed; z-index: 70; display: flex; align-items: flex-start; gap: 4px; font: 11px var(--mono); }
+.engine-menu-groups, .engine-menu-engines {
+  display: grid; min-width: 150px; padding: 4px; background: var(--surface-raised, #2c2f2b);
+  border: 1px solid var(--panel-line); border-radius: 4px; box-shadow: 0 6px 18px #0008;
+}
+.engine-menu-engines { min-width: 190px; }
+.engine-menu button[role^="menuitem"] {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; text-align: left; font: inherit; color: var(--text);
+  background: transparent; border: 0; border-radius: 3px; cursor: pointer;
+}
+.engine-menu-groups button span { flex: 1; }
+.engine-menu-groups button small { color: var(--muted); font-size: 9px; }
+.engine-menu-groups button svg { color: var(--muted); }
+.engine-menu button[role^="menuitem"]:hover, .engine-menu-groups button.open { background: #ffffff12; }
+.engine-menu button.current { color: var(--accent); }
+.engine-menu-engines button.current::before { content: "●"; font-size: 7px; }

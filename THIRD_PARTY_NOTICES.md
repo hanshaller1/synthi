@@ -1,5 +1,16 @@
 # Hinweise zu Fremdcode
 
+PHASE selbst steht unter der GNU General Public License, Version 3 oder später (GPL-3.0-or-later, siehe `LICENSE`).
+
+## eSpeak NG (DA_VOICE)
+
+Die Sprachsynthese von DA_VOICE ist eSpeak NG, nach JavaScript übersetzt mit Emscripten (`src/vendor/espeak-ng/`).
+
+- Quelle des eingebetteten Builds: npm-Paket `@echogarden/espeak-ng-emscripten` 0.3.5 (<https://github.com/echogarden-project/espeak-ng-emscripten>), gebaut aus dem Branch `fork` von <https://github.com/echogarden-project/espeak-ng>; Original: <https://github.com/espeak-ng/espeak-ng>
+- Lizenz: GPL-3.0-or-later (Text in `LICENSE`)
+- Änderungen durch `scripts/espeak-vendor.mjs` (Dezember 2026): Die Sprachdaten sind auf Deutsch und Englisch gekürzt (Phonemtabellen, Intonation, Wörterbücher und Sprachdateien de/en, alle Stimmvarianten; 119 von 459 Dateien), die Dateiliste im Programmteil entsprechend neu geschrieben; der Node.js-Zweig ist abgeschaltet; die Daten liegen als Base64-Modul vor. Der Quelltext von eSpeak NG ist unter den genannten Adressen erhältlich; das Skript stellt die eingebettete Fassung aus dem npm-Paket her.
+
+
 ## Plaits, Braids, Rings und stmlib
 
 Die Synthesetypen **Plaits**, **Braids** und **Rings** sind Portierungen des quelloffenen DSP-Codes der gleichnamigen Eurorack-Module nach TypeScript (`src/mi-core.ts`, `src/mi-plaits.ts`, `src/mi-braids.ts`, `src/mi-rings.ts`, `src/mi-host.ts`). Die Tabellen, Wellenformen und LPC-Wortbanken in `src/mi-resources.ts` sind mit `scripts/mutable-resources.mjs` unverändert aus den Originalquellen übernommen.

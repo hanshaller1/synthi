@@ -1,0 +1,379 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Play, Plus, Star, Trash2, Upload } from "lucide-react";
+import { IconButton, Modal, NumberInput, Select } from "./components";
+import { noteName } from "./model";
+import type { Patch } from "./model";
+import {
+  VOICE_FIRST_KEY, VOICE_LANGUAGES, VOICE_MAX_TAKES, VOICE_MODELS, VOICE_PRESETS, VOICE_SLICE_KINDS,
+  activeTake, applyVoiceText, makeVoiceBank, markOf, sliceName, splitPhrases, syncVoiceSlices, visibleSlices,
+} from "./voice-model";
+import type { LexiconEntry, VoiceBank, VoicePhrase, VoiceSlice, VoiceSliceKind, VoiceStyle, VoiceTake } from "./voice-model";
+import { importRecording, renderPhrase, takeSignature } from "./voice-synth";
+
+/* ------------------------------------------------------------ waveform */
+const peakCache = new Map<string, Float32Array>();
+/** Peaks of a take (16-bit mono WAV written by voice-synth), 2000 points. */
+function takePeaks(audio: string) {
+  const cached = peakCache.get(audio);
+  if (cached) return cached;
+  const raw = atob(audio.slice(audio.indexOf(",") + 1)), count = Math.max(0, (raw.length - 44) >> 1), points = 2000;
+  const peaks = new Float32Array(points), stride = Math.max(1, Math.floor(count / points));
+  for (let p = 0; p < points; p++) {
+    let peak = 0;
+    for (let i = p * stride; i < Math.min(count, (p + 1) * stride); i += 2) {
+      const at = 44 + i * 2;
+      let v = raw.charCodeAt(at) | raw.charCodeAt(at + 1) << 8;
+      if (v > 32767) v -= 65536;
+      peak = Math.max(peak, Math.abs(v) / 32768);
+    }
+    peaks[p] = peak;
+  }
+  if (peakCache.size > 48) peakCache.clear();
+  peakCache.set(audio, peaks);
+  return peaks;
+}
+/** A take's waveform between `from` and `to` seconds, with regions drawn
+ * over it; clicking a region calls onRegion. 200 × 70 units like the other
+ * source displays. */
+export function VoiceWave({ take, from = 0, to, regions = [], selected, onRegion }: {
+  take: VoiceTake; from?: number; to?: number;
+  regions?: { id: number; start: number; end: number; label?: string }[];
+  selected?: number; onRegion?: (id: number) => void;
+}) {
+  const end = Math.max(from + .01, to ?? take.duration), peaks = takePeaks(take.audio);
+  const path = useMemo(() => {
+    const n = 200, a = from / take.duration * peaks.length, b = end / take.duration * peaks.length;
+    const values = Array.from({ length: n }, (_, i) => {
+      let p = 0;
+      for (let k = Math.floor(a + (b - a) * i / n); k < Math.max(Math.floor(a + (b - a) * (i + 1) / n), Math.floor(a + (b - a) * i / n) + 1); k++) p = Math.max(p, peaks[k] ?? 0);
+      return p;
+    });
+    return values.map((v, i) => `${i},${35 - v * 33}`).join(" ") + " " + values.map((_, i) => `${n - 1 - i},${35 + values[n - 1 - i] * 33}`).join(" ");
+  }, [peaks, from, end, take.duration]);
+  const x = (t: number) => (t - from) / (end - from) * 200;
+  return <svg className="waveform voice-wave" viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Wellenform">
+    <polygon points={path} fill="currentColor" opacity=".65" />
+    {regions.map((r) => <g key={r.id} className={`voice-region ${r.id === selected ? "selected" : ""}`} onClick={onRegion ? () => onRegion(r.id) : undefined}>
+      <rect x={x(r.start)} y="0" width={Math.max(.5, x(r.end) - x(r.start))} height="70" />
+      <line x1={x(r.start)} x2={x(r.start)} y1="0" y2="70" />
+      {r.label && <text x={x(r.start) + 1.5} y="9">{r.label}</text>}
+    </g>)}
+  </svg>;
+}
+/** Start and end of a slice on the phrase's current take. */
+export function sliceRegion(bank: VoiceBank, slice: VoiceSlice) {
+  const phrase = bank.phrases.find((p) => p.id === slice.phrase), take = phrase && activeTake(phrase);
+  const mark = take && markOf(take, slice.kind, slice.index);
+  if (!take || !mark) return undefined;
+  return { take, start: Math.max(0, mark.start + slice.startOffset), end: Math.min(take.duration, mark.end + slice.endOffset) };
+}
+
+/* ------------------------------------------------------------ editor */
+type Props = {
+  patch: Patch;
+  onPatch: (p: Partial<Patch>) => void;
+  onCheckpoint: () => void;
+  onPreview: (audio?: string, start?: number, end?: number) => void;
+  onClose: () => void;
+};
+const STYLE_FIELDS: [keyof VoiceStyle, string, number, number, number, (v: number) => number, (v: number) => number, string][] = [
+  // key, label, min, max, step (displayed units), to display, from display, unit
+  ["pitch", "Tonhöhe", 40, 400, 1, (v) => v, (v) => v, "Hz"],
+  ["melody", "Melodie", 0, 200, 5, (v) => v * 100, (v) => v / 100, "%"],
+  ["formant", "Formant", 60, 160, 1, (v) => v, (v) => v, "%"],
+  ["rate", "Tempo", 80, 450, 5, (v) => v, (v) => v, "W/min"],
+  ["breath", "Hauch", 0, 100, 5, (v) => v * 100, (v) => v / 100, "%"],
+  ["whisper", "Flüstern", 0, 100, 5, (v) => v * 100, (v) => v / 100, "%"],
+  ["rough", "Rauheit", 0, 100, 5, (v) => v * 100, (v) => v / 100, "%"],
+  ["articulation", "Konsonanten", 50, 200, 5, (v) => v * 100, (v) => v / 100, "%"],
+  ["variation", "Take-Variation", 0, 100, 5, (v) => v * 100, (v) => v / 100, "%"],
+];
+const STYLE_HINTS: Partial<Record<keyof VoiceStyle, string>> = {
+  pitch: "Mittlere Sprechtonhöhe", melody: "0 % monoton (Roboter), 100 % natürlich, 200 % übertrieben",
+  formant: "Unter 100 %: größere, dunklere Stimme; über 100 %: kleinere, hellere", rate: "Wörter pro Minute",
+  breath: "Rauschanteil im Klang", whisper: "Weniger Stimme, mehr Luft", rough: "Zittern und Rauheit der Stimme",
+  articulation: "Stärke der Konsonanten", variation: "Wie stark sich Tonhöhe und Tempo von Take zu Take unterscheiden",
+};
+const ms = (s: number) => Math.round(s * 1000);
+
+export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }: Props) {
+  const bank = patch.voiceBank ?? makeVoiceBank();
+  const latest = useRef(bank);
+  latest.current = bank;
+  const [draft, setDraft] = useState(bank.text);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [styleId, setStyleId] = useState(bank.styles[0].id);
+  const [phraseId, setPhraseId] = useState<number | undefined>(bank.phrases[0]?.id);
+  const [selectedSlice, setSelectedSlice] = useState<number | undefined>();
+  useEffect(() => { if (!patch.voiceBank) onPatch({ voiceBank: bank }); }, [patch.voiceBank, bank, onPatch]);
+  // Closing the editor stops a preview (the callback changes on every render).
+  const preview = useRef(onPreview);
+  preview.current = onPreview;
+  useEffect(() => () => preview.current(), []);
+  /** Every edit goes through here, on the newest bank. `checkpoint`: true
+   * is one undo step; a field key makes typing or dragging in the same field
+   * one step (until another field is edited or 1.5 s pass). */
+  const lastField = useRef<{ key: string; at: number } | null>(null);
+  const update = (edit: (b: VoiceBank) => VoiceBank, checkpoint: boolean | string = true) => {
+    const now = performance.now(), last = lastField.current;
+    if (typeof checkpoint === "string") {
+      if (!last || last.key !== checkpoint || now - last.at > 1500) onCheckpoint();
+      lastField.current = { key: checkpoint, at: now };
+    } else {
+      lastField.current = null;
+      if (checkpoint) onCheckpoint();
+    }
+    const next = edit(latest.current);
+    latest.current = next;
+    onPatch({ voiceBank: next });
+  };
+  const style = bank.styles.find((s) => s.id === styleId) ?? bank.styles[0];
+  const phrase = bank.phrases.find((p) => p.id === phraseId) ?? bank.phrases[0];
+  const textChanged = draft.replace(/\s+/g, " ").trim() !== bank.text.replace(/\s+/g, " ").trim() || splitPhrases(draft).length !== bank.phrases.length;
+  const adopt = () => update((b) => applyVoiceText(b, draft));
+
+  const addTake = (b: VoiceBank, id: number, take: Omit<VoiceTake, "id" | "starred">): VoiceBank => {
+    const takeId = b.nextId;
+    const phrases = b.phrases.map((p) => {
+      if (p.id !== id) return p;
+      let takes = [...p.takes, { ...take, id: takeId, starred: false }];
+      // Keep at most VOICE_MAX_TAKES: drop the oldest take without a star.
+      while (takes.length > VOICE_MAX_TAKES) {
+        const drop = takes.findIndex((t) => !t.starred && t.id !== takeId);
+        takes = takes.filter((_, i) => i !== (drop >= 0 ? drop : 0));
+      }
+      return { ...p, takes, take: takeId };
+    });
+    return syncVoiceSlices({ ...b, phrases, nextId: takeId + 1 });
+  };
+  /** Renders the given phrases one after the other; one undo step. */
+  const render = async (ids: number[]) => {
+    if (busy || !ids.length) return;
+    setError(null);
+    let b = textChanged ? applyVoiceText(latest.current, draft) : latest.current;
+    try {
+      for (const id of ids) {
+        const target = b.phrases.find((p) => p.id === id);
+        if (!target || target.recording) continue;
+        setBusy(`Rendere „${target.text}“ …`);
+        const s = b.styles.find((x) => x.id === target.style) ?? b.styles[0];
+        b = addTake(b, id, await renderPhrase(target, s, b.lexicon));
+      }
+      const result = b;
+      update(() => result);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const outdated = (p: VoicePhrase, t: VoiceTake | undefined) => !p.recording && !!t &&
+    t.signature !== takeSignature(p, bank.styles.find((s) => s.id === p.style) ?? bank.styles[0], bank.lexicon);
+  const stale = bank.phrases.filter((p) => !p.recording && (!activeTake(p) || outdated(p, activeTake(p)))).map((p) => p.id);
+
+  const editPhrase = (id: number, patchPhrase: Partial<VoicePhrase>, checkpoint: boolean | string = true) =>
+    update((b) => syncVoiceSlices({ ...b, phrases: b.phrases.map((p) => p.id === id ? { ...p, ...patchPhrase } : p) }), checkpoint);
+  const editStyle = (values: Partial<VoiceStyle>) =>
+    update((b) => ({ ...b, styles: b.styles.map((s) => s.id === style.id ? { ...s, ...values } : s) }), `style:${style.id}:${Object.keys(values).join()}`);
+  const addStyle = (preset: VoiceStyle) => update((b) => {
+    const id = b.nextId;
+    setStyleId(id);
+    return { ...b, styles: [...b.styles, { ...preset, id, language: style.language }], nextId: id + 1 };
+  });
+  const removeStyle = () => update((b) => {
+    const rest = b.styles.filter((s) => s.id !== style.id);
+    setStyleId(rest[0].id);
+    return { ...b, styles: rest, phrases: b.phrases.map((p) => p.style === style.id ? { ...p, style: rest[0].id } : p) };
+  });
+  const auditionStyle = async () => {
+    if (busy) return;
+    setBusy("Rendere Hörprobe …");
+    setError(null);
+    try {
+      const sample: VoicePhrase = { id: 0, text: style.language === "de" ? "Das ist meine Stimme." : "This is my voice.", style: style.id, pauseMs: 0, pauseSteps: 0, take: 0, takes: [] };
+      const take = await renderPhrase(sample, style, bank.lexicon);
+      onPreview(take.audio, take.phrase.start, take.phrase.end);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const importFile = async (file: File) => {
+    setBusy(`Importiere ${file.name} …`);
+    setError(null);
+    try {
+      const name = file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Aufnahme";
+      const take = await importRecording(file, name);
+      update((b) => {
+        const id = b.nextId, takeId = id + 1;
+        const recording: VoicePhrase = { id, text: name, style: b.styles[0].id, pauseMs: 0, pauseSteps: 0, take: takeId, takes: [{ ...take, id: takeId, starred: false }], recording: true };
+        setPhraseId(id);
+        // The recording joins the text as its own phrase, at the end.
+        return syncVoiceSlices({ ...b, text: [...splitPhrases(b.text), name].join(" | "), phrases: [...b.phrases, recording], nextId: takeId + 1 });
+      });
+      setDraft((d) => [...splitPhrases(d), file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Aufnahme"].join(" | "));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const slices = visibleSlices(bank);
+  const phraseSlices = phrase ? slices.filter((s) => s.phrase === phrase.id) : [];
+  const take = phrase && activeTake(phrase);
+  const editSlice = (id: number, values: Partial<VoiceSlice>) =>
+    update((b) => ({ ...b, slices: b.slices.map((s) => s.id === id ? { ...s, ...values } : s) }), `slice:${id}:${Object.keys(values).join()}`);
+  const playSlice = (slice: VoiceSlice) => {
+    const region = sliceRegion(bank, slice);
+    setSelectedSlice(slice.id);
+    if (region) onPreview(region.take.audio, region.start, region.end);
+  };
+  const editLexicon = (lexicon: LexiconEntry[], field?: string) => update((b) => ({ ...b, lexicon }), field ?? true);
+
+  return createPortal(<Modal title="DA_VOICE · Text & Stimmen" subtitle={busy ?? (stale.length ? `${stale.length} Phrase(n) ohne aktuellen Take` : `${slices.length} Slices`)} onClose={onClose} wide>
+    {/* Disabled while rendering: the render ends with the bank it started from. */}
+    <fieldset className="voice-editor" disabled={!!busy}>
+      {error && <p className="voice-error" role="alert">{error}</p>}
+      <section className="voice-text">
+        <h4>Text</h4>
+        <textarea aria-label="Text der Stimme" value={draft} maxLength={600} rows={2} onChange={(e) => setDraft(e.currentTarget.value)}
+          onBlur={() => { if (textChanged) adopt(); }} />
+        <div className="voice-row">
+          <small>| trennt Phrasen. Jede Phrase hat eine eigene Stimme und Pause; Wörter und Silben werden zu Slices.</small>
+          <button type="button" className="small-button" disabled={!!busy || !stale.length && !textChanged} onClick={() => void render(textChanged ? splitPhrases(draft).map((_, i) => applyVoiceText(latest.current, draft).phrases[i].id) : stale)}>
+            {textChanged ? "Übernehmen & rendern" : stale.length ? `Rendern (${stale.length})` : "Alles aktuell"}
+          </button>
+          <label className="small-button upload" title="Eine eigene Aufnahme (WAV, MP3 …) als weitere Phrase; Teile werden an Pausen geschnitten">
+            <Upload size={12} /> Aufnahme
+            <input type="file" accept="audio/*" disabled={!!busy} onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) void importFile(f); }} />
+          </label>
+        </div>
+      </section>
+
+      <section className="voice-phrases">
+        <h4>Phrasen</h4>
+        <table>
+          <thead><tr><th>#</th><th>Phrase</th><th>Stimme</th><th>Pause ms</th><th>+ Steps</th><th>Takes</th><th /></tr></thead>
+          <tbody>
+            {bank.phrases.map((p, i) => {
+              const current = activeTake(p);
+              return <tr key={p.id} className={p.id === phrase?.id ? "selected" : ""} onClick={() => setPhraseId(p.id)}>
+                <td>{i + 1}</td>
+                <td className="voice-phrase-text">{p.text}{outdated(p, current) && <em title="Text, Stimme oder Lexikon geändert: neu rendern"> · veraltet</em>}{p.recording && <em> · Aufnahme</em>}</td>
+                <td>{p.recording ? "–" : <Select label={`Stimme von Phrase ${i + 1}`} value={p.style} onChange={(v) => editPhrase(p.id, { style: +v })}>
+                  {bank.styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </Select>}</td>
+                <td><NumberInput drag aria-label={`Pause nach Phrase ${i + 1} in ms`} min={0} max={10000} step={10} value={p.pauseMs} onChange={(v) => editPhrase(p.id, { pauseMs: v }, `pause:${p.id}`)} /></td>
+                <td><NumberInput drag aria-label={`Pause nach Phrase ${i + 1} in Steps`} min={0} max={64} value={p.pauseSteps} onChange={(v) => editPhrase(p.id, { pauseSteps: v }, `steps:${p.id}`)} /></td>
+                <td className="voice-takes">
+                  {p.takes.map((t, k) => <span key={t.id} className={`voice-take ${t.id === current?.id ? "on" : ""}`}>
+                    <button type="button" title={`Take ${k + 1} wählen und vorhören`} onClick={(e) => { e.stopPropagation(); if (t.id !== p.take) editPhrase(p.id, { take: t.id }); onPreview(t.audio, t.phrase.start, t.phrase.end); }}>T{k + 1}</button>
+                    <button type="button" className={t.starred ? "starred" : ""} aria-pressed={t.starred} title="Für „Zufällig aus ★“ markieren"
+                      onClick={(e) => { e.stopPropagation(); editPhrase(p.id, { takes: p.takes.map((x) => x.id === t.id ? { ...x, starred: !x.starred } : x) }); }}><Star size={10} /></button>
+                  </span>)}
+                  {!p.takes.length && <small>noch keiner</small>}
+                </td>
+                <td className="voice-actions">
+                  {!p.recording && <button type="button" className="small-button" disabled={!!busy} title={p.takes.length ? "Neuer Take (bis 8; ohne ★ wird der älteste ersetzt)" : "Rendern"}
+                    onClick={(e) => { e.stopPropagation(); void render([p.id]); }}>{p.takes.length ? "+ Take" : "Render"}</button>}
+                  {current && p.takes.length > 1 && <IconButton label={`Take von Phrase ${i + 1} löschen`} onClick={() => editPhrase(p.id, { takes: p.takes.filter((t) => t.id !== current.id), take: p.takes.find((t) => t.id !== current.id)!.id })}><Trash2 size={12} /></IconButton>}
+                </td>
+              </tr>;
+            })}
+          </tbody>
+        </table>
+        {!bank.phrases.length && <p className="voice-empty">Text eingeben und „Übernehmen &amp; rendern“.</p>}
+      </section>
+
+      <section className="voice-styles">
+        <h4>Stimmen</h4>
+        <div className="voice-row">
+          <Select label="Stimme bearbeiten" value={style.id} onChange={(v) => setStyleId(+v)}>
+            {bank.styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+          <Select label="Neue Stimme aus Vorlage" value="" onChange={(v) => { if (v !== "") addStyle(VOICE_PRESETS[+v]); }}>
+            <option value="">+ Neue Stimme …</option>
+            {VOICE_PRESETS.map((s, i) => <option key={s.name} value={i}>{s.name}</option>)}
+          </Select>
+          <button type="button" className="small-button" onClick={() => addStyle({ ...style, name: `${style.name} 2`.slice(0, 40) })}>Duplizieren</button>
+          <button type="button" className="small-button" disabled={bank.styles.length < 2} onClick={removeStyle}>Löschen</button>
+          <button type="button" className="small-button" disabled={!!busy} onClick={() => void auditionStyle()}><Play size={11} /> Hörprobe</button>
+        </div>
+        <div className="voice-style-grid">
+          <label>Name<input type="text" value={style.name} maxLength={40} onChange={(e) => editStyle({ name: e.currentTarget.value })} /></label>
+          <label>Sprache<Select label="Sprache" value={style.language} onChange={(v) => editStyle({ language: v as VoiceStyle["language"] })}>
+            {VOICE_LANGUAGES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select></label>
+          <label>Modell<Select label="Synthese-Modell" value={style.model} onChange={(v) => editStyle({ model: +v })}>
+            {VOICE_MODELS.map((name, i) => <option key={name} value={i}>{name}</option>)}
+          </Select></label>
+          <label>Stimmlage<Select label="Stimmlage" value={style.female ? "f" : "m"} onChange={(v) => editStyle({ female: v === "f" })}>
+            <option value="m">Männlich</option><option value="f">Weiblich</option>
+          </Select></label>
+          {STYLE_FIELDS.map(([key, label, min, max, step, show, store, unit]) => <label key={key} title={STYLE_HINTS[key]}>{label}
+            <span className="voice-number"><NumberInput drag aria-label={label} min={min} max={max} step={step} value={Math.round(show(style[key] as number))}
+              onChange={(v) => editStyle({ [key]: store(v) })} /><small>{unit}</small></span>
+          </label>)}
+        </div>
+        <small>Änderungen gelten für neue Takes: Phrasen mit dieser Stimme zeigen „veraltet“, bis sie neu gerendert sind.</small>
+      </section>
+
+      <section className="voice-slices">
+        <h4>Slices</h4>
+        <div className="voice-row">
+          <Select label="Schneiden nach" value={bank.sliceBy} onChange={(v) => update((b) => ({ ...b, sliceBy: v as VoiceSliceKind }))}>
+            {VOICE_SLICE_KINDS.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+          </Select>
+          <Select label="Phrase in der Wellenform" value={phrase?.id ?? ""} onChange={(v) => setPhraseId(+v)}>
+            {bank.phrases.map((p, i) => <option key={p.id} value={p.id}>{i + 1} · {p.text}</option>)}
+          </Select>
+          <small>Klick auf einen Bereich spielt ihn. Im Modus Slice pro Taste liegt Slice 1 auf {noteName(VOICE_FIRST_KEY)}.</small>
+        </div>
+        {take && <VoiceWave take={take} regions={phraseSlices.map((s) => {
+          const r = sliceRegion(bank, s)!;
+          return { id: s.id, start: r.start, end: r.end, label: String(slices.indexOf(s) + 1) };
+        })} selected={selectedSlice} onRegion={(id) => { const s = bank.slices.find((x) => x.id === id); if (s) playSlice(s); }} />}
+        <table>
+          <thead><tr><th>#</th><th>Taste</th><th>Slice</th><th /><th>Start ± ms</th><th>Ende ± ms</th><th>Fade in</th><th>Fade out</th></tr></thead>
+          <tbody>
+            {phraseSlices.map((s) => {
+              const n = slices.indexOf(s);
+              return <tr key={s.id} className={s.id === selectedSlice ? "selected" : ""}>
+                <td>{String(n + 1).padStart(2, "0")}</td>
+                <td>{noteName(VOICE_FIRST_KEY + n)}</td>
+                <td>{sliceName(bank, s)}</td>
+                <td><IconButton label={`Slice ${n + 1} vorhören`} onClick={() => playSlice(s)}><Play size={11} /></IconButton></td>
+                <td><NumberInput drag aria-label={`Start von Slice ${n + 1} verschieben (ms)`} min={-300} max={300} step={5} value={ms(s.startOffset)} onChange={(v) => editSlice(s.id, { startOffset: v / 1000 })} /></td>
+                <td><NumberInput drag aria-label={`Ende von Slice ${n + 1} verschieben (ms)`} min={-300} max={300} step={5} value={ms(s.endOffset)} onChange={(v) => editSlice(s.id, { endOffset: v / 1000 })} /></td>
+                <td><NumberInput drag aria-label={`Fade in von Slice ${n + 1} (ms)`} min={0} max={50} value={ms(s.fadeIn)} onChange={(v) => editSlice(s.id, { fadeIn: v / 1000 })} /></td>
+                <td><NumberInput drag aria-label={`Fade out von Slice ${n + 1} (ms)`} min={0} max={50} value={ms(s.fadeOut)} onChange={(v) => editSlice(s.id, { fadeOut: v / 1000 })} /></td>
+              </tr>;
+            })}
+          </tbody>
+        </table>
+        {!phraseSlices.length && <p className="voice-empty">Diese Phrase hat noch keinen Take.</p>}
+      </section>
+
+      <section className="voice-lexicon">
+        <h4>Aussprache</h4>
+        <small>Wort → so gesprochen. Normaler Text („Fejs“) oder eSpeak-Lautschrift in [[…]], z. B. [[f'eIs]]. Der geschriebene Text bleibt Slice-Name.</small>
+        {bank.lexicon.map((entry, i) => <div className="voice-row" key={i}>
+          <input type="text" aria-label="Geschrieben" value={entry.written} maxLength={60} onChange={(e) => editLexicon(bank.lexicon.map((x, k) => k === i ? { ...x, written: e.currentTarget.value } : x), `lex:${i}:written`)} />
+          <span>→</span>
+          <input type="text" aria-label="Gesprochen" value={entry.spoken} maxLength={200} onChange={(e) => editLexicon(bank.lexicon.map((x, k) => k === i ? { ...x, spoken: e.currentTarget.value } : x), `lex:${i}:spoken`)} />
+          <Select label="Sprache des Eintrags" value={entry.language} onChange={(v) => editLexicon(bank.lexicon.map((x, k) => k === i ? { ...x, language: v as LexiconEntry["language"] } : x))}>
+            <option value="all">Alle</option>
+            {VOICE_LANGUAGES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+          <IconButton label="Eintrag löschen" onClick={() => editLexicon(bank.lexicon.filter((_, k) => k !== i))}><Trash2 size={12} /></IconButton>
+        </div>)}
+        <button type="button" className="small-button" disabled={bank.lexicon.length >= 200} onClick={() => editLexicon([...bank.lexicon, { written: "", spoken: "", language: "all" }])}><Plus size={11} /> Eintrag</button>
+      </section>
+      <p className="voice-credit">Sprachsynthese: eSpeak NG (GPL-3.0-or-later), läuft vollständig im Browser.</p>
+    </fieldset>
+  </Modal>, document.querySelector(".app-shell") ?? document.body);
+}

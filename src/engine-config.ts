@@ -29,11 +29,13 @@ export const ENGINE_PARAMS = {
   pickHardness: [0, 1, .5], pickupPosition: [0, 1, 0], excitationDuration: [0, 1, 0],
   bodyFrequency: [0, 6000, 0], bodyQ: [0, 20, 0], stringStiffness: [0, 1, 0],
   bowMode: [0, 1, 1], bowPressure: [0, 1, .3], bowSpeed: [0, 1, .2], stringCoupling: [0, 1, 0],
+  // DA_VOICE. voiceSlice and voiceTake hold ids (0 = by key / the phrase's take).
+  voiceSource: [0, 1, 0], voiceKeys: [0, 1, 0], voiceSlice: [0, 999999, 0], voiceTake: [0, 999999, 0], voiceTakeMode: [0, 2, 0],
 } as const;
 export type EngineParam = keyof typeof ENGINE_PARAMS;
 export const ENGINE_KEYS = Object.keys(ENGINE_PARAMS) as EngineParam[];
 export const DRUM_DISCRETE = [...KICK_DISCRETE, ...SNARE_DISCRETE, ...HAT_DISCRETE];
-export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam | HatParam | ElektronParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", ...DRUM_DISCRETE, ...ELEKTRON_DISCRETE];
+export const ENGINE_DISCRETE: readonly (EngineParam | KickParam | SnareParam | HatParam | ElektronParam)[] = ["subWave", "subOctave", "oscPhaseReset", "wtWarpMode", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringPhaseReset", "ringBiasMode", "ringEnvEnabled", "grainWindowShape", "grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision", "grainFreeze", "samplePlayback", "sampleSlices", "sampleSlice", "sampleStretchMode", "samplePingPong", "bowMode", "voiceSource", "voiceKeys", "voiceSlice", "voiceTake", "voiceTakeMode", ...DRUM_DISCRETE, ...ELEKTRON_DISCRETE];
 export const ENGINE_OPTIONS: Partial<Record<EngineParam, readonly string[]>> = {
   subWave: ["Sine", "Triangle", "Saw", "Square"], oscPhaseReset: ["Free phase", "Phase reset"],
   wtWarpMode: ["Bend", "Fold", "Sync", "Mirror"], wtPhaseReset: ["Free phase", "Phase reset"], wtRandomPhase: ["Fixed phase", "Random phase"],
@@ -41,6 +43,7 @@ export const ENGINE_OPTIONS: Partial<Record<EngineParam, readonly string[]>> = {
   grainWindowShape: ["Legacy ramp", "Hann", "Triangle", "Gaussian", "Tukey"], grainQuantize: ["Off", "Semitones", "Major", "Minor", "Pentatonic"],
   grainScaleRoot: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"], grainSync: ["Free density", "Tempo sync"], grainSyncDivision: ["1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars"], grainFreeze: ["Cloud live", "Cloud freeze"],
   samplePlayback: ["Legacy · Loop flag", "One-shot", "Gate", "Loop"], sampleStretchMode: ["Tape / resample", "Time stretch"], samplePingPong: ["Forward loop", "Ping-pong loop"], bowMode: ["Initial excitation", "Continuous bow"],
+  voiceSource: ["Slice", "Ganze Ansage"], voiceKeys: ["Slice pro Taste", "Chromatisch"], voiceTakeMode: ["Gewählter Take", "Takes zyklisch", "Zufällig aus ★"],
 };
 export const ENGINE_LABELS: Record<EngineParam, string> = {
   syncAmount: "Hard sync", pulseWidth2: "OSC 2 pulse width", subWave: "Sub waveform", subOctave: "Sub octave", osc1Phase: "OSC 1 phase", osc2Phase: "OSC 2 phase", oscPhaseReset: "Oscillator phase", noiseColor: "Noise color",
@@ -50,6 +53,7 @@ export const ENGINE_LABELS: Record<EngineParam, string> = {
   ringModMode: "Frequency mode", ringModHz: "Modulator Hz", ringModPhase: "Modulator phase", ringPhaseReset: "Phase reset", ringBiasMode: "Bias routing", ringPitchDepth: "Pitch env depth", ringPitchAttack: "Pitch attack", ringPitchDecay: "Pitch decay", ringPitchSustain: "Pitch sustain", ringPitchRelease: "Pitch release", ringEnvEnabled: "Modulation envelope", ringEnvAttack: "Depth attack", ringEnvDecay: "Depth decay", ringEnvSustain: "Depth sustain", ringEnvRelease: "Depth release", ringSidebandTilt: "Sideband tilt", ringSidebandCutoff: "Sideband LP",
   grainWindowShape: "Window shape", grainQuantize: "Pitch quantize", grainScaleRoot: "Scale root", grainSync: "Grain sync", grainSyncDivision: "Grain division", grainAttack: "Grain attack", grainRelease: "Grain release", grainFreeze: "Cloud freeze", grainStereoMotion: "Stereo motion", grainMotionRate: "Motion rate", grainDrift: "Stereo drift",
   sampleLoopCrossfade: "Loop crossfade", samplePlayback: "Playback mode", sampleSlices: "Slices", sampleSlice: "Slice", sampleVelocityStart: "Velocity → start", sampleStretchMode: "Time stretch mode", sampleStretch: "Duration", samplePingPong: "Loop direction",
+  voiceSource: "Source", voiceKeys: "Key mode", voiceSlice: "Slice", voiceTake: "Take", voiceTakeMode: "Take mode",
   pickHardness: "Pick hardness", pickupPosition: "Pickup position", excitationDuration: "Excitation length", bodyFrequency: "Body frequency", bodyQ: "Body Q", stringStiffness: "String stiffness", bowMode: "Bow mode", bowPressure: "Bow pressure", bowSpeed: "Bow speed", stringCoupling: "String coupling",
 };
 type ExtendedEngine = Exclude<Engine, "fm" | DrumEngine | ElektronEngine>;
@@ -61,13 +65,15 @@ export const ENGINE_GROUPS: Record<ExtendedEngine, readonly { title: string; key
   ring: [{ title: "Mod Osc", keys: ["ringModMode", "ringModHz", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringSidebandTilt", "ringSidebandCutoff"] }, { title: "Pitch", keys: ["ringPitchDepth", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease"] }, { title: "Depth", keys: ["ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease"] }],
   granular: [{ title: "Window", keys: ["grainWindowShape", "grainAttack", "grainRelease"] }, { title: "Pitch", keys: ["grainQuantize", "grainScaleRoot", "grainSync", "grainSyncDivision"] }, { title: "Cloud", keys: ["grainFreeze", "grainStereoMotion", "grainMotionRate", "grainDrift"] }],
   sampler: [{ title: "Playback / Slices", keys: ["samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart"] }, { title: "Loop / Stretch", keys: ["sampleLoopCrossfade", "samplePingPong", "sampleStretchMode", "sampleStretch"] }],
+  voice: [{ title: "Wiedergabe", keys: ["voiceSource", "voiceKeys", "voiceTakeMode", "samplePlayback", "sampleVelocityStart", "voiceSlice", "voiceTake"] },
+    { title: "Loop / Stretch", keys: ["sampleLoopCrossfade", "samplePingPong", "sampleStretchMode", "sampleStretch"] }],
   physical: [{ title: "Pick / String", keys: ["pickHardness", "pickupPosition", "excitationDuration", "stringStiffness", "stringCoupling"] }, { title: "Body / Bow", keys: ["bodyFrequency", "bodyQ", "bowMode", "bowPressure", "bowSpeed"] }],
 };
 const owner = (key: EngineParam): ExtendedEngine => Object.entries(ENGINE_GROUPS).find(([, groups]) => groups.some((g) => (g.keys as readonly string[]).includes(key)))![0] as ExtendedEngine;
 export const engineOwner = owner;
-export const ENGINE_TRIGGER = new Set<EngineParam>(["subWave", "subOctave", "osc1Phase", "osc2Phase", "oscPhaseReset", "wtWarpMode", "wtPhase", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease", "ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease", "samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart", "sampleStretchMode", "samplePingPong", "bowMode"]);
+export const ENGINE_TRIGGER = new Set<EngineParam>(["subWave", "subOctave", "osc1Phase", "osc2Phase", "oscPhaseReset", "wtWarpMode", "wtPhase", "wtPhaseReset", "wtRandomPhase", "addRandomPhase", "ringModMode", "ringModPhase", "ringPhaseReset", "ringBiasMode", "ringPitchAttack", "ringPitchDecay", "ringPitchSustain", "ringPitchRelease", "ringEnvEnabled", "ringEnvAttack", "ringEnvDecay", "ringEnvSustain", "ringEnvRelease", "samplePlayback", "sampleSlices", "sampleSlice", "sampleVelocityStart", "sampleStretchMode", "samplePingPong", "bowMode", "voiceSource", "voiceKeys", "voiceSlice", "voiceTake", "voiceTakeMode"]);
 const ENGINE_NAMES: Record<ExtendedEngine, string> = {
-  subtractive: "Subtractive", wavetable: "Wavetable", additive: "Additive", ring: "Ring / AM", granular: "Granular", sampler: "Sampler", physical: "Physical",
+  subtractive: "Subtractive", wavetable: "Wavetable", additive: "Additive", ring: "Ring / AM", granular: "Granular", sampler: "Sampler", physical: "Physical", voice: "DA_VOICE",
 };
 const groupTitle = (key: EngineParam) => ENGINE_GROUPS[owner(key)].find((g) => (g.keys as readonly string[]).includes(key))!.title;
 /** Stand-alone names (MIDI bindings, routes outside the current machine). The
@@ -105,6 +111,9 @@ export function enginePatchEdits(values: Partial<Patch>, previous: Patch): Parti
     result.sampleSlice = selection.sampleSlice;
   }
   if (values.samplePlayback !== undefined && values.samplePlayback !== 0) result.sampleLoop = values.samplePlayback === 3;
+  // DA_VOICE: in slice-per-key mode the key picks the slice; only a step
+  // lock fixes one, so the sound itself keeps none.
+  if ((values.voiceKeys !== undefined || values.voiceSlice !== undefined) && Math.round(values.voiceKeys ?? previous.voiceKeys) === 0) result.voiceSlice = 0;
   return result;
 }
 export type DrumEngine = "kicks" | "snare" | "hats";

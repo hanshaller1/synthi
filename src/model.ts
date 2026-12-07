@@ -1,3 +1,4 @@
+import { SAMPLER_SAMPLES } from "./catalog";
 import { MODULATION_PARAMS, MODULATION_LABELS, MOD_SOURCES, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
 import type { DynamicParam } from "./modulation-spec";
@@ -18,6 +19,8 @@ import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateF
 import type { FmAlgorithm } from "./fm-config";
 import { FX_CONTROLS, FX_SLOT_MODES, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultFxSettings } from "./fx-spec";
 import type { FxSettings } from "./fx-spec";
+import { sanitizeVoiceBank } from "./voice-model";
+import type { VoiceBank } from "./voice-model";
 export const TRACK_COUNT = 12;
 export const KEYBOARD_OCTAVES = 4;
 /** The octave the computer keys start on (A = C of it): from 2 up to the
@@ -51,7 +54,8 @@ export type Engine =
   | "keys"
   | "plaits"
   | "braids"
-  | "rings";
+  | "rings"
+  | "voice";
 export type Wave = "sawtooth" | "square" | "triangle" | "sine";
 export type FilterType =
   | "lowpass"
@@ -464,6 +468,8 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     techSample: string | null;
     techSampleName: string;
     techSampleSeconds: number;
+    /** DA_VOICE: text, styles, rendered takes and slices (voice-model.ts). */
+    voiceBank: VoiceBank | null;
   };
 /** Trig conditions, Elektron style. `A:B`: plays on pass A of every B
  * passes of the pattern; `1st`: only on the first pass since the pattern
@@ -1170,6 +1176,16 @@ export type Project = {
 };
 /** Most entries a pattern chain holds. */
 export const CHAIN_MAX = 64;
+/** The engine menu's groups, in menu order; each engine names its group. */
+export const ENGINE_CATEGORY_ORDER = ["Basic", "MI", "Custom", "Syntakt", "DN II"] as const;
+export type EngineCategory = (typeof ENGINE_CATEGORY_ORDER)[number];
+export const ENGINE_CATEGORY: Record<Engine, EngineCategory> = {
+  subtractive: "Basic", wavetable: "Basic", fm: "Basic", additive: "Basic", ring: "Basic", granular: "Basic", sampler: "Basic", physical: "Basic",
+  plaits: "MI", braids: "MI", rings: "MI",
+  techKick: "Custom", riser: "Custom", keys: "Custom", acoustic: "Custom", voice: "Custom",
+  kicks: "Syntakt", snare: "Syntakt", hats: "Syntakt", tonal: "Syntakt", utility: "Syntakt",
+  dnSwarmer: "DN II", dnWavetone: "DN II", dnDrum: "DN II", dnTone: "DN II",
+};
 export const ENGINES: {
   id: Engine;
   label: string;
@@ -1237,6 +1253,7 @@ export const ENGINES: {
   { id: "riser", label: "Siren & Riser", short: "RISER FX", description: "Riser, Fall, Sirenen und Alarme: ein gemeinsamer Verlauf in Takten steuert Tonhöhe, Lautstärke, Filter und Breite – mit Unison-Stack, Noise, Pulsieren und Verzerrung." },
   { id: "keys", label: "Keys", short: "KEYS", description: "Modellierte Tasteninstrumente: Tine-, Reed-E-Piano und Clavinet, Tonewheel-, Transistor-, Pfeifen- und Harmonium-Orgel, Cembalo, Celesta und Spieluhr sowie ein Flügel aus Saiten, Hämmern und Resonanzboden – mit Rotary-Speaker und Tremolo." },
   { id: "acoustic", label: "Acoustic Instruments", short: "ACOUSTIC", description: "Physikalisch modellierte Streicher und Bläser – Bogen, Rohrblatt, Luftstrahl und Lippen – dazu gestrichenes Metall und Glas sowie präparierte Saiten, mit Korpus, Vibrato und Ensemble." },
+  { id: "voice", label: "DA_VOICE", short: "DA_VOICE", description: "Sprache als Instrument: Text mit Stimmen rendern, als Ansage spielen, Phrasen, Wörter und Silben als Slices auf die Tasten legen." },
   {
     id: "kicks",
     label: "LKTRN Kicks",
@@ -1383,6 +1400,7 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     techSample: null,
     techSampleName: "",
     techSampleSeconds: 0,
+    voiceBank: null,
     ...overrides,
   };
   if (overrides.fmVersion !== 2 && !FM_KEYS.some((key) => key in overrides) && LEGACY_FM_KEYS.some((key) => key in overrides)) migrateFmPatch(patch);
@@ -1802,7 +1820,7 @@ export function sanitizePatch(value: unknown): Patch {
   for(const [id,controls] of Object.entries(FX_CONTROLS))for(const c of controls)if(c.options&&!c.param){const v=p.fxSettings[id][c.key];p.fxSettings[id][c.key]=c.options.reduce((best,o)=>Math.abs(o.value-v)<Math.abs(best-v)?o.value:best,c.options[0].value);}
   if (
     typeof value.sampleId === "string" &&
-    /^sample-(?:[0-9]|1[0-5])-[0-3]$/.test(value.sampleId)
+    SAMPLER_SAMPLES.some((s) => s.id === value.sampleId)
   )
     p.sampleId = value.sampleId;
   if (
@@ -1854,6 +1872,7 @@ export function sanitizePatch(value: unknown): Patch {
   if (typeof value.techSampleName === "string") p.techSampleName = value.techSampleName.slice(0, 100);
   if (typeof value.techSampleSeconds === "number" && Number.isFinite(value.techSampleSeconds))
     p.techSampleSeconds = Math.max(0, Math.min(60, value.techSampleSeconds));
+  p.voiceBank = sanitizeVoiceBank(value.voiceBank);
   if (Array.isArray(value.lfos))
     p.lfos = p.lfos.map((l, i) => {
       const x = value.lfos as unknown[];
