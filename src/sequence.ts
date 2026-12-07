@@ -1,4 +1,4 @@
-import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, playedPattern, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -167,7 +167,7 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
       return { index, cycle, advance, offset, notes, trigger, locks, slide: !!locks && s.slide };
     }
     if (trigger && evaluateTrig(track.id, s, cycle, fill, conditions)) {
-      const hold = s.endless ? endlessLength(pattern, position, fill) : undefined, played = stepNotes(s);
+      const hold = s.endless ? endlessLength(pattern, position, fill) : undefined, played = playedStepNotes(s, track.patch.voiceMode === "mono");
       for (let r = 0; r < s.retrig; r++) for (const n of played) {
         const at = n.micro * span + r * span / s.retrig;
         notes.push({ note: n.note, velocity: n.velocity, nominalOffset: at,

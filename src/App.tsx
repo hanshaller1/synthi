@@ -95,7 +95,7 @@ import {
   setEuclid,
   stepEditable,
   endlessLength,
-  stepNotes,
+  playedStepNotes,
   SCALES,
   ENGINES,
   LOCK_PARAMS,
@@ -799,7 +799,7 @@ export default function App() {
       const unit = 240 / p.tempo / pat.division, patch = lockedPatch(t.patch, step.locks);
       const forward = pat.direction === "forward" ? pat : { ...pat, direction: "forward" as const };
       const hold = step.endless && index < pat.length ? endlessLength(forward, index) : undefined;
-      const notes = stepNotes(step), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
+      const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
       let end = at;
       for (let r = 0; r < step.retrig; r++) for (const n of notes) {
         const when = at + (n.micro * span + r * span / step.retrig - first) * unit;

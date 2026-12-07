@@ -1432,6 +1432,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                     </div>
                     {stepEditor}
                     {!step.trigless && editable && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
+                      mono={project.tracks[track].patch.voiceMode === "mono"}
                       onChange={change}
                       onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
                       onPreview={() => p.onPreviewStep(track, step, selectedStep, selectedSpan)} />}

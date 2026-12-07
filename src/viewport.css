@@ -285,14 +285,14 @@ body,
   width: clamp(38px, 6.5vh, 60px);
   height: clamp(38px, 6.5vh, 60px);
 }
-/* Level, Pan, Transpose, Spread and below them the two sends, whose knobs
- * are a little smaller, so the panel needs no scrolling down to 768 px. */
+/* Level, Pan, Transpose, Spread and below them the two sends, all at the
+ * same size. The rows sit close together and the divider above them is
+ * narrow, so the panel needs no scrolling down to 768 px. */
 .studio-viewport .instrument .amp-module .output-knobs {
-  row-gap: 4px;
+  row-gap: 0;
 }
-.studio-viewport .instrument .amp-module .output-knobs > .knob-control:nth-child(n + 5) .knob {
-  width: calc(var(--studio-knob-size) * 0.78) !important;
-  height: calc(var(--studio-knob-size) * 0.78) !important;
+.studio-viewport .instrument .amp-module .amp-divider {
+  margin: 4px 0 2px;
 }
 .studio-viewport .modulation-strip {
   flex: 0 0 28px;

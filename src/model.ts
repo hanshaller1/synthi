@@ -550,6 +550,16 @@ export function stepNotes(s: Step): StepNote[] {
   }
   return notes;
 }
+/** Whether a step note is silent on a monophonic track: it starts together
+ * with Note 1 (same Time). A mono track plays one note at a time, and of
+ * notes starting together Note 1 sounds, whatever order the others were
+ * added in; notes with a Time of their own play one after another. */
+export const monoSilenced = (s: Step, n: StepNote) => !n.root && n.micro === s.micro;
+/** The notes a step plays; `mono`: on a monophonic track, see monoSilenced(). */
+export function playedStepNotes(s: Step, mono: boolean): StepNote[] {
+  const notes = stepNotes(s);
+  return mono ? notes.filter((n) => !monoSilenced(s, n)) : notes;
+}
 function sanitizeChord(value: unknown, limit: number): ChordNote[] {
   if (typeof value === "string") return (LEGACY_CHORDS[value] ?? []).map((offset) => ({ offset }));
   if (!Array.isArray(value)) return [];

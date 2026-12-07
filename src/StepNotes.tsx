@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Play, RotateCcw, X } from "lucide-react";
 import { NumberInput, Select } from "./components";
-import { CHORD_MEMORY_SLOTS, MAX_STEP_NOTES, clamp, microFromTicks, microTicks, noteName, stepNotes } from "./model";
+import { CHORD_MEMORY_SLOTS, MAX_STEP_NOTES, clamp, microFromTicks, microTicks, monoSilenced, noteName, stepNotes } from "./model";
 import type { ChordNote, Pattern, Step } from "./model";
 import { CHORD_SHAPES, CHORD_TYPES, chordName, chordNotes, scaleLabel, voicings } from "./chords";
 
@@ -13,8 +13,10 @@ type Item = { note: number; root: boolean; c?: ChordNote };
 const STRUM_TICKS = [1, 2, 3, 4, 6, 8, 12];
 const BLACK = [1, 3, 6, 8, 10];
 
-export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }: {
+export function StepNotes({ step, span, pattern, mono = false, onChange, onMemory, onPreview }: {
   step: Step;
+  /** The track plays monophonically: notes starting with Note 1 are silent. */
+  mono?: boolean;
   /** The length the step plays with: TIME is in 24ths of a grid position. */
   span: number;
   pattern: Pattern;
@@ -97,6 +99,7 @@ export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }
     onMemory(next);
     setMessage(`Slot ${slot + 1} geleert.`);
   };
+  const silenced = mono ? notes.filter((n) => monoSilenced(step, n)).length : 0;
   const overridden = step.chord.some((c) => c.velocity !== undefined || c.gate !== undefined || c.micro !== undefined);
   const keys = Array.from({ length: 37 }, (_, i) => low + i).filter((n) => n <= 127);
   const whiteCount = keys.filter((n) => !BLACK.includes(n % 12)).length;
@@ -130,7 +133,9 @@ export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }
         {[...notes].sort((a, b) => b.note - a.note).map((n) => {
           const c = n.root ? undefined : step.chord.find((x) => x.offset === n.note - step.note);
           const follows = (key: "velocity" | "gate" | "micro") => !n.root && c?.[key] === undefined ? "follows" : "";
-          return <tr key={n.note} className={n.root ? "root" : ""}>
+          const silent = mono && monoSilenced(step, n);
+          return <tr key={n.note} className={`${n.root ? "root" : ""} ${silent ? "mono-silent" : ""}`}
+            title={silent ? "Monophonic: startet zugleich mit Note 1 und spielt nicht. Mit eigener Time (oder Strum) spielt sie nach bzw. vor Note 1." : undefined}>
             <td>
               <Select label={n.root ? "Note 1" : `Note ${noteName(n.note)}`} value={n.note} onChange={(v) => changePitch(n.note, +v)}>
                 {Array.from({ length: 128 }, (_, x) => <option key={x} value={x}>{noteName(x)}</option>)}
@@ -193,6 +198,9 @@ export function StepNotes({ step, span, pattern, onChange, onMemory, onPreview }
       <button type="button" className="small-button" onClick={storeSlot} title="Die Noten dieses Steps im gewählten Slot merken">In Slot {slot + 1} merken</button>
       <button type="button" className="small-button" disabled={!memory[slot]?.length} onClick={clearSlot}>Leeren</button>
     </div>
+    {mono && silenced > 0 && <p className="step-note-message mono-hint">
+      Monophonic: Gleichzeitige Noten spielen nur Note 1. Mit eigener Time oder Strum spielen die Noten nacheinander, mit Glide und Legato.
+    </p>}
     {(message || notes.length > 8) && <p className="step-note-message" role="status">
       {message || "Ein Track spielt höchstens so viele Noten zugleich, wie er Stimmen hat (bis 8); weitere Noten gehen über MIDI-Out hinaus."}
     </p>}
