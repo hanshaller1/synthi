@@ -906,7 +906,22 @@ export function spacePatch(m: MasterFx): Patch {
     fxSettings: m.spaceSettings, mods: [],
   };
 }
-export const STEP_SPANS = [0.5, 1, 1.5, 2, 3, 4, 6, 8];
+/** Common step lengths, in steps: the choices for turning piano notes into steps. */
+export const STEP_SPANS = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8];
+/** Every step length LENGTH offers, in steps, as LEN on Elektron machines
+ * (at 1/16: .125 … 1/32, 8 values to 1/16, 16 each to 1/8, 1/4, 1/2 and 16
+ * steps, then whole steps up to 128; ∞ comes after): sixteenths of a step up
+ * to 2, eighths up to 4, quarters up to 8, halves up to 16, then whole steps. */
+export const STEP_LENGTHS: readonly number[] = [
+  ...Array.from({ length: 31 }, (_, i) => (i + 2) / 16),
+  ...Array.from({ length: 16 }, (_, i) => 2 + (i + 1) / 8),
+  ...Array.from({ length: 16 }, (_, i) => 4 + (i + 1) / 4),
+  ...Array.from({ length: 16 }, (_, i) => 8 + (i + 1) / 2),
+  ...Array.from({ length: MAX_STEPS - 16 }, (_, i) => 17 + i),
+];
+/** The table entry nearest to a length in steps. */
+export const nearestStepLength = (span: number) =>
+  STEP_LENGTHS.reduce((best, v) => (Math.abs(v - span) < Math.abs(best - span) ? v : best), STEP_LENGTHS[0]);
 /** Step resolutions in steps per bar, as Elektron's SCALE relative to 1/16
  * = 1X: 1/2 is 1/8X, 1/4 1/4X, 1/8 1/2X, 1/16 1X, 1/32 2X. All fall on the
  * transport's 1/32 ticks. */
@@ -915,11 +930,19 @@ export const isStepDivision = (value: unknown) => (STEP_DIVISIONS as readonly nu
 /** A note value from how many fit in a bar: 4 is 1/4, 0.5 is 2/1 (two bars). */
 export const noteValueLabel = (perBar: number) => perBar >= 1 ? `1/${perBar}` : `${1 / perBar}/1`;
 export function stepLengthLabel(span: number, division: number) {
+  // Note values where they are exact, up to a bar; else the steps as a
+  // number, as on Elektron machines (.188, 1.06, 2.25, 8.5, 17).
   const base = division / span;
-  if (Number.isInteger(Math.log2(base))) return noteValueLabel(base);
-  if (Number.isInteger(Math.log2(base * 1.5))) return `${noteValueLabel(base * 1.5)}·`;
-  return `${span}×`;
+  if (span >= .25 && base >= 1 && Number.isInteger(Math.log2(base))) return noteValueLabel(base);
+  return stepNumberLabel(span);
 }
+/** Steps as Elektron shows them: three digits, no leading zero (.188, 1.06, 17). */
+export const stepNumberLabel = (span: number) => {
+  const text = String(span >= 100 ? Math.round(span) : +span.toPrecision(3));
+  return text.startsWith("0.") ? text.slice(1) : text;
+};
+/** A length in steps for people: 3,5 Steps. */
+export const stepCountLabel = (span: number) => `${String(+span.toFixed(4)).replace(".", ",")} ${span === 1 ? "Step" : "Steps"}`;
 export type PatternStep = { index: number; span: number; slots: number };
 /** Lengths occupy fixed grid positions. Covered steps stay stored but do not trigger. */
 export function patternTimeline(pattern: Pattern, includeOutside = false): PatternStep[] {
@@ -1944,7 +1967,7 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
     s.note = Math.round(num(q.note, 0, 127, 48));
     s.velocity = num(q.velocity, 0.01, 1, 0.8);
     s.gate = num(q.gate, 0.05, 4, 0.65);
-    s.span = STEP_SPANS.includes(Number(q.span)) ? Number(q.span) : 1;
+    s.span = STEP_LENGTHS.includes(Number(q.span)) ? Number(q.span) : 1;
     s.probability = num(q.probability, 0, 1, 1);
     s.micro = num(q.micro, -microLimit(s.span), microLimit(s.span), 0);
     if (typeof q.retrig === "number") {

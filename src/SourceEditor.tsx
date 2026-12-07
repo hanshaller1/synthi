@@ -3,7 +3,7 @@ import { PanelHelp } from "./HelpDialog";
 import { MachineCharacter, MachineSource } from "./MachineEditor";
 import { ListStepper } from "./machine-ui";
 import { VoiceEditor, VoiceWave, sliceRegion } from "./VoiceEditor";
-import { VOICE_FIRST_KEY, VOICE_START, VOICE_VOICE, makeVoiceBank, sliceLabel, visibleSlices } from "./voice-model";
+import { VOICE_FIRST_KEY, VOICE_SOUNDS, VOICE_START, VOICE_VOICE, makeVoiceBank, voiceSoundEdit, sliceLabel, visibleSlices } from "./voice-model";
 import type { KnobFn } from "./machine-ui";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
@@ -592,8 +592,28 @@ export default function SourceEditor({
                 className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
                 onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
               >REVERSE</button>
+              <Select label="Klangvorlage (Filter, Effekte, Vocoder; Text und Takes bleiben)" value="" onChange={(name) => {
+                const sound = VOICE_SOUNDS.find((x) => x.name === name);
+                if (!sound) return;
+                onCheckpoint();
+                onPatch(voiceSoundEdit(p, sound) as Partial<Patch>);
+              }}>
+                <option value="">Klangvorlage …</option>
+                {VOICE_SOUNDS.map((x) => <option key={x.name} value={x.name} title={x.description}>{x.name}</option>)}
+              </Select>
             </div>
           )}
+          {p.engine === "voice" && Math.round(p.voiceSource) === 2 && <Disclosure title="Grain (Drone)" initiallyOpen>
+            <div className="knob-grid source-detail-controls">
+              {knob("grainSize", "Grain size", formatTime, true)}
+              {knob("grainDensity", "Density", (v) => `${Math.round(v)}/s`, false, 1)}
+              {knob("position", "Position")}
+              {knob("spread", "Position jitter")}
+              {knob("grainPitch", "Pitch scatter", (v) => `${v.toFixed(1)} st`)}
+              {knob("grainScan", "Scan speed", (v) => v.toFixed(2))}
+            </div>
+            <button className={`small-button ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</button>
+          </Disclosure>}
           {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
           {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>

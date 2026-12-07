@@ -5,8 +5,9 @@
    give each word of the written text its time, also when the lexicon
    replaces it with other words or phonemes. */
 import type { LexiconEntry, VoiceLanguage, VoiceMark, VoicePhrase, VoiceStyle, VoiceTake } from "./voice-model";
+import { alignTimes, neutralShape, shapeVoice } from "./voice-dsp";
 
-type Spoken = { pcm: Int16Array; sampleRate: number; marks: Map<string, number>; phonemes: { id: string; at: number }[] };
+type Spoken = { pcm: Int16Array; sampleRate: number; marks: Map<string, number>; phonemes: { id: string; at: number }[]; words: { position: number; at: number }[] };
 let engine: Promise<{ speak: (ssml: string, voice: string, variant: string, rate: number) => Spoken }> | undefined;
 /** Loads eSpeak once (about 2 MB of code and data, evaluated only now). */
 function espeak() {
@@ -143,20 +144,16 @@ function audible(pcm: Int16Array, sampleRate: number, from: number, to: number, 
 const peakOf = (pcm: Int16Array) => { let p = 1; for (const x of pcm) p = Math.max(p, Math.abs(x)); return p; };
 
 /* ------------------------------------------------------------ rendering */
-/** Renders a phrase with a style: the new take (without id). */
-export async function renderPhrase(phrase: VoicePhrase, style: VoiceStyle, lexicon: LexiconEntry[], random = Math.random): Promise<Omit<VoiceTake, "id" | "starred">> {
-  const { speak } = await espeak();
-  const tokens = phrase.text.split(/\s+/).filter(Boolean);
-  const ssml = "<speak>" + tokens.map((token, i) => `<mark name="w${i}"/>${spokenToken(token, style.language, lexicon)}`).join(" ") + "</speak>";
-  const jitter = random() * 2 - 1, tempo = 2 ** ((random() * 2 - 1) * style.variation * .1);
-  const spoken = speak(ssml, espeakLanguage(style.language), variantFile(style, jitter), Math.round(style.rate * tempo));
-  const { pcm, sampleRate } = spoken, duration = pcm.length / sampleRate, peak = peakOf(pcm);
-  const starts = tokens.map((_, i) => spoken.marks.get(`w${i}`));
+/** Word and syllable marks of a rendering: `starts` are the tokens' start
+ * times, `phonemes` the phonemes with their times (both in this rendering's
+ * seconds). Each word ends where its sound ends before the next word. */
+function marksOf(pcm: Int16Array, sampleRate: number, tokens: string[], starts: (number | undefined)[], phonemes: { id: string; at: number }[]) {
+  const duration = pcm.length / sampleRate, peak = peakOf(pcm);
   const words: VoiceMark[] = [], syllables: VoiceMark[] = [];
   tokens.forEach((token, i) => {
     const at = starts[i];
     if (at === undefined) return;
-    const next = starts.slice(i + 1).find((t) => t !== undefined) ?? duration;
+    const next = starts.slice(i + 1).find((t) => t !== undefined && t > at) ?? duration;
     const edges = audible(pcm, sampleRate, at, next, peak);
     if (!edges) return;
     const start = Math.max(at, edges[0] - .005), end = Math.min(next, edges[1] + .015);
@@ -164,20 +161,84 @@ export async function renderPhrase(phrase: VoicePhrase, style: VoiceStyle, lexic
     words.push({ name, start, end });
     // Syllables: the word's phonemes, split at the onsets; the written
     // syllables name them when the counts agree.
-    const own = spoken.phonemes.filter((p) => p.at >= at && p.at < next && p.id.trim());
+    const own = phonemes.filter((p) => p.at >= at && p.at < next && p.id.trim());
     const cuts = syllableStarts(own.map((p) => p.id));
     const written = writtenSyllables(name);
     cuts.forEach((c, k) => {
-      const s = k === 0 ? start : Math.max(start, own[c].at), e = k + 1 < cuts.length ? own[cuts[k + 1]].at : end;
+      const s = k === 0 ? start : Math.max(start, own[c].at), e = k + 1 < cuts.length ? Math.min(end, own[cuts[k + 1]].at) : end;
       if (e - s > .01) syllables.push({ name: written.length === cuts.length ? written[k] : cuts.length > 1 ? `${name} ${k + 1}/${cuts.length}` : name, start: s, end: e });
     });
   });
   const whole = audible(pcm, sampleRate, 0, duration, peak);
-  return {
-    audio: wavDataUrl(pcm, sampleRate), duration, text: phrase.text, signature: takeSignature(phrase, style, lexicon),
-    phrase: { name: phrase.text, start: whole ? Math.max(0, whole[0] - .005) : 0, end: whole ? Math.min(duration, whole[1] + .015) : duration },
-    words, syllables,
-  };
+  const phrase = { start: whole ? Math.max(0, whole[0] - .005) : 0, end: whole ? Math.min(duration, whole[1] + .015) : duration };
+  return { words, syllables, phrase, duration };
+}
+const toPcm = (x: Float32Array) => {
+  let peak = 1e-6;
+  for (const v of x) peak = Math.max(peak, Math.abs(v));
+  // Peak at -1 dBFS, like eSpeak's loudest takes.
+  return Int16Array.from(x, (v) => Math.max(-32768, Math.min(32767, Math.round(v / peak * .89 * 32767))));
+};
+const toFloat = (pcm: Int16Array) => Float32Array.from(pcm, (v) => v / 32768);
+/** A neutral eSpeak voice: the phonemes and the reference timing for Piper. */
+const REFERENCE: VoiceStyle = { id: 0, name: "", language: "de", model: 0, female: false, pitch: 110, melody: 1, formant: 100, rate: 175,
+  breath: 0, whisper: 0, rough: 0, articulation: 1, variation: 0, synth: "espeak", piperVoice: "", speaker: 0, shift: 0 };
+const PUNCTUATION = /[.,!?;:]+$/;
+
+/** The SSML of a phrase: a mark before every token, and where each token's
+ * spoken text sits in it (for the word events). */
+function phraseSsml(tokens: string[], language: VoiceLanguage, lexicon: LexiconEntry[]) {
+  let ssml = "<speak>";
+  const ranges: [number, number][] = [];
+  tokens.forEach((token, i) => {
+    ssml += `${i ? " " : ""}<mark name="w${i}"/>`;
+    const spoken = spokenToken(token, language, lexicon);
+    ranges.push([ssml.length, ssml.length + spoken.length]);
+    ssml += spoken;
+  });
+  return { ssml: ssml + "</speak>", ranges };
+}
+/** When each token starts: its mark, or (eSpeak drops a mark right after a
+ * sentence end) the word event inside its text, counted in characters. */
+const tokenStarts = (spoken: Spoken, ranges: [number, number][]) => ranges.map(([from, to], i) =>
+  spoken.marks.get(`w${i}`) ?? spoken.words.find((w) => w.position - 1 >= from - 2 && w.position - 1 < to)?.at);
+
+/** Renders a phrase with a style: the new take (without id). */
+export async function renderPhrase(phrase: VoicePhrase, style: VoiceStyle, lexicon: LexiconEntry[], random = Math.random): Promise<Omit<VoiceTake, "id" | "starred">> {
+  const { speak } = await espeak();
+  const tokens = phrase.text.split(/\s+/).filter(Boolean);
+  const { ssml, ranges } = phraseSsml(tokens, style.language, lexicon);
+  const base = { text: phrase.text, signature: takeSignature(phrase, style, lexicon) };
+  if (style.synth === "piper") {
+    const { piperSpeak, piperVoices } = await import("./piper");
+    const voice = (await piperVoices()).find((v) => v.id === style.piperVoice);
+    if (!voice) throw new Error(`Die Piper-Stimme „${style.piperVoice}“ ist in diesem Browser nicht importiert.`);
+    // eSpeak gives the phonemes (the voice was trained on them) and a timing to align the marks with.
+    const reference = speak(ssml, voice.espeak, variantFile(REFERENCE), 175);
+    const refStarts = tokenStarts(reference, ranges);
+    const ipa = tokens.map((token, i) => {
+      const at = refStarts[i], next = refStarts.slice(i + 1).find((t) => t !== undefined) ?? Infinity;
+      if (at === undefined) return "";
+      const own = reference.phonemes.filter((p) => p.at >= at && p.at < next && p.id.trim()).map((p) => p.id).join("");
+      return own + (token.match(PUNCTUATION)?.[0] ?? "");
+    }).filter(Boolean).join(" ");
+    const spoken = await piperSpeak(voice.id, ipa, { variation: style.variation, lengthScale: 165 / style.rate, speaker: style.speaker });
+    let x = spoken.audio;
+    const shape = { shift: style.shift, melody: style.melody, formant: style.formant / 100, rough: style.rough, breath: Math.min(1, style.breath + style.whisper * .8) };
+    if (!neutralShape(shape)) x = shapeVoice(x, spoken.sampleRate, shape, Math.floor(random() * 2 ** 31));
+    const pcm = toPcm(x);
+    // Marks: eSpeak's word and phoneme times, warped onto the Piper take.
+    const refTimes = [...refStarts.map((t) => t ?? 0), ...reference.phonemes.map((p) => p.at)];
+    const mapped = alignTimes(toFloat(reference.pcm), reference.sampleRate, toFloat(pcm), spoken.sampleRate, refTimes);
+    const starts = refStarts.map((t, i) => t === undefined ? undefined : mapped[i]);
+    const phonemes = reference.phonemes.map((p, i) => ({ id: p.id, at: mapped[tokens.length + i] }));
+    const marks = marksOf(pcm, spoken.sampleRate, tokens, starts, phonemes);
+    return { ...base, audio: wavDataUrl(pcm, spoken.sampleRate), duration: marks.duration, phrase: { name: phrase.text, ...marks.phrase }, words: marks.words, syllables: marks.syllables };
+  }
+  const jitter = random() * 2 - 1, tempo = 2 ** ((random() * 2 - 1) * style.variation * .1);
+  const spoken = speak(ssml, espeakLanguage(style.language), variantFile(style, jitter), Math.round(style.rate * tempo));
+  const marks = marksOf(spoken.pcm, spoken.sampleRate, tokens, tokenStarts(spoken, ranges), spoken.phonemes);
+  return { ...base, audio: wavDataUrl(spoken.pcm, spoken.sampleRate), duration: marks.duration, phrase: { name: phrase.text, ...marks.phrase }, words: marks.words, syllables: marks.syllables };
 }
 
 /** Imports a recording (a file the user chose) as a phrase take: mono,

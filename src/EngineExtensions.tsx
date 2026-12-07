@@ -41,6 +41,9 @@ function format(key: EngineParam): (value: number) => string {
   if (key === "ringPitchDepth") return (v) => `${v.toFixed(1)} st`;
   if (key === "addPartialDetune" || key === "addPartialDrift") return (v) => `${v.toFixed(1)} ct`;
   if (key === "grainMotionRate") return (v) => `${v.toFixed(2)} Hz`;
+  if (key === "voiceStutter") return (v) => v < .005 ? "Off" : `${Math.round(v * 1000)} ms`;
+  if (key === "voiceFit") return (v) => Math.round(v) ? `${Math.round(v)} Steps` : "Off";
+  if (key === "voiceVocoderNote") return (v) => ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][Math.round(v) % 12] + (Math.floor(Math.round(v) / 12) - 1);
   return percent;
 }
 export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLearn, knob, lead }: Props & {

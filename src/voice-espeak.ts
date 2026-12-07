@@ -37,7 +37,9 @@ export async function createEspeak() {
     const marks = new Map<string, number>();
     for (const e of events) if (e.type === "mark" && typeof e.id === "string") marks.set(e.id, e.audio_position / 1000);
     const phonemes = events.filter((e) => e.type === "phoneme" && typeof e.id === "string").map((e) => ({ id: e.id as string, at: e.audio_position / 1000 }));
-    return { pcm, sampleRate, marks, phonemes };
+    // Word events: position of the word in the input (1-based) and its time.
+    const words = events.filter((e) => e.type === "word").map((e) => ({ position: e.text_position, at: e.audio_position / 1000 }));
+    return { pcm, sampleRate, marks, phonemes, words };
   };
   return { speak };
 }

@@ -6,7 +6,7 @@ import { parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters"
 import { defaultPanelValues, randomPanelValues } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
-import { enginePatchEdits, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
+import { enginePatchEdits, lengthChoice, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
 import { filterPatchEdits, needsAdvancedFilter } from "./filter-config";
 import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
 import { randomizeKickPatch } from "./kick-config";
@@ -2139,6 +2139,14 @@ export default function App() {
                 changeStep(which, index, step);
               }}
               onPreviewStep={(which, step, index, span) => void previewStep(which, step, index, span)}
+              onSoundLength={(which, decides) => {
+                const choice = lengthChoice(projectRef.current.tracks[which].patch);
+                if (!choice || choice.decides === decides) return;
+                checkpoint();
+                changePatch(decides ? choice.gate : choice.own, which);
+                notify(decides ? `${choice.what} Gate: die Step-Länge bestimmt, wie lange der Klang spielt.`
+                  : `${choice.what} One-shot: der Klang spielt seine eigene Länge.`);
+              }}
               onEuclid={(which, change) => {
                 // Switching is one undo step; settings change like other pattern settings.
                 if (!change.patch) checkpoint();
@@ -2933,8 +2941,8 @@ export default function App() {
               Marktreife oder der Eignung für einen bestimmten Zweck. Einzelheiten stehen in der GPL.
             </p>
             <p>
-              Enthaltener Fremdcode: eSpeak NG (GPL-3.0-or-later) für die Sprachsynthese von DA_VOICE sowie
-              Portierungen von Plaits, Braids und Rings (MIT). Hinweise und Quellen in <code>THIRD_PARTY_NOTICES.md</code>.
+              Enthaltener Fremdcode: eSpeak NG (GPL-3.0-or-later) für die Sprachsynthese von DA_VOICE, ONNX Runtime Web
+              (MIT) für importierte Piper-Stimmen sowie Portierungen von Plaits, Braids und Rings (MIT). Hinweise und Quellen in <code>THIRD_PARTY_NOTICES.md</code>.
             </p>
           </section>
           <div className="help-callout">

@@ -111,8 +111,12 @@ function classicCategory(p: Patch): TargetCategory | undefined {
     ]);
     case "voice": return category(name, [
       section("DA_VOICE", [["voiceSlice", "Slice"], ["voiceTake", "Take"], ["sampleFine", "Fine tune"], ["sampleFade", "Edge fade"], ["sampleRoot", "Root note"]]),
-      section("Wiedergabe", [["voiceSource", "Source"], ["voiceKeys", "Key mode"], ["voiceTakeMode", "Take mode"], ["samplePlayback", "Playback mode"],
+      section("Wiedergabe", [["voiceSource", "Source"], ["voiceKeys", "Key mode"], ["voiceTakeMode", "Take mode"], ["voiceSliceMode", "Slice mode"], ["samplePlayback", "Playback mode"],
         ["sampleVelocityStart", "Velocity → start"], ["sampleReverse", "Reverse"]]),
+      section("Rhythmus", [["voiceStutter", "Stutter window"], ["voiceStutterStart", "Stutter start"], ["voiceFit", "Fit to steps"]]),
+      section("Vocoder", [["voiceVocoder", "Vocoder"], ["voiceVocoderCarrier", "Vocoder carrier"], ["voiceVocoderNote", "Vocoder note"]]),
+      Math.round(p.voiceSource) === 2 ? section("Grain", [["grainSize", "Grain size"], ["grainDensity", "Density"], ["position", "Position"], ["spread", "Position jitter"],
+        ["grainPitch", "Pitch scatter"], ["grainScan", "Scan speed"], ["grainFreeze", "Cloud freeze"]]) : section(undefined, []),
       section("Slice Loop", [["sampleLoopStart", "Loop start"], ["sampleLoopEnd", "Loop end"]]),
       section("Loop / Stretch", [["sampleLoopCrossfade", "Loop crossfade"], ["samplePingPong", "Loop direction"], ["sampleStretchMode", "Time stretch mode"], ["sampleStretch", "Duration"]]),
     ]);

@@ -59,11 +59,15 @@ DA_VOICE macht aus einem getippten Satz ein spielbares Instrument: als Ansage, a
 - Aussprache-Lexikon (Text oder `[[…]]`), Import eigener Aufnahmen (Teile an Pausen).
 - Export: One-shot-Wörter klingen im WAV in voller Länge.
 
-**Noch offen (Phase 1b und folgende):**
-- PSOLA-Stimmformung (Tonhöhe, Melodie, Formant) für **eigene Aufnahmen** und später Piper-Stimmen; für eSpeak nicht nötig.
-- Slices teilen, verbinden, duplizieren; Gruppen mit Cycle/Random über Slices; Stutter-Fenster; Fit to Step; Reverse-Riser mit Endausrichtung.
-- Vocoder, Grain-Modus, Presets (Funk, Megafon, Alarm).
-- Piper-Stimmen als Datei-Import (Phase 4).
+**Phasen 2–4 – umgesetzt (7. Dezember 2026):**
+- Slice-Werkzeuge: Name, Teilen, Verbinden, Duplizieren, Löschen; Gruppen A–H mit Cycle/Random; eigener Loop je Slice.
+- Rhythmus: Stutter window und Stutter start, Fit to steps; Rückwärts-Riser = Reverse + Fit (Trig N Steps vorher).
+- Klang: Vocoder (20 Bänder, Sägezahn/Rauschen/beides, Tonhöhe der Taste oder Vocoder note), Grain (Drone) als Source, Klangvorlagen Trocken/Funk/Megafon/Alarm/Roboter/Drone.
+- PSOLA (`src/voice-dsp.ts`): Tonhöhe in Halbtönen, Melodie, Formant, Rauheit, Hauch; gemessen z. B. ±7 Halbtöne auf 84/172 Hz bei 114 Hz Ausgang, Melodie 0 flach.
+- Piper: Stimmen (.onnx + .onnx.json) und Laufzeit (`ort-wasm-simd-threaded.wasm` 1.31.1, Prüfsumme) als Datei-Import in IndexedDB, Links im Editor; Laute von eSpeak NG, Inferenz einkernig, Wortgrenzen per DTW gegen eine eSpeak-Fassung (Stille an den Rändern ausgenommen). Getestet mit `de_DE-thorsten-medium` (CC0).
+- Nebenbei behoben: eSpeak meldet die Marke direkt nach einem Satzende nicht; fehlende Marken kommen jetzt aus den Wort-Ereignissen.
+
+**Noch offen:** VOX-01 im Backlog (Stimmformung für eigene Aufnahmen, optional). Kokoro (nur Englisch) nicht vorgesehen.
 
 ## Ergebnis Spike 1 (7. Dezember 2026)
 

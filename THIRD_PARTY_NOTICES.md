@@ -2,6 +2,34 @@
 
 PHASE selbst steht unter der GNU General Public License, Version 3 oder später (GPL-3.0-or-later, siehe `LICENSE`).
 
+## ONNX Runtime Web (DA_VOICE, Piper-Stimmen)
+
+`src/vendor/onnxruntime-web/ort.wasm.bundle.min.mjs` ist unverändert aus dem npm-Paket `onnxruntime-web` 1.31.1 übernommen (<https://github.com/microsoft/onnxruntime>). Die zugehörige WebAssembly-Datei ist nicht enthalten; sie wird vom Nutzer importiert. Piper-Stimmen sind nicht enthalten; jede hat ihre eigene Lizenz (MODEL_CARD).
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## eSpeak NG (DA_VOICE)
 
 Die Sprachsynthese von DA_VOICE ist eSpeak NG, nach JavaScript übersetzt mit Emscripten (`src/vendor/espeak-ng/`).

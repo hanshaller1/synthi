@@ -20,10 +20,11 @@ import {
 import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
 import { RetrigEditor, retrigRateLabel } from "./RetrigEditor";
 import { stepHits } from "./sequence";
+import { lengthChoice } from "./engine-config";
+import { LengthField } from "./LengthField";
 import {
   CHAIN_MAX,
   MAX_STEPS,
-  STEP_SPANS,
   STEP_DIVISIONS,
   noteValueLabel,
   makeStep,
@@ -166,6 +167,8 @@ type Props = {
   /** The Euclidean sequencer of the track's active pattern: settings, or
    * on/off (one undo step), off with `convert` keeping its trigs. */
   onEuclid: (track: number, change: { patch?: Partial<Euclid>; on?: boolean; convert?: boolean }) => void;
+  /** Switches the track's sound between Gate (the trig length decides) and One-shot (its own length). */
+  onSoundLength: (track: number, decides: boolean) => void;
   /** Several steps at once, one undo step; `patch` replaces those fields. */
   onSteps: (edits: { track: number; index: number; patch: Partial<Step> }[]) => void;
   stepsClipboard: StepsClip | null;
@@ -179,6 +182,11 @@ export default function Sequencer(p: Props) {
     euclidOn = project.tracks[track].mode === "step" && !!pattern.euclid?.enabled,
     step = shownPattern.steps[selectedStep],
     editable = stepEditable(pattern, selectedStep);
+  // Gate (the length decides) or One-shot (Elektron AHD with a fixed HOLD).
+  const lengthMode = lengthChoice(project.tracks[track].patch);
+  const lengthTip = lengthMode && !lengthMode.decides
+    ? `${lengthMode.what} One-shot: der Klang spielt seine eigene Länge, LENGTH begrenzt ihn nicht (wie Elektron AHD mit fester HOLD).`
+    : undefined;
   const [editor, setEditor] = useState<EditorMode>(project.tracks[track].mode);
   useEffect(() => {
     setEditor(project.tracks[track].mode);
@@ -768,6 +776,32 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
       hold={step.endless && selectedStep < shownPattern.length
         ? endlessLength(shownPattern.direction === "forward" ? shownPattern : { ...shownPattern, direction: "forward" }, selectedStep) : undefined} />
   );
+  /** The retrig settings hang from the RETRIG button like a register tab:
+   * the button's tab reaches down to the panel (--tab-drop, in CSS pixels
+   * of the scaled studio). */
+  const retrigButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = retrigButton.current;
+    if (!button || !retrigEditor) return;
+    const place = () => {
+      const editor = button.closest(".step-editor");
+      const next = editor?.nextElementSibling;
+      const panel = editor?.querySelector(":scope > .retrig-editor") ?? (next?.classList.contains("retrig-editor") ? next : null);
+      if (!panel) return;
+      const from = button.getBoundingClientRect(), to = panel.getBoundingClientRect();
+      const scale = from.height ? button.offsetHeight / from.height : 1;
+      button.style.setProperty("--tab-drop", `${Math.max(0, (to.top - from.bottom) * scale)}px`);
+      // A tab flush with the panel's edge continues that edge: no rounded corner there.
+      (panel as HTMLElement).style.borderTopLeftRadius = Math.abs(from.left - to.left) < 2 ? "0" : "";
+      (panel as HTMLElement).style.borderTopRightRadius = Math.abs(from.right - to.right) < 2 ? "0" : "";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    const editor = button.closest(".step-editor");
+    if (editor) observer.observe(editor);
+    window.addEventListener("resize", place);
+    return () => { observer.disconnect(); window.removeEventListener("resize", place); };
+  });
   /** The trig editor; in the step dialog (`dialog`) with the retrig
    * settings in its grid, right below RETRIG, else in one row with them
    * below it. */
@@ -791,21 +825,17 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           ))}
         </Select>
       </label>
-      <label>
+      <label className={lengthMode ? "step-length-gate" : undefined}>
         LENGTH
-        <Select
-          label="Step length"
-          disabled={euclidOn}
-          value={step.endless && !step.trigless ? "max" : step.span}
-          onChange={(v) => change({ ...(v === "max" ? { endless: true, span: 1 } : { span: +v, endless: false }), ...keepMicro(v === "max" ? 1 : +v) })}
-        >
-          {STEP_SPANS.map((span) => (
-            <option key={span} value={span}>
-              {stepLengthLabel(span, pattern.division)}
-            </option>
-          ))}
-          <option value="max" disabled={step.trigless}>MAX ∞</option>
-        </Select>
+        <span className={`length-row ${lengthTip ? "ignored" : ""}`} title={lengthTip}>
+        <LengthField span={step.span} endless={step.endless} division={pattern.division} allowEndless={!step.trigless} disabled={euclidOn}
+          onChange={(v) => change({ ...(v === "max" ? { endless: true, span: 1 } : { span: v, endless: false }), ...keepMicro(v === "max" ? 1 : v) })} />
+        {lengthMode && <button type="button" className={`small-button length-gate ${lengthMode.decides ? "on" : ""}`} aria-pressed={lengthMode.decides}
+          title={lengthMode.decides
+            ? `${lengthMode.what} Gate: die Step-Länge bestimmt, wie lange der Klang spielt (wie Elektron ADSR). Klick: zurück auf One-shot.`
+            : `${lengthTip} Klick: auf Gate stellen, dann bestimmt LENGTH.`}
+          onClick={() => p.onSoundLength(track, !lengthMode.decides)}>Länge bestimmt (Gate)</button>}
+        </span>
       </label>
       <label>
         VELOCITY
@@ -871,8 +901,9 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
       <div className="step-trig-kind step-retrig" role="group" aria-label="Retrig">
         RETRIG
         <span><button
+          ref={retrigButton}
           type="button"
-          className={`small-button ${step.retrig && !step.trigless ? "on" : ""}`}
+          className={`small-button ${step.retrig && !step.trigless ? "on" : ""} ${retrigEditor ? "tab-open" : ""}`}
           aria-pressed={step.retrig}
           disabled={step.trigless}
           title={step.trigless ? "Lock-Trigs spielen keine Noten" : step.retrig
@@ -896,7 +927,6 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
           {step.chord.length ? chordName(stepNotes(step).map((n) => n.note)) ?? `${stepNotes(step).length} Noten` : "1 Note"}
         </button>
       </div>
-      {dialog && retrigEditor}
       <div className="step-trig-kind" role="group" aria-label="Trig-Art">
         TRIG
         <span>
@@ -931,6 +961,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
         <span>P-LOCK</span>
         <i />
       </button>
+      {dialog && retrigEditor}
     </div>
   );
   return (

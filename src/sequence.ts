@@ -1,4 +1,4 @@
-import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_LENGTHS, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, StepNote, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -19,7 +19,7 @@ export function lengthenSteps(steps: Step[], from: number, to: number, before = 
   if (from < 1 || before.slice(from, to).some((s) => s.on)) return steps.map((s, i) => (i < from ? s : before[i]));
   // A step reaching over the old end was cut there; it stays cut, or it
   // would cover the first repeat (only to a length a step can have).
-  const source = steps.slice(0, from).map((s, i) => (s.span > from - i && STEP_SPANS.includes(from - i) ? { ...s, span: from - i } : s));
+  const source = steps.slice(0, from).map((s, i) => (s.span > from - i && STEP_LENGTHS.includes(from - i) ? { ...s, span: from - i } : s));
   return steps.map((_, i) => (i < from ? source[i] : i < to ? clone(source[i % from]) : before[i]));
 }
 

@@ -34,6 +34,10 @@ Die Umsetzung der folgenden Anforderungen wurde ausdrücklich freigegeben. Neue 
 - [x] **MFX-02 – Master-Effekte und Drive:** Eine sinnvolle Auswahl an Master-Effekten sowie eine von Analog Heat MK II inspirierte Drive-Sektion mit verschiedenen Modi bereitstellen.
 - [x] **MFX-03 – Umschaltbarer EQ:** Einen Band-EQ mit wählbarem 2-Band-, 3-Band- und 8-Band-Modus bereitstellen.
 
+## DA_VOICE (optional, offen)
+
+- [ ] **VOX-01 – Stimmformung für eigene Aufnahmen:** Die PSOLA-Stimmformung (Tonhöhe, Melodie, Formant, Rauheit, Hauch), die für Piper-Stimmen gebaut wird, auch auf in DA_VOICE importierte eigene Aufnahmen anwenden, damit sie sich wie synthetische Stimmen verändern lassen statt nur chromatisch transponiert zu werden. Vom Nutzer am 7. Dezember 2026 als optionales Todo für später zurückgestellt; erst auf ausdrückliche Aufforderung umsetzen.
+
 ## Weiter geltende Projektvorgaben
 
 - Keine Tests anlegen, schreiben oder ausführen; keine Test-Abhängigkeiten hinzufügen.
