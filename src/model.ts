@@ -561,7 +561,8 @@ export const RETRIG_LENGTHS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1
   10, 12, 14, 16, 20, 24, 28, 32, 48, 64, 96, 128] as const;
 /** Velocity curve over the whole retrig (stored as 0: JSON has no Infinity). */
 export const RETRIG_INF = 0;
-/** At most this many retrigs per note of a step (a MAX ∞ step at 1/80). */
+/** At most this many retrigs per step, all its notes together (a MAX ∞
+ * chord at 1/80 would otherwise plan thousands of voices at once). */
 export const MAX_RETRIGS = 256;
 /** At most this many piano-roll notes in one pattern (editing, tools, import). */
 export const MAX_PIANO_NOTES = 4096;
@@ -1061,7 +1062,7 @@ export function replaceSteps(pattern: Pattern, steps: Step[]): Pattern {
   const e = pattern.euclid;
   return { ...pattern, steps, ...(e ? { euclid: { ...e, originals: e.pressed.map((index) => ({ index, step: steps[index] })) } } : {}) };
 }
-function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number): Euclid | undefined {
+function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number, length: number): Euclid | undefined {
   if (!isRecord(value)) return undefined;
   const base = makeEuclid(), int = (v: unknown, min: number, max: number, fallback: number) => Math.round(num(v, min, max, fallback));
   const pressed = Array.isArray(value.pressed)
@@ -1072,7 +1073,7 @@ function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number): 
   if (Array.isArray(value.originals))
     for (const o of value.originals)
       if (isRecord(o) && pressed.includes(o.index as number) && isRecord(o.step) && slots[o.index as number] === undefined) slots[o.index as number] = o.step;
-  const stored = sanitizeSteps(slots, legacyLfos, division);
+  const stored = sanitizeSteps(slots, legacyLfos, division, length);
   return {
     enabled: value.enabled === true,
     pulses1: int(value.pulses1, 0, MAX_STEPS, base.pulses1), pulses2: int(value.pulses2, 0, MAX_STEPS, base.pulses2),
@@ -1906,8 +1907,9 @@ function sanitizeLockNumber(key: Param, value: unknown) {
   if(options)return options.reduce((best,o)=>Math.abs(o.value-result)<Math.abs(best-result)?o.value:best,options[0].value);
   return /^fm[123](Wave|Mode)$/.test(key) || (FILTER_DISCRETE as readonly string[]).includes(key) || (ENGINE_DISCRETE as readonly string[]).includes(key) ? Math.round(result) : result;
 }
-/** Steps of a pattern with `division` steps per bar (for older retrigs). */
-function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number): Step[] {
+/** Steps of a pattern with `division` steps per bar and `length` steps
+ * (both for older retrigs). */
+function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, length: number): Step[] {
   if (!Array.isArray(value)) return Array.from({ length: MAX_STEPS }, makeStep);
   return Array.from({ length: MAX_STEPS }, makeStep).map((s, k) => {
     const q = value[k];
@@ -1921,10 +1923,12 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number): S
     s.micro = num(q.micro, -microLimit(s.span), microLimit(s.span), 0);
     if (typeof q.retrig === "number") {
       // Older projects: 1–8 ratchets spread evenly over the step, each with
-      // the step's gate. The same rate over the step's length plays them
-      // exactly (rates outside RETRIG_RATES stay as they are).
+      // the step's gate. The same rate over the length the step plays with
+      // (cut at the pattern end) plays them exactly; rates outside
+      // RETRIG_RATES stay as they are.
       const count = Math.round(num(q.retrig, 1, 8, 1));
-      if (count > 1) Object.assign(s, { retrig: true, retrigRate: count * division / (q.endless === true ? 1 : s.span) });
+      const played = q.endless === true ? 1 : k < length ? Math.min(s.span, length - k) : s.span;
+      if (count > 1) Object.assign(s, { retrig: true, retrigRate: count * division / played });
     } else {
       s.retrig = q.retrig === true;
       s.retrigRate = num(q.retrigRate, RETRIG_RATE_RANGE[0], RETRIG_RATE_RANGE[1], 32);
@@ -2156,7 +2160,7 @@ export function sanitizeProject(value: unknown): Project {
         )
           pat.direction = item.direction as Pattern["direction"];
         const legacyLfos=isRecord(v.patch)&&v.patch.lfoVersion!==2?v.patch.lfos:undefined;
-        pat.steps = sanitizeSteps(item.steps,legacyLfos,pat.division);
+        pat.steps = sanitizeSteps(item.steps,legacyLfos,pat.division,pat.length);
         pat.notes = sanitizeNotes(item.notes,legacyLfos);
         if (isRecord(item.scale)) pat.scale = {
           enabled: item.scale.enabled === true,
@@ -2165,7 +2169,7 @@ export function sanitizeProject(value: unknown): Project {
         };
         const memory = sanitizeChordMemory(item.chordMemory);
         if (memory) pat.chordMemory = memory;
-        const euclid = sanitizeEuclid(item.euclid,legacyLfos,pat.division);
+        const euclid = sanitizeEuclid(item.euclid,legacyLfos,pat.division,pat.length);
         if (euclid) pat.euclid = euclid;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
@@ -2173,10 +2177,11 @@ export function sanitizeProject(value: unknown): Project {
         }
         if (isRecord(item.pianoBackup)) {
           const saved = item.pianoBackup;
+          const savedDivision = [8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division;
           pat.pianoBackup = {
             swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
             swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
-            notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos,[8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division),
+            notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
             length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
             division: [8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division,
             direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,

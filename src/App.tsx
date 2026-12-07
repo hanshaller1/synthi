@@ -796,7 +796,7 @@ export default function App() {
       const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
       let end = at;
       // In time order, retrig by retrig, as the sequencer plays them.
-      const hits = notes.map((n) => stepHits(step, n, span, pat.division, hold));
+      const hits = notes.map((n) => stepHits(step, n, span, pat.division, hold, notes.length));
       for (let r = 0; r < Math.max(...hits.map((h) => h.length)); r++) notes.forEach((n, c) => {
         const hit = hits[c][r];
         if (!hit) return;

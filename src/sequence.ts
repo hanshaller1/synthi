@@ -45,13 +45,14 @@ export function retrigCurve(velocity: number, time: number, length: number) {
  * and `division` its pattern's steps per bar. Without retrig once. With
  * retrig it repeats every rate interval over the step's length, each time
  * for the interval × gate; an ∞ step repeats up to the next note trig and
- * its last retrig holds there (at most MAX_RETRIGS). The velocity follows
- * the retrig curve, over its LEN in steps or, with INF, the whole retrig. */
-export function stepHits(s: Step, n: StepNote, span: number, division: number, hold: number | undefined): StepHit[] {
+ * its last retrig holds there. `notes`: how many notes the step plays,
+ * which share MAX_RETRIGS. The velocity follows the retrig curve, over its
+ * LEN in steps or, with INF, the whole retrig. */
+export function stepHits(s: Step, n: StepNote, span: number, division: number, hold: number | undefined, notes = 1): StepHit[] {
   const start = n.micro * span, length = stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, hold);
   if (!s.retrig) return [{ at: start, duration: length, velocity: n.velocity }];
   const interval = division / s.retrigRate, run = s.endless ? length : span;
-  const count = clamp(Math.ceil(run / interval - 1e-9), 1, MAX_RETRIGS);
+  const count = clamp(Math.ceil(run / interval - 1e-9), 1, Math.max(1, Math.floor(MAX_RETRIGS / notes)));
   const curve = s.retrigLength === RETRIG_INF ? run : s.retrigLength;
   return Array.from({ length: count }, (_, k) => ({
     at: start + k * interval,
@@ -71,7 +72,7 @@ function stepPianoNotes(pattern: Pattern) {
     const s = pattern.steps[index];
     if (!s.on || s.trigless) return [];
     const hold = s.endless && index < pattern.length ? endlessLength(forward, index) : undefined, notes = stepNotes(s);
-    const hits = notes.map((n) => stepHits(s, n, span, pattern.division, hold));
+    const hits = notes.map((n) => stepHits(s, n, span, pattern.division, hold, notes.length));
     return Array.from({ length: Math.max(...hits.map((h) => h.length)) }, (_, r) => notes.flatMap((n, c) => {
       const hit = hits[c][r];
       return hit ? [{ monoSilent: monoSilenced(s, n), note: {
@@ -226,7 +227,7 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
     }
     if (trigger && evaluateTrig(track.id, s, cycle, fill, conditions)) {
       const hold = s.endless ? endlessLength(pattern, position, fill) : undefined, played = playedStepNotes(s, track.patch.voiceMode === "mono");
-      const hits = played.map((n) => stepHits(s, n, span, pattern.division, hold));
+      const hits = played.map((n) => stepHits(s, n, span, pattern.division, hold, played.length));
       // Retrig by retrig, the notes of each in step order (as before).
       for (let r = 0; r < Math.max(0, ...hits.map((h) => h.length)); r++) played.forEach((n, c) => {
         const hit = hits[c][r];
