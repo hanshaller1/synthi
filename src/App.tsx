@@ -1080,10 +1080,12 @@ export default function App() {
       )
         return;
       const key = e.code;
-      const noteIndex = KEYBOARD_KEYS.indexOf(key);
-      // The focused slider keeps its own keys while the computer piano can play.
-      if (noteIndex < 0 && el.closest('input[type="range"],[role="slider"]')) return;
-      if (el.closest("[data-piano-roll]") && e.code !== "Space" && e.key !== "Escape") return;
+      const noteIndex = KEYBOARD_KEYS.indexOf(key), octaveKey = key === OCTAVE_DOWN || key === OCTAVE_UP;
+      // The focused slider keeps its own keys while the computer piano (and
+      // its octave keys) can play.
+      if (noteIndex < 0 && !octaveKey && el.closest('input[type="range"],[role="slider"]')) return;
+      // The piano roll has its own keys; the octave keys still switch.
+      if (el.closest("[data-piano-roll]") && e.code !== "Space" && e.key !== "Escape" && !octaveKey) return;
       if (e.code === "Space") {
         e.preventDefault();
         if (e.repeat) return;
@@ -1097,10 +1099,12 @@ export default function App() {
       }
       if (e.repeat) return;
       if (key === OCTAVE_DOWN) {
+        e.preventDefault();
         setOctave((n) => Math.max(KEYBOARD_OCTAVE_MIN, n - 1));
         return;
       }
       if (key === OCTAVE_UP) {
+        e.preventDefault();
         setOctave((n) => Math.min(KEYBOARD_OCTAVE_MAX, n + 1));
         return;
       }

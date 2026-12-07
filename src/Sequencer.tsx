@@ -565,11 +565,12 @@ export default function Sequencer(p: Props) {
       <button type="button" className="small-button" disabled={!p.stepsClipboard} onClick={markOps.paste} title={`Einfügen ab Track ${track + 1}, Step ${selectedStep + 1} (Strg+V)`}>Einfügen ab {selectedStep + 1}</button>
       <button type="button" className="small-button" disabled={!marked.size} onClick={markOps.duplicate} title="Dahinter duplizieren (Strg+D)">Duplizieren</button>
       <button type="button" className="small-button" disabled={!marked.size} onClick={() => markOps.clear()} title="Trigs entfernen (Entf)">Löschen</button>
-      <span className="step-marks-micro" title="Micro timing der markierten Noten-Trigs um 1/24 einer Rasterposition (Strg+←/→; mit Shift alle Trigs des Tracks)">
+      {/* A single step has MICRO in the trig editor; Strg+←/→ still nudges it. */}
+      {marked.size > 1 && <span className="step-marks-micro" title="Micro timing der markierten Noten-Trigs um 1/24 einer Rasterposition (Strg+←/→; mit Shift alle Trigs des Tracks)">
         Micro
-        <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing früher" onClick={() => markOps.nudge(-1, false)}>‹</button>
-        <button type="button" className="small-button" disabled={!marked.size} aria-label="Micro timing später" onClick={() => markOps.nudge(1, false)}>›</button>
-      </span>
+        <button type="button" className="small-button" aria-label="Micro timing früher" onClick={() => markOps.nudge(-1, false)}>‹</button>
+        <button type="button" className="small-button" aria-label="Micro timing später" onClick={() => markOps.nudge(1, false)}>›</button>
+      </span>}
       {markStatus && <span className="step-marks-status" role="status">{markStatus}</span>}
       <button type="button" className="small-button" aria-label="Markierung aufheben" onClick={() => { setMarked(new Set()); setMarkStatus(""); }}>×</button>
     </div>
