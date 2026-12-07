@@ -1,4 +1,4 @@
-import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -34,20 +34,46 @@ export function stepNoteLength(s: Step, span: number, r: number, hold: number | 
 
 /** Keep the original steps intact, including disabled and covered steps. */
 export function stepsToNotes(pattern: Pattern): PianoNote[] {
+  return stepPianoNotes(pattern).map(({ note }) => note);
+}
+/** The notes of stepsToNotes(); `monoSilent`: silent on a mono track, see monoSilenced(). */
+function stepPianoNotes(pattern: Pattern) {
   const forward = pattern.direction === "forward" ? pattern : { ...pattern, direction: "forward" as const };
   return patternTimeline(pattern, true).flatMap(({ index, span }) => {
     const s = pattern.steps[index];
     if (!s.on || s.trigless) return [];
     const hold = s.endless && index < pattern.length ? endlessLength(forward, index) : undefined, notes = stepNotes(s);
-    return Array.from({ length: s.retrig }, (_, r) => notes.map((n, c): PianoNote => ({
+    return Array.from({ length: s.retrig }, (_, r) => notes.map((n, c) => ({ monoSilent: monoSilenced(s, n), note: {
       id: `step-${index}-${r}-${c}`, group: `step-${index}`,
       start: index + r * span / s.retrig,
       duration: stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, r, hold),
       note: n.note, velocity: n.velocity,
       probability: s.probability, condition: s.condition,
       micro: n.micro * span, locks: clone(s.locks),
-    }))).flat();
+    } as PianoNote }))).flat();
   });
+}
+const sameMoment = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+/** The Piano Roll notes that stay silent on a monophonic track, which plays
+ * one note at a time: of notes starting at the same moment (start and
+ * Micro, within one grid position) only one sounds. Notes that still match
+ * their converted steps play as those steps (Note 1, see monoSilenced());
+ * otherwise the highest sounds, as with a chord sent low to high to a
+ * mono synth with last-note priority. Chance and conditions can still let
+ * a silent note sound when the one above it does not play. */
+export function monoSilentNotes(pattern: Pattern): Set<string> {
+  const silent = new Set<string>();
+  if (matchesSteps(pattern)) {
+    const keys = new Set(stepPianoNotes(pattern).filter((n) => n.monoSilent).map((n) => musicalKey(n.note)));
+    for (const n of pattern.notes) if (keys.has(musicalKey(n))) silent.add(n.id);
+    return silent;
+  }
+  const sorted = [...pattern.notes].sort((a, b) => Math.floor(a.start) - Math.floor(b.start) || a.start + a.micro - (b.start + b.micro) || b.note - a.note);
+  sorted.forEach((n, i) => {
+    const previous = sorted[i - 1];
+    if (previous && Math.floor(previous.start) === Math.floor(n.start) && sameMoment(previous.start + previous.micro, n.start + n.micro)) silent.add(n.id);
+  });
+  return silent;
 }
 const rounded = (n: number) => Math.round(n * 1e8) / 1e8;
 const lockKey = (locks: Partial<Numbers>) => JSON.stringify(Object.entries(locks).sort());
@@ -193,7 +219,9 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
     if (trigger) notes.push({ note: n.note, velocity: n.velocity,
       nominalOffset:n.start-index+n.micro,offset: swingOffset(position + n.start - index + n.micro, pattern.division, swing) + n.start - index + n.micro, duration: n.duration, locks: n.locks });
   }
-  return { index, cycle, advance: 1, offset, notes, trigger: true };
+  // A mono track plays the highest of notes starting together, see monoSilentNotes().
+  const played = track.patch.voiceMode === "mono" ? notes.filter((n) => !notes.some((o) => o !== n && sameMoment(o.nominalOffset, n.nominalOffset) && (o.note > n.note || o.note === n.note && notes.indexOf(o) < notes.indexOf(n)))) : notes;
+  return { index, cycle, advance: 1, offset, notes: played, trigger: true };
 }
 
 /** Ticks (1/32 notes) of one pass of a pattern: the longest loop among its

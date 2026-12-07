@@ -4,7 +4,7 @@ import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizonta
 import { Disclosure, IconButton, NumberInput, Select } from "./components";
 import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
-import { makeNote, newNoteId } from "./sequence";
+import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
 import { inScale, scalePitch } from "./piano-tools";
 import PianoTools from "./PianoTools";
 import { LockControls } from "./ParameterLocks";
@@ -94,6 +94,9 @@ export default function PianoRoll(p: Props) {
   const gesture = useRef<Gesture | null>(null), draftRef = useRef<PianoNote[] | null>(null);
   const latest = useRef(p); latest.current = p;
   const notes = draft ?? p.pattern.notes;
+  // Monophonic track: notes that start together with another and stay silent.
+  const mono = p.patch.voiceMode === "mono";
+  const monoSilent = useMemo(() => mono ? monoSilentNotes(draft ? { ...p.pattern, notes: draft } : p.pattern) : new Set<string>(), [mono, draft, p.pattern]);
   const scale = p.pattern.scale;
   const scaleFold = fold && scale.enabled;
   const visibleNotes = scaleFold ? notes.filter((n) => inScale(n.note, scale)) : notes;
@@ -469,10 +472,10 @@ export default function PianoRoll(p: Props) {
           <div className="roll-outside" style={{ left: p.pattern.length * zoom, width: Math.max(0, width - p.pattern.length * zoom) }} />
           <div className="roll-cursor" style={{ left: cursor * zoom }} />
           {visibleNotes.map((n) => <div key={n.id} role="button" tabIndex={-1} aria-label={`${noteName(n.note)}, Step ${(n.start + 1).toFixed(2)}, Länge ${n.duration.toFixed(2)}, Velocity ${Math.round(n.velocity * 100)}%`} aria-pressed={selected.has(n.id)}
-            className={`roll-note ${selected.has(n.id) ? "selected" : ""} ${n.start >= p.pattern.length ? "outside" : ""}`}
+            className={`roll-note ${selected.has(n.id) ? "selected" : ""} ${n.start >= p.pattern.length ? "outside" : ""} ${monoSilent.has(n.id) ? "mono-silent" : ""}`}
             style={{ left: n.start * zoom, top: rowIndex(n.note) * rowHeight + 1, width: Math.max(5, Math.min(n.duration, units - n.start) * zoom), height: rowHeight - 2, opacity: .5 + n.velocity * .5 }}
             onPointerDown={(e) => noteDown(e, n)} onDoubleClick={() => commit(notes.filter((x) => x.id !== n.id))}
-            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}`}>
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}`}>
             <span className="roll-resize left" title="Notenanfang ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "left")} />
             <span className="roll-note-name">{noteName(n.note)}{Object.keys(n.locks).length ? " •" : ""}</span>
             <span className="roll-resize right" title="Notenende ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "right")} />
@@ -513,6 +516,9 @@ export default function PianoRoll(p: Props) {
           <label>Bedingung <ConditionSelect label="Noten-Bedingung" value={first.condition} onChange={(condition) => editSelected({ condition, group: undefined })} /></label>
         </>}
       </div>
+      {monoSilent.size > 0 && <p className="roll-mono-hint">
+        Monophonic: Von gleichzeitig beginnenden Noten spielt nur eine – die höchste, bei unveränderten Step-Akkorden Note 1. Die anderen ({monoSilent.size}) sind gestrichelt. Mit versetztem Start oder Micro spielen sie nacheinander, mit Glide und Legato.
+      </p>}
       {first && <Disclosure className="roll-locks" title={<>Parameter Locks <span>{Object.keys(first.locks).length}</span></>}>
         <div className="roll-lock-controls">
           <LockControls showHeading={false} locks={first.locks} patch={p.patch} onSet={(key, value) => commit(notes.map((n) => {
