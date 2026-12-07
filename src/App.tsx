@@ -96,6 +96,8 @@ import {
   stepEditable,
   endlessLength,
   playedStepNotes,
+  KEYBOARD_OCTAVE_MAX,
+  KEYBOARD_OCTAVE_MIN,
   SCALES,
   ENGINES,
   LOCK_PARAMS,
@@ -134,25 +136,17 @@ const LATENCY_MODES = [
   { id: "playback", label: "Stabil", hint: "Größter Puffer gegen Knistern und Aussetzer; Live-Spiel reagiert spürbar später." },
 ] as const;
 type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
+/** The computer piano by key position (KeyboardEvent.code), so it plays the
+ * same on any layout: the middle letter row from A is C to E an octave
+ * higher, the row above the black keys. On a German keyboard "KeyY" is Z
+ * and "Semicolon" Ö. */
 const KEYBOARD_KEYS = [
-  "a",
-  "w",
-  "s",
-  "e",
-  "d",
-  "f",
-  "t",
-  "g",
-  "y",
-  "h",
-  "u",
-  "j",
-  "k",
-  "o",
-  "l",
-  "p",
-  ";",
+  "KeyA", "KeyW", "KeyS", "KeyE", "KeyD", "KeyF", "KeyT", "KeyG", "KeyY",
+  "KeyH", "KeyU", "KeyJ", "KeyK", "KeyO", "KeyL", "KeyP", "Semicolon",
 ];
+/** Octave down and up: the two keys left of C (Y and X on a German
+ * keyboard, Z and X on an English one). */
+const OCTAVE_DOWN = "KeyZ", OCTAVE_UP = "KeyX";
 const WORKSPACES = [
   { id: "synthesizer", label: "Synthesizer", icon: AudioLines },
   { id: "sequencer", label: "Sequencer", icon: Layers3 },
@@ -1081,7 +1075,7 @@ export default function App() {
         e.altKey
       )
         return;
-      const key = e.key.toLowerCase();
+      const key = e.code;
       const noteIndex = KEYBOARD_KEYS.indexOf(key);
       // The focused slider keeps its own keys while the computer piano can play.
       if (noteIndex < 0 && el.closest('input[type="range"],[role="slider"]')) return;
@@ -1098,12 +1092,12 @@ export default function App() {
         return;
       }
       if (e.repeat) return;
-      if (key === "z") {
-        setOctave((n) => Math.max(2, n - 1));
+      if (key === OCTAVE_DOWN) {
+        setOctave((n) => Math.max(KEYBOARD_OCTAVE_MIN, n - 1));
         return;
       }
-      if (key === "x") {
-        setOctave((n) => Math.min(4, n + 1));
+      if (key === OCTAVE_UP) {
+        setOctave((n) => Math.min(KEYBOARD_OCTAVE_MAX, n + 1));
         return;
       }
       if (noteIndex >= 0) {
@@ -1115,7 +1109,7 @@ export default function App() {
       }
     };
     const keyup = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase(),
+      const key = e.code,
         held = keyboardHeld.current.get(key);
       if (held) {
         keyUpRef.current(held.note, held.track);
@@ -2783,10 +2777,10 @@ export default function App() {
                 <kbd>Space</kbd> Sequencer starten / stoppen
               </p>
               <p>
-                <kbd>A W S E D F T G Y H U J K</kbd> Keyboard
+                <kbd>A W S E D F T G Z H U J K O L P Ö</kbd> Keyboard (deutsche Tastatur)
               </p>
               <p>
-                <kbd>Z</kbd> / <kbd>X</kbd> Oktave wechseln
+                <kbd>Y</kbd> / <kbd>X</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
               </p>
               <p>
                 <kbd>Esc</kbd> Alle Noten stoppen

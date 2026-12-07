@@ -20,6 +20,12 @@ import { FX_CONTROLS, FX_SLOT_MODES, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultF
 import type { FxSettings } from "./fx-spec";
 export const TRACK_COUNT = 12;
 export const KEYBOARD_OCTAVES = 4;
+/** The octave the computer keys start on (A = C of it): from 2 up to the
+ * highest octave the on-screen keyboard shows. Up to KEYBOARD_VIEW_MAX the
+ * keyboard follows; above, it stays and only the keys move up its octaves. */
+export const KEYBOARD_OCTAVE_MIN = 2;
+export const KEYBOARD_VIEW_MAX = 4;
+export const KEYBOARD_OCTAVE_MAX = KEYBOARD_VIEW_MAX + KEYBOARD_OCTAVES - 1;
 
 export type Engine =
   | "subtractive"

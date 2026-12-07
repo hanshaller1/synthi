@@ -9,7 +9,7 @@ import { wavetableSpectrum } from "./catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
-import { KEYBOARD_OCTAVES, clamp, noteName } from "./model";
+import { KEYBOARD_OCTAVES, KEYBOARD_OCTAVE_MAX, KEYBOARD_OCTAVE_MIN, KEYBOARD_VIEW_MAX, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
 
 export const formatTime = (v: number) =>
@@ -731,11 +731,15 @@ export function Keyboard({
 }) {
   const [compact, setCompact] = useState(false);
   const octaveCount = KEYBOARD_OCTAVES;
+  // `octave` is where the computer keys start; the keyboard shows it from
+  // its first key up to KEYBOARD_VIEW_MAX, above that its highest octaves.
+  const view = Math.min(octave, KEYBOARD_VIEW_MAX);
   const notes = Array.from(
       { length: octaveCount * 12 + 1 },
-      (_, i) => octave * 12 + i,
+      (_, i) => view * 12 + i,
     ),
     whites = notes.filter((n) => ![1, 3, 6, 8, 10].includes(n % 12)),
+    keysFrom = whites.indexOf(octave * 12),
     held = useRef(new Set<number>()),
     // The latest callback: the parent passes a new function on every render,
     // and a render (e.g. the pressed key itself) must not release held notes.
@@ -755,7 +759,7 @@ export function Keyboard({
     };
   }, [releaseAll]);
   // Another octave shows other keys: what was held there is released.
-  useEffect(() => releaseAll, [releaseAll, octave, octaveCount]);
+  useEffect(() => releaseAll, [releaseAll, view, octaveCount]);
   const down = (note: number) => {
     if (!held.current.has(note)) {
       held.current.add(note);
@@ -775,14 +779,18 @@ export function Keyboard({
         <div className="octave-buttons">
           <button
             aria-label="Oktave tiefer"
-            onClick={() => setOctave(Math.max(2, octave - 1))}
+            title={octave > KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave tiefer (Y)" : "Oktave tiefer (Y)"}
+            disabled={octave <= KEYBOARD_OCTAVE_MIN}
+            onClick={() => setOctave(Math.max(KEYBOARD_OCTAVE_MIN, octave - 1))}
           >
             −
           </button>
-          <span>{noteName(octave * 12)}</span>
+          <span title="Computertasten ab A">{noteName(octave * 12)}</span>
           <button
             aria-label="Oktave höher"
-            onClick={() => setOctave(Math.min(4, octave + 1))}
+            title={octave >= KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave höher (X) – die Tastatur zeigt schon ihren höchsten Bereich" : "Oktave höher (X)"}
+            disabled={octave >= KEYBOARD_OCTAVE_MAX}
+            onClick={() => setOctave(Math.min(KEYBOARD_OCTAVE_MAX, octave + 1))}
           >
             +
           </button>
@@ -815,8 +823,8 @@ export function Keyboard({
             onPointerLeave={() => up(note)}
           >
             <span>{i === 0 || note % 12 === 0 ? noteName(note) : ""}</span>
-            {i < 8 && (
-              <small>{["A", "S", "D", "F", "G", "H", "J", "K"][i]}</small>
+            {i >= keysFrom && i < keysFrom + 8 && (
+              <small>{["A", "S", "D", "F", "G", "H", "J", "K"][i - keysFrom]}</small>
             )}
           </button>
         ))}
