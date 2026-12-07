@@ -582,8 +582,8 @@ export default function Sequencer(p: Props) {
     // Microtiming moves note trigs only; lock trigs act on the grid point.
     const micro = s.on && !s.trigless && !continuation && Math.abs(microTicks(s.micro, span)) >= .5;
     const instructions = euclid
-      ? `Euklid-Modus: Die Trigs setzt der Generator (EUCLID).${note ? " Klicken und nach oben/unten ziehen: Velocity (Shift: fein) ·" : ""} Shift/Rechtsklick: Note & P-Locks des generierten Trigs · Strg + Klick: markieren`
-      : `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein)" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
+      ? `Euklid-Modus: Die Trigs setzt der Generator (EUCLID).${note ? " Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören ·" : ""} Shift/Rechtsklick: Note & P-Locks des generierten Trigs · Strg + Klick: markieren`
+      : `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
     return (
       <button
         key={index}
@@ -618,6 +618,13 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         onClick={(e) => {
           if (painted.current) {
             painted.current = false;
+            return;
+          }
+          if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            // Alt + click: hear the step as the sequencer plays it, without
+            // changing it (or the marks); a step without notes stays silent.
+            if (note) p.onPreviewStep(ti, s, index, span);
+            selectStep();
             return;
           }
           if (e.ctrlKey || e.metaKey) {
