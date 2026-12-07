@@ -520,7 +520,19 @@ export type Step = {
   span: number;
   probability: number;
   micro: number;
-  retrig: number;
+  /** Retrig (as on Elektron machines): the step's notes repeat at
+   * `retrigRate` over the step's length (to the next note trig for MAX ∞). */
+  retrig: boolean;
+  /** Retrig rate as the denominator of a note value: 32 is 1/32, two
+   * retrigs per 1/16 step (see RETRIG_RATES; migrated values may lie
+   * between them). */
+  retrigRate: number;
+  /** Length of the retrig velocity curve in steps, RETRIG_INF: over the
+   * whole retrig. */
+  retrigLength: number;
+  /** Velocity curve, −128 (fades out completely over retrigLength) to 127
+   * (fades in from silence); 0 is flat. */
+  retrigVelocity: number;
   condition: Condition;
   locks: Partial<Numbers>;
   /** Lock trig: an enabled step that plays no note. At its grid point its
@@ -539,6 +551,18 @@ const LEGACY_CHORDS: Record<string, number[]> = { single: [], major: [4, 7], min
 /** At most this many notes on one step (Note 1 and 15 more), as many as a
  * Digitone II MIDI track sends per step; a sound plays up to its voices. */
 export const MAX_STEP_NOTES = 16;
+/** Retrig rates as on Elektron machines (note values 1/1 to 1/80; 1/32 is
+ * two retrigs per 1/16 step, 1/12 and 1/24 triplets). */
+export const RETRIG_RATES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80] as const;
+/** What a stored rate may be: migrated ratchets reach 1/512 (8 on a ½ step at 1/32). */
+export const RETRIG_RATE_RANGE = [1, 512] as const;
+/** Lengths of the retrig velocity curve in steps (0.125–128), and INF. */
+export const RETRIG_LENGTHS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8,
+  10, 12, 14, 16, 20, 24, 28, 32, 48, 64, 96, 128] as const;
+/** Velocity curve over the whole retrig (stored as 0: JSON has no Infinity). */
+export const RETRIG_INF = 0;
+/** At most this many retrigs per note of a step (a MAX ∞ step at 1/80). */
+export const MAX_RETRIGS = 256;
 /** At most this many piano-roll notes in one pattern (editing, tools, import). */
 export const MAX_PIANO_NOTES = 4096;
 export const CHORD_MEMORY_SLOTS = 16;
@@ -1037,7 +1061,7 @@ export function replaceSteps(pattern: Pattern, steps: Step[]): Pattern {
   const e = pattern.euclid;
   return { ...pattern, steps, ...(e ? { euclid: { ...e, originals: e.pressed.map((index) => ({ index, step: steps[index] })) } } : {}) };
 }
-function sanitizeEuclid(value: unknown, legacyLfos?: unknown): Euclid | undefined {
+function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number): Euclid | undefined {
   if (!isRecord(value)) return undefined;
   const base = makeEuclid(), int = (v: unknown, min: number, max: number, fallback: number) => Math.round(num(v, min, max, fallback));
   const pressed = Array.isArray(value.pressed)
@@ -1048,7 +1072,7 @@ function sanitizeEuclid(value: unknown, legacyLfos?: unknown): Euclid | undefine
   if (Array.isArray(value.originals))
     for (const o of value.originals)
       if (isRecord(o) && pressed.includes(o.index as number) && isRecord(o.step) && slots[o.index as number] === undefined) slots[o.index as number] = o.step;
-  const stored = sanitizeSteps(slots, legacyLfos);
+  const stored = sanitizeSteps(slots, legacyLfos, division);
   return {
     enabled: value.enabled === true,
     pulses1: int(value.pulses1, 0, MAX_STEPS, base.pulses1), pulses2: int(value.pulses2, 0, MAX_STEPS, base.pulses2),
@@ -1259,7 +1283,10 @@ export const makeStep = (): Step => ({
   span: 1,
   probability: 1,
   micro: 0,
-  retrig: 1,
+  retrig: false,
+  retrigRate: 32,
+  retrigLength: 1,
+  retrigVelocity: 0,
   condition: "always",
   locks: {},
   trigless: false,
@@ -1879,7 +1906,8 @@ function sanitizeLockNumber(key: Param, value: unknown) {
   if(options)return options.reduce((best,o)=>Math.abs(o.value-result)<Math.abs(best-result)?o.value:best,options[0].value);
   return /^fm[123](Wave|Mode)$/.test(key) || (FILTER_DISCRETE as readonly string[]).includes(key) || (ENGINE_DISCRETE as readonly string[]).includes(key) ? Math.round(result) : result;
 }
-function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
+/** Steps of a pattern with `division` steps per bar (for older retrigs). */
+function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number): Step[] {
   if (!Array.isArray(value)) return Array.from({ length: MAX_STEPS }, makeStep);
   return Array.from({ length: MAX_STEPS }, makeStep).map((s, k) => {
     const q = value[k];
@@ -1891,7 +1919,18 @@ function sanitizeSteps(value: unknown, legacyLfos?:unknown): Step[] {
     s.span = STEP_SPANS.includes(Number(q.span)) ? Number(q.span) : 1;
     s.probability = num(q.probability, 0, 1, 1);
     s.micro = num(q.micro, -microLimit(s.span), microLimit(s.span), 0);
-    s.retrig = Math.round(num(q.retrig, 1, 8, 1));
+    if (typeof q.retrig === "number") {
+      // Older projects: 1–8 ratchets spread evenly over the step, each with
+      // the step's gate. The same rate over the step's length plays them
+      // exactly (rates outside RETRIG_RATES stay as they are).
+      const count = Math.round(num(q.retrig, 1, 8, 1));
+      if (count > 1) Object.assign(s, { retrig: true, retrigRate: count * division / (q.endless === true ? 1 : s.span) });
+    } else {
+      s.retrig = q.retrig === true;
+      s.retrigRate = num(q.retrigRate, RETRIG_RATE_RANGE[0], RETRIG_RATE_RANGE[1], 32);
+      s.retrigLength = Number(q.retrigLength) === RETRIG_INF ? RETRIG_INF : num(q.retrigLength, RETRIG_LENGTHS[0], RETRIG_LENGTHS[RETRIG_LENGTHS.length - 1], 1);
+      s.retrigVelocity = Math.round(num(q.retrigVelocity, -128, 127, 0));
+    }
     s.trigless = q.trigless === true;
     s.slide = s.trigless && q.slide === true;
     s.endless = q.endless === true;
@@ -2117,7 +2156,7 @@ export function sanitizeProject(value: unknown): Project {
         )
           pat.direction = item.direction as Pattern["direction"];
         const legacyLfos=isRecord(v.patch)&&v.patch.lfoVersion!==2?v.patch.lfos:undefined;
-        pat.steps = sanitizeSteps(item.steps,legacyLfos);
+        pat.steps = sanitizeSteps(item.steps,legacyLfos,pat.division);
         pat.notes = sanitizeNotes(item.notes,legacyLfos);
         if (isRecord(item.scale)) pat.scale = {
           enabled: item.scale.enabled === true,
@@ -2126,7 +2165,7 @@ export function sanitizeProject(value: unknown): Project {
         };
         const memory = sanitizeChordMemory(item.chordMemory);
         if (memory) pat.chordMemory = memory;
-        const euclid = sanitizeEuclid(item.euclid,legacyLfos);
+        const euclid = sanitizeEuclid(item.euclid,legacyLfos,pat.division);
         if (euclid) pat.euclid = euclid;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
@@ -2137,7 +2176,7 @@ export function sanitizeProject(value: unknown): Project {
           pat.pianoBackup = {
             swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
             swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
-            notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos),
+            notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos,[8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division),
             length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
             division: [8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division,
             direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,

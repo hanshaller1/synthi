@@ -18,6 +18,8 @@ import {
   History,
 } from "lucide-react";
 import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
+import { RetrigEditor, retrigRateLabel } from "./RetrigEditor";
+import { stepHits } from "./sequence";
 import {
   CHAIN_MAX,
   MAX_STEPS,
@@ -36,6 +38,7 @@ import {
   stepLengthLabel,
   noteName,
   trackTitle,
+  endlessLength,
 } from "./model";
 import type {
   Euclid,
@@ -47,6 +50,7 @@ import type {
   Step,
 } from "./model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
@@ -70,6 +74,12 @@ export const MAX_STEP_ZOOM = 4;
 const FOLD_STEPS = 16, FOLD_ROWS = MAX_STEPS / FOLD_STEPS, FOLD_UNITS = 2;
 /** The values a double-click on a step slider restores. */
 const STEP_DEFAULTS = makeStep();
+/** The retrig mark of a step: a stroke per retrig of Note 1 (up to four),
+ * + for more. */
+const retrigBadge = (s: Step, span: number, division: number) => {
+  const count = stepHits(s, stepNotes(s)[0], span, division, undefined).length;
+  return count > 4 ? "ıııı+" : "ı".repeat(count);
+};
 /** A copied step and where it came from. */
 export type StepClip = { step: Step; track: number; index: number };
 /** Several steps (Strg+C): each relative to the top left marked step, as
@@ -590,11 +600,11 @@ export default function Sequencer(p: Props) {
         style={{
           gridColumn: `${start - first * unit + 1} / span ${end - start}`,
         }}
-        className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % 4 === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % (pat.division / 4) === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
         aria-pressed={s.on}
         title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
-${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) => n.note)) ?? "Akkord"}: ${stepNotes(s).map((n) => noteName(n.note)).join(" ")}` : noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${micro ? ` · Micro ${microLabel(s.micro, span)} (${Math.round(s.micro * span * 100)} % einer Rasterposition)` : ""}${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
+${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) => n.note)) ?? "Akkord"}: ${stepNotes(s).map((n) => noteName(n.note)).join(" ")}` : noteName(s.note)} · ${duration} · ${Math.round(s.velocity * 100)}%${micro ? ` · Micro ${microLabel(s.micro, span)} (${Math.round(s.micro * span * 100)} % einer Rasterposition)` : ""}${s.retrig ? ` · Retrig ${retrigRateLabel(s.retrigRate)}${s.retrigVelocity ? ` · Vel ${s.retrigVelocity > 0 ? "+" : ""}${s.retrigVelocity}` : ""}` : ""}${hasLock ? " · Parameter locks" : ""}${span < s.span ? " · am Pattern-Ende gekürzt" : ""}\n${instructions}` : instructions}
         data-step={index}
         onPointerDown={(e) => {
           painted.current = false;
@@ -666,7 +676,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
           {hasLock && <i className="step-lock" />}
           {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
-          {s.retrig > 1 && <em>{"ı".repeat(s.retrig)}</em>}
+          {s.retrig && <em>{retrigBadge(s, span, pat.division)}</em>}
           <b style={{ height: `${s.velocity * 100}%` }} />
           {micro && <>
             {/* From the middle: left early, right late, as far as the shift. */}
@@ -677,6 +687,16 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         </>}
       </button>
     );
+  };
+  /** Lines between the beats (quarter notes) of a row showing the steps
+   * [first, until) of `pat`, stronger at a bar: in the gap before the step
+   * that starts the beat, behind longer steps that reach over it. */
+  const beatLines = (pat: Pattern, first: number, until: number) => {
+    const perBeat = pat.division / 4, lines: ReactNode[] = [];
+    for (let at = (Math.floor(first / perBeat) + 1) * perBeat; at < until; at += perBeat)
+      lines.push(<i key={at} aria-hidden="true" className={`beat-line ${at % pat.division === 0 ? "bar" : ""}`}
+        style={{ left: `${((at - first) / (until - first)) * 100}%` }} />);
+    return lines;
   };
   /** A track's row for its steps [first, until): trig buttons, or the
    * read-only notes of a piano-roll track. */
@@ -718,6 +738,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
     }
     return (
       <div className="steps" data-track={ti} style={columns(width * unit)}>
+        {beatLines(pat, first, until)}
         {timelines[ti]
           .filter((entry) => entry.index < until && entry.index + entry.span > first)
           .map((entry) => stepButton(ti, entry, first, until, unit))}
@@ -737,6 +758,11 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         }}
       />
     </div>
+  );
+  const retrigEditor = step.retrig && !step.trigless && editable && (
+    <RetrigEditor step={step} span={selectedSpan} division={shownPattern.division} onChange={change}
+      hold={step.endless && selectedStep < shownPattern.length
+        ? endlessLength(shownPattern.direction === "forward" ? shownPattern : { ...shownPattern, direction: "forward" }, selectedStep) : undefined} />
   );
   const stepEditor = (
     <div className="step-editor" inert={euclidOn && !editable} title={euclidOn && !editable ? "Euklid-Modus: An dieser Position setzt der Generator keinen Trig." : undefined}>
@@ -835,20 +861,21 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         />
         <output>{microLabel(step.micro, selectedSpan)}</output>
       </label>
-      <label>
+      <div className="step-trig-kind step-retrig" role="group" aria-label="Retrig">
         RETRIG
-        <Select
-          label="Step retrig"
-          value={step.retrig}
-          onChange={(v) => change({ retrig: +v })}
+        <span><button
+          type="button"
+          className={`small-button ${step.retrig && !step.trigless ? "on" : ""}`}
+          aria-pressed={step.retrig}
+          disabled={step.trigless}
+          title={step.trigless ? "Lock-Trigs spielen keine Noten" : step.retrig
+            ? `Retrig ${retrigRateLabel(step.retrigRate)}: Die Noten des Steps wiederholen sich über seine Länge. RATE, LEN und VEL stehen unter dem Editor. Klick: aus`
+            : "Retrig einschalten: Die Noten des Steps wiederholen sich im Abstand RATE über die Länge des Steps, mit Velocity-Kurve (LEN, VEL)."}
+          onClick={() => change({ retrig: !step.retrig })}
         >
-          {[1, 2, 3, 4, 6, 8].map((n) => (
-            <option key={n} value={n}>
-              {n}×
-            </option>
-          ))}
-        </Select>
-      </label>
+          {step.retrig ? retrigRateLabel(step.retrigRate) : "OFF"}
+        </button></span>
+      </div>
       <label>
         CONDITION
         <ConditionSelect label="Step condition" value={step.condition} onChange={(condition) => change({ condition })} />
@@ -1274,7 +1301,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       aria-label="Step in der Reihe"
                     >
                       {Array.from({ length: FOLD_STEPS }, (_, i) => (
-                        <span key={i} className={i % 4 === 0 ? "bar-start" : ""}
+                        <span key={i} className={i % (pattern.division / 4) === 0 ? "beat-start" : ""}
                           style={{ gridColumn: `${i * FOLD_UNITS + 1} / span ${FOLD_UNITS}` }}>
                           {i + 1}
                         </span>
@@ -1314,7 +1341,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       {Array.from({ length: pageUnits / labelUnits }, (_, i) => startUnit + i * labelUnits).map((unit) => (
                         <span
                           key={unit}
-                          className={zoom > 1 && unit % BAR_UNITS === 0 ? "bar-start" : ""}
+                          className={zoom > 1 && unit % BAR_UNITS === 0 ? "bar-start" : unit % (BAR_UNITS / 4) === 0 ? "beat-start" : ""}
                           style={{ gridColumn: `${unit - startUnit + 1} / span ${labelUnits}` }}
                         >
                           {unit / 4 + 1}
@@ -1443,12 +1470,14 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       onChange={change}
                       onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
                       onPreview={() => p.onPreviewStep(track, step, selectedStep, selectedSpan)} />}
+                    {retrigEditor}
                     {lockEditor}
                   </Modal>
                 ) : (
                   <>
                     {markBar}
                     {stepEditor}
+                    {retrigEditor}
                     {(p.lockMode || Object.keys(step.locks).length > 0) &&
                       lockEditor}
                   </>

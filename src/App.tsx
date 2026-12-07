@@ -69,7 +69,7 @@ import {
 import Instrument from "./Instrument";
 import Sequencer from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
-import { activeChain, makeNote, migrateToSteps, stepNoteLength, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
 import { SynthEngine, Transport, lockedPatch, renderProject } from "./audio";
@@ -795,12 +795,16 @@ export default function App() {
       const hold = step.endless && index < pat.length ? endlessLength(forward, index) : undefined;
       const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
       let end = at;
-      for (let r = 0; r < step.retrig; r++) for (const n of notes) {
-        const when = at + (n.micro * span + r * span / step.retrig - first) * unit;
-        const gate = Math.max(0.02, stepNoteLength({ ...step, gate: n.gate, micro: n.micro }, span, r, hold) * unit);
-        engine.play(which, n.note, n.velocity, patch, when, gate, { configure: true });
+      // In time order, retrig by retrig, as the sequencer plays them.
+      const hits = notes.map((n) => stepHits(step, n, span, pat.division, hold));
+      for (let r = 0; r < Math.max(...hits.map((h) => h.length)); r++) notes.forEach((n, c) => {
+        const hit = hits[c][r];
+        if (!hit) return;
+        const when = at + (hit.at - first) * unit;
+        const gate = Math.max(0.02, hit.duration * unit);
+        engine.play(which, n.note, hit.velocity, patch, when, gate, { configure: true });
         end = Math.max(end, when + gate);
-      }
+      });
       // The track takes its sound back once the step has played; while the
       // sequencer runs, its next grid point does that.
       if (!playing && Object.keys(step.locks).length) engine.scheduleTrack(which, t.patch, end);

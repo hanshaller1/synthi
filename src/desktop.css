@@ -414,6 +414,34 @@ body, #root { overflow: hidden; }
 }
 /* Zoomed out, bar lines stand out from the beat lines. */
 .sequence-grid:is(.zoom-2, .zoom-3, .zoom-4) .step.bar-start:not(.enabled) { border-left-color: #b4bba8; }
+/* Beats and bars: a line in the gap before the step that starts them (the
+ * gap is the step's right margin, so it lies left of the column line);
+ * longer steps reaching over it cover it. */
+.studio-viewport .steps { position: relative; }
+.steps > .beat-line {
+  position: absolute; top: -2px; bottom: -2px; z-index: 0;
+  left: 0; margin-left: calc(var(--step-gap, 4px) * -.75); width: calc(var(--step-gap, 4px) / 2);
+  border-radius: 1px; background: #8f9984; opacity: .75; pointer-events: none;
+}
+.steps > .beat-line.bar { background: var(--accent); opacity: .85; }
+.studio-viewport .sequencer .timeline-heading > span.beat-start { color: var(--text); }
+/* Retrig: switch in the trig editor, RATE / LEN / VEL below it. */
+.studio-viewport .step-editor > .step-retrig { flex: 0 1 auto; }
+.step-retrig button { min-width: 44px; }
+.retrig-editor {
+  display: flex; align-items: center; gap: 14px; padding: 7px 12px;
+  border-top: 1px solid var(--panel-line); background: var(--surface-low);
+  font: 9px var(--mono); color: var(--muted); letter-spacing: .4px;
+}
+.retrig-editor > .eyebrow { color: var(--text); font: 9px var(--mono); letter-spacing: 1px; }
+.retrig-editor > label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.retrig-editor .select-wrap { width: auto; }
+.retrig-editor .select-wrap select { font-size: 10px; padding: 4px 17px 4px 5px; }
+.retrig-editor input[type="range"] { width: 110px; }
+.retrig-editor output { min-width: 92px; color: var(--text); }
+.retrig-preview { flex: 1 1 120px; min-width: 60px; max-width: 260px; height: 24px; fill: var(--accent); opacity: .85; border-bottom: 1px solid var(--panel-line); }
+.retrig-summary { color: var(--muted); white-space: nowrap; font-size: 9px; }
+.modal .retrig-editor { margin-top: 14px; border: 1px solid #4d5944; border-radius: 5px; flex-wrap: wrap; }
 .fold-label { cursor: default; }
 .studio-viewport .fold-label > span { flex-shrink: 0; font-size: 10px; }
 /* Microtiming: a bar from the middle (left early, right late) and the value. */

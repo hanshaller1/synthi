@@ -1,5 +1,5 @@
-import { MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
-import type { Numbers, Pattern, PianoNote, Project, Step, Track } from "./model";
+import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import type { Numbers, Pattern, PianoNote, Project, Step, StepNote, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
 
@@ -23,13 +23,41 @@ export function lengthenSteps(steps: Step[], from: number, to: number, before = 
   return steps.map((_, i) => (i < from ? source[i] : i < to ? clone(source[i % from]) : before[i]));
 }
 
-/** A step's note length in grid positions, ratchet `r` of its retrigs. An ∞
- * step's last ratchet holds until the grid point of the next note trig
- * (`hold`, from endlessLength); without one it plays one full step. */
-export function stepNoteLength(s: Step, span: number, r: number, hold: number | undefined) {
-  if (!s.endless) return span * s.gate / s.retrig;
-  if (r < s.retrig - 1) return span / s.retrig;
-  return Math.max(.05 * span / s.retrig, (hold ?? span) - s.micro * span - r * span / s.retrig);
+/** A step's note length in grid positions. An ∞ step holds until the grid
+ * point of the next note trig (`hold`, from endlessLength); without one it
+ * plays one full step. */
+export function stepNoteLength(s: Step, span: number, hold: number | undefined) {
+  if (!s.endless) return span * s.gate;
+  return Math.max(.05 * span, (hold ?? span) - s.micro * span);
+}
+/** One time a step note sounds: `at` grid positions after the step's grid
+ * point (with the note's micro timing), for `duration` grid positions. */
+export type StepHit = { at: number; duration: number; velocity: number };
+/** The velocity factor of a retrig `time` grid positions into it, `length`
+ * the curve's length (see Step.retrigVelocity): −128 fades out to silence
+ * over it, −64 to half, 64 fades in from half, 127 from silence. After the
+ * curve the end value holds. */
+export function retrigCurve(velocity: number, time: number, length: number) {
+  const f = length > 0 ? clamp(time / length, 0, 1) : 1;
+  return velocity < 0 ? 1 + velocity / 128 * f : 1 - velocity / 127 * (1 - f);
+}
+/** When note `n` of step `s` sounds, `span` the length the step plays with
+ * and `division` its pattern's steps per bar. Without retrig once. With
+ * retrig it repeats every rate interval over the step's length, each time
+ * for the interval × gate; an ∞ step repeats up to the next note trig and
+ * its last retrig holds there (at most MAX_RETRIGS). The velocity follows
+ * the retrig curve, over its LEN in steps or, with INF, the whole retrig. */
+export function stepHits(s: Step, n: StepNote, span: number, division: number, hold: number | undefined): StepHit[] {
+  const start = n.micro * span, length = stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, hold);
+  if (!s.retrig) return [{ at: start, duration: length, velocity: n.velocity }];
+  const interval = division / s.retrigRate, run = s.endless ? length : span;
+  const count = clamp(Math.ceil(run / interval - 1e-9), 1, MAX_RETRIGS);
+  const curve = s.retrigLength === RETRIG_INF ? run : s.retrigLength;
+  return Array.from({ length: count }, (_, k) => ({
+    at: start + k * interval,
+    duration: s.endless ? (k < count - 1 ? interval : Math.max(.05 * interval, run - k * interval)) : interval * n.gate,
+    velocity: Math.max(.01, n.velocity * retrigCurve(s.retrigVelocity, k * interval, curve)),
+  }));
 }
 
 /** Keep the original steps intact, including disabled and covered steps. */
@@ -43,14 +71,18 @@ function stepPianoNotes(pattern: Pattern) {
     const s = pattern.steps[index];
     if (!s.on || s.trigless) return [];
     const hold = s.endless && index < pattern.length ? endlessLength(forward, index) : undefined, notes = stepNotes(s);
-    return Array.from({ length: s.retrig }, (_, r) => notes.map((n, c) => ({ monoSilent: monoSilenced(s, n), note: {
-      id: `step-${index}-${r}-${c}`, group: `step-${index}`,
-      start: index + r * span / s.retrig,
-      duration: stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, r, hold),
-      note: n.note, velocity: n.velocity,
-      probability: s.probability, condition: s.condition,
-      micro: n.micro * span, locks: clone(s.locks),
-    } as PianoNote }))).flat();
+    const hits = notes.map((n) => stepHits(s, n, span, pattern.division, hold));
+    return Array.from({ length: Math.max(...hits.map((h) => h.length)) }, (_, r) => notes.flatMap((n, c) => {
+      const hit = hits[c][r];
+      return hit ? [{ monoSilent: monoSilenced(s, n), note: {
+        id: `step-${index}-${r}-${c}`, group: `step-${index}`,
+        start: index + hit.at - n.micro * span,
+        duration: hit.duration,
+        note: n.note, velocity: hit.velocity,
+        probability: s.probability, condition: s.condition,
+        micro: n.micro * span, locks: clone(s.locks),
+      } as PianoNote }] : [];
+    })).flat();
   });
 }
 const sameMoment = (a: number, b: number) => Math.abs(a - b) < 1e-9;
@@ -194,12 +226,14 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
     }
     if (trigger && evaluateTrig(track.id, s, cycle, fill, conditions)) {
       const hold = s.endless ? endlessLength(pattern, position, fill) : undefined, played = playedStepNotes(s, track.patch.voiceMode === "mono");
-      for (let r = 0; r < s.retrig; r++) for (const n of played) {
-        const at = n.micro * span + r * span / s.retrig;
-        notes.push({ note: n.note, velocity: n.velocity, nominalOffset: at,
-          offset: swingOffset(position + at, pattern.division, swing) + at,
-          duration: stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, r, hold), locks: s.locks });
-      }
+      const hits = played.map((n) => stepHits(s, n, span, pattern.division, hold));
+      // Retrig by retrig, the notes of each in step order (as before).
+      for (let r = 0; r < Math.max(0, ...hits.map((h) => h.length)); r++) played.forEach((n, c) => {
+        const hit = hits[c][r];
+        if (hit) notes.push({ note: n.note, velocity: hit.velocity, nominalOffset: hit.at,
+          offset: swingOffset(position + hit.at, pattern.division, swing) + hit.at,
+          duration: hit.duration, locks: s.locks });
+      });
     }
     return { index, cycle, advance, offset, notes, trigger };
   }
