@@ -767,7 +767,10 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
       hold={step.endless && selectedStep < shownPattern.length
         ? endlessLength(shownPattern.direction === "forward" ? shownPattern : { ...shownPattern, direction: "forward" }, selectedStep) : undefined} />
   );
-  const stepEditor = (
+  /** The trig editor; in the step dialog (`dialog`) with the retrig
+   * settings in its grid, right below RETRIG, else in one row with them
+   * below it. */
+  const stepEditorView = (dialog: boolean) => (
     <div className="step-editor" inert={euclidOn && !editable} title={euclidOn && !editable ? "Euklid-Modus: An dieser Position setzt der Generator keinen Trig." : undefined}>
       <div className="step-editor-label">
         <span className="eyebrow">TRIG EDITOR</span>
@@ -892,6 +895,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
           {step.chord.length ? chordName(stepNotes(step).map((n) => n.note)) ?? `${stepNotes(step).length} Noten` : "1 Note"}
         </button>
       </div>
+      {dialog && retrigEditor}
       <div className="step-trig-kind" role="group" aria-label="Trig-Art">
         TRIG
         <span>
@@ -1469,19 +1473,18 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       </button>
                       </span>
                     </div>
-                    {stepEditor}
+                    {stepEditorView(true)}
                     {!step.trigless && editable && <StepNotes key={`${track}:${selectedStep}`} step={step} span={selectedSpan} pattern={pattern}
                       mono={project.tracks[track].patch.voiceMode === "mono"}
                       onChange={change}
                       onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
                       onPreview={() => p.onPreviewStep(track, step, selectedStep, selectedSpan)} />}
-                    {retrigEditor}
                     {lockEditor}
                   </Modal>
                 ) : (
                   <>
                     {markBar}
-                    {stepEditor}
+                    {stepEditorView(false)}
                     {retrigEditor}
                     {(p.lockMode || Object.keys(step.locks).length > 0) &&
                       lockEditor}
