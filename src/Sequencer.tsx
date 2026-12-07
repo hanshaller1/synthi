@@ -24,6 +24,8 @@ import {
   CHAIN_MAX,
   MAX_STEPS,
   STEP_SPANS,
+  STEP_DIVISIONS,
+  noteValueLabel,
   makeStep,
   playedPattern,
   stepEditable,
@@ -404,7 +406,7 @@ export default function Sequencer(p: Props) {
     return patternTimeline(t.mode === "step" ? playedPattern(pat) : pat, true);
   });
   // A page is one bar (64 sixty-fourth notes) on the shared time axis, so
-  // 1/8, 1/16 and 1/32 tracks show 8, 16 and 32 steps in the same window.
+  // 1/2 to 1/32 tracks show 2 to 32 steps in the same window.
   const shown = visibleTracks.length ? visibleTracks : [project.tracks[track]];
   // Zooming out puts several bars on a page; the fold view has no pages.
   const zoom = p.fold ? 1 : Math.min(MAX_STEP_ZOOM, Math.max(1, p.zoom));
@@ -600,7 +602,7 @@ export default function Sequencer(p: Props) {
         style={{
           gridColumn: `${start - first * unit + 1} / span ${end - start}`,
         }}
-        className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % (pat.division / 4) === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
+        className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % Math.max(1, pat.division / 4) === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
         aria-pressed={s.on}
         title={s.on && s.trigless ? `Lock-Trig${s.slide ? " · Slide" : ""} · ${duration}${hasLock ? " · Parameter locks" : " · noch ohne Locks"}
@@ -692,7 +694,8 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
    * [first, until) of `pat`, stronger at a bar: in the gap before the step
    * that starts the beat, behind longer steps that reach over it. */
   const beatLines = (pat: Pattern, first: number, until: number) => {
-    const perBeat = pat.division / 4, lines: ReactNode[] = [];
+    // At 1/2 a step holds two beats: a line between every step.
+    const perBeat = Math.max(1, pat.division / 4), lines: ReactNode[] = [];
     for (let at = (Math.floor(first / perBeat) + 1) * perBeat; at < until; at += perBeat)
       lines.push(<i key={at} aria-hidden="true" className={`beat-line ${at % pat.division === 0 ? "bar" : ""}`}
         style={{ left: `${((at - first) / (until - first)) * 100}%` }} />);
@@ -1176,9 +1179,11 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                 value={pattern.division}
                 onChange={(v) => p.onPattern(track, { division: +v })}
               >
-                <option value="8">1/8</option>
-                <option value="16">1/16</option>
-                <option value="32">1/32</option>
+                {STEP_DIVISIONS.map((division) => (
+                  <option key={division} value={division}>
+                    {noteValueLabel(division)}
+                  </option>
+                ))}
               </Select>
               <Select
                 label="Abspielrichtung"
@@ -1301,7 +1306,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       aria-label="Step in der Reihe"
                     >
                       {Array.from({ length: FOLD_STEPS }, (_, i) => (
-                        <span key={i} className={i % (pattern.division / 4) === 0 ? "beat-start" : ""}
+                        <span key={i} className={i % Math.max(1, pattern.division / 4) === 0 ? "beat-start" : ""}
                           style={{ gridColumn: `${i * FOLD_UNITS + 1} / span ${FOLD_UNITS}` }}>
                           {i + 1}
                         </span>

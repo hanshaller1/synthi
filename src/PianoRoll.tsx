@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
 import { Disclosure, IconButton, NumberInput, Select } from "./components";
-import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName } from "./model";
+import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
 import { inScale, scalePitch } from "./piano-tools";
@@ -393,7 +393,7 @@ export default function PianoRoll(p: Props) {
         {([{ id: "draw", label: "Zeichnen", icon: Pencil }, { id: "select", label: "Auswahl", icon: MousePointer2 }, { id: "erase", label: "Radieren", icon: Eraser }, { id: "pan", label: "Hand · Ausschnitt verschieben", icon: Hand }] as const).map((t) => <IconButton key={t.id} label={t.label} active={tool === t.id} onClick={() => setTool(t.id)}><t.icon size={15} /></IconButton>)}
       </div>
       <div className="roll-toolbar-group roll-entry-controls" role="group" aria-label="Raster und neue Noten">
-        <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? `1/${p.pattern.division / v}` : "Frei"}</option>)}</Select></label>
+        <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? noteValueLabel(p.pattern.division / v) : "Frei"}</option>)}</Select></label>
         <label title="Länge der nächsten Note in Steps. Enter übernimmt die Eingabe.">
           Länge <StepValueInput label="Neue Notenlänge in Steps" min={MIN_NOTE_LENGTH} max={256} value={defaultLength} onCommit={setDefaultLength} />
         </label>
@@ -460,7 +460,7 @@ export default function PianoRoll(p: Props) {
             onKeyDown={(e) => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); const min = side === "start" ? 0 : range.start + 1, max = side === "start" ? range.end - 1 : p.pattern.length; p.onPlayback({ ...range, [side]: clamp(e.key === "Home" ? min : e.key === "End" ? max : range[side] + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 4 : 1), min, max) }); }}
           >{side === "start" ? "▶" : "◀"}</button>)}
           <span className="roll-ruler-corner">NOTE</span>
-          {Array.from({ length: units }, (_, i) => <button key={i} style={{ left: KEY + i * zoom, width: zoom }} className={i % (p.pattern.division / 4) === 0 ? "beat" : ""} aria-label={`Einfügeposition Step ${i + 1}`}>{i % p.pattern.division === 0 ? `${Math.floor(i / p.pattern.division) + 1}.1` : zoom >= 40 ? i + 1 : "·"}</button>)}
+          {Array.from({ length: units }, (_, i) => <button key={i} style={{ left: KEY + i * zoom, width: zoom }} className={i % Math.max(1, p.pattern.division / 4) === 0 ? "beat" : ""} aria-label={`Einfügeposition Step ${i + 1}`}>{i % p.pattern.division === 0 ? `${Math.floor(i / p.pattern.division) + 1}.1` : zoom >= 40 ? i + 1 : "·"}</button>)}
         </div>
         <div className="roll-keys">
           {rows.map((n) => <button key={n} className={black(n) ? "black" : "white"} style={{ height: rowHeight }} onPointerDown={(e) => { e.preventDefault(); p.onAudition(n, .8); }} aria-label={`Vorhören ${noteName(n)}`}>{noteName(n)}</button>)}

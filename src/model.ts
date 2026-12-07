@@ -901,10 +901,17 @@ export function spacePatch(m: MasterFx): Patch {
   };
 }
 export const STEP_SPANS = [0.5, 1, 1.5, 2, 3, 4, 6, 8];
+/** Step resolutions in steps per bar, as Elektron's SCALE relative to 1/16
+ * = 1X: 1/2 is 1/8X, 1/4 1/4X, 1/8 1/2X, 1/16 1X, 1/32 2X. All fall on the
+ * transport's 1/32 ticks. */
+export const STEP_DIVISIONS = [2, 4, 8, 16, 32] as const;
+export const isStepDivision = (value: unknown) => (STEP_DIVISIONS as readonly number[]).includes(Number(value));
+/** A note value from how many fit in a bar: 4 is 1/4, 0.5 is 2/1 (two bars). */
+export const noteValueLabel = (perBar: number) => perBar >= 1 ? `1/${perBar}` : `${1 / perBar}/1`;
 export function stepLengthLabel(span: number, division: number) {
   const base = division / span;
-  if (Number.isInteger(Math.log2(base))) return `1/${base}`;
-  if (Number.isInteger(Math.log2(base * 1.5))) return `1/${base * 1.5}·`;
+  if (Number.isInteger(Math.log2(base))) return noteValueLabel(base);
+  if (Number.isInteger(Math.log2(base * 1.5))) return `${noteValueLabel(base * 1.5)}·`;
   return `${span}×`;
 }
 export type PatternStep = { index: number; span: number; slots: number };
@@ -2150,7 +2157,7 @@ export function sanitizeProject(value: unknown): Project {
         pat.swing = num(item.swing, 0, 1, p.swing);
         pat.swingResolution = item.swingResolution === 8 ? 8 : 16;
         pat.length = Math.round(num(item.length, 1, MAX_STEPS, 16));
-        pat.division = [8, 16, 32].includes(Number(item.division))
+        pat.division = isStepDivision(item.division)
           ? Number(item.division)
           : 16;
         if (
@@ -2177,13 +2184,13 @@ export function sanitizeProject(value: unknown): Project {
         }
         if (isRecord(item.pianoBackup)) {
           const saved = item.pianoBackup;
-          const savedDivision = [8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division;
+          const savedDivision = isStepDivision(saved.division) ? Number(saved.division) : pat.division;
           pat.pianoBackup = {
             swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
             swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
             notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
             length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
-            division: [8, 16, 32].includes(Number(saved.division)) ? Number(saved.division) : pat.division,
+            division: savedDivision,
             direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,
           };
         }
