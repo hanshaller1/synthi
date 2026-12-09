@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { CSSProperties } from "react";
 import {
   Flame,
   Power,
@@ -136,7 +135,14 @@ export default function MasterFX({
       aria-label={label}
       aria-pressed={!!p[key]}
       title={`${label}: ${p[key] ? "ON" : "BYPASS"}`}
-      onClick={() => change({ [key]: !p[key] })}
+      onClick={() => {
+        // The resonator's first switch-on stores its start state, so a later
+        // plugin version with other defaults keeps this project's sound.
+        const first = resonatorControls?.parameters[0];
+        if (key === "resonatorEnabled" && !p.resonatorEnabled && p.resonator?.state === undefined && first)
+          onChange({ ...p, resonatorEnabled: true, resonator: { version: resonator!.manifest.version, state: resonatorControls!.write(undefined, first.key, first.default) } });
+        else change({ [key]: !p[key] });
+      }}
     >
       <Power size={14} aria-hidden="true" />
       <span>{p[key] ? "ON" : "BYPASS"}</span>
@@ -398,18 +404,14 @@ export default function MasterFX({
               {knob("compressorMix", "Mix", 0, 1)}
               {knob("width", "Stereo width", 0, 2)}
             </div>
-            <section className="master-mono-bass">
-              <div className="master-section-title">
+            {/* One row, so the stereo display keeps its room. */}
+            <section className="master-mono-bass"
+              title="Mono-Bass legt alles unter der Trennfrequenz in die Mitte, auch den Bass aus Echo und Hall. Eigener Schalter, wirkt nach den Sends.">
+              <div className="master-mono-bass-title">
                 <h3>Mono-Bass</h3>
                 {toggle("monoBassEnabled", "Mono-Bass")}
               </div>
-              <p className="master-description">
-                Legt alles unter der Trennfrequenz in die Mitte, auch den Bass
-                aus Echo und Hall. Eigener Schalter, wirkt nach den Sends.
-              </p>
-              <div className="master-knobs" style={{ "--knobs": 1 } as CSSProperties}>
-                {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
-              </div>
+              {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
             </section>
             <MasterScope title="Stereobild · Gain Reduction" note="Korrelation −1 … +1">
               <StereoDynamics taps={taps} />

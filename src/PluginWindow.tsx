@@ -45,11 +45,6 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     });
   };
   const larger = () => setSize(size.width < fit().width ? fit() : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) });
-  useEffect(() => {
-    const close = (e: KeyboardEvent) => { if (e.key === "Escape" && document.activeElement !== frame.current) onClose(); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
   return (
     <div className="plugin-window" role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
       <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={() => (drag.current = null)} onDoubleClick={larger}
@@ -89,27 +84,42 @@ export function createPluginHost(binding: PluginHostBinding) {
   const monitorListeners = new Set<(monitor: PluginMonitor | undefined) => void>();
   let own: unknown;
   let editing = false;
+  /** The window is gone: no more writes, and every monitor subscription ends
+   * (the instance must not keep calling into a removed frame). */
+  let closed = false;
+  const subscriptions = new Set<() => void>();
+  const watched = (monitor: PluginMonitor | undefined): PluginMonitor | undefined => monitor && {
+    subscribe(listener) {
+      if (closed) return () => {};
+      const stop = monitor.subscribe(listener);
+      const end = () => { if (subscriptions.delete(end)) stop(); };
+      subscriptions.add(end);
+      return end;
+    },
+    analysers: monitor.analysers && (() => monitor.analysers?.()),
+  };
   const controls = binding.plugin.module.stateControls;
   const values = (state: unknown) => controls?.read(state) ?? {};
   const host: PhasePluginHost = {
     apiVersion: binding.plugin.manifest.apiVersion,
     manifest: binding.plugin.manifest,
     get: (key) => values(binding.state())[key] ?? NaN,
-    set: (key, value) => { if (controls) host.setState(controls.write(binding.state(), key, value)); },
+    set: (key, value) => { if (controls && !closed) host.setState(controls.write(binding.state(), key, value)); },
     subscribe: (listener) => { valueListeners.add(listener); return () => valueListeners.delete(listener); },
     getState: () => copy(binding.state()),
     setState: (state) => {
+      if (closed) return;
       own = copy(state);
       binding.store(own);
     },
     subscribeState: (listener) => { stateListeners.add(listener); return () => stateListeners.delete(listener); },
-    beginEdit: () => { if (!editing) binding.checkpoint(); editing = true; },
+    beginEdit: () => { if (!editing && !closed) binding.checkpoint(); editing = true; },
     endEdit: () => { editing = false; },
     tempo: () => binding.tempo(),
     subscribeTempo: (listener) => { tempoListeners.add(listener); return () => tempoListeners.delete(listener); },
-    monitor: () => binding.monitor(),
+    monitor: () => (closed ? undefined : watched(binding.monitor())),
     subscribeMonitor: (listener) => { monitorListeners.add(listener); return () => monitorListeners.delete(listener); },
-    command: (name, data) => binding.command(name, copy(data)),
+    command: (name, data) => { if (!closed) binding.command(name, copy(data)); },
     close: () => binding.close(),
   };
   let lastValues = values(binding.state());
@@ -125,7 +135,20 @@ export function createPluginHost(binding: PluginHostBinding) {
       for (const listener of stateListeners) listener(copy(state));
     },
     tempoChanged(bpm: number) { for (const listener of tempoListeners) listener(bpm); },
-    monitorChanged() { const monitor = binding.monitor(); for (const listener of monitorListeners) listener(monitor); },
+    monitorChanged() {
+      if (closed) return;
+      // A new or released instance: subscriptions to the old one end here.
+      for (const end of [...subscriptions]) end();
+      const monitor = watched(binding.monitor());
+      for (const listener of monitorListeners) listener(monitor);
+    },
+    /** The window is shown (again: React's StrictMode remounts once). */
+    open() { closed = false; },
+    /** The window closed. */
+    dispose() {
+      closed = true;
+      for (const end of [...subscriptions]) end();
+    },
   };
 }
 
@@ -158,8 +181,10 @@ export function MasterResonatorWindow({ plugin, state, tempo, readState, store, 
   useEffect(() => bridge.external(state), [bridge, state]);
   useEffect(() => bridge.tempoChanged(tempo), [bridge, tempo]);
   useEffect(() => {
+    bridge.open();
     bridge.monitorChanged();
-    return subscribePluginInstances(() => bridge.monitorChanged());
+    const stop = subscribePluginInstances(() => bridge.monitorChanged());
+    return () => { stop(); bridge.dispose(); };
   }, [bridge]);
   return <PluginWindow plugin={plugin} host={bridge.host} onClose={onClose} />;
 }
