@@ -1,6 +1,6 @@
 # Auftrag: Effekt-Webapp als PHASE-Plugin nutzbar machen
 
-Du arbeitest für den Nutzer an einer seiner Effekt-Webapps (z. B. Verb Night, da_filta, testaudio-app). Ziel: Die App bleibt eine eigenständige Webapp und erzeugt **zusätzlich** ein Effekt-Plugin für PHASE, eine Groovebox im Browser (React/TypeScript, Web Audio, AudioWorklets). PHASE lädt das Plugin zur Laufzeit aus einem Ordner, den der Nutzer wählt. Der Code der App wird nicht in PHASE übernommen.
+Du arbeitest für den Nutzer an einer seiner Effekt-Webapps. Ziel: Die App bleibt eine eigenständige Webapp und erzeugt **zusätzlich** ein Effekt-Plugin für PHASE, eine Groovebox im Browser (React/TypeScript, Web Audio, AudioWorklets). PHASE lädt das Plugin zur Laufzeit aus einem Ordner, den der Nutzer wählt. Der Code der App wird nicht in PHASE übernommen.
 
 Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den verbindlichen Vertrag (Plugin-API v1 mit den Erweiterungen 1.1 und 1.2), die nötigen Arbeitsschritte und die Prüfungen. Zwei Apps sind bereits umgebaut und dienen dir als Vorlage, falls du Zugriff auf die Repositories hast:
 
