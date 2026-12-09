@@ -222,7 +222,7 @@ export function fxValues(patch: Patch, id: string) {
     ]),
   );
 }
-/** The track's sends into the mix's delay and reverb (Master FX · Space):
+/** The track's sends into Send 1 and Send 2 of the mix (Master FX · Sends):
  * bus parameters, modulated by the track's FX modulator like the effects. */
 export const SEND_PARAMETERS=["send1","send2"] as const satisfies readonly Param[];
 /** Canonical common parameters are discovered from the controls, never maintained twice. */

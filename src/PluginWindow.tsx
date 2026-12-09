@@ -64,6 +64,10 @@ export type PluginHostBinding = {
   state(): unknown;
   /** Stores a state (the host passes its own copy). */
   store(state: unknown): void;
+  /** The stored values of the manifest parameters, and how to store them
+   * (a send's plugin; the resonator has none). */
+  values?(): Record<string, number> | undefined;
+  storeValues?(values: Record<string, number>): void;
   checkpoint(): void;
   tempo(): number;
   monitor(): PluginMonitor | undefined;
@@ -99,12 +103,25 @@ export function createPluginHost(binding: PluginHostBinding) {
     analysers: monitor.analysers && (() => monitor.analysers?.()),
   };
   const controls = binding.plugin.module.stateControls;
-  const values = (state: unknown) => controls?.read(state) ?? {};
+  const manifestParameters = new Map(binding.plugin.manifest.parameters.map((c) => [c.key, c]));
+  // Standard controls: the manifest parameters, then those of the state.
+  const values = (state: unknown, stored = binding.values?.()): Record<string, number> => ({
+    ...controls?.read(state),
+    ...Object.fromEntries(binding.plugin.manifest.parameters.map((c) => [c.key, stored?.[c.key] ?? c.default])),
+  });
   const host: PhasePluginHost = {
     apiVersion: binding.plugin.manifest.apiVersion,
     manifest: binding.plugin.manifest,
     get: (key) => values(binding.state())[key] ?? NaN,
-    set: (key, value) => { if (controls && !closed) host.setState(controls.write(binding.state(), key, value)); },
+    set: (key, value) => {
+      if (closed || !Number.isFinite(value)) return;
+      const parameter = manifestParameters.get(key);
+      if (parameter && binding.storeValues) {
+        const next = { ...binding.values?.(), [key]: Math.min(parameter.max, Math.max(parameter.min, value)) };
+        lastValues = values(binding.state(), next);
+        binding.storeValues(next);
+      } else if (controls && !parameter) host.setState(controls.write(binding.state(), key, value));
+    },
     subscribe: (listener) => { valueListeners.add(listener); return () => valueListeners.delete(listener); },
     getState: () => copy(binding.state()),
     setState: (state) => {
@@ -125,9 +142,10 @@ export function createPluginHost(binding: PluginHostBinding) {
   let lastValues = values(binding.state());
   return {
     host,
-    /** The stored state changed; tells the interface unless it wrote it. */
-    external(state: unknown) {
-      const next = values(state);
+    /** The stored state or values changed; tells the interface unless it
+     * wrote them. */
+    external(state: unknown, stored?: Record<string, number>) {
+      const next = values(state, stored);
       for (const [key, value] of Object.entries(next)) if (lastValues[key] !== value) for (const listener of valueListeners) listener(key, value);
       lastValues = next;
       if (state === own) return;
@@ -152,33 +170,39 @@ export function createPluginHost(binding: PluginHostBinding) {
   };
 }
 
-/** The window of the master's resonator slot, kept by the App so it stays
- * open across the workspaces. */
-export function MasterResonatorWindow({ plugin, state, tempo, readState, store, checkpoint, slot, onClose }: {
+/** The window of a master plugin (resonator slot, Send 1/2), kept by the
+ * App so it stays open across the workspaces. */
+export function MasterPluginWindow({ plugin, state, values, tempo, readState, store, readValues, storeValues, checkpoint, slot, onClose }: {
   plugin: LoadedPlugin;
-  /** The stored state as rendered now (for external changes). */
+  /** The stored state and manifest values as rendered now (for external
+   * changes). */
   state: unknown;
+  values?: Record<string, number>;
+  readValues?: () => Record<string, number> | undefined;
+  storeValues?: (values: Record<string, number>) => void;
   tempo: number;
   readState: () => unknown;
   store: (state: unknown) => void;
   checkpoint: () => void;
-  /** The engine's resonator slot while audio runs. */
+  /** The engine's playing plugin (slot or send) while audio runs. */
   slot: () => { monitor(): PluginMonitor | undefined; command(name: string, data?: unknown): void } | undefined;
   onClose: () => void;
 }) {
-  const latest = useRef({ readState, store, checkpoint, slot, onClose, tempo });
-  latest.current = { readState, store, checkpoint, slot, onClose, tempo };
+  const latest = useRef({ readState, store, readValues, storeValues, checkpoint, slot, onClose, tempo });
+  latest.current = { readState, store, readValues, storeValues, checkpoint, slot, onClose, tempo };
   const [bridge] = useState(() => createPluginHost({
     plugin,
     state: () => latest.current.readState(),
     store: (s) => latest.current.store(s),
+    values: () => latest.current.readValues?.(),
+    storeValues: (v) => latest.current.storeValues?.(v),
     checkpoint: () => latest.current.checkpoint(),
     tempo: () => latest.current.tempo,
     monitor: () => latest.current.slot()?.monitor(),
     command: (name, data) => latest.current.slot()?.command(name, data),
     close: () => latest.current.onClose(),
   }));
-  useEffect(() => bridge.external(state), [bridge, state]);
+  useEffect(() => bridge.external(state, values), [bridge, state, values]);
   useEffect(() => bridge.tempoChanged(tempo), [bridge, tempo]);
   useEffect(() => {
     bridge.open();

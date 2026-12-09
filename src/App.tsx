@@ -112,7 +112,7 @@ import {
   sanitizePatch,
   sanitizeProject,
 } from "./model";
-import type { EditorMode, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
+import type { EditorMode, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
@@ -120,7 +120,8 @@ import { PluginSettings } from "./PluginSettings";
 import { migrateSendId } from "./model";
 import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
-import { MasterResonatorWindow } from "./PluginWindow";
+import type { MasterPluginTarget } from "./master-audio";
+import { MasterPluginWindow } from "./PluginWindow";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterMeta } from "./plugin-parameters";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
@@ -190,8 +191,9 @@ export default function App() {
   // panels).
   const pluginHost = usePluginHost();
   useEffect(() => { void startPluginHost(); }, []);
-  /** The window of the master's resonator plugin (PLG-02/PLG-08). */
-  const [resonatorOpen, setResonatorOpen] = useState(false);
+  /** The open plugin window of the master: the resonator slot or a send
+   * (PLG-02/PLG-07/PLG-08). */
+  const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget>();
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
   useEffect(() => {
@@ -336,10 +338,19 @@ export default function App() {
     },
     [],
   );
-  /** Stores the master resonator plugin's state (window and slot knobs). */
-  const storeResonator = useCallback((state: unknown) => {
-    const version = pluginVersion(MASTER_RESONATOR_ID);
-    updateProject((p) => ({ ...p, masterFx: { ...p.masterFx, resonator: { version: version ?? p.masterFx.resonator?.version ?? "", state } } }));
+  /** Stores the state of a master plugin, the resonator's or a send's
+   * (window and panel knobs). */
+  const storeMasterPlugin = useCallback((target: MasterPluginTarget, state: unknown) => {
+    updateProject((p) => {
+      if (target === "resonator") {
+        const version = pluginVersion(MASTER_RESONATOR_ID);
+        return { ...p, masterFx: { ...p.masterFx, resonator: { version: version ?? p.masterFx.resonator?.version ?? "", state } } };
+      }
+      const plugin = p.masterFx.sends[target].plugin;
+      if (!plugin) return p;
+      const sends = p.masterFx.sends.map((send, i) => i === target ? { ...send, plugin: { ...plugin, version: pluginVersion(plugin.id) ?? plugin.version, state } } : send) as MasterFx["sends"];
+      return { ...p, masterFx: { ...p.masterFx, sends } };
+    });
   }, [updateProject]);
   const changePatch = useCallback(
     (partial: Partial<Patch>, which = trackRef.current) => {
@@ -1602,6 +1613,13 @@ export default function App() {
     });
   }, [audioReady]);
 
+  // The plugin window follows its plugin: another plugin in the send gets
+  // its own window (key); a send without one (or no window) closes it.
+  const masterWindowId = pluginWindow === undefined ? undefined
+    : pluginWindow === "resonator" ? MASTER_RESONATOR_ID : project.masterFx.sends[pluginWindow].plugin?.id;
+  const masterWindowPlugin = masterWindowId ? pluginHost.plugins[masterWindowId] : undefined;
+  const windowGone = pluginWindow !== undefined && !masterWindowPlugin?.module.ui;
+  useEffect(() => { if (windowGone) setPluginWindow(undefined); }, [windowGone]);
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
@@ -2056,8 +2074,8 @@ export default function App() {
               onChange={(masterFx) =>
                 updateProject((p) => ({ ...p, masterFx }))
               }
-              onResonatorState={storeResonator}
-              onOpenResonator={() => setResonatorOpen(true)}
+              onPluginState={storeMasterPlugin}
+              onOpenPlugin={setPluginWindow}
             />
           )}
           {view === "sequencer" && (
@@ -2810,18 +2828,31 @@ export default function App() {
       )}
 
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
-      {resonatorOpen && pluginHost.plugins[MASTER_RESONATOR_ID]?.module.ui && (
-        <MasterResonatorWindow
-          plugin={pluginHost.plugins[MASTER_RESONATOR_ID]}
-          state={project.masterFx.resonator?.state}
-          tempo={project.tempo}
-          readState={() => projectRef.current.masterFx.resonator?.state}
-          store={storeResonator}
-          checkpoint={checkpoint}
-          slot={() => (audioReady ? engineRef.current?.masterResonator : undefined)}
-          onClose={() => setResonatorOpen(false)}
-        />
-      )}
+      {masterWindowPlugin && pluginWindow !== undefined && (() => {
+        const target = pluginWindow;
+        const stateOf = (p: Project) => target === "resonator" ? p.masterFx.resonator?.state : p.masterFx.sends[target].plugin?.state;
+        return (
+          <MasterPluginWindow
+            key={`${target}:${masterWindowPlugin.manifest.id}:${masterWindowPlugin.serial}`}
+            plugin={masterWindowPlugin}
+            state={stateOf(project)}
+            values={target === "resonator" ? undefined : project.masterFx.sends[target].plugin?.values}
+            tempo={project.tempo}
+            readState={() => stateOf(projectRef.current)}
+            store={(state) => storeMasterPlugin(target, state)}
+            readValues={target === "resonator" ? undefined : () => projectRef.current.masterFx.sends[target].plugin?.values}
+            storeValues={target === "resonator" ? undefined : (values) => updateProject((p) => {
+              const plugin = p.masterFx.sends[target].plugin;
+              if (!plugin) return p;
+              const sends = p.masterFx.sends.map((send, i) => i === target ? { ...send, plugin: { ...plugin, values } } : send) as MasterFx["sends"];
+              return { ...p, masterFx: { ...p.masterFx, sends } };
+            })}
+            checkpoint={checkpoint}
+            slot={() => (audioReady ? engineRef.current?.masterPlugin(target) : undefined)}
+            onClose={() => setPluginWindow(undefined)}
+          />
+        );
+      })()}
       {modal === "help" && (
         <Modal
           title="A few keys to get going."

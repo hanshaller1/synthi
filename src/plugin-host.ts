@@ -27,7 +27,8 @@ export type LoadedPlugin = {
   processor: string;
   file: string;
 };
-export type PluginAssignment = PluginTrackUse | "";
+/** Where a plugin is offered: a Track FX type or the master's sends. */
+export type PluginAssignment = PluginTrackUse | "send" | "";
 export type PluginHostState = {
   /** The browser offers the File System Access API (Chrome/Edge desktop). */
   supported: boolean;
@@ -50,7 +51,7 @@ type DirectoryHandle = FileSystemDirectoryHandle & {
 type PickerWindow = Window & { showDirectoryPicker?: (options?: { id?: string; mode?: "read" }) => Promise<DirectoryHandle> };
 
 const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments";
-const TRACK_USES = PLUGIN_USES.filter((use): use is PluginTrackUse => use !== "send" && use !== "master");
+const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginTrackUse | "send" => use !== "master");
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
 
 let state: PluginHostState = { supported, permission: "none", loading: false, files: [], plugins: {}, assignments: {} };
@@ -69,8 +70,9 @@ export function subscribePlugins(listener: () => void) {
 }
 export const usePluginHost = () => useSyncExternalStore(subscribePlugins, pluginHostState);
 export const loadedPlugin = (id: string): LoadedPlugin | undefined => state.plugins[id];
-/** Loaded plugins offered in the mode menu of a Track FX type. */
-export const pluginsFor = (slot: PluginTrackUse) =>
+/** Loaded plugins offered in the mode menu of a Track FX type, or for the
+ * master's sends. */
+export const pluginsFor = (slot: PluginTrackUse | "send") =>
   Object.values(state.plugins).filter((plugin) => state.assignments[plugin.manifest.id] === slot);
 
 let started: Promise<void> | undefined;
@@ -81,7 +83,7 @@ export function startPluginHost() {
     try {
       const [stored, assignments] = await Promise.all([readStored<DirectoryHandle>(FOLDER_KEY), readStored<Record<string, PluginAssignment>>(ASSIGNMENTS_KEY)]);
       if (assignments && typeof assignments === "object")
-        update({ assignments: Object.fromEntries(Object.entries(assignments).filter(([, use]) => use === "" || (TRACK_USES as readonly string[]).includes(use))) });
+        update({ assignments: Object.fromEntries(Object.entries(assignments).filter(([, use]) => use === "" || (OFFERED_USES as readonly string[]).includes(use))) });
       if (!stored || !supported) return;
       handle = stored;
       const permission = await stored.queryPermission?.({ mode: "read" }) ?? "prompt";
@@ -168,7 +170,7 @@ export async function reloadPlugins() {
     registerPluginParameters(manifest);
     // The resonator has its fixed slot in the master, not in Track FX.
     if (manifest.id === MASTER_RESONATOR_ID) continue;
-    if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.find((use): use is PluginTrackUse => (TRACK_USES as readonly PluginUse[]).includes(use)) ?? "";
+    if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.find((use): use is PluginTrackUse | "send" => (OFFERED_USES as readonly PluginUse[]).includes(use)) ?? "";
   }
   update({ loading: false, files, plugins, assignments });
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});

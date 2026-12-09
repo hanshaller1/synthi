@@ -10,6 +10,7 @@ const TYPES: { value: PluginAssignment; label: string }[] = [
   { value: "modulationMode", label: "Track FX · Modulation" },
   { value: "delayMode", label: "Track FX · Delay" },
   { value: "reverbMode", label: "Track FX · Reverb" },
+  { value: "send", label: "Master · Send 1 / 2" },
 ];
 const STATES: Record<PluginFileStatus["state"], string> = {
   loaded: "geladen",

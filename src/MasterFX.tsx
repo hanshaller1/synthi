@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   Flame,
   Power,
@@ -8,13 +7,14 @@ import {
   Gauge,
   ExternalLink,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
 import { MasterHelp } from "./HelpDialog";
-import { FX_OPTIONS, HEAT_MODES, makeMasterFx, spacePatch, trackTitle } from "./model";
-import type { MasterFx, Track } from "./model";
+import { FX_OPTIONS, HEAT_MODES, makeMasterFx, sendSlotOf, trackTitle } from "./model";
+import type { MasterFx, MasterSend, Track } from "./model";
 import { EQ_FREQUENCIES, heatTransfer } from "./master-audio";
-import type { SpaceSlot } from "./master-audio";
-import { fxValues } from "./fx-spec";
+import type { MasterPluginTarget } from "./master-audio";
+import { FX_CONTROLS } from "./fx-spec";
 import type { FxControl } from "./fx-spec";
 import { fxControlFormat, visibleFxControls } from "./fx-format";
 import { EffectVisual } from "./FxRack";
@@ -22,71 +22,181 @@ import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
-import { usePluginHost } from "./plugin-host";
+import type { PluginParameter } from "./plugin-api";
+import { pluginsFor, usePluginHost } from "./plugin-host";
+import type { LoadedPlugin } from "./plugin-host";
 import { formatFx } from "./fx-format";
 
-const SPACE_TITLES: Record<SpaceSlot, string> = { delayMode: "Delay", reverbMode: "Reverb" };
-const SPACE_SWITCHES = { delayMode: "delayEnabled", reverbMode: "reverbEnabled" } as const;
-/** The controls of a send effect of the mix: those of a track's delay or
- * reverb slot (FX_CONTROLS) for its variant, with Mix as the return level.
- * Params (time, feedback, decay …) are fields of MasterFx with the patch's
- * names, the other controls are in `spaceSettings`. */
-function SpaceControls({ p, slot, tempo, change }: {
-  p: MasterFx;
-  slot: SpaceSlot;
-  tempo: number;
-  change: (v: Partial<MasterFx>) => void;
+/** The built-in variants a send offers, by Track FX type. */
+const SEND_GROUPS = [
+  ["delayMode", "Delay"],
+  ["reverbMode", "Reverb"],
+  ["modulationMode", "Modulation"],
+  ["saturationMode", "Saturation"],
+] as const;
+const PLUGIN_CHOICE = "plugin:";
+
+/** A row of controls: choices (menus, Off/On buttons) and knobs. */
+function ControlSet({ name, controls, values, set, format, label = (c) => c.label, disabled, extra }: {
+  name: string;
+  controls: readonly (FxControl | PluginParameter)[];
+  values: Record<string, number>;
+  set: (c: FxControl | PluginParameter, v: number) => void;
+  format: (c: FxControl | PluginParameter) => (v: number) => string;
+  label?: (c: FxControl | PluginParameter) => string;
+  disabled?: (c: FxControl | PluginParameter, value: number) => string | undefined;
+  extra?: ReactNode;
 }) {
-  const mode = p[slot], values = fxValues(spacePatch(p), mode);
-  const controls = visibleFxControls(mode, values);
-  const defaults = makeMasterFx();
-  const set = (c: FxControl, v: number) => change(c.param
-    ? { [c.param]: v } as Partial<MasterFx>
-    : { spaceSettings: { ...p.spaceSettings, [mode]: { ...p.spaceSettings[mode], [c.key]: v } } });
-  const label = (c: FxControl) => c.key === "mix" ? "Return" : c.label;
+  const value = (c: FxControl | PluginParameter) => values[c.key] ?? c.default;
   const choices = controls.filter((c) => c.options || c.button), knobs = controls.filter((c) => !c.options && !c.button);
   return <>
-    <EffectVisual mode={mode} values={{ ...values, __tempo: tempo }} />
     {choices.length > 0 && <div className="fx-options">{choices.map((c) => c.button ? (
       <div className="fx-choice fx-toggle" key={c.key}>
         <span>{c.label}</span>
-        <button type="button" className={`small-button ${values[c.key] >= 0.5 ? "on" : ""}`} aria-pressed={values[c.key] >= 0.5}
-          aria-label={`${SPACE_TITLES[slot]} ${c.label}`} onClick={() => set(c, values[c.key] >= 0.5 ? 0 : 1)}>
-          <Power size={11} aria-hidden="true" /> {values[c.key] >= 0.5 ? "ON" : "OFF"}
+        <button type="button" className={`small-button ${value(c) >= 0.5 ? "on" : ""}`} aria-pressed={value(c) >= 0.5}
+          aria-label={`${name} ${c.label}`} onClick={() => set(c, value(c) >= 0.5 ? 0 : 1)}>
+          <Power size={11} aria-hidden="true" /> {value(c) >= 0.5 ? "ON" : "OFF"}
         </button>
       </div>
     ) : (
       <label className="fx-choice" key={c.key}>
         <span>{c.label}</span>
-        <Select label={`${SPACE_TITLES[slot]} ${c.label}`} value={values[c.key]} onChange={(v) => set(c, +v)}>
+        <Select label={`${name} ${c.label}`} value={value(c)} onChange={(v) => set(c, +v)}>
           {c.options!.map((o) => {
-            const unsupported = slot === "delayMode" && ["division", "rightDivision"].includes(c.key)
-              && !delayDivisionSupported(mode, values, tempo, c.key, o.value);
-            return <option key={o.value} value={o.value} disabled={unsupported}>
-              {o.label}{unsupported ? ` · Limit ${FX_DELAY_LIMIT_SECONDS}s` : ""}
-            </option>;
+            const limit = disabled?.(c, o.value);
+            return <option key={o.value} value={o.value} disabled={!!limit}>{o.label}{limit ?? ""}</option>;
           })}
         </Select>
       </label>
     ))}</div>}
-    <div className="master-knobs master-knobs-four">
+    {(knobs.length > 0 || extra) && <div className="master-knobs master-knobs-four">
       {knobs.map((c) => (
         <Knob
           modulation={false}
           key={c.key}
           label={label(c)}
-          value={values[c.key]}
+          value={value(c)}
           min={c.min}
           max={c.max}
           log={c.log}
           step={c.step}
-          defaultValue={c.param ? defaults[c.param as keyof MasterFx] as number : c.default}
-          format={fxControlFormat(mode, c)}
+          defaultValue={c.default}
+          format={format(c)}
           onChange={(v) => set(c, v)}
         />
       ))}
-    </div>
+      {extra}
+    </div>}
   </>;
+}
+
+/** One send effect of the mix (PLG-07): a built-in variant of any Track FX
+ * type, or an effect plugin released for sends. The variant's Mix (or the
+ * plugin's Return) is the return level. */
+function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra }: {
+  index: 0 | 1;
+  p: MasterFx;
+  tempo: number;
+  change: (v: Partial<MasterFx>) => void;
+  onPluginState: (target: MasterPluginTarget, state: unknown) => void;
+  onOpenPlugin: (target: MasterPluginTarget) => void;
+  extra?: ReactNode;
+}) {
+  const host = usePluginHost();
+  const send = p.sends[index], name = `Send ${index + 1}`;
+  const setSend = (next: Partial<MasterSend>) => change({ sends: p.sends.map((s, i) => i === index ? { ...s, ...next } : s) as MasterFx["sends"] });
+  const plugin = send.plugin ? host.plugins[send.plugin.id] : undefined;
+  const offered = pluginsFor("send");
+  const choosePlugin = (chosen: LoadedPlugin) => {
+    const first = chosen.module.stateControls?.parameters[0];
+    setSend({ plugin: {
+      id: chosen.manifest.id,
+      version: chosen.manifest.version,
+      // The defaults of this version stay with the project.
+      values: Object.fromEntries(chosen.manifest.parameters.map((c) => [c.key, c.default])),
+      ...(first ? { state: chosen.module.stateControls!.write(undefined, first.key, first.default) } : {}),
+    } });
+  };
+  const choice = send.plugin ? PLUGIN_CHOICE + send.plugin.id : send.mode;
+  const select = (v: string) => {
+    if (!v.startsWith(PLUGIN_CHOICE)) return setSend({ mode: v, plugin: undefined });
+    const chosen = host.plugins[v.slice(PLUGIN_CHOICE.length)];
+    if (chosen && chosen.manifest.id !== send.plugin?.id) choosePlugin(chosen);
+  };
+  let body: ReactNode;
+  if (send.plugin) {
+    const stored = send.plugin;
+    const stateControls = plugin?.module.stateControls;
+    const stateValues = stateControls?.read(stored.state) ?? {};
+    body = plugin ? <>
+      <p className="master-description">{plugin.manifest.name} {plugin.manifest.version}{plugin.manifest.description ? ` · ${plugin.manifest.description}` : ""}</p>
+      <ControlSet name={name} controls={plugin.manifest.parameters} values={stored.values} format={formatFx}
+        set={(c, v) => setSend({ plugin: { ...stored, version: plugin.manifest.version, values: { ...stored.values, [c.key]: v } } })} />
+      <ControlSet name={name} controls={stateControls?.parameters ?? []} values={stateValues} format={formatFx}
+        set={(c, v) => onPluginState(index, stateControls!.write(stored.state, c.key, v))}
+        extra={<>
+          <Knob modulation={false} label="Return" value={send.pluginReturn} min={0} max={1} defaultValue={1} format={percent}
+            onChange={(v) => setSend({ pluginReturn: v })} />
+          {extra}
+        </>} />
+    </> : (
+      <p className="master-description master-missing" role="status">
+        Plugin „{stored.id}“ {stored.version} fehlt im Plugin-Ordner (Studio-Einstellungen). Bis dahin bleibt {name} stumm; seine Einstellungen bleiben erhalten.
+      </p>
+    );
+  } else {
+    const mode = send.mode, values = { ...Object.fromEntries(FX_CONTROLS[mode].map((c) => [c.key, c.default])), ...send.settings[mode] };
+    const delay = sendSlotOf(mode) === "delayMode";
+    body = <>
+      <EffectVisual mode={mode} values={{ ...values, __tempo: tempo }} />
+      <ControlSet name={name} controls={visibleFxControls(mode, values)} values={values}
+        format={(c) => fxControlFormat(mode, c as FxControl)}
+        label={(c) => c.key === "mix" ? "Return" : c.label}
+        disabled={(c, v) => delay && ["division", "rightDivision"].includes(c.key) && !delayDivisionSupported(mode, values, tempo, c.key, v) ? ` · Limit ${FX_DELAY_LIMIT_SECONDS}s` : undefined}
+        set={(c, v) => setSend({ settings: { ...send.settings, [mode]: { ...send.settings[mode], [c.key]: v } } })}
+        extra={extra} />
+    </>;
+  }
+  return (
+    <section className={`space-send ${p.enabled && send.enabled && (!send.plugin || plugin) ? "" : "off"}`} aria-label={name}>
+      <div className="master-section-title">
+        <h3>{name}</h3>
+        <Select label={`${name}: Effekt`} value={choice} onChange={select}>
+          {SEND_GROUPS.map(([slot, title]) => (
+            <optgroup key={slot} label={title}>
+              {FX_OPTIONS[slot].map((o) => <option key={o.id} value={o.id} title={o.description}>{o.label}</option>)}
+            </optgroup>
+          ))}
+          {(offered.length > 0 || send.plugin) && (
+            <optgroup label="Plugins">
+              {offered.map((o) => <option key={o.manifest.id} value={PLUGIN_CHOICE + o.manifest.id} title={o.manifest.description}>{o.manifest.name}</option>)}
+              {send.plugin && !offered.some((o) => o.manifest.id === send.plugin!.id) && (
+                <option value={choice}>{plugin?.manifest.name ?? `${send.plugin.id} (fehlt)`}</option>
+              )}
+            </optgroup>
+          )}
+        </Select>
+        {plugin?.module.ui && (
+          <button type="button" className="small-button master-open" onClick={() => onOpenPlugin(index)}
+            aria-label={`${name}: Oberfläche öffnen`} title={`Eigene Oberfläche von ${plugin.manifest.name} in einem Fenster öffnen`}>
+            <ExternalLink size={11} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          className={`master-toggle ${send.enabled ? "on" : ""}`}
+          aria-label={name}
+          aria-pressed={send.enabled}
+          title={`${name}: ${send.enabled ? "ON" : "BYPASS"}`}
+          onClick={() => setSend({ enabled: !send.enabled })}
+        >
+          <Power size={14} aria-hidden="true" />
+          <span>{send.enabled ? "ON" : "BYPASS"}</span>
+        </button>
+      </div>
+      {body}
+    </section>
+  );
 }
 export default function MasterFX({
   value: p,
@@ -94,15 +204,16 @@ export default function MasterFX({
   engine,
   tracks,
   tempo,
-  onResonatorState,
-  onOpenResonator,
+  onPluginState,
+  onOpenPlugin,
 }: {
   value: MasterFx;
   onChange: (value: MasterFx) => void;
-  /** Stores the resonator plugin's state (its slot knobs write it). */
-  onResonatorState: (state: unknown) => void;
-  /** Opens the resonator plugin's own window. */
-  onOpenResonator: () => void;
+  /** Stores the state of the resonator's or a send's plugin (their knobs
+   * write it). */
+  onPluginState: (target: MasterPluginTarget, state: unknown) => void;
+  /** Opens the plugin's own window. */
+  onOpenPlugin: (target: MasterPluginTarget) => void;
   /** The project tempo, for the synced delay times. */
   tempo: number;
   /** The tracks a sidechain can listen to. */
@@ -115,15 +226,12 @@ export default function MasterFX({
   const resonator = usePluginHost().plugins[MASTER_RESONATOR_ID];
   const resonatorControls = resonator?.module.stateControls;
   const resonatorValues = resonatorControls?.read(p.resonator?.state) ?? {};
-  const [spaceTab, setSpaceTab] = useState<SpaceSlot>("delayMode");
   const change = (v: Partial<MasterFx>) => onChange({ ...p, ...v });
   const toggle = (
     key:
       | "driveEnabled"
       | "eqEnabled"
       | "compressorEnabled"
-      | "delayEnabled"
-      | "reverbEnabled"
       | "monoBassEnabled"
       | "resonatorEnabled"
       | "limiterEnabled",
@@ -351,6 +459,15 @@ export default function MasterFX({
               <Spectrum taps={taps} />
             </MasterScope>
         </section>
+        <section className="module master-module master-space master-sends">
+          <div className="module-title">
+            <h3><Waves size={12} aria-hidden="true" /> Sends</h3>
+            <div className="module-actions"><MasterHelp panel="masterSpace" /></div>
+          </div>
+          <SendPanel index={0} p={p} tempo={tempo} change={change} onPluginState={onPluginState} onOpenPlugin={onOpenPlugin} />
+          <SendPanel index={1} p={p} tempo={tempo} change={change} onPluginState={onPluginState} onOpenPlugin={onOpenPlugin}
+            extra={knob("send1To2", "Send 1 → 2", 0, 1)} />
+        </section>
         <section className="module master-module master-dynamics">
             <div className="module-title">
               <h3><AudioLines size={12} aria-hidden="true" /> Dynamics / Stereo</h3>
@@ -361,7 +478,7 @@ export default function MasterFX({
             </div>
             <div className="master-description-row">
               <p className="master-description">
-                Kompression vor dem Limiter, danach die Stereobreite.
+                Kompression samt Sends, danach die Stereobreite.
               </p>
               <div className="master-sidechain" title="Sidechain: worauf der Kompressor hört (Off: die Summe)">
                 <span aria-hidden="true">SC</span>
@@ -417,31 +534,6 @@ export default function MasterFX({
               <StereoDynamics taps={taps} />
             </MasterScope>
         </section>
-        <section className="module master-module master-space master-sends">
-          <div className="module-title">
-            <h3><Waves size={12} aria-hidden="true" /> Space</h3>
-            <div className="module-actions"><MasterHelp panel="masterSpace" /></div>
-          </div>
-            <div className="space-tabs" role="tablist" aria-label="Send-Effekte der Summe">
-              {(["delayMode", "reverbMode"] as const).map((slot) => (
-                <button key={slot} type="button" role="tab" id={`space-tab-${slot}`} aria-controls="space-panel"
-                  aria-selected={spaceTab === slot} className={`space-tab ${spaceTab === slot ? "active" : ""} ${p[SPACE_SWITCHES[slot]] ? "on" : ""}`}
-                  title={`${SPACE_TITLES[slot]}: ${p[SPACE_SWITCHES[slot]] ? "ON" : "BYPASS"}`} onClick={() => setSpaceTab(slot)}>
-                  <i aria-hidden="true" />{SPACE_TITLES[slot]}
-                </button>
-              ))}
-            </div>
-            <section className={`space-send ${p[SPACE_SWITCHES[spaceTab]] ? "" : "off"}`} id="space-panel" role="tabpanel" aria-labelledby={`space-tab-${spaceTab}`}>
-              <div className="master-section-title">
-                <Select label={`${SPACE_TITLES[spaceTab]}-Variante`} value={p[spaceTab]}
-                  onChange={(v) => change({ [spaceTab]: v } as Partial<MasterFx>)}>
-                  {FX_OPTIONS[spaceTab].map((o) => <option key={o.id} value={o.id} title={o.description}>{o.label}</option>)}
-                </Select>
-                {toggle(SPACE_SWITCHES[spaceTab], SPACE_TITLES[spaceTab])}
-              </div>
-              <SpaceControls p={p} slot={spaceTab} tempo={tempo} change={change} />
-            </section>
-        </section>
         <section className="module master-module master-space master-output">
           <div className="module-title">
             <h3><Gauge size={12} aria-hidden="true" /> Output</h3>
@@ -451,7 +543,7 @@ export default function MasterFX({
               <div className="master-section-title">
                 <h3>Resonator</h3>
                 {resonator?.module.ui && (
-                  <button type="button" className="small-button master-open" onClick={onOpenResonator}
+                  <button type="button" className="small-button master-open" onClick={() => onOpenPlugin("resonator")}
                     title="Eigene Oberfläche des Resonators in einem Fenster öffnen">
                     <ExternalLink size={11} aria-hidden="true" /> Öffnen
                   </button>
@@ -460,7 +552,7 @@ export default function MasterFX({
               </div>
               <p className={`master-description ${resonator ? "" : "master-missing"}`} role={resonator ? undefined : "status"}>
                 {resonator
-                  ? `${resonator.manifest.name} ${resonator.manifest.version} · nach den Sends und Mono-Bass, vor dem Limiter.`
+                  ? `${resonator.manifest.name} ${resonator.manifest.version} · nach Mono-Bass, vor dem Limiter.`
                   : `Erwartet das Plugin „${MASTER_RESONATOR_ID}“ aus dem Plugin-Ordner (Studio-Einstellungen). Bis dahin bleibt der Slot auf Bypass${p.resonator?.state ? "; gespeicherte Einstellungen bleiben erhalten" : ""}.`}
               </p>
               {resonatorControls && (
@@ -476,7 +568,7 @@ export default function MasterFX({
                       max={c.max}
                       log={c.log}
                       format={formatFx(c)}
-                      onChange={(v) => onResonatorState(resonatorControls.write(p.resonator?.state, c.key, v))}
+                      onChange={(v) => onPluginState("resonator", resonatorControls.write(p.resonator?.state, c.key, v))}
                     />
                   ))}
                 </div>
@@ -507,7 +599,7 @@ export default function MasterFX({
         </section>
       </div>
       <footer className="master-chain">
-        DRIVE → EQ → COMPRESSOR → STEREO → + DELAY / REVERB (SENDS) → MONO BASS → RESONATOR → MASTER → LIMITER
+        DRIVE → EQ → + SEND 1 / 2 → COMPRESSOR → STEREO → MONO BASS → RESONATOR → MASTER → LIMITER
       </footer>
     </section>
   );

@@ -18,7 +18,7 @@ import { FILTER_PARAMS, FILTER_KEYS, FILTER_TARGETS, FILTER_DISCRETE } from "./f
 import { FM_PARAMS, FM_KEYS, FM_TARGETS, FM_ALGORITHMS, LEGACY_FM_KEYS, migrateFmPatch, migrateFmLocks } from "./fm-config";
 import type { FmAlgorithm } from "./fm-config";
 import { FX_CONTROLS, FX_SLOT_MODES, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultFxSettings } from "./fx-spec";
-import type { FxSettings } from "./fx-spec";
+import type { FxControl, FxSettings } from "./fx-spec";
 import { sanitizeVoiceBank } from "./voice-model";
 import { addPluginParameterSink, ensurePluginParameter, isPluginParameterId } from "./plugin-parameters";
 import { PLUGIN_ID, PLUGIN_PARAMETER_KEY } from "./plugin-api";
@@ -190,7 +190,7 @@ export const BASE_PARAMS = {
   ampReleaseCurve: [-100, 100, 0],
   // Spreads the notes sounding together across the stereo field.
   panSpread: [0, 1, 0],
-  // Post-fader sends into the mix's delay and reverb (Master FX · Space).
+  // Post-fader sends into Send 1 and Send 2 of the mix (Master FX · Sends).
   send1: [0, 1, 0],
   send2: [0, 1, 0],
   filterAttack: [0.002, 4, 0.006],
@@ -872,24 +872,11 @@ export type MasterFx = {
   /** Dry/wet of the compressor: 1 only compressed, below 1 parallel. */
   compressorMix: number;
   width: number;
-  /** The mix's send effects (Space), fed by the tracks' Delay and Reverb
-   * sends: the same variants and controls as a track's delay and reverb
-   * slot, with the same field names as the patch (see spacePatch). The
-   * variant's Mix is the return level. Non-param controls per variant are
-   * in `spaceSettings`. */
-  delayEnabled: boolean;
-  delayMode: Patch["delayMode"];
-  delay: number;
-  delayTime: number;
-  feedback: number;
-  reverbEnabled: boolean;
-  reverbMode: Patch["reverbMode"];
-  reverb: number;
-  reverbSize: number;
-  reverbLowCut: number;
-  reverbHighCut: number;
-  reverbWidth: number;
-  spaceSettings: FxSettings;
+  /** The mix's send effects (PLG-07): Send 1 and Send 2, fed by the
+   * tracks' Send 1/2 knobs, in parallel; `send1To2` feeds Send 1's return
+   * into Send 2 as well (0 = parallel only). */
+  sends: [MasterSend, MasterSend];
+  send1To2: number;
   /** Below the crossover both channels carry their sum. */
   monoBassEnabled: boolean;
   monoBassFrequency: number;
@@ -905,6 +892,53 @@ export type MasterFx = {
   limiterCeiling: number;
   limiterRelease: number;
 };
+/** One send effect of the mix: a built-in effect variant (any Track FX
+ * variant) or an effect plugin released for sends. */
+export type MasterSend = {
+  enabled: boolean;
+  /** The built-in variant (an FX_SLOT_MODES id); kept while a plugin plays. */
+  mode: string;
+  /** Every control of every variant by key; a variant's Mix is the return
+   * level (the effect itself plays wet only). */
+  settings: FxSettings;
+  /** An effect plugin instead of the variant: id, version, the values of its
+   * manifest parameters and its own state. */
+  plugin?: { id: string; version: string; values: Record<string, number>; state?: unknown };
+  /** Return level while a plugin plays. */
+  pluginReturn: number;
+};
+/** Every built-in variant a send can play. */
+export const SEND_MODES = Object.values(FX_SLOT_MODES).flat() as string[];
+export const sendSlotOf = (mode: string) => (Object.keys(FX_SLOT_MODES) as FxSlot[]).find((slot) => (FX_SLOT_MODES[slot] as readonly string[]).includes(mode)) ?? "delayMode";
+/** All controls of all variants at their defaults, Mix (the return) at 100 %. */
+function sendSettings(): FxSettings {
+  return Object.fromEntries(SEND_MODES.map((mode) => [mode, Object.fromEntries(FX_CONTROLS[mode].map((c) => [c.key, c.key === "mix" ? 1 : c.default]))]));
+}
+/** Master FX · Space before PLG-07: one delay and one reverb. */
+type LegacySpace = {
+  delayEnabled: boolean; delayMode: string; delay: number; delayTime: number; feedback: number;
+  reverbEnabled: boolean; reverbMode: string; reverb: number; reverbSize: number; reverbLowCut: number; reverbHighCut: number; reverbWidth: number;
+  spaceSettings: FxSettings;
+};
+const makeLegacySpace = (): LegacySpace => ({
+  delayEnabled: false, delayMode: "pingpong",
+  // Return levels: the tracks' sends set how much reaches the effects.
+  delay: 1, delayTime: 0.375, feedback: 0.3,
+  reverbEnabled: false, reverbMode: "hall", reverb: 1, reverbSize: 2.5, reverbLowCut: 20, reverbHighCut: 20000, reverbWidth: 1,
+  spaceSettings: defaultFxSettings(),
+});
+/** Send 1 from the former delay, Send 2 from the former reverb: the same
+ * variant and values, so older projects sound as before. */
+function sendsFromLegacy(l: LegacySpace): [MasterSend, MasterSend] {
+  const send = (enabled: boolean, mode: string, slot: "delayMode" | "reverbMode"): MasterSend => {
+    const settings = sendSettings();
+    for (const variant of FX_SLOT_MODES[slot])
+      for (const c of FX_CONTROLS[variant])
+        settings[variant][c.key] = c.param ? (l as unknown as Record<string, number>)[c.param] ?? settings[variant][c.key] : l.spaceSettings[variant]?.[c.key] ?? settings[variant][c.key];
+    return { enabled, mode, settings, pluginReturn: 1 };
+  };
+  return [send(l.delayEnabled, l.delayMode, "delayMode"), send(l.reverbEnabled, l.reverbMode, "reverbMode")];
+}
 export const makeMasterFx = (): MasterFx => ({
   enabled: true,
   driveEnabled: false,
@@ -930,20 +964,8 @@ export const makeMasterFx = (): MasterFx => ({
   sidechainFilter: 0,
   compressorMix: 1,
   width: 1,
-  delayEnabled: false,
-  delayMode: "pingpong",
-  // Return levels: the tracks' sends set how much reaches the effects.
-  delay: 1,
-  delayTime: 0.375,
-  feedback: 0.3,
-  reverbEnabled: false,
-  reverbMode: "hall",
-  reverb: 1,
-  reverbSize: 2.5,
-  reverbLowCut: 20,
-  reverbHighCut: 20000,
-  reverbWidth: 1,
-  spaceSettings: spaceFxSettings(),
+  sends: sendsFromLegacy(makeLegacySpace()),
+  send1To2: 0,
   monoBassEnabled: false,
   monoBassFrequency: 120,
   limiterEnabled: true,
@@ -952,25 +974,62 @@ export const makeMasterFx = (): MasterFx => ({
   limiterCeiling: -1,
   limiterRelease: 0.12,
 });
-/** Default settings of the delay and reverb variants, for the Space sends. */
-function spaceFxSettings(): FxSettings {
-  const all = defaultFxSettings();
-  return Object.fromEntries([...FX_SLOT_MODES.delayMode, ...FX_SLOT_MODES.reverbMode].map((mode) => [mode, all[mode]]));
-}
-let spaceBase: Patch | undefined;
-/** The mix's send effects as a patch of the track effects, which their
- * controls (fxValues) and the export's tail read. Bypassing all Master FX
- * switches them off as well. */
-export function spacePatch(m: MasterFx): Patch {
-  spaceBase ??= makePatch();
-  return {
-    ...spaceBase,
-    fxEnabled: { saturationMode: false, modulationMode: false, delayMode: m.enabled && m.delayEnabled, reverbMode: m.enabled && m.reverbEnabled },
-    delayMode: m.delayMode, reverbMode: m.reverbMode,
-    delay: m.delay, delayTime: m.delayTime, feedback: m.feedback,
-    reverb: m.reverb, reverbSize: m.reverbSize, reverbLowCut: m.reverbLowCut, reverbHighCut: m.reverbHighCut, reverbWidth: m.reverbWidth,
-    fxSettings: m.spaceSettings, mods: [],
+let sendBase: Patch | undefined;
+/** A send of a loaded project: variant and values checked, a plugin by its
+ * id (values only finite; its state as it is, the plugin checks it). */
+function sanitizeSend(raw: unknown, fallback: MasterSend, snap: (c: FxControl, v: number) => number): MasterSend {
+  if (!isRecord(raw)) return fallback;
+  const settings = sendSettings();
+  if (isRecord(raw.settings))
+    for (const mode of SEND_MODES) {
+      const values = raw.settings[mode];
+      if (isRecord(values)) for (const c of FX_CONTROLS[mode]) settings[mode][c.key] = snap(c, num(values[c.key], c.min, c.max, settings[mode][c.key]));
+    }
+  const send: MasterSend = {
+    enabled: raw.enabled === true,
+    mode: SEND_MODES.includes(String(raw.mode)) ? String(raw.mode) : fallback.mode,
+    settings,
+    pluginReturn: num(raw.pluginReturn, 0, 1, 1),
   };
+  const plugin = raw.plugin;
+  if (isRecord(plugin) && typeof plugin.id === "string" && PLUGIN_ID.test(plugin.id)) {
+    const values: Record<string, number> = {};
+    if (isRecord(plugin.values)) for (const [key, v] of Object.entries(plugin.values).slice(0, 128)) if (PLUGIN_PARAMETER_KEY.test(key) && typeof v === "number" && Number.isFinite(v)) values[key] = v;
+    const state = plugin.state, size = state === undefined ? 0 : JSON.stringify(state)?.length ?? Infinity;
+    send.plugin = { id: plugin.id, version: typeof plugin.version === "string" ? plugin.version.slice(0, 40) : "", values, ...(state !== undefined && size < 4_000_000 ? { state } : {}) };
+  }
+  return send;
+}
+/** A send as a patch of the track effects: its variant's slot on (Master
+ * FX on and the send on), the variant's controls and every variant of the
+ * slot at Mix 100 % (the effect plays wet; the Mix is the return level).
+ * The send's effect stage and the export's tail read it. */
+export function sendPatch(m: MasterFx, index: 0 | 1): Patch {
+  sendBase ??= makePatch();
+  const send = m.sends[index], slot = sendSlotOf(send.mode), canonical: Record<string, number> = {};
+  const fxSettings = { ...sendBase.fxSettings };
+  for (const variant of FX_SLOT_MODES[slot]) {
+    const values = { ...fxSettings[variant] };
+    for (const c of FX_CONTROLS[variant]) {
+      const v = c.key === "mix" ? 1 : send.settings[variant]?.[c.key] ?? c.default;
+      if (!c.param) values[c.key] = v;
+      else if (variant === send.mode || c.key === "mix") canonical[c.param] = v;
+    }
+    fxSettings[variant] = values;
+  }
+  return {
+    ...sendBase, ...canonical,
+    fxEnabled: { saturationMode: false, modulationMode: false, delayMode: false, reverbMode: false, [slot]: m.enabled && send.enabled },
+    [slot]: send.mode, fxSettings, mods: [],
+  } as Patch;
+}
+/** The return level of a send: its variant's Mix, or the plugin's return.
+ * Beat repeat passes its input through while Repeat is off: as a return that
+ * would only add a dry copy of the sends, so it sounds only while it repeats. */
+export function sendReturn(send: MasterSend) {
+  if (send.plugin) return send.pluginReturn;
+  const v = send.settings[send.mode] ?? {};
+  return send.mode === "repeat" && (v.gate ?? 0) < 0.5 ? 0 : v.mix ?? 1;
 }
 /** Common step lengths, in steps: the choices for turning piano notes into steps. */
 export const STEP_SPANS = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8];
@@ -2157,13 +2216,17 @@ export function sanitizeProject(value: unknown): Project {
   const sendAll = { delay: false, reverb: false };
   if (isRecord(value.masterFx)) {
     const m = value.masterFx;
+    // Space before PLG-07 (one delay, one reverb): read as before, then
+    // turned into Send 1 and Send 2.
+    const legacy = makeLegacySpace();
+    for (const key of ["delayEnabled", "reverbEnabled"] as const) if (typeof m[key] === "boolean") legacy[key] = m[key];
+    for (const [key, [min, max]] of Object.entries({ delay: [0, 1], delayTime: [0.04, 1.5], feedback: [0, 0.85], reverb: [0, 1], reverbSize: [0.2, 5], reverbLowCut: [20, 2000], reverbHighCut: [500, 20000], reverbWidth: [0, 1] }))
+      Object.assign(legacy, { [key]: num(m[key], min, max, legacy[key as keyof LegacySpace] as number) });
     for (const key of [
       "enabled",
       "driveEnabled",
       "eqEnabled",
       "compressorEnabled",
-      "delayEnabled",
-      "reverbEnabled",
       "monoBassEnabled",
       "limiterEnabled",
       "resonatorEnabled",
@@ -2192,14 +2255,7 @@ export function sanitizeProject(value: unknown): Project {
       sidechainFilter: [-1, 1],
       compressorMix: [0, 1],
       width: [0, 2],
-      delay: [0, 1],
-      delayTime: [0.04, 1.5],
-      feedback: [0, 0.85],
-      reverb: [0, 1],
-      reverbSize: [0.2, 5],
-      reverbLowCut: [20, 2000],
-      reverbHighCut: [500, 20000],
-      reverbWidth: [0, 1],
+      send1To2: [0, 1],
       monoBassFrequency: [40, 300],
       limiterGain: [0, 12],
       limiterCeiling: [-12, 0],
@@ -2217,24 +2273,27 @@ export function sanitizeProject(value: unknown): Project {
     p.masterFx.driveMode = Math.round(p.masterFx.driveMode);
     p.masterFx.sidechainSource = Math.round(p.masterFx.sidechainSource);
     const mf = p.masterFx;
-    if ((FX_SLOT_MODES.delayMode as readonly unknown[]).includes(m.delayMode)) mf.delayMode = m.delayMode as MasterFx["delayMode"];
-    if ((FX_SLOT_MODES.reverbMode as readonly unknown[]).includes(m.reverbMode)) mf.reverbMode = m.reverbMode as MasterFx["reverbMode"];
-    if (isRecord(m.spaceSettings))
-      for (const mode of [...FX_SLOT_MODES.delayMode, ...FX_SLOT_MODES.reverbMode]) {
-        const settings = m.spaceSettings[mode];
-        if (isRecord(settings))
-          for (const c of FX_CONTROLS[mode])
-            if (!c.param) {
-              const v = num(settings[c.key], c.min, c.max, c.default);
-              mf.spaceSettings[mode][c.key] = c.options ? c.options.reduce((best, o) => Math.abs(o.value - v) < Math.abs(best - v) ? o.value : best, c.options[0].value) : v;
-            }
+    const snap = (c: FxControl, v: number) => c.options ? c.options.reduce((best, o) => Math.abs(o.value - v) < Math.abs(best - v) ? o.value : best, c.options[0].value) : v;
+    if (Array.isArray(m.sends) && m.sends.length === 2) {
+      mf.sends = m.sends.map((raw, i) => sanitizeSend(raw, mf.sends[i], snap)) as [MasterSend, MasterSend];
+    } else {
+      if ((FX_SLOT_MODES.delayMode as readonly unknown[]).includes(m.delayMode)) legacy.delayMode = m.delayMode as string;
+      if ((FX_SLOT_MODES.reverbMode as readonly unknown[]).includes(m.reverbMode)) legacy.reverbMode = m.reverbMode as string;
+      if (isRecord(m.spaceSettings))
+        for (const mode of [...FX_SLOT_MODES.delayMode, ...FX_SLOT_MODES.reverbMode]) {
+          const settings = m.spaceSettings[mode];
+          if (isRecord(settings))
+            for (const c of FX_CONTROLS[mode])
+              if (!c.param) legacy.spaceSettings[mode][c.key] = snap(c, num(settings[c.key], c.min, c.max, c.default));
+        }
+      if (!("delayMode" in m)) {
+        sendAll.delay = mf.enabled && legacy.delayEnabled && legacy.delay > 0;
+        sendAll.reverb = mf.enabled && legacy.reverbEnabled && legacy.reverb > 0;
+        // A Mix that never sounded is no return level: full, as for new projects.
+        if (!sendAll.delay) legacy.delay = 1;
+        if (!sendAll.reverb) legacy.reverb = 1;
       }
-    if (!("delayMode" in m)) {
-      sendAll.delay = mf.enabled && mf.delayEnabled && mf.delay > 0;
-      sendAll.reverb = mf.enabled && mf.reverbEnabled && mf.reverb > 0;
-      // A Mix that never sounded is no return level: full, as for new projects.
-      if (!sendAll.delay) mf.delay = 1;
-      if (!sendAll.reverb) mf.reverb = 1;
+      mf.sends = sendsFromLegacy(legacy);
     }
     if ([2, 3, 8].includes(Number(m.eqBands)))
       p.masterFx.eqBands = Number(m.eqBands) as 2 | 3 | 8;

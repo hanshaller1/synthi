@@ -12,8 +12,8 @@
  */
 export const PHASE_PLUGIN_API_VERSION = 1;
 
-/** Where a plugin may be offered. v1 hosts use the Track FX types; `send`
- * (Send 1/2) and `master` are reserved for later host versions. */
+/** Where a plugin may be offered: a Track FX type, `send` (Send 1/2 of the
+ * mix) or `master` (the fixed resonator slot, da-resonator only). */
 export const PLUGIN_USES = ["saturationMode", "modulationMode", "delayMode", "reverbMode", "send", "master"] as const;
 export type PluginUse = (typeof PLUGIN_USES)[number];
 export type PluginTrackUse = Exclude<PluginUse, "send" | "master">;

@@ -27,8 +27,8 @@ import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { techFactorySample } from "./tech-kick";
 import { techSampleData } from "./tech-kick-samples";
-import { MasterProcessor, SPACE_SLOTS } from "./master-audio";
-import type { SpaceSlot } from "./master-audio";
+import { MasterProcessor } from "./master-audio";
+import type { MasterPluginTarget } from "./master-audio";
 import { MasterLimiter } from "./master-limiter";
 import { MasterTaps } from "./master-taps";
 import {
@@ -51,7 +51,7 @@ import { MASTER_RESONATOR_ID } from "./plugin-api";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, spacePatch } from "./model";
+import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
 import { resolveVoicePlay, voiceFitStretch, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
@@ -137,9 +137,10 @@ type Bus = EffectRack & {
    * SynthEngine.sharingPolicy), where it would only lower their input. */
   duck: GainNode;
   pan: StereoPannerNode;
-  /** Post-fader sends into the mix's delay and reverb (Master FX · Space),
+  /** Post-fader sends into Send 1 and Send 2 of the mix (Master FX · Sends),
    * after the mute/solo, ducking and pan. */
-  sends: Record<SpaceSlot, GainNode>;
+  /** The track's Send 1 and Send 2 into the mix's send effects. */
+  sends: [GainNode, GainNode];
   paraStart: number;
   paraPatch: Patch | null;
   paraVelocity:number;
@@ -158,7 +159,7 @@ const NO_SHARING: Partial<Record<FxSlot, boolean>> = Object.freeze({});
 /** Which of a track's reverb/delay may run as a shared send: a locked step
  * must never turn the insert into a send, so no lock may change the effect,
  * the switching of any effect, (matrix v1) the bus panning or a send level
- * into Master FX · Space (the shared instance's output bypasses the bus). */
+ * into Master FX · Sends (the shared instance's output bypasses the bus). */
 function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   const version = track.patch.modVersion, byVersion = sendPolicies.get(track.patterns) ?? new Map();
   sendPolicies.set(track.patterns, byVersion);
@@ -442,10 +443,12 @@ export class SynthEngine {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}
     this.voiceCounters.forEach((counts,id)=>{if(track===undefined||id===track)counts.clear();});
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
-    if(track===undefined)this.masterProcessor.resonator.align(at);
+    if(track===undefined)this.masterProcessor.align(at);
   }
   /** The master's resonator slot (its plugin window reads and commands it). */
   get masterResonator(){return this.masterProcessor.resonator;}
+  /** A plugin of the master (resonator slot, Send 1/2) for its window. */
+  masterPlugin(target:MasterPluginTarget){return this.masterProcessor.pluginTarget(target);}
   private trackKeys=new Map<number,string>();
   /** Root and scale of the pattern a track plays, for effect plugins. */
   setTrackScale(track:number,scale:ScaleConfig|undefined,at:number){
@@ -588,14 +591,14 @@ export class SynthEngine {
       meter = { splitter, channels };
     }
     const signalEnd = (slot: FxSlot) => this.trackSignalEnd(track, slot);
-    const sends = Object.fromEntries(SPACE_SLOTS.map((slot) => {
+    const sends = this.masterProcessor.sends.map((bus) => {
       const send = c.createGain();
       send.gain.value = 0;
-      pan.connect(send).connect(this.masterProcessor.sends[slot]);
-      return [slot, send];
-    })) as Record<SpaceSlot, GainNode>;
+      pan.connect(send).connect(bus);
+      return send;
+    }) as [GainNode, GainNode];
     // FX routes to a send level drive its gain, see WorkletRack.
-    const sendTargets = (id: string) => id === "send1" ? [sends.delayMode.gain] : id === "send2" ? [sends.reverbMode.gain] : [];
+    const sendTargets = (id: string) => id === "send1" ? [sends[0].gain] : id === "send2" ? [sends[1].gain] : [];
     return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }, sendTargets), {
       sends,
       input,
@@ -816,7 +819,7 @@ export class SynthEngine {
    * output of a shared instance goes straight into the mix and its input is
    * taken behind the bus gain, so everything that has to hear or shape the
    * track's effect after its fader keeps the insert: sampling the track, the
-   * Master FX sidechain listening to it, its sends into Master FX · Space
+   * Master FX sidechain listening to it, its sends into Master FX · Sends
    * (also those a lock opens, see sendPolicy) and ducking by another track,
    * which would otherwise lower only what enters a ringing tail. */
   private sharingPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
@@ -875,9 +878,9 @@ export class SynthEngine {
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
-    for (const [slot, id] of [["delayMode", "send1"], ["reverbMode", "send2"]] as const)
+    for (const [index, id] of [[0, "send1"], [1, "send2"]] as const)
       if (previous?.[id] !== p[id]) {
-        const gain = b.sends[slot].gain;
+        const gain = b.sends[index].gain;
         gain.cancelScheduledValues(t);
         // The first setting applies at once, as the level above.
         if (previous === undefined) gain.setValueAtTime(p[id], t);
@@ -944,8 +947,8 @@ export class SynthEngine {
     const values: [AudioParam, number][] = [
       [b.levelControl.offset, this.audible[track] ? this.faders[track] ?? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
-      [b.sends.delayMode.gain, patch.send1],
-      [b.sends.reverbMode.gain, patch.send2],
+      [b.sends[0].gain, patch.send1],
+      [b.sends[1].gain, patch.send2],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
     b.scheduleEffects(patch, when);
@@ -3687,9 +3690,19 @@ export async function renderProject(
   // The send effects of the mix ring out after the tracks: the same bound as
   // a track's delay and reverb (their Mix is the return level), for an effect
   // that a played patch (with its locks) sends to or routes its send to.
-  const space = spacePatch(project.masterFx);
+  // A plugin in a send adds the tail its manifest states; Send 1 → Send 2
+  // lets Send 2 ring out after Send 1.
+  const mf = project.masterFx;
   const sent = (id: "send1" | "send2") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
-  end += effectTail({ ...space, fxEnabled: { ...space.fxEnabled, delayMode: space.fxEnabled.delayMode && sent("send1"), reverbMode: space.fxEnabled.reverbMode && sent("send2") } }, project.tempo);
+  const sendTail = (index: 0 | 1) => {
+    const send = mf.sends[index];
+    if (!mf.enabled || !send.enabled || sendReturn(send) <= 0) return 0;
+    if (send.plugin) return (loadedPlugin(send.plugin.id)?.manifest.tail ?? 0) + 0.05;
+    return effectTail(sendPatch(mf, index), project.tempo);
+  };
+  const tail1 = sent("send1") ? sendTail(0) : 0, fed2 = sent("send2") || tail1 > 0 && mf.send1To2 > 0;
+  const tail2 = fed2 ? sendTail(1) : 0;
+  end += tail1 + tail2;
   // The resonator slot of the master rings out after everything else.
   if (project.masterFx.enabled && project.masterFx.resonatorEnabled) end += loadedPlugin(MASTER_RESONATOR_ID)?.manifest.tail ?? 0;
   if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);

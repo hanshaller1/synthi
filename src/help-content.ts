@@ -890,8 +890,8 @@ export const AMP_HELP: readonly HelpSection[] = [
     { name: "Pan", text: "Stereoposition von links bis rechts." },
     { name: "Transpose", text: "Transponiert den ganzen Track in Halbtönen." },
     { name: "Spread", text: "Voice Pan Spread: verteilt gleichzeitig gehaltene Noten im Stereobild – die erste bleibt in der Mitte, weitere wechseln nach links und rechts. Ein Akkord wird breit, jede einzelne Note bleibt schlank; eine einzelne Melodielinie bleibt in der Mitte. Unison Width verteilt dagegen die Layer derselben Note. Im Monophonic-Modus wirkt Spread nicht. Wird beim Anschlag übernommen." },
-    { name: "Delay send", text: "Schickt den Track in das gemeinsame Delay der Summe (Master FX · Space · Delay): nach Track-Effekten, Fader, Mute/Solo, Ducking und Pan. Mehrere Tracks teilen sich so ein Delay; das eigene Delay der Track Effects bleibt davon unabhängig. Hörbar nur, solange das Space-Delay eingeschaltet ist. Modulierbar und als Parameter-Lock pro Step speicherbar; Würfel und Zurücksetzen lassen die Sends unverändert.", detail: "0–100 %" },
-    { name: "Reverb send", text: "Wie Delay send, in den gemeinsamen Reverb der Summe (Master FX · Space · Reverb).", detail: "0–100 %" },
+    { name: "Send 1", text: "Schickt den Track in Send 1 der Summe (Master FX · Sends): nach Track-Effekten, Fader, Mute/Solo, Ducking und Pan. Mehrere Tracks teilen sich so einen Effekt; die eigenen Track Effects bleiben davon unabhängig. Hörbar nur, solange Send 1 eingeschaltet ist. Modulierbar und als Parameter-Lock pro Step speicherbar; Würfel und Zurücksetzen lassen die Sends unverändert. In älteren Projekten hieß er Delay send.", detail: "0–100 %" },
+    { name: "Send 2", text: "Wie Send 1, in Send 2 der Summe. In älteren Projekten hieß er Reverb send.", detail: "0–100 %" },
   ] },
   { title: "Hinweise", items: [
     { name: "Stimmenmodus", text: "Im Synthesizer-Kopf: Polyphonic spielt mehrere Noten, Paraphonic teilt Filter und Amp, Monophonic spielt eine Note mit Glide und Legato." },
@@ -1251,7 +1251,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Live", text: LIVE },
     ] },
   ] },
-  masterDynamics: { title: "Dynamics / Stereo", lead: "Ein Glue-Kompressor hält die Summe zusammen, danach stellt die Stereobreite das Verhältnis von Mitte und Seite ein. Beide liegen vor Echo, Hall und Limiter.", sections: [
+  masterDynamics: { title: "Dynamics / Stereo", lead: "Ein Glue-Kompressor hält die Summe zusammen, danach stellt die Stereobreite das Verhältnis von Mitte und Seite ein. Beide bearbeiten die ganze Summe samt den Rückwegen von Send 1 und Send 2, vor Mono-Bass, Resonator und Limiter.", sections: [
     { title: "Kompressor", items: [
       { name: "ON / BYPASS", text: "Schaltet die ganze Spalte: Kompressor samt Makeup und Stereo width. Nur die Stereobreite ohne Kompression: einschalten und Ratio auf 1:1 stellen." },
       { name: "Threshold", text: "Pegel, ab dem der Kompressor regelt. Er arbeitet mit einem weichen Knie von 10 dB.", detail: "−60 … 0 dB" },
@@ -1266,7 +1266,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
     { title: "Stereo", items: [
       { name: "Stereo width", text: "0 % legt die Summe in Mono, 100 % lässt das Stereobild unverändert, 200 % verdoppelt den Seitenanteil. Wirkt nur, wenn die Spalte eingeschaltet ist.", detail: "0–200 %" },
     ] },
-    { title: "Mono-Bass", intro: "Steht hier bei der Stereobreite, wirkt aber wie bisher erst nach der Summe mit Delay und Reverb, damit auch deren Bass mittig liegt. Er hat seinen eigenen Schalter; der Schalter der Spalte lässt ihn unberührt.", items: [
+    { title: "Mono-Bass", intro: "Steht hier bei der Stereobreite, wirkt aber erst danach, auf die Summe samt Send 1 und Send 2, damit auch deren Bass mittig liegt. Er hat seinen eigenen Schalter; der Schalter der Spalte lässt ihn unberührt.", items: [
       { name: "ON / BYPASS", text: BYPASS },
       { name: "Crossover", text: "Trennfrequenz einer Linkwitz-Riley-Weiche (24 dB/Oktave): Darunter werden links und rechts zur Mitte summiert, darüber bleibt das Stereobild. Die Bänder ergeben zusammen einen flachen Frequenzgang. Wirkt auch auf den Bass aus Echo und Hall.", detail: "40–300 Hz" },
     ] },
@@ -1278,22 +1278,24 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Live", text: LIVE },
     ] },
   ] },
-  masterSpace: { title: "Space", lead: "Die Send-Effekte der Summe: ein gemeinsames Delay und ein gemeinsamer Reverb, gespeist von den Reglern Delay send und Reverb send im Amplifier jedes Tracks. So laufen mehrere Tracks durch denselben Raum, andere Tracks behalten ihr eigenes Delay oder ihren eigenen Reverb in den Track Effects. Beide Effekte arbeiten parallel; ihre Returns kommen nach der Stereobreite zur Summe, vor Mono-Bass, Master-Pegel und Limiter. Das trockene Signal läuft unverändert weiter.", sections: [
-    { title: "Register Delay und Reverb", items: [
-      { name: "Register", text: "Je ein Register für Delay und Reverb. Der Punkt im Register leuchtet, solange der Effekt eingeschaltet ist." },
-      { name: "Variante", text: "Dieselben Varianten wie in den Track Effects: Delay Digital, Tape, Ping-pong, Multi-tap, Dub und Beat repeat; Reverb Room, Hall, Plate, Spring und Gated. Jede Variante behält ihre eigenen Einstellungen." },
-      { name: "ON / BYPASS", text: `Schaltet den Effekt samt Ausklang sofort ab; die Sends der Tracks bleiben eingestellt. ${BYPASS}` },
-      { name: "Regler", text: "Dieselben Regler und Wertebereiche wie bei Delay und Reverb der Track Effects (siehe deren Hilfe), auch BPM-Sync im Projekttempo." },
+  masterSpace: { title: "Sends", lead: "Die Send-Effekte der Summe: Send 1 und Send 2, gespeist von den Reglern Send 1 und Send 2 im Amplifier jedes Tracks. So laufen mehrere Tracks durch denselben Effekt, andere behalten ihre eigenen Track Effects. Beide Sends arbeiten parallel; ihre Rückwege kommen nach dem EQ zur Summe, vor Kompressor und Stereobreite – beide bearbeiten also auch Echo und Hall. Das trockene Signal läuft unverändert weiter.", sections: [
+    { title: "Send 1 und Send 2", items: [
+      { name: "Effekt", text: "Jeder Send spielt eine beliebige Variante der Track Effects – Delay (Digital, Tape, Ping-pong, Multi-tap, Dub, Beat repeat), Reverb (Room, Hall, Plate, Spring, Gated), Modulation (Chorus, Flanger, Vibrato, Phaser, Tremolo) oder Saturation (Soft clip, Hard clip, Wavefolder, Bit crush, Diode) – oder ein Effekt-Plugin, das in den Studio-Einstellungen für „Master · Send 1 / 2“ angeboten wird. Jede Variante behält ihre eigenen Einstellungen." },
+      { name: "ON / BYPASS", text: `Schaltet den Send samt Ausklang sofort ab; die Sends der Tracks bleiben eingestellt. ${BYPASS}` },
+      { name: "Regler", text: "Dieselben Regler und Wertebereiche wie in den Track Effects (siehe deren Hilfe), auch BPM-Sync im Projekttempo. Ein Plugin zeigt seine eigenen Regler." },
       { name: "Return", text: "Steht dort, wo die Track Effects Mix zeigen: der Pegel, mit dem der Effekt zur Summe kommt. Der Effekt selbst rechnet nur nass, damit kein trockenes Signal doppelt ankommt.", detail: "0–100 %" },
+      { name: "Fenster", text: "Bringt ein Plugin eine eigene Oberfläche mit, öffnet der Knopf neben der Auswahl sie in einem verschiebbaren Fenster, das beim Wechsel der Ansicht offen bleibt. Alles dort gehört zum Projekt (Speichern, Laden, Undo). Wählt der Send einen anderen Effekt, schließt das Fenster." },
+      { name: "Send 1 → 2", text: "Im Panel von Send 2: schickt zusätzlich einen Teil des Rückwegs von Send 1 in den Eingang von Send 2, etwa Delay in den Hall. Bei 0 % arbeiten beide parallel, bei 100 % liegt Send 2 voll hinter Send 1; Send 1 bleibt dabei direkt in der Summe hörbar.", detail: "0–100 %" },
       { name: "Beat repeat", text: "Als Send-Effekt nur hörbar, solange Repeat an ist: dann wiederholt er das Stück des Send-Signals vor dem Einschalten zusätzlich zum weiterlaufenden Mix." },
-      { name: "Grafik", text: "Dieselbe schematische Vorschau wie in den Track Effects. In niedrigen Fenstern wird sie kleiner, damit alle Regler ohne Scrollen Platz haben." },
+      { name: "Grafik", text: "Dieselbe schematische Vorschau wie in den Track Effects, in niedriger Höhe, damit beide Sends übereinander Platz haben." },
     ] },
     { title: "Hinweise", items: [
-      { name: "Ältere Projekte", text: "Vor den Sends lagen Echo und Hall als Insert auf der ganzen Summe. War einer davon eingeschaltet, schicken beim Laden alle Tracks voll hinein, und sein früherer Mix wird zum Return. Das bleibt nah am alten Klang, ist aber nicht identisch: Die Effekte hören jetzt die Tracks vor Drive, EQ und Kompressor und das trockene Signal wird nicht mehr abgesenkt. Ein ausgeschalteter Effekt startet mit Return 100 % und ohne Sends." },
+      { name: "Ältere Projekte", text: "Das frühere Delay wird zu Send 1, der frühere Reverb zu Send 2, mit Variante und Einstellungen; die Track-Regler Delay send und Reverb send heißen jetzt Send 1 und Send 2. Die Rückwege laufen jetzt vor Kompressor und Stereobreite: Ist Dynamics / Stereo eingeschaltet, klingen Echo und Hall daher anders als früher; auch ausgeschaltet kommen sie jetzt zeitgleich mit dem trockenen Signal statt rund 6 ms früher. Noch ältere Projekte mit Echo und Hall als Insert auf der Summe schicken beim Laden alle Tracks voll in den eingeschalteten Effekt; sein früherer Mix wird zum Return." },
+      { name: "Plugin fehlt", text: "Fehlt das Plugin eines Sends im Plugin-Ordner, bleibt der Send stumm und nennt, was fehlt; seine Einstellungen bleiben erhalten." },
       { name: "Ohne AudioWorklet", text: "Die Send-Effekte brauchen AudioWorklet; ohne bleiben sie stumm." },
     ] },
   ] },
-  masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: der Resonator nach der Summe mit den Sends und Mono-Bass, danach der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [
+  masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: der Resonator nach Dynamics / Stereo (samt den Rückwegen von Send 1 und 2) und Mono-Bass, danach der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [
     { title: "Resonator", intro: "Fester Slot für das Effekt-Plugin da_resonator (resonante Filterbank mit zehn Bändern) aus dem Plugin-Ordner der Studio-Einstellungen. Ohne das Plugin bleibt der Slot auf Bypass und nennt, was fehlt; gespeicherte Einstellungen bleiben erhalten. Ausgeschaltet ist er ein reiner Durchgang, der Klang bleibt wie bisher.", items: [
       { name: "ON / BYPASS", text: `Schaltet den Resonator ein oder aus; der Wechsel blendet über. ${BYPASS}` },
       { name: "Öffnen", text: "Zeigt die komplette Oberfläche des Resonators in einem verschiebbaren Fenster, das beim Wechsel zu Synthesizer oder Sequencer offen bleibt. Ziehen am Titel verschiebt es, Doppelklick wechselt die Größe, × schließt es; Esc bleibt dem Resonator (Panic) und PHASE. Alles dort gehört zum Projekt: Speichern, Laden und Undo (je Bewegung ein Schritt) erfassen es. Quelle, Audio-Eingang und MIDI des Resonators gibt es hier nicht – PHASE speist ihn mit der Summe; seine Clock folgt dem Projekttempo und startet mit dem Sequencer." },
