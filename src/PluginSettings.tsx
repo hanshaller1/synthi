@@ -56,6 +56,11 @@ export function PluginSettings() {
         )}
       </div>
       {host.message && <p className="plugin-message" role="alert">{host.message}</p>}
+      {host.permission === "granted" && host.folder?.toLowerCase() === "phasefx" && (
+        <p className="plugin-message">
+          Gewählt ist ein einzelner Ordner „phasefx“ eines Projekts. Um die Plugins aller Projekte zu laden, mit „Anderer Ordner“ den Projektordner darüber wählen, z. B. C:\Projekte.
+        </p>
+      )}
       {host.permission === "granted" && host.folders.length > 0 && (
         <ul className="plugin-folders" aria-label="Gefundene phasefx-Ordner">
           {host.folders.map((folder) => (
