@@ -6,6 +6,10 @@ import { DYNAMIC_META } from "./parameter-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
 import { Modulator } from "./modulation-worklet";
 import { WorkletFxStage } from "./fx-worklet";
+import { PluginSlot } from "./plugin-slot";
+import type { RunningPlugin, ScaleKey } from "./plugin-slot";
+import { subscribePlugins } from "./plugin-host";
+import { pluginParameterMeta } from "./plugin-parameters";
 type Context=AudioContext|OfflineAudioContext;
 type Values=Record<string,number>;
 const SHAREABLE_SLOTS=["delayMode","reverbMode"] as const;
@@ -122,9 +126,13 @@ export class WorkletRack {
   private gates:Partial<Record<FxSlot,GainNode>>={};private dries:Partial<Record<FxSlot,GainNode>>={};
   private sends:Partial<Record<FxSlot,SlotSend>>={};private levels=new Map<AudioParam,number>();
   private sendPolicy:Partial<Record<FxSlot,boolean>>={};
+  /** Slots that can play effect plugins (see PluginSlot), created on first use. */
+  private plugins:Partial<Record<FxSlot,PluginSlot>>={};private key:ScaleKey=null;private unsubscribe?:()=>void;
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;}
   setAudible(audible:boolean,at:number){for(const send of Object.values(this.sends))send.setAudible(audible,at);}
-  alignModulation(at:number){this.stages.modulationMode.align(at);}
+  alignModulation(at:number){this.stages.modulationMode.align(at);for(const slot of Object.values(this.plugins))slot.align(at);}
+  /** Root and scale of the playing pattern, passed on to effect plugins. */
+  setKey(key:ScaleKey,at:number){this.key=key;for(const slot of Object.values(this.plugins))slot.setKey(key,at);}
   /** `targets`: AudioParams outside the stages that FX routes drive, the
    * track's send gains (see EffectRack). */
   constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[]){
@@ -135,9 +143,40 @@ export class WorkletRack {
       dry.gain.value=0;pre.connect(gate).connect(this.stages[slot].input);this.stages[slot].output.connect(post);pre.connect(dry).connect(post);
       this.pre[slot]=pre;this.gates[slot]=gate;this.dries[slot]=dry;this.post[slot]=post;this.sends[slot]=new SlotSend(context,slot,pre,sharing);
     }
+    // A plugin that becomes available (folder loaded, worklet ready) joins
+    // the live rack without waiting for the next edit.
+    // The base patch of the last live update, not a step's locked one.
+    if(context instanceof AudioContext)this.unsubscribe=subscribePlugins(()=>{const base=this.livePatch;if(base&&Object.keys(base.fxPlugins??{}).length)this.update(base,this.context.currentTime);});
   }
-  private head(slot:FxSlot):AudioNode{return this.pre[slot]??this.stages[slot].input;}
-  private tail(slot:FxSlot):AudioNode{return this.post[slot]??this.stages[slot].output;}
+  private head(slot:FxSlot):AudioNode{return this.plugins[slot]?.entry??this.pre[slot]??this.stages[slot].input;}
+  private tail(slot:FxSlot):AudioNode{return this.plugins[slot]?.exit??this.post[slot]??this.stages[slot].output;}
+  /** Reconnects the chain after `change` (order or a new plugin slot); in one
+   * task, so the audio thread sees a single graph change. */
+  private rewire(change:()=>void){
+    if(this.order.length){this.input.disconnect(this.head(this.order[0]));for(const slot of this.order)this.tail(slot).disconnect();}
+    change();
+    if(this.order.length){this.input.connect(this.head(this.order[0]));this.order.forEach((slot,i)=>this.tail(slot).connect(i===3?this.output:this.head(this.order[i+1])));}
+  }
+  private pluginSlot(slot:FxSlot){
+    let path=this.plugins[slot];
+    if(!path)this.rewire(()=>{
+      const head=this.pre[slot]??this.stages[slot].input,tail=this.post[slot]??this.stages[slot].output;
+      path=this.plugins[slot]=new PluginSlot(this.context,slot,head,tail,{created:running=>this.connectPlugin(running),released:running=>this.disconnectPlugin(running)});
+      path.setKey(this.key,this.context.currentTime);
+    });
+    return path!;
+  }
+  /** A new plugin instance: routes that already target its parameters. */
+  private connectPlugin(running:RunningPlugin){
+    if(!this.mod)return;
+    const prefix=`plugin.${running.plugin.manifest.id}.`;
+    for(const [key,param] of running.instance.parameters)this.mod.connect(prefix+key,param);
+  }
+  private disconnectPlugin(running:RunningPlugin){
+    if(!this.mod)return;
+    const prefix=`plugin.${running.plugin.manifest.id}.`;
+    for(const [key,param] of running.instance.parameters)this.mod.disconnectDestination(prefix+key,param);
+  }
   /** Reverb/delay as the last switched-on stage of a centred rack without FX
    * modulation runs as a send into a shared instance, if the track's locks
    * allow it (see EffectRack.setSendPolicy). Equivalent to the insert. */
@@ -147,7 +186,8 @@ export class WorkletRack {
     const last=[...this.order].reverse().find(slot=>p.fxEnabled[slot]);
     for(const slot of SHAREABLE_SLOTS){
       const mode=p[slot],v=fxValues(p,mode),mix=p.fxEnabled[slot]?v.mix:0;
-      const key=!routed&&centred&&slot===last&&this.sendPolicy[slot]&&p.fxEnabled[slot]?sharedWorkletKey(slot,mode,v,tempo):undefined;
+      // A slot with an effect plugin always plays as an insert.
+      const key=!routed&&centred&&slot===last&&this.sendPolicy[slot]&&p.fxEnabled[slot]&&!p.fxPlugins?.[slot]?sharedWorkletKey(slot,mode,v,tempo):undefined;
       this.level(this.gates[slot]!.gain,key===undefined?1:0,at);
       this.level(this.dries[slot]!.gain,key===undefined?0:1-mix,at);
       this.sends[slot]!.update(key===undefined?undefined:{key,mode,
@@ -171,6 +211,7 @@ export class WorkletRack {
   suspend(at:number){
     // Steps planned before switching off must not switch a stage on again.
     for(const stage of Object.values(this.stages)){const bypass=stage.input.parameters.get("bypass")!;bypass.cancelScheduledValues(at);bypass.setValueAtTime(1,at);stage.forget();}
+    for(const slot of Object.values(this.plugins))slot.suspend(at);
     for(const slot of SHAREABLE_SLOTS){
       if(!this.sends[slot])continue;
       this.sends[slot]!.update(undefined,0,at,true);
@@ -178,16 +219,25 @@ export class WorkletRack {
     }
   }
   setReporting(enabled:boolean){this.reporting=enabled;this.mod?.setReporting(enabled);for(const stage of Object.values(this.stages))stage.setReporting(enabled);}
-  private destinations(id:string){return [...Object.values(this.stages).flatMap(stage=>stage.parameters(id)),...this.targets?.(id)??[]];}
-  private ids(p:Patch){return [...new Set(p.mods.filter(r=>PARAMETER_REGISTRY[r.target as keyof typeof PARAMETER_REGISTRY]?.scope==="fx").map(r=>DYNAMIC_META[r.target as keyof typeof DYNAMIC_META]?.canonical??r.target))];}
+  private destinations(id:string){return [...Object.values(this.stages).flatMap(stage=>stage.parameters(id)),...Object.values(this.plugins).flatMap(slot=>slot.parameters(id)),...this.targets?.(id)??[]];}
+  // Routes to a plugin that is not loaded have no range yet (placeholder):
+  // they join once it loads, then with the manifest's range.
+  private ids(p:Patch){return [...new Set(p.mods.filter(r=>PARAMETER_REGISTRY[r.target as keyof typeof PARAMETER_REGISTRY]?.scope==="fx"&&!pluginParameterMeta(r.target)?.placeholder).map(r=>DYNAMIC_META[r.target as keyof typeof DYNAMIC_META]?.canonical??r.target))];}
+  private livePatch?:Patch;
   update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[]){
-    this.tempo=tempo;
+    this.tempo=tempo;if(!step)this.livePatch=p;
     if(this.order.join()!==p.fxOrder.join()){
       if(this.order.length)this.input.disconnect(this.head(this.order[0]));
       for(const slot of Object.keys(this.stages) as FxSlot[])this.tail(slot).disconnect();this.order=[...p.fxOrder];
       this.input.connect(this.head(this.order[0]));this.order.forEach((slot,i)=>this.tail(slot).connect(i===3?this.output:this.head(this.order[i+1])));
     }
-    for(const stage of Object.values(this.stages))stage.update(p,at,tempo,!step);
+    // A slot with an effect plugin keeps its built-in stage on bypass: it
+    // passes the dry signal while the plugin is off, missing or loading.
+    const chosen=p.fxPlugins??{},plugged=(Object.keys(chosen) as FxSlot[]).filter(slot=>chosen[slot]);
+    const staged=plugged.length?{...p,fxEnabled:{...p.fxEnabled,...Object.fromEntries(plugged.map(slot=>[slot,false]))}}:p;
+    for(const stage of Object.values(this.stages))stage.update(staged,at,tempo,!step);
+    for(const slot of plugged)this.pluginSlot(slot);
+    for(const slot of Object.values(this.plugins))slot.update(p,at,tempo,!step);
     this.updateSends(p,at,tempo);
     const ids=this.ids(p);
     if(!this.mod){
@@ -226,7 +276,7 @@ export class WorkletRack {
   pressure(value:number,at:number,note?:number){this.mod?.pressure(value,at,note);}
   private expressions:Partial<Record<"wheel"|"pressure"|"bend",number>>={};
   expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key!=="tempo")this.expressions[key]=value;if(key==="tempo"&&this.previous)this.update(this.previous,at,value);this.mod?.expression(key,value,at);}
-  panic(at:number,base?:Patch){for(const n of this.notes.values())if(n.release===undefined||n.release>at)n.release=at;this.mod?.panic(at);for(const stage of Object.values(this.stages))stage.cancel(at);if(base)this.update(base,at,this.tempo,true);}
+  panic(at:number,base?:Patch){for(const n of this.notes.values())if(n.release===undefined||n.release>at)n.release=at;this.mod?.panic(at);for(const stage of Object.values(this.stages))stage.cancel(at);for(const slot of Object.values(this.plugins))slot.cancel(at);if(base)this.update(base,at,this.tempo,true);}
   get reading(){
     const reading=this.mod?.reading??{values:{},sources:{},time:0};
     const values={...reading.values},variants={...reading.variants},confirmed:string[]=[];let time=reading.time;
@@ -243,5 +293,5 @@ export class WorkletRack {
     for(const id of Object.keys(values))if(this.targets?.(id).length)confirmed.push(id);
     return {...reading,values,variants,time,confirmed};
   }
-  dispose(){if(this.retry!==undefined)window.clearTimeout(this.retry);this.mod?.dispose();this.sink.disconnect();if(this.order.length)this.input.disconnect(this.head(this.order[0]));for(const stage of Object.values(this.stages))stage.dispose();for(const send of Object.values(this.sends))send.dispose();for(const node of [...Object.values(this.pre),...Object.values(this.gates),...Object.values(this.dries),...Object.values(this.post)])node.disconnect();}
+  dispose(){this.unsubscribe?.();if(this.retry!==undefined)window.clearTimeout(this.retry);for(const slot of Object.values(this.plugins))slot.dispose();this.mod?.dispose();this.sink.disconnect();if(this.order.length)this.input.disconnect(this.head(this.order[0]));for(const stage of Object.values(this.stages))stage.dispose();for(const send of Object.values(this.sends))send.dispose();for(const node of [...Object.values(this.pre),...Object.values(this.gates),...Object.values(this.dries),...Object.values(this.post)])node.disconnect();}
 }

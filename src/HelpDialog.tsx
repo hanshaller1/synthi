@@ -15,9 +15,10 @@ import { ENGINES, FX_OPTIONS } from "./model";
 import type { FxSlot, Param, Patch } from "./model";
 import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
 import type { FxControl } from "./fx-spec";
-import { fxControlFormat, visibleFxControls } from "./fx-format";
+import { formatFx, fxControlFormat, visibleFxControls } from "./fx-format";
+import { loadedPlugin } from "./plugin-host";
 import {
-  AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, FX_DELAY_LIMIT_HELP, FX_MODE_HELP, FX_SLOT_CONTROLS,
+  AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, FX_DELAY_LIMIT_HELP, FX_MODE_HELP, FX_PLUGIN_HELP, FX_SLOT_CONTROLS,
   FX_SLOT_HELP, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL, MACHINE_TERMS, MASTER_CONTROL_HELP, MASTER_HELP, MODULATION_HELP,
   RELATION_HELP, VOICE_TERMS, describeFxControl, machineTermKey,
 } from "./help-content";
@@ -138,11 +139,28 @@ function fxItem(slot: FxSlot, mode: string, c: FxControl): Item {
  * controls as shown, its graphic and the other variants. */
 function fxSections(p: Patch, slot: FxSlot): Section[] {
   const mode = p[slot], help = FX_MODE_HELP[mode];
+  const choice = p.fxPlugins?.[slot];
+  if (choice) {
+    // An effect plugin plays instead of the built-in variant.
+    const plugin = loadedPlugin(choice.id);
+    return [
+      { title: "Slot", items: FX_SLOT_CONTROLS },
+      plugin
+        ? { title: `Plugin · ${plugin.manifest.name} ${plugin.manifest.version}`, intro: plugin.manifest.description, items: plugin.manifest.parameters.map((c) => {
+            const format = formatFx(c);
+            return { name: c.label, text: c.event ? "Schaltet ohne Übergang." : "", detail: c.options ? c.options.map((o) => o.label).join(" · ") : `${format(c.min)} … ${format(c.max)}` };
+          }) }
+        : { title: `Plugin · ${choice.id}`, intro: "Das Plugin ist nicht geladen: Der Slot spielt trocken, die gespeicherten Werte bleiben erhalten.", items: [] },
+      { title: "Effekt-Plugins", items: FX_PLUGIN_HELP },
+      { title: "Bedienung", items: CONTROL_HELP },
+    ];
+  }
   return [
     { title: "Slot", items: slot === "delayMode" ? [...FX_SLOT_CONTROLS, FX_DELAY_LIMIT_HELP] : FX_SLOT_CONTROLS },
     { title: `Variante · ${fxLabel(slot, mode)}`, intro: help.text, items: visibleFxControls(mode, fxValues(p, mode)).map((c) => fxItem(slot, mode, c)) },
     { title: "Grafik", intro: help.visual, items: [] },
     { title: "Weitere Varianten", items: FX_OPTIONS[slot].filter((o) => o.id !== mode).map((o) => ({ name: o.label, text: FX_MODE_HELP[o.id].text })) },
+    { title: "Effekt-Plugins", items: FX_PLUGIN_HELP },
     { title: "Bedienung", items: CONTROL_HELP },
   ];
 }

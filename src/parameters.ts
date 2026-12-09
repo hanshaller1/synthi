@@ -8,6 +8,7 @@ import { PARAMS, MOD_TARGETS } from "./model";
 import type { Modulation, Numbers, Param, Patch } from "./model";
 import { DYNAMIC_META, getParameter, isDynamicParameter, normalizeModulationPatch, setParameters } from "./parameter-spec";
 import type { ParameterMeta } from "./parameter-spec";
+import { addPluginParameterSink } from "./plugin-parameters";
 export { getParameter, isDynamicParameter, setParameters };
 export const FX_GLOBALS=[...FX_PARAMETERS];
 export const PARAMETER_REGISTRY = Object.fromEntries(Object.entries(PARAMS).map(([id,[min,max,fallback]])=>{
@@ -23,13 +24,16 @@ export const PARAMETER_REGISTRY = Object.fromEntries(Object.entries(PARAMS).map(
   if(meta.canonical){const canonical=PARAMS[meta.canonical as Param];return [id,{...meta,min:canonical[0],max:canonical[1],default:canonical[2],scale:FX_PARAMETER_META[meta.canonical]?.log?"log":"linear"}];}
   return [id,meta];
 })) as Record<Param,ParameterMeta>;
+// Effect plugin parameters are registered at run time (plugin-parameters.ts);
+// Knob/Slider still check every id against this registry.
+addPluginParameterSink((id,meta)=>{(PARAMETER_REGISTRY as Record<string,ParameterMeta>)[id]=meta;});
 export function parameterEdits(p:Patch,partial:Partial<Patch>):Patch {
   const values=Object.fromEntries(Object.entries(partial).filter(([id,value])=>isDynamicParameter(id)&&typeof value==="number")) as Partial<Numbers>;
   const base={...p,...partial};for(const id of Object.keys(values))delete base[id as Param];
   let result=setParameters(base,values);
   for(const id of Object.keys(values))if(/^lfo\.[1-3]\.mode$/.test(id))result.lfos[+id.split(".")[1]-1].legacyTriggerMod=false;
   if(partial.lfos||Object.keys(partial).some(id=>/^(macro|modEnv|random)/.test(id)))result.modVersion=2;
-  if(partial.fxSettings||["saturationOutputTrim","reverbLowCut","reverbHighCut","reverbWidth"].some(id=>id in partial))result.fxVersion=2;
+  if(partial.fxSettings||partial.fxPlugins||partial.pluginValues||["saturationOutputTrim","reverbLowCut","reverbHighCut","reverbWidth"].some(id=>id in partial))result.fxVersion=2;
   return normalizeModulationPatch(result);
 }
 export function routeCurve(value:number,curve:Modulation["curve"]="linear") {

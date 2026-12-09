@@ -4167,6 +4167,66 @@ kbd {
   min-width: 180px;
   max-width: 320px;
 }
+/* Studio settings: Effekt-Plugins. */
+.plugin-settings {
+  border-bottom: 1px solid #505e47;
+  padding-bottom: 12px;
+}
+.plugin-settings > .toggle-row {
+  flex-wrap: wrap;
+  border-top: 0;
+  border-bottom: 0;
+}
+.plugin-settings > .toggle-row > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.plugin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+  color: #c8d0bf;
+}
+.plugin-table th {
+  text-align: left;
+  font-weight: 500;
+  color: #8f9d83;
+  padding: 4px 6px 4px 0;
+}
+.plugin-table td {
+  padding: 6px 6px 6px 0;
+  border-top: 1px solid #38412f;
+  vertical-align: top;
+}
+.plugin-table td small {
+  display: block;
+  color: #8f9d83;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+.plugin-table .select-wrap {
+  min-width: 150px;
+}
+.plugin-table .plugin-error td:nth-child(3),
+.plugin-table .plugin-incompatible td:nth-child(3),
+.plugin-table .plugin-duplicate td:nth-child(3),
+.plugin-message {
+  color: #edc18e;
+}
+.plugin-message,
+.plugin-warning {
+  font-size: 9px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+.plugin-warning {
+  color: #8f9d83;
+}
+.fx-plugin-note {
+  margin: 4px 0 0;
+  color: #8f9d83;
+  font: 9px/1.4 var(--mono);
+}
 .step-editor > label:has(.condition-select) {
   flex: 1.9;
 }

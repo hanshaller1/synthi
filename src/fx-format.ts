@@ -11,6 +11,7 @@ export function formatFx(control: FxControl) {
   if (control.unit === "percent") return percent;
   if (control.unit === "bits") return (n: number) => `${Math.round(n)} bit`;
   if (control.unit === "cents") return (n: number) => `${n.toFixed(1)} ct`;
+  if (control.unit === "db") return (n: number) => `${n.toFixed(1)} dB`;
   return (n: number) => n.toFixed(2);
 }
 

@@ -46,11 +46,12 @@ import { EffectRack, SharedFxPool, usesAdvancedEffects } from "./effects";
 import { FX_CONTROLS, FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
 import { VoiceFilter } from "./filters";
 import { prepareFilterWorklet } from "./filter-worklet";
+import { loadedPlugin, preparePluginWorklets } from "./plugin-host";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS, faderGain, playedPattern, spacePatch } from "./model";
-import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, Track } from "./model";
+import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, spacePatch } from "./model";
+import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
 import { resolveVoicePlay, voiceFitStretch, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
@@ -440,6 +441,13 @@ export class SynthEngine {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}
     this.voiceCounters.forEach((counts,id)=>{if(track===undefined||id===track)counts.clear();});
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
+  }
+  private trackKeys=new Map<number,string>();
+  /** Root and scale of the pattern a track plays, for effect plugins. */
+  setTrackScale(track:number,scale:ScaleConfig|undefined,at:number){
+    const key=scale?.enabled?{root:scale.root,intervals:SCALES[scale.name].intervals}:null,signature=JSON.stringify(key);
+    if(this.trackKeys.get(track)===signature)return;
+    this.trackKeys.set(track,signature);this.buses[track]?.effectScale(key,at);
   }
   readonly context: Context;
   readonly analyser: AnalyserNode;
@@ -1225,6 +1233,9 @@ export class SynthEngine {
     try {
       await prepareFilterWorklet(this.context);
       this.combAvailable = Boolean(this.context.audioWorklet);
+      // Effect plugins of the project, as far as they are loaded (a missing
+      // one leaves its slot on bypass); also in an export's offline context.
+      await preparePluginWorklets(this.context, new Set(project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id))));
     } catch (error) {
       this.combAvailable = false;
       workletError = error;
@@ -3373,6 +3384,7 @@ export class Transport {
     if (tick >= this.boundary) this.passEnds(project, tick, time, quantum);
     for (const track of project.tracks) {
       const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];
+      this.engine.setTrackScale(track.id, pattern?.scale, time);
       while (cursor.next < tick + 1 - 0.00001) {
         const position = cursor.position;
         const frame = sequenceFrame(track, pattern, position, effectiveSwing(pattern, project), this.fill, this.chances[track.id],
@@ -3514,8 +3526,10 @@ function effectTail(patch: Patch,tempo:number) {
     const decay=upper(id("decay")),pre=Object.hasOwn(PARAMETER_REGISTRY,id("predelay"))?upper(id("predelay")):0;
     reverb=Math.max(reverb,decay+pre+.2+(mode==="gated"?upper(id("hold"))+upper(id("gate"))*decay*.5+upper(id("release"))*7:0));
   }
+  // Effect plugins: the tail their manifest states.
+  const plugins=Object.entries(patch.fxPlugins??{}).reduce((longest,[slot,choice])=>patch.fxEnabled[slot as keyof Patch["fxEnabled"]]||routed(`fx.${slot}.bypass`)?Math.max(longest,(loadedPlugin(choice!.id)?.manifest.tail??0)+.05):longest,0);
   // The modulation delay itself also retains a short signal tail.
-  return delay+reverb+(patch.fxEnabled.modulationMode?.12:0);
+  return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0);
 }
 /** Longest WAV export. Its float render buffer and the 16-bit file take
  * about 12 bytes per stereo frame: 30 minutes are close to 1 GB. */
@@ -3542,6 +3556,7 @@ export async function renderProject(
     await Promise.all(imported.map(async(data)=>samples.set(data,await decodeSample(decoder,data))));
   }
   const events: PendingEvent[] = [];
+  const scales: { track: number; scale: ScaleConfig | undefined; at: number }[] = [];
   const audible = audibleTracks(project.tracks);
   let end = seconds;
   // Tracks one after the other: NEI reads the track before as of each tick.
@@ -3553,6 +3568,7 @@ export async function renderProject(
     // Each pattern of a chain starts with every track at its first step.
     for (const segment of segments) {
       const pat = track.patterns[segment.pattern], chance: ChanceState = new Map();
+      scales.push({ track: track.id, scale: pat.scale, at: segment.start * quarter / 8 });
       let tick = segment.start, position = 0;
       while (tick < segment.end) {
         const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance, { state: conditions, tick });
@@ -3683,6 +3699,7 @@ export async function renderProject(
     // Grain/trigger snapshots must also see base-rate and tempo events belonging
     // to later notes before any offline voice generates its future grain plan.
     for(const event of events)engine.scheduleLfoParameters(event.track,event.patch,event.at);
+    for(const { track, scale, at } of scales.sort((a, b) => a.at - b.at)) engine.setTrackScale(track, scale, at);
     for (const event of events) {
       engine.flushSlides(event.at);
       if (event.grid) engine.scheduleHead(event.track, event.patch, event.at, event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);

@@ -7,7 +7,10 @@ import { FX_OPTIONS } from "./model";
 import type { FxSlot, Param, Patch } from "./model";
 import { fxValues } from "./fx-spec";
 import type { FxControl } from "./fx-spec";
-import { fxControlFormat, visibleFxControls } from "./fx-format";
+import { formatFx, fxControlFormat, visibleFxControls } from "./fx-format";
+import { loadedPlugin, pluginsFor, usePluginHost } from "./plugin-host";
+import type { LoadedPlugin } from "./plugin-host";
+import { pluginParameterId } from "./plugin-parameters";
 import { PanelHelp } from "./HelpDialog";
 import { useParameterMenu } from "./parameter-menu";
 import { transfer } from "./effects";
@@ -388,6 +391,8 @@ type Props = {
 };
 export default function FxRack(props: Props) {
   const { patch, locks, onCheckpoint, onPatch } = props;
+  // Plugins loaded or reloaded: the slots show their controls.
+  usePluginHost();
   const p = setParameters(patch, locks);
   const move = (index: number, offset: number) => {
     onCheckpoint();
@@ -404,6 +409,7 @@ export default function FxRack(props: Props) {
         <FxModule
           key={slot}
           {...props}
+          basePatch={patch}
           patch={p}
           slot={slot}
           index={index}
@@ -415,6 +421,8 @@ export default function FxRack(props: Props) {
 }
 function FxModule({
   patch: p,
+  basePatch,
+  onPatch,
   onParam,
   locks,
   tempo,
@@ -424,6 +432,8 @@ function FxModule({
   index,
   move,
 }: Props & {
+  /** The track's patch without step locks: plugin choices are written to it. */
+  basePatch: Patch;
   slot: FxSlot;
   index: number;
   move: (index: number, offset: number) => void;
@@ -433,16 +443,41 @@ function FxModule({
     enabled = p.fxEnabled[slot],
     prefix = `fx.${slot}.${mode}.`;
   const label = (id: string) => FX_OPTIONS[slot].find((o) => o.id === id)?.label ?? id;
-  const controls = visibleFxControls(mode, values);
+  // An effect plugin chosen instead of the built-in mode (PLUGINS.md).
+  const choice = p.fxPlugins?.[slot],
+    plugin = choice ? loadedPlugin(choice.id) : undefined;
+  const offered = [...pluginsFor(slot), ...(plugin && !pluginsFor(slot).includes(plugin) ? [plugin] : [])];
+  const choose = (value: string) => {
+    onCheckpoint();
+    const others = Object.fromEntries(Object.entries(p.fxPlugins ?? {}).filter(([key]) => key !== slot));
+    if (value.startsWith("plugin:")) {
+      const next = loadedPlugin(value.slice(7));
+      if (!next) return;
+      // A plugin plays in one slot of a patch at most: it moves here.
+      for (const key of Object.keys(others)) if (others[key]?.id === next.manifest.id) delete others[key];
+      const { id, version, parameters } = next.manifest;
+      // The values it starts with are saved, so a later plugin version with
+      // other defaults does not change the sound of this patch.
+      const stored = basePatch.pluginValues?.[id];
+      onPatch({
+        fxPlugins: { ...others, [slot]: { id, version } },
+        pluginValues: { ...basePatch.pluginValues, [id]: { version: stored?.version || version, values: { ...Object.fromEntries(parameters.map((c) => [c.key, c.default])), ...stored?.values } } },
+      });
+      return;
+    }
+    if (choice) onPatch({ fxPlugins: Object.keys(others).length ? others : undefined });
+    onParam(`fx.${slot}.mode`, +value);
+  };
+  const controls = plugin ? pluginControls(plugin, p) : choice ? [] : visibleFxControls(mode, values);
   const choices = controls.filter((c) => c.options);
   const knobs = controls.filter((c) => !c.options);
   const renderControl = (c: FxControl) => {
-    const id = (prefix + c.key) as Param,
+    const id = (plugin ? pluginParameterId(plugin.manifest.id, c.key) : prefix + c.key) as Param,
       value =
         locks[id] ??
         (c.param ? locks[c.param] : undefined) ??
         getParameter(p, id);
-    const format = fxControlFormat(mode, c);
+    const format = plugin ? formatFx(c) : fxControlFormat(mode, c);
     if (c.button)
       return (
         <FxToggle
@@ -473,6 +508,7 @@ function FxModule({
         >
           {c.options.map((o) => {
             const unsupported =
+              !plugin &&
               slot === "delayMode" &&
               ["division", "rightDivision"].includes(c.key) &&
               !delayDivisionSupported(
@@ -558,27 +594,73 @@ function FxModule({
       <Select
         label={`${titles[slot]} Basis-Variante`}
         parameterId={`fx.${slot}.mode`}
-        value={FX_OPTIONS[slot].findIndex((o) => o.id === mode)}
+        value={choice ? `plugin:${choice.id}` : FX_OPTIONS[slot].findIndex((o) => o.id === mode)}
         onLearn={() => onLearn(`fx.${slot}.mode`)}
-        onChange={(v) => {
-          onCheckpoint();
-          onParam(`fx.${slot}.mode`, +v);
-        }}
+        onChange={choose}
       >
         {FX_OPTIONS[slot].map((o, i) => (
           <option key={o.id} value={i}>
             Basis: {o.label}
           </option>
         ))}
+        {(offered.length > 0 || choice) && (
+          <optgroup label="Effekt-Plugins">
+            {offered.map((o) => (
+              <option key={o.manifest.id} value={`plugin:${o.manifest.id}`}>
+                Plugin: {o.manifest.name}
+              </option>
+            ))}
+            {choice && !plugin && (
+              <option value={`plugin:${choice.id}`} disabled>
+                Plugin: {choice.id} (fehlt)
+              </option>
+            )}
+          </optgroup>
+        )}
       </Select>
-      <FxLivePreview patch={p} slot={slot} tempo={tempo}/>
+      {choice ? <PluginStatus choice={choice} plugin={plugin} /> : <FxLivePreview patch={p} slot={slot} tempo={tempo}/>}
       <div className="fx-base-row">
-        <small className="fx-base-controls">Basisparameter: {label(mode)}</small>
+        <small className="fx-base-controls">{plugin ? `Plugin: ${plugin.manifest.name} ${plugin.manifest.version}` : choice ? `Plugin: ${choice.id}` : `Basisparameter: ${label(mode)}`}</small>
         <PanelHelp panel={slot} patch={p} />
       </div>
       {choices.length > 0 && <div className="fx-options">{choices.map(renderControl)}</div>}
       <div className="knob-grid fx-controls">{knobs.map(renderControl)}</div>
     </section>
+  );
+}
+
+/** The manifest's controls as the slot shows them: with Sync on the
+ * division instead of time and rate, as for the built-in effects. */
+function pluginControls(plugin: LoadedPlugin, p: Patch): FxControl[] {
+  const id = (key: string) => pluginParameterId(plugin.manifest.id, key);
+  const synced = getParameter(p, id("sync")) >= 0.5;
+  return plugin.manifest.parameters
+    .filter(({ key }) => (synced ? !["rate", "time"].includes(key) : key !== "division"))
+    .map((c) => ({ key: c.key, label: c.label, min: c.min, max: c.max, default: c.default, unit: c.unit, log: c.log, step: c.step, options: c.options, event: c.event, button: c.button }));
+}
+
+/** In place of the effect preview: which plugin plays, or what is missing. */
+function PluginStatus({ choice, plugin }: { choice: { id: string; version: string }; plugin?: LoadedPlugin }) {
+  if (!plugin)
+    return (
+      <div className="fx-live-preview">
+        <div className="fx-effective-status is-bypassed" role="status">
+          Plugin „{choice.id}“{choice.version ? ` ${choice.version}` : ""} fehlt · Slot auf Bypass, Werte bleiben erhalten
+        </div>
+        <p className="fx-plugin-note">
+          Plugin-Ordner in den Studio-Einstellungen wählen oder die Freigabe erneut erteilen.
+        </p>
+      </div>
+    );
+  const older = choice.version && choice.version !== plugin.manifest.version;
+  return (
+    <div className="fx-live-preview">
+      <div className="fx-effective-status is-on" role="status">
+        Plugin: {plugin.manifest.name} {plugin.manifest.version}
+        {older ? ` · gespeichert mit ${choice.version}` : ""}
+      </div>
+      {plugin.manifest.description && <p className="fx-plugin-note">{plugin.manifest.description}</p>}
+    </div>
   );
 }
 

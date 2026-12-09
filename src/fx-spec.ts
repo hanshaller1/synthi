@@ -7,7 +7,7 @@ export type FxControl = {
   max: number;
   default: number;
   param?: Param;
-  unit?: "hz" | "time" | "percent" | "cents" | "bits";
+  unit?: "hz" | "time" | "percent" | "cents" | "bits" | "db";
   log?: boolean;
   step?: number;
   options?: readonly { value: number; label: string }[];

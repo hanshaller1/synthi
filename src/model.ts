@@ -20,6 +20,8 @@ import type { FmAlgorithm } from "./fm-config";
 import { FX_CONTROLS, FX_SLOT_MODES, LEGACY_FX_KEYS, FX_PARAMETER_META, defaultFxSettings } from "./fx-spec";
 import type { FxSettings } from "./fx-spec";
 import { sanitizeVoiceBank } from "./voice-model";
+import { addPluginParameterSink, ensurePluginParameter, isPluginParameterId } from "./plugin-parameters";
+import { PLUGIN_ID, PLUGIN_PARAMETER_KEY } from "./plugin-api";
 import type { VoiceBank } from "./voice-model";
 export const TRACK_COUNT = 12;
 export const KEYBOARD_OCTAVES = 4;
@@ -328,6 +330,13 @@ export const PARAM_LABELS = Object.fromEntries((Object.keys(PARAMS) as Param[]).
   } as Partial<Record<Param, string>>)[key] ?? key,
 ])) as Record<Param, string>;
 export type Numbers = Record<Param, number>;
+// Effect plugin parameters (plugin-parameters.ts) join these tables at run time.
+addPluginParameterSink((id, meta) => {
+  (PARAMS as Record<string, readonly [number, number, number]>)[id] = [meta.min, meta.max, meta.default];
+  (MOD_TARGETS as Record<string, ReturnType<typeof destination>>)[id] = destination(meta.label, meta.group, meta.trigger);
+  if (!LOCK_PARAMS.includes(id)) LOCK_PARAMS.push(id);
+  PARAM_LABELS[id] = meta.label;
+});
 export const FX_OPTIONS = {
   saturationMode: [
     { id: "soft", label: "Soft clip", description: "Warme, weiche Sättigung" },
@@ -470,7 +479,41 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     techSampleSeconds: number;
     /** DA_VOICE: text, styles, rendered takes and slices (voice-model.ts). */
     voiceBank: VoiceBank | null;
+    /** Effect plugins chosen instead of the built-in mode of a Track FX slot
+     * (`p[slot]` keeps the built-in mode). Absent without plugins. */
+    fxPlugins?: Partial<Record<FxSlot, PluginChoice>>;
+    /** Values of effect plugins by plugin id, kept when the plugin is missing
+     * or a slot switches back to a built-in mode. Absent without plugins. */
+    pluginValues?: Record<string, PluginValues>;
   };
+export type PluginChoice = { id: string; version: string };
+export type PluginValues = { version: string; values: Record<string, number> };
+const PLUGIN_VERSION = /^[\w.+-]{1,40}$/;
+/** Plugin choices and values of loaded data: ids and keys by pattern, numbers
+ * only finite (not clamped: the plugin may not be loaded yet). */
+function sanitizePlugins(value: Record<string, unknown>, p: Patch) {
+  if (isRecord(value.fxPlugins)) {
+    const used = new Set<string>(), choices: Partial<Record<FxSlot, PluginChoice>> = {};
+    for (const slot of Object.keys(FX_OPTIONS) as FxSlot[]) {
+      const choice = value.fxPlugins[slot];
+      if (!isRecord(choice) || typeof choice.id !== "string" || !PLUGIN_ID.test(choice.id) || used.has(choice.id)) continue;
+      used.add(choice.id);
+      choices[slot] = { id: choice.id, version: typeof choice.version === "string" && PLUGIN_VERSION.test(choice.version) ? choice.version : "" };
+    }
+    if (Object.keys(choices).length) p.fxPlugins = choices;
+  }
+  if (isRecord(value.pluginValues)) {
+    const all: Record<string, PluginValues> = {};
+    for (const [id, entry] of Object.entries(value.pluginValues).slice(0, 64)) {
+      if (!PLUGIN_ID.test(id) || !isRecord(entry) || !isRecord(entry.values)) continue;
+      const values: Record<string, number> = {};
+      for (const [key, v] of Object.entries(entry.values).slice(0, 128))
+        if (PLUGIN_PARAMETER_KEY.test(key) && typeof v === "number" && Number.isFinite(v)) values[key] = v;
+      all[id] = { version: typeof entry.version === "string" && PLUGIN_VERSION.test(entry.version) ? entry.version : "", values };
+    }
+    if (Object.keys(all).length) p.pluginValues = all;
+  }
+}
 /** Trig conditions, Elektron style. `A:B`: plays on pass A of every B
  * passes of the pattern; `1st`: only on the first pass since the pattern
  * started; `pre`: when the most recently evaluated condition of this track
@@ -1924,7 +1967,7 @@ export function sanitizePatch(value: unknown): Patch {
       .filter(
         (m) =>
           Object.keys(MOD_SOURCES).includes(String(m.source)) &&
-          typeof m.target === "string" && Object.hasOwn(MOD_TARGETS, m.target),
+          typeof m.target === "string" && (Object.hasOwn(MOD_TARGETS, m.target) || ensurePluginParameter(m.target)),
       )
       .map((m) => ({
         source: m.source as ModSource,
@@ -1938,6 +1981,7 @@ export function sanitizePatch(value: unknown): Patch {
     if (value.fmIndex32 === undefined) p.fmIndex32 = 0;
     if (value.fmIndex31 === undefined) p.fmIndex31 = 0;
   }
+  sanitizePlugins(value, p);
   if (value.fmVersion !== 2 && !FM_KEYS.some((key) => key in value)) migrateFmPatch(p);
   for (const key of Object.keys(FM_PARAMS) as (keyof typeof FM_PARAMS)[]) if (/(?:Wave|Mode)$/.test(key)) p[key] = Math.round(p[key]);
   for (const key of ENGINE_DISCRETE) p[key] = Math.round(p[key]);
@@ -1948,7 +1992,7 @@ export function sanitizePatch(value: unknown): Patch {
     p.legacyPeakModulation = true;
     p.mods = p.mods.map((m) => m.target === "resonance" ? { ...m, target: "filterPeakGain", amount: m.amount * 20 / 48 } : m);
   }
-  return normalizeModulationPatch(Object.assign(p, sampleSliceSelection(p.sampleSlices, p.sampleSlice),Object.fromEntries(Object.entries(value).filter(([id,v])=>Object.hasOwn(DYNAMIC_META,id)&&typeof v==="number"&&Number.isFinite(v)))));
+  return normalizeModulationPatch(Object.assign(p, sampleSliceSelection(p.sampleSlices, p.sampleSlice),Object.fromEntries(Object.entries(value).filter(([id,v])=>Object.hasOwn(DYNAMIC_META,id)&&!isPluginParameterId(id)&&typeof v==="number"&&Number.isFinite(v)))));
 }
 function sanitizeLockNumber(key: Param, value: unknown) {
   const result = num(value, PARAMS[key][0], PARAMS[key][1], PARAMS[key][2]);
@@ -1992,7 +2036,7 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
     const stepLocks = migrateLfoLocks(q.locks,legacyLfos);
     if (isRecord(stepLocks))
       for (const key of Object.keys(stepLocks) as Param[])
-        if (LOCK_PARAMS.includes(key))
+        if (LOCK_PARAMS.includes(key) || ensurePluginParameter(key))
           s.locks[key] = sanitizeLockNumber(key, stepLocks[key]);
     return s;
   });
@@ -2007,6 +2051,7 @@ function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
     ids.add(id);
     const locks: Partial<Numbers> = {};
     const noteLocks = migrateLfoLocks(n.locks,legacyLfos);
+    if (isRecord(noteLocks)) for (const key of Object.keys(noteLocks)) ensurePluginParameter(key);
     if (isRecord(noteLocks)) for (const key of LOCK_PARAMS)
       if (key in noteLocks) locks[key] = sanitizeLockNumber(key, noteLocks[key]);
     return {

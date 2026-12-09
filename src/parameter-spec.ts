@@ -2,6 +2,7 @@ import { FX_CONTROLS, FX_SLOT_MODES, FX_PARAMETERS } from "./fx-spec";
 import { LFO_FIELDS, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import type { DynamicParam, LfoField } from "./modulation-spec";
 import type { FxSlot, Modulation, Numbers, Param, Patch } from "./model";
+import { addPluginParameterSink, isPluginParameterId, pluginParameterMeta, pluginValue, splitPluginParameter } from "./plugin-parameters";
 export type ParameterMeta = {
   label:string; group:string; trigger:boolean; min:number; max:number; default:number;
   scale:"linear"|"log"; scope:"voice"|"fx"|"generator";
@@ -22,6 +23,18 @@ export const DYNAMIC_META=dynamic as Record<DynamicParam,ParameterMeta>;
 export const DYNAMIC_PARAMS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,[v.min,v.max,v.default] as const])) as Record<DynamicParam,readonly [number,number,number]>;
 export const DYNAMIC_TARGETS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,{label:v.label,group:v.group,trigger:v.trigger}])) as Record<DynamicParam,{label:string;group:string;trigger:boolean}>;
 export const isDynamicParameter=(id:string): id is DynamicParam => Object.hasOwn(dynamic,id);
+// Effect plugin parameters join these tables at run time.
+addPluginParameterSink((id,meta)=>{
+  dynamic[id]=meta;
+  (DYNAMIC_PARAMS as Record<string,readonly [number,number,number]>)[id]=[meta.min,meta.max,meta.default];
+  (DYNAMIC_TARGETS as Record<string,{label:string;group:string;trigger:boolean}>)[id]={label:meta.label,group:meta.group,trigger:meta.trigger};
+});
+/** A plugin parameter: the stored value (clamped once the plugin is loaded),
+ * else the manifest default. Unknown stored keys are never read. */
+function pluginParameter(p:Patch,id:string):number {
+  const parts=splitPluginParameter(id)!,meta=pluginParameterMeta(id),stored=p.pluginValues?.[parts.plugin]?.values[parts.key];
+  return typeof stored==="number"?pluginValue(meta,stored):meta?.default??0;
+}
 export const modulationRouteKey = ({ source, target }: Modulation) => source + ":" + target;
 export function removedModulationRoutes(previous: Modulation[], next: Modulation[]) {
   const active = new Set(next.filter((route) => route.amount !== 0).map(modulationRouteKey));
@@ -29,6 +42,7 @@ export function removedModulationRoutes(previous: Modulation[], next: Modulation
     .filter((key) => !active.has(key));
 }
 export function getParameter(p:Patch,id:string):number {
+  if(isPluginParameterId(id))return pluginParameter(p,id);
   const meta=dynamic[id];
   if(!meta)return (p as unknown as Record<string,number>)[id]??0;
   if(id.startsWith("lfo.")) {
@@ -47,6 +61,12 @@ export function setParameters(p:Patch,values:Partial<Numbers>):Patch {
   const result:Patch={...p,lfos:p.lfos.map(l=>({...l})) as Patch["lfos"],fxSettings:{...p.fxSettings},fxEnabled:{...p.fxEnabled}};
   for(const [id,raw] of Object.entries(values)) {
     if(typeof raw!=="number"||!Number.isFinite(raw))continue;
+    if(isPluginParameterId(id)){
+      // Values of the plugin by its id; the version is the loaded one.
+      const {plugin,key}=splitPluginParameter(id)!,meta=pluginParameterMeta(id),entry=result.pluginValues?.[plugin];
+      result.pluginValues={...result.pluginValues,[plugin]:{version:meta?.version??entry?.version??"",values:{...entry?.values,[key]:pluginValue(meta,raw)}}};
+      result.fxVersion=2;delete result[id as DynamicParam];continue;
+    }
     const meta=dynamic[id];if(!meta){Object.assign(result,{[id]:raw});continue;}
     let value=Math.max(meta.min,Math.min(meta.max,raw));
     if(meta.options)value=meta.options.reduce((best,o)=>Math.abs(o.value-value)<Math.abs(best-value)?o.value:best,meta.options[0].value);
@@ -98,7 +118,7 @@ export function normalizeModulationPatch(p:Patch):Patch {
   let result=Object.keys(values).length?setParameters(p,values):p;
   const advanced=result.lfos.some(l=>l.shape==="smooth"||l.depth<0||[l.phase,l.delay,l.fade,l.fadeOut,l.skew,l.slew,l.polarity,l.randomRepeat].some(v=>!!v)||(l.pulseWidth??.5)!==.5)||result.mods.some(r=>!(["lfo1","lfo2","lfo3","velocity","keytrack","modwheel","filterEnv"] as string[]).includes(r.source)||isDynamicParameter(r.target)||r.curve&&r.curve!=="linear"||FX_PARAMETERS.has(r.target as Param));
   if(advanced||result.mods.length>8)result={...result,modVersion:2};
-  if(result.mods.some(r=>r.target.startsWith("fx.")||FX_PARAMETERS.has(r.target as Param)))result={...result,fxVersion:2};
+  if(result.mods.some(r=>r.target.startsWith("fx.")||r.target.startsWith("plugin.")||FX_PARAMETERS.has(r.target as Param)))result={...result,fxVersion:2};
   const routes=validModulationRoutes(result.mods);return routes.length===result.mods.length?result:{...result,mods:routes};
 }
 export const lfoId=(index:number,key:LfoField)=>`lfo.${index+1}.${key}` as Param;

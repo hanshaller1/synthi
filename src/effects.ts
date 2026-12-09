@@ -1,5 +1,6 @@
 import type { Modulator } from "./modulation-worklet";
 import { WorkletRack } from "./worklet-rack";
+import type { ScaleKey } from "./plugin-slot";
 import { fxValues } from "./fx-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
 import { clamp } from "./model";
@@ -757,6 +758,9 @@ export class EffectRack {
   setLfoClock(clock:Modulator){this.lfoClock=clock;}
   /** Transport start: BPM-synced modulation effects restart on the beat. */
   alignModulation(at:number){this.worklet?.alignModulation(at);}
+  private key:ScaleKey=null;
+  /** Root and scale of the playing pattern, for effect plugins. */
+  effectScale(key:ScaleKey,at:number){this.key=key;this.worklet?.setKey(key,at);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;
   private legacyFeed:GainNode;private legacyOut:GainNode;private advancedOut:GainNode;private patch?:Patch;private tempo=118;
   /** `targets`: AudioParams outside the rack that FX routes drive (the
@@ -769,7 +773,7 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
+    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);this.worklet.setKey(this.key,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
       for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){

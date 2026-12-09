@@ -1,3 +1,6 @@
+import { getParameter } from "./parameter-spec";
+import { loadedPlugin } from "./plugin-host";
+import { pluginParameterId } from "./plugin-parameters";
 import { FX_CONTROLS, fxValues } from "./fx-spec";
 import { FM_ALGORITHMS, FM_OP_KEYS, FM_OPERATORS } from "./fm-config";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
@@ -240,6 +243,20 @@ export function modulationTargetCategories(patch: Patch, forLocks = false) {
   ].filter((c) => c.sections.length > 0);
   const fxAliases = new Map<ModTarget, TargetCategory>();
   for (const [slot, label] of fxCategories) {
+    const plugin = patch.fxPlugins?.[slot] && loadedPlugin(patch.fxPlugins[slot]!.id);
+    if (plugin) {
+      // An effect plugin in the slot: its manifest's controls instead of the
+      // built-in mode's (the same Sync rule as the built-in effects).
+      const id = (key: string) => pluginParameterId(plugin.manifest.id, key);
+      const synced = getParameter(patch, id("sync")) >= .5;
+      const controls = plugin.manifest.parameters.filter(({ key }) =>
+        synced ? !["rate", "time"].includes(key) : key !== "division");
+      categories.push(category(label, [section(undefined, [
+        [`fx.${slot}.bypass`, "Bypass"],
+        ...controls.map(({ key, label: text }): Entry => [id(key), text]),
+      ])], label.replace("Track FX ", "")));
+      continue;
+    }
     const mode = patch[slot], values = fxValues(patch, mode);
     // As in the rack: tempo-synced effects show divisions instead of times.
     const controls = FX_CONTROLS[mode].filter(({ key }) =>

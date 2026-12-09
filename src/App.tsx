@@ -116,6 +116,9 @@ import type { EditorMode, MidiTarget, Param, Patch, Pattern, PianoNote, Project,
 import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
+import { PluginSettings } from "./PluginSettings";
+import { startPluginHost, usePluginHost } from "./plugin-host";
+import { ensurePluginParameter, pluginParameterMeta } from "./plugin-parameters";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
 
@@ -178,6 +181,11 @@ export default function App() {
     [selectedPosition, setSelectedStep] = useState(0),
     [page, setPage] = useState(0),
     [modal, setModal] = useState<ModalName>(null);
+  // Effect plugins: the remembered folder loads at start if the browser still
+  // grants it. The whole studio re-renders when plugins change (catalogs,
+  // panels).
+  usePluginHost();
+  useEffect(() => { void startPluginHost(); }, []);
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
   useEffect(() => {
@@ -889,7 +897,7 @@ export default function App() {
             mapping.map((m) => m && m.param === "resonance" && restored?.tracks[m.track]?.patch.legacyPeakModulation ? { ...m, param: "filterPeakGain" as const, legacyPeak: true } : m&&/^lfo\.[1-3]\.retrigger$/.test(m.param)?{...m,param:lfoParameterId(m.param) as MidiTarget,legacyRetrigger:true}:m).filter(
               (m) =>
                 m &&
-                (Object.hasOwn(PARAMS, m.param) || m.param === "fmAlgorithm") &&
+                (Object.hasOwn(PARAMS, m.param) || m.param === "fmAlgorithm" || ensurePluginParameter(m.param)) &&
                 m.cc >= 0 &&
                 m.cc <= 127 &&
                 m.track >= 0 &&
@@ -983,6 +991,8 @@ export default function App() {
         const range = binding.legacyPeak ? [0, 20] : binding.param === "sampleSlice"
           ? [0, sampleSliceSelection(projectRef.current.tracks[binding.track].patch.sampleSlices, 0).sampleSlices - 1]
           : PARAMS[binding.param];
+        // A control of a missing effect plugin has no range to map onto.
+        if(pluginParameterMeta(binding.param)?.placeholder)return;
         const meta=PARAMETER_REGISTRY[binding.param];
         let mapped=meta.scale==="log"&&range[0]>0?range[0]*Math.pow(range[1]/range[0],value):range[0]+value*(range[1]-range[0]);
         if(meta.options)mapped=meta.options[Math.min(meta.options.length-1,Math.floor(value*meta.options.length))].value;
@@ -2731,6 +2741,7 @@ export default function App() {
             </div>
           </div>
           <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
+          <PluginSettings />
           <label className="toggle-row">
             <span>
               <strong>On-screen keyboard</strong>

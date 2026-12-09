@@ -13,7 +13,8 @@ import type { Patch } from "./model";
 type Context=AudioContext|OfflineAudioContext;
 export type ModulationReading={values:Record<string,number>;sources:Record<string,number>;time:number;deltas?:Record<string,number>;phases?:number[];bases?:Record<string,number>;variants?:Record<string,string>;confirmed?:string[]};
 type ControlRange={min:number;max:number;scale:"linear"|"log";event?:boolean;options?:readonly {value:number;label:string}[];amountScale?:number};
-const controlMetadata:Record<string,ControlRange>=Object.fromEntries(Object.entries(PARAMETER_REGISTRY).map(([id,m])=>[id,{min:m.min,max:m.max,scale:m.scale,event:m.trigger,options:m.options}]));
+// Read from the live registry: effect plugin parameters join it at run time.
+const controlMetadata=(id:string):ControlRange|undefined=>{const m=PARAMETER_REGISTRY[id as keyof typeof PARAMETER_REGISTRY];return m&&{min:m.min,max:m.max,scale:m.scale,event:m.trigger,options:m.options};};
 const generatorIds=Object.keys(PARAMETER_REGISTRY).filter(id=>PARAMETER_REGISTRY[id as keyof typeof PARAMETER_REGISTRY].scope==="generator");
 const rangeIds=[...new Set(Object.values(MOD_SOURCES).flatMap(raw=>{const m:ModSourceMeta=raw;return [m.depth,m.polarity,m.parameter].filter((id):id is string=>!!id);}))];
 const envelopeIds=["attack","decay","sustain","release","ampHold","ampAttackCurve","ampDecayCurve","ampReleaseCurve","filterAttack","filterDecay","filterSustain","filterRelease","filterAttackCurve","filterDecayCurve","filterReleaseCurve"];
@@ -26,7 +27,7 @@ export function modulationConfig(p:Patch,ids:readonly string[]){
   // Share metadata and retain only values actually read by this control graph.
   const keys=new Set([...generatorIds,...envelopeIds,...ids,...routes.map(r=>r.target),...Object.keys(FX_SLOT_MODES).map(slot=>`fx.${slot}.mode`)]);
   const values:Record<string,number>=Object.fromEntries([...keys].map(id=>[id,getParameter(p,id)]));
-  const ranges:Record<string,ControlRange>=Object.fromEntries([...keys].filter(id=>controlMetadata[id]).map(id=>[id,p.modVersion===1?{...controlMetadata[id],scale:"linear"}:controlMetadata[id]]));
+  const ranges:Record<string,ControlRange>=Object.fromEntries([...keys].flatMap(id=>{const m=controlMetadata(id);return m?[[id,p.modVersion===1?{...m,scale:"linear" as const}:m]]:[];}));
   Object.assign(values,{pitch:0,amplitude:1,pan:p.pan});
   const special:typeof ranges={pitch:{min:-1200,max:1200,scale:"linear",event:false},amplitude:{min:0,max:2,scale:"linear",event:false},pan:{min:-1,max:1,scale:"linear",event:false}};
   if(p.modVersion===1)Object.assign(special,{cutoff:{min:20,max:20000,scale:"linear",amountScale:Math.min(6000,p.cutoff*2)},amplitude:{min:0,max:2,scale:"linear",amountScale:.66}});
@@ -213,6 +214,8 @@ export class Modulator {
     this.nodeRef?.port.postMessage({type:"telemetry",enabled});
     if(this.clockOnly&&!enabled)this.releaseNode();
   }
+  /** A destination that goes away (a released plugin instance). */
+  disconnectDestination(id:string,destination:AudioParam){const index=this.ids.indexOf(id),list=this.destinations.get(id);if(index<0||!list?.includes(destination))return;try{this.node.disconnect(destination,index);}catch{/* Already detached. */}this.destinations.set(id,list.filter(d=>d!==destination));}
   connect(id:string,destination:AudioParam|AudioNode){const index=this.ids.indexOf(id);if(index>=0){this.node.connect(destination as AudioParam,index);const list=this.destinations.get(id)??[];list.push(destination);this.destinations.set(id,list);}}
   extend(wanted:readonly string[]){
     const needed=wanted.filter(id=>!this.ids.includes(id)).length;

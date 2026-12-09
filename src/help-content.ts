@@ -1199,6 +1199,13 @@ export const FX_SLOT_CONTROLS: readonly HelpItem[] = [
   { name: "Grafik", text: "Schematische Vorschau der Variante, siehe unten. Sie folgt den wirksamen DSP-Werten und der laufenden LFO-Phase, ohne Live-Daten den Basisparametern. Die Zeile darunter nennt, was sie vereinfacht; sie ist keine Audioanalyse." },
   { name: "Basisparameter", text: "Die Regler darunter bearbeiten den Basiswert der gezeigten Variante. Ist im Sequencer ein Step im P-Lock-Modus gewählt, setzen sie stattdessen Locks für diesen Step." },
 ];
+/** Effect plugins in a slot (PLUGINS.md). */
+export const FX_PLUGIN_HELP: readonly HelpItem[] = [
+  { name: "Effekt-Plugins", text: "Unter „Effekt-Plugins“ im Variantenmenü stehen eigene Effekte aus dem Plugin-Ordner (Studio-Einstellungen → Effekt-Plugins), die diesem Slot-Typ zugeordnet sind. Ein Plugin ersetzt die Basis-Variante des Slots; der Wechsel blendet über, die Fahne des vorigen Effekts klingt aus. BASE ON / BYPASS, Reihenfolge und Undo wirken wie bei den eingebauten Varianten. Die Wahl des Plugins selbst ist kein Parameter-Lock und kein Modulationsziel." },
+  { name: "Plugin-Regler", text: "Die Regler kommen aus dem Plugin und heißen intern plugin.<id>.<parameter>. Sie lassen sich wie eingebaute Regler locken, modulieren, per MIDI Learn steuern und im Rechtsklick-Menü zurücksetzen." },
+  { name: "Plugin fehlt", text: "Ist ein gespeichertes Plugin nicht geladen (Ordner nicht freigegeben oder Datei entfernt), spielt der Slot trocken und nennt Plugin und Version. Werte, Locks und Routen bleiben erhalten und greifen wieder, sobald das Plugin geladen ist. Werte, die eine andere Plugin-Version nicht kennt, werden ignoriert; neue Regler beginnen mit ihrem Standardwert." },
+  { name: "Sicherheit", text: "Plugins sind ausführbarer Code. PHASE lädt sie nur aus dem gewählten Ordner und lädt nichts hoch." },
+];
 /** Only in the delay slot. */
 export const FX_DELAY_LIMIT_HELP: HelpItem = {
   name: "Zeitzeile", text: "Nennt die wirksamen Grundzeiten je Kanal bzw. Tap und die Grenze von 16 s pro Kanal bzw. Tap. Divisionen, die beim aktuellen Tempo darüber lägen, sind im Menü gesperrt („Limit 16s“); gespeicherte oder durch Tempo und Modulation entstandene Überschreitungen werden begrenzt und hier angezeigt.",
