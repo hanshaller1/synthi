@@ -761,6 +761,8 @@ export class EffectRack {
   private key:ScaleKey=null;
   /** Root and scale of the playing pattern, for effect plugins. */
   effectScale(key:ScaleKey,at:number){this.key=key;this.worklet?.setKey(key,at);}
+  /** The effect plugin of a Track FX slot, for its window. */
+  pluginTarget(slot:FxSlot){return this.worklet?.pluginTarget(slot);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;
   private legacyFeed:GainNode;private legacyOut:GainNode;private advancedOut:GainNode;private patch?:Patch;private tempo=118;
   /** `targets`: AudioParams outside the rack that FX routes drive (the

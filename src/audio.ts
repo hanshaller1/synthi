@@ -449,6 +449,8 @@ export class SynthEngine {
   get masterResonator(){return this.masterProcessor.resonator;}
   /** A plugin of the master (resonator slot, Send 1/2) for its window. */
   masterPlugin(target:MasterPluginTarget){return this.masterProcessor.pluginTarget(target);}
+  /** The effect plugin of a track's Track FX slot, for its window. */
+  trackPlugin(track:number,slot:FxSlot){return this.buses[track]?.pluginTarget(slot);}
   private trackKeys=new Map<number,string>();
   /** Root and scale of the pattern a track plays, for effect plugins. */
   setTrackScale(track:number,scale:ScaleConfig|undefined,at:number){

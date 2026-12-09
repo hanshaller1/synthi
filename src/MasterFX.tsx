@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Flame,
   Power,
@@ -21,7 +22,7 @@ import { EffectVisual } from "./FxRack";
 import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
-import { MASTER_RESONATOR_ID } from "./plugin-api";
+import { MASTER_RESONATOR_ID, visiblePanelParameters } from "./plugin-api";
 import type { PluginParameter } from "./plugin-api";
 import { pluginsFor, usePluginHost } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
@@ -90,9 +91,10 @@ function ControlSet({ name, controls, values, set, format, label = (c) => c.labe
   </>;
 }
 
-/** One send effect of the mix (PLG-07): a built-in variant of any Track FX
- * type, or an effect plugin released for sends. The variant's Mix (or the
- * plugin's Return) is the return level. */
+/** One send effect of the mix (PLG-07), the panel of its tab: a built-in
+ * variant of any Track FX type, or an effect plugin released for sends. The
+ * variant's Mix (or the plugin's Return) is the return level. A plugin shows
+ * its basic controls (`panel`); its own window shows all of them. */
 function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra }: {
   index: 0 | 1;
   p: MasterFx;
@@ -130,7 +132,8 @@ function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra
     const stateValues = stateControls?.read(stored.state) ?? {};
     body = plugin ? <>
       <p className="master-description">{plugin.manifest.name} {plugin.manifest.version}{plugin.manifest.description ? ` · ${plugin.manifest.description}` : ""}</p>
-      <ControlSet name={name} controls={plugin.manifest.parameters} values={stored.values} format={formatFx}
+      <ControlSet name={name} values={stored.values} format={formatFx}
+        controls={visiblePanelParameters(plugin.manifest, (key) => stored.values[key] ?? plugin.manifest.parameters.find((c) => c.key === key)?.default ?? 0, true)}
         set={(c, v) => setSend({ plugin: { ...stored, version: plugin.manifest.version, values: { ...stored.values, [c.key]: v } } })} />
       <ControlSet name={name} controls={stateControls?.parameters ?? []} values={stateValues} format={formatFx}
         set={(c, v) => onPluginState(index, stateControls!.write(stored.state, c.key, v))}
@@ -158,9 +161,9 @@ function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra
     </>;
   }
   return (
-    <section className={`space-send ${p.enabled && send.enabled && (!send.plugin || plugin) ? "" : "off"}`} aria-label={name}>
+    <section className={`space-send ${p.enabled && send.enabled && (!send.plugin || plugin) ? "" : "off"}`}
+      id="send-panel" role="tabpanel" aria-labelledby={`send-tab-${index}`}>
       <div className="master-section-title">
-        <h3>{name}</h3>
         <Select label={`${name}: Effekt`} value={choice} onChange={select}>
           {SEND_GROUPS.map(([slot, title]) => (
             <optgroup key={slot} label={title}>
@@ -178,8 +181,9 @@ function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra
         </Select>
         {plugin?.module.ui && (
           <button type="button" className="small-button master-open" onClick={() => onOpenPlugin(index)}
-            aria-label={`${name}: Oberfläche öffnen`} title={`Eigene Oberfläche von ${plugin.manifest.name} in einem Fenster öffnen`}>
-            <ExternalLink size={11} aria-hidden="true" />
+            aria-label={`${name}: Oberfläche von ${plugin.manifest.name} öffnen`}
+            title={`Eigene Oberfläche von ${plugin.manifest.name} mit allen Parametern in einem Fenster öffnen`}>
+            <ExternalLink size={11} aria-hidden="true" /> Öffnen
           </button>
         )}
         <button
@@ -222,6 +226,8 @@ export default function MasterFX({
   engine?: SynthEngine;
 }) {
   const taps = useMasterTaps(engine);
+  /** The send whose tab is shown (view state only). */
+  const [sendTab, setSendTab] = useState<0 | 1>(0);
   // The resonator slot plays the plugin da-resonator from the plugin folder.
   const resonator = usePluginHost().plugins[MASTER_RESONATOR_ID];
   const resonatorControls = resonator?.module.stateControls;
@@ -464,9 +470,19 @@ export default function MasterFX({
             <h3><Waves size={12} aria-hidden="true" /> Sends</h3>
             <div className="module-actions"><MasterHelp panel="masterSpace" /></div>
           </div>
-          <SendPanel index={0} p={p} tempo={tempo} change={change} onPluginState={onPluginState} onOpenPlugin={onOpenPlugin} />
-          <SendPanel index={1} p={p} tempo={tempo} change={change} onPluginState={onPluginState} onOpenPlugin={onOpenPlugin}
-            extra={knob("send1To2", "Send 1 → 2", 0, 1)} />
+          {/* One tab per send; both play whichever tab is shown. A tab's dot
+            * lights while its send is on. */}
+          <div className="space-tabs" role="tablist" aria-label="Sends der Summe">
+            {([0, 1] as const).map((i) => (
+              <button key={i} type="button" role="tab" id={`send-tab-${i}`} aria-controls="send-panel"
+                aria-selected={sendTab === i} className={`space-tab ${sendTab === i ? "active" : ""} ${p.sends[i].enabled ? "on" : ""}`}
+                title={`Send ${i + 1}: ${p.sends[i].enabled ? "ON" : "BYPASS"}`} onClick={() => setSendTab(i)}>
+                <i aria-hidden="true" />Send {i + 1}
+              </button>
+            ))}
+          </div>
+          <SendPanel key={sendTab} index={sendTab} p={p} tempo={tempo} change={change} onPluginState={onPluginState} onOpenPlugin={onOpenPlugin}
+            extra={sendTab === 1 ? knob("send1To2", "Send 1 → 2", 0, 1) : undefined} />
         </section>
         <section className="module master-module master-dynamics">
             <div className="module-title">

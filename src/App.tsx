@@ -2,7 +2,7 @@ import { ModulationProvider } from "./modulation-ui";
 import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
 import InstrumentRack from "./InstrumentRack";
 import TrackRelations from "./TrackRelations";
-import { parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { getParameter, parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { defaultPanelValues, randomPanelValues } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
@@ -112,7 +112,7 @@ import {
   sanitizePatch,
   sanitizeProject,
 } from "./model";
-import type { EditorMode, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
+import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
@@ -121,9 +121,10 @@ import { migrateSendId } from "./model";
 import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
 import type { MasterPluginTarget } from "./master-audio";
-import { MasterPluginWindow } from "./PluginWindow";
+import { HostedPluginWindow } from "./PluginWindow";
+import { FX_SLOT_TITLES } from "./FxRack";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
-import { ensurePluginParameter, pluginParameterMeta } from "./plugin-parameters";
+import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
 
@@ -191,9 +192,9 @@ export default function App() {
   // panels).
   const pluginHost = usePluginHost();
   useEffect(() => { void startPluginHost(); }, []);
-  /** The open plugin window of the master: the resonator slot or a send
-   * (PLG-02/PLG-07/PLG-08). */
-  const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget>();
+  /** The open window of a plugin's own interface (PLG-02): the master's
+   * resonator slot, a send (PLG-07/PLG-08) or a Track FX slot of a track. */
+  const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget | { trackId: number; slot: FxSlot }>();
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
   useEffect(() => {
@@ -1614,11 +1615,18 @@ export default function App() {
   }, [audioReady]);
 
   // The plugin window follows its plugin: another plugin in the send gets
-  // its own window (key); a send without one (or no window) closes it.
-  const masterWindowId = pluginWindow === undefined ? undefined
-    : pluginWindow === "resonator" ? MASTER_RESONATOR_ID : project.masterFx.sends[pluginWindow].plugin?.id;
-  const masterWindowPlugin = masterWindowId ? pluginHost.plugins[masterWindowId] : undefined;
-  const windowGone = pluginWindow !== undefined && !masterWindowPlugin?.module.ui;
+  // its own window (key); a send without one (or no window) closes it. A
+  // Track FX window belongs to its track and slot: it closes when another
+  // track is selected (the panel knobs, and so the window's writes, act on
+  // the selected track) or the slot no longer plays that plugin.
+  const trackWindow = typeof pluginWindow === "object" ? pluginWindow : undefined;
+  const windowTrack = trackWindow && current.id === trackWindow.trackId ? current : undefined;
+  const windowId = pluginWindow === undefined ? undefined
+    : pluginWindow === "resonator" ? MASTER_RESONATOR_ID
+    : typeof pluginWindow === "object" ? windowTrack?.patch.fxPlugins?.[pluginWindow.slot]?.id
+    : project.masterFx.sends[pluginWindow].plugin?.id;
+  const windowPlugin = windowId ? pluginHost.plugins[windowId] : undefined;
+  const windowGone = pluginWindow !== undefined && !windowPlugin?.module.ui;
   useEffect(() => { if (windowGone) setPluginWindow(undefined); }, [windowGone]);
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
@@ -2030,6 +2038,7 @@ export default function App() {
                 changePatch(partial);
               }}
               onCheckpoint={checkpoint}
+              onOpenPlugin={(slot) => setPluginWindow({ trackId: current.id, slot })}
               onParam={setParam}
               locks={lockMode && current.mode === "step" ? currentStep.locks : {}}
               onLearn={(param) => {
@@ -2828,13 +2837,41 @@ export default function App() {
       )}
 
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
-      {masterWindowPlugin && pluginWindow !== undefined && (() => {
-        const target = pluginWindow;
+      {windowPlugin && trackWindow && windowTrack && (() => {
+        // The values as the slot's panel shows them: in P-Lock mode with the
+        // selected step's locks. The window writes like a panel knob.
+        const shown = setParameters(windowTrack.patch, lockMode && windowTrack.mode === "step" ? currentStep.locks : {});
+        const id = windowPlugin.manifest.id;
+        const values = Object.fromEntries(windowPlugin.manifest.parameters.map((c) => [c.key, getParameter(shown, pluginParameterId(id, c.key))]));
+        const slot = trackWindow.slot;
+        return (
+          <HostedPluginWindow
+            key={`track:${trackWindow.trackId}:${slot}:${id}:${windowPlugin.serial}`}
+            plugin={windowPlugin}
+            placement="insert"
+            location={`T${track + 1} · ${FX_SLOT_TITLES[slot]}`}
+            state={undefined}
+            values={values}
+            readValues={() => values}
+            write={(key, value) => setParam(pluginParameterId(id, key) as Param, value)}
+            tempo={project.tempo}
+            readState={() => undefined}
+            store={() => {}}
+            checkpoint={checkpoint}
+            slot={() => (audioReady ? engineRef.current?.trackPlugin(track, slot) : undefined)}
+            onClose={() => setPluginWindow(undefined)}
+          />
+        );
+      })()}
+      {windowPlugin && pluginWindow !== undefined && !trackWindow && (() => {
+        const target = pluginWindow as MasterPluginTarget;
         const stateOf = (p: Project) => target === "resonator" ? p.masterFx.resonator?.state : p.masterFx.sends[target].plugin?.state;
         return (
-          <MasterPluginWindow
-            key={`${target}:${masterWindowPlugin.manifest.id}:${masterWindowPlugin.serial}`}
-            plugin={masterWindowPlugin}
+          <HostedPluginWindow
+            key={`${target}:${windowPlugin.manifest.id}:${windowPlugin.serial}`}
+            plugin={windowPlugin}
+            placement={target === "resonator" ? "master" : "send"}
+            location={target === "resonator" ? "Master · Resonator" : `Master · Send ${target + 1}`}
             state={stateOf(project)}
             values={target === "resonator" ? undefined : project.masterFx.sends[target].plugin?.values}
             tempo={project.tempo}

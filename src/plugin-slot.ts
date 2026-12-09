@@ -1,9 +1,9 @@
 import type { FxSlot, Patch } from "./model";
 import { getParameter } from "./parameters";
 import { pluginParameterId } from "./plugin-parameters";
-import { readyPlugin } from "./plugin-host";
+import { notifyPluginInstances, readyPlugin } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
-import type { PluginInstance } from "./plugin-api";
+import type { PluginInstance, PluginMonitor } from "./plugin-api";
 
 type Context = AudioContext | OfflineAudioContext;
 export type ScaleKey = { root: number; intervals: readonly number[] } | null;
@@ -109,6 +109,7 @@ export class PluginSlot {
     instance.setKey?.(this.key, this.context.currentTime);
     const running: RunningPlugin = { plugin, instance, input, output, live: new Map() };
     this.events.created(running);
+    notifyPluginInstances();
     return running;
   }
   private revive(plugin: LoadedPlugin) {
@@ -118,12 +119,14 @@ export class PluginSlot {
       if (old.timer !== undefined) window.clearTimeout(old.timer);
       old.timer = undefined;
       old.live.clear();
+      notifyPluginInstances();
       return old;
     }
     return undefined;
   }
   private retire(running: RunningPlugin, at: number) {
     this.current = undefined;
+    notifyPluginInstances();
     this.level(running.input.gain, 0, at);
     this.retired.add(running);
     // An export never switches plugins; a live context frees the instance
@@ -142,6 +145,7 @@ export class PluginSlot {
     running.output.disconnect();
     this.levels.delete(running.input.gain);
     this.levels.delete(running.output.gain);
+    notifyPluginInstances();
   }
   // As WorkletRack.level: the first value applies at once; a closed path
   // lands on exactly 0.
@@ -165,6 +169,10 @@ export class PluginSlot {
     return param ? [param] : [];
   }
   align(at: number) { this.current?.instance.align(at); }
+  /** Read-only data of the playing instance for the plugin's window. */
+  monitor(): PluginMonitor | undefined { return this.current?.instance.monitor?.(); }
+  /** A passing action of the plugin's window (panic …). */
+  command(name: string, data?: unknown) { this.current?.instance.command?.(name, data); }
   setKey(key: ScaleKey, at: number) {
     this.key = key;
     this.current?.instance.setKey?.(key, at);

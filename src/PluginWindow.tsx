@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
-import type { PhasePluginHost, PluginMonitor } from "./plugin-api";
+import type { PhasePluginHost, PluginMonitor, PluginPlacement } from "./plugin-api";
 import { subscribePluginInstances } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
 
@@ -13,6 +13,7 @@ import type { LoadedPlugin } from "./plugin-host";
  * (`window.phasefxHost` in the frame).
  */
 export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; onClose: () => void }) {
+  const title = `${plugin.manifest.name} ${plugin.manifest.version} · ${host.location}`;
   const ui = plugin.module.ui!;
   const frame = useRef<HTMLIFrameElement>(null);
   // The largest size that fits the screen, in the plugin's aspect ratio.
@@ -49,7 +50,7 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     <div className="plugin-window" role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
       <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={() => (drag.current = null)} onDoubleClick={larger}
         title="Ziehen: verschieben · Doppelklick: Größe wechseln">
-        <span>{plugin.manifest.name} {plugin.manifest.version}</span>
+        <span title={title}>{title}</span>
         <button type="button" className="small-button" aria-label="Fenster schließen" onClick={onClose}><X size={12} /></button>
       </div>
       <iframe ref={frame} title={`${plugin.manifest.name} – Oberfläche`} style={{ width: size.width, height: size.height }} />
@@ -57,17 +58,23 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
   );
 }
 
-/** What a host needs from where the plugin lives (here: the master slot). */
+/** What a host needs from where the plugin lives: a Track FX slot, Send 1/2
+ * or the master's resonator slot. */
 export type PluginHostBinding = {
   plugin: LoadedPlugin;
+  placement: PluginPlacement;
+  location: string;
   /** The stored state, read when called (never a stale copy). */
   state(): unknown;
   /** Stores a state (the host passes its own copy). */
   store(state: unknown): void;
-  /** The stored values of the manifest parameters, and how to store them
-   * (a send's plugin; the resonator has none). */
+  /** The values of the manifest parameters as the panel shows them, and how
+   * to store them: all at once (a send's plugin) or, with `write`, one value
+   * as a panel knob does (a Track FX slot: a step lock in P-Lock mode). The
+   * resonator has none. */
   values?(): Record<string, number> | undefined;
   storeValues?(values: Record<string, number>): void;
+  write?(key: string, value: number): void;
   checkpoint(): void;
   tempo(): number;
   monitor(): PluginMonitor | undefined;
@@ -112,11 +119,17 @@ export function createPluginHost(binding: PluginHostBinding) {
   const host: PhasePluginHost = {
     apiVersion: binding.plugin.manifest.apiVersion,
     manifest: binding.plugin.manifest,
+    placement: binding.placement,
+    location: binding.location,
     get: (key) => values(binding.state())[key] ?? NaN,
     set: (key, value) => {
       if (closed || !Number.isFinite(value)) return;
       const parameter = manifestParameters.get(key);
-      if (parameter && binding.storeValues) {
+      if (parameter && binding.write) {
+        const next = Math.min(parameter.max, Math.max(parameter.min, value));
+        lastValues = { ...lastValues, [key]: next };
+        binding.write(key, next);
+      } else if (parameter && binding.storeValues) {
         const next = { ...binding.values?.(), [key]: Math.min(parameter.max, Math.max(parameter.min, value)) };
         lastValues = values(binding.state(), next);
         binding.storeValues(next);
@@ -170,16 +183,20 @@ export function createPluginHost(binding: PluginHostBinding) {
   };
 }
 
-/** The window of a master plugin (resonator slot, Send 1/2), kept by the
- * App so it stays open across the workspaces. */
-export function MasterPluginWindow({ plugin, state, values, tempo, readState, store, readValues, storeValues, checkpoint, slot, onClose }: {
+/** The window of a plugin's own interface with its host: a Track FX slot,
+ * Send 1/2 or the resonator slot. Kept by the App, so it stays open across
+ * the workspaces. */
+export function HostedPluginWindow({ plugin, placement, location, state, values, tempo, readState, store, readValues, storeValues, write, checkpoint, slot, onClose }: {
   plugin: LoadedPlugin;
+  placement: PluginPlacement;
+  location: string;
   /** The stored state and manifest values as rendered now (for external
    * changes). */
   state: unknown;
   values?: Record<string, number>;
   readValues?: () => Record<string, number> | undefined;
   storeValues?: (values: Record<string, number>) => void;
+  write?: (key: string, value: number) => void;
   tempo: number;
   readState: () => unknown;
   store: (state: unknown) => void;
@@ -188,14 +205,17 @@ export function MasterPluginWindow({ plugin, state, values, tempo, readState, st
   slot: () => { monitor(): PluginMonitor | undefined; command(name: string, data?: unknown): void } | undefined;
   onClose: () => void;
 }) {
-  const latest = useRef({ readState, store, readValues, storeValues, checkpoint, slot, onClose, tempo });
-  latest.current = { readState, store, readValues, storeValues, checkpoint, slot, onClose, tempo };
+  const latest = useRef({ readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo });
+  latest.current = { readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo };
   const [bridge] = useState(() => createPluginHost({
     plugin,
+    placement,
+    location,
     state: () => latest.current.readState(),
     store: (s) => latest.current.store(s),
     values: () => latest.current.readValues?.(),
     storeValues: (v) => latest.current.storeValues?.(v),
+    write: write ? (key, v) => latest.current.write?.(key, v) : undefined,
     checkpoint: () => latest.current.checkpoint(),
     tempo: () => latest.current.tempo,
     monitor: () => latest.current.slot()?.monitor(),

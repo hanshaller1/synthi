@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { useEffectiveFxValues } from "./modulation-ui";
-import { ArrowLeft, ArrowRight, Power, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Power, Sparkles } from "lucide-react";
 import { Knob, Select, formatHz } from "./components";
 import { FX_OPTIONS } from "./model";
 import type { FxSlot, Param, Patch } from "./model";
@@ -11,6 +11,7 @@ import { formatFx, fxControlFormat, visibleFxControls } from "./fx-format";
 import { loadedPlugin, pluginsFor, usePluginHost } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
 import { pluginParameterId } from "./plugin-parameters";
+import { visiblePanelParameters } from "./plugin-api";
 import { PanelHelp } from "./HelpDialog";
 import { useParameterMenu } from "./parameter-menu";
 import { transfer } from "./effects";
@@ -374,7 +375,7 @@ export function EffectVisual({
     </figure>
   );
 }
-const titles: Record<FxSlot, string> = {
+export const FX_SLOT_TITLES: Record<FxSlot, string> = {
   saturationMode: "Saturation",
   modulationMode: "Modulation",
   delayMode: "Delay",
@@ -388,6 +389,8 @@ type Props = {
   tempo: number;
   onLearn: (p: Param) => void;
   onCheckpoint: () => void;
+  /** Opens the own interface of the plugin a slot plays (PLG-02). */
+  onOpenPlugin?: (slot: FxSlot) => void;
 };
 export default function FxRack(props: Props) {
   const { patch, locks, onCheckpoint, onPatch } = props;
@@ -428,6 +431,7 @@ function FxModule({
   tempo,
   onLearn,
   onCheckpoint,
+  onOpenPlugin,
   slot,
   index,
   move,
@@ -497,7 +501,7 @@ function FxModule({
       <label className="fx-choice" key={id}>
         <span>{c.label}</span>
         <Select
-          label={`${mode} ${c.label}`}
+          label={`${plugin ? plugin.manifest.name : mode} ${c.label}`}
           parameterId={id}
           value={value}
           onLearn={() => onLearn(id)}
@@ -558,10 +562,10 @@ function FxModule({
       data-slot={slot}
     >
       <div className="module-title fx-slot-header">
-        <h3><Sparkles size={12} aria-hidden="true" />{titles[slot]}</h3>
+        <h3><Sparkles size={12} aria-hidden="true" />{FX_SLOT_TITLES[slot]}</h3>
         <button
           className={`fx-power ${enabled ? "on" : ""}`}
-          aria-label={`${titles[slot]} Basis-Bypass`}
+          aria-label={`${FX_SLOT_TITLES[slot]} Basis-Bypass`}
           aria-pressed={enabled}
           title={`Basis: ${enabled ? "ON" : "BYPASS"} · Rechtsklick: MIDI Learn`}
           onContextMenu={(e) => {
@@ -579,20 +583,20 @@ function FxModule({
         <button
           disabled={!index}
           onClick={() => move(index, -1)}
-          aria-label={`${titles[slot]} nach links`}
+          aria-label={`${FX_SLOT_TITLES[slot]} nach links`}
         >
           <ArrowLeft size={14} />
         </button>
         <button
           disabled={index === 3}
           onClick={() => move(index, 1)}
-          aria-label={`${titles[slot]} nach rechts`}
+          aria-label={`${FX_SLOT_TITLES[slot]} nach rechts`}
         >
           <ArrowRight size={14} />
         </button>
       </div>
       <Select
-        label={`${titles[slot]} Basis-Variante`}
+        label={`${FX_SLOT_TITLES[slot]} Basis-Variante`}
         parameterId={`fx.${slot}.mode`}
         value={choice ? `plugin:${choice.id}` : FX_OPTIONS[slot].findIndex((o) => o.id === mode)}
         onLearn={() => onLearn(`fx.${slot}.mode`)}
@@ -610,7 +614,7 @@ function FxModule({
               const elsewhere = (Object.keys(p.fxPlugins ?? {}) as FxSlot[]).find((other) => other !== slot && p.fxPlugins?.[other]?.id === o.manifest.id);
               return (
                 <option key={o.manifest.id} value={`plugin:${o.manifest.id}`}>
-                  Plugin: {o.manifest.name}{elsewhere ? ` · verschiebt aus ${titles[elsewhere]}` : ""}
+                  Plugin: {o.manifest.name}{elsewhere ? ` · verschiebt aus ${FX_SLOT_TITLES[elsewhere]}` : ""}
                 </option>
               );
             })}
@@ -625,6 +629,14 @@ function FxModule({
       {choice ? <PluginStatus choice={choice} plugin={plugin} /> : <FxLivePreview patch={p} slot={slot} tempo={tempo}/>}
       <div className="fx-base-row">
         <small className="fx-base-controls">{plugin ? `Plugin: ${plugin.manifest.name} ${plugin.manifest.version}` : choice ? `Plugin: ${choice.id}` : `Basisparameter: ${label(mode)}`}</small>
+        {plugin?.module.ui && onOpenPlugin && (
+          // The basic controls stay here; the window shows all of them.
+          <button type="button" className="small-button fx-plugin-open" onClick={() => onOpenPlugin(slot)}
+            aria-label={`${FX_SLOT_TITLES[slot]}: Oberfläche von ${plugin.manifest.name} öffnen`}
+            title={`Eigene Oberfläche von ${plugin.manifest.name} mit allen Parametern in einem Fenster öffnen`}>
+            <ExternalLink size={11} aria-hidden="true" /> Öffnen
+          </button>
+        )}
         <PanelHelp panel={slot} patch={p} />
       </div>
       {choices.length > 0 && (
@@ -637,13 +649,12 @@ function FxModule({
   );
 }
 
-/** The manifest's controls as the slot shows them: with Sync on the
- * division instead of time and rate, as for the built-in effects. */
+/** The manifest's basic controls (`panel`, else all) as the slot shows
+ * them: with Sync on the division instead of time and rate, as for the
+ * built-in effects. The others stay lockable and modulatable; the plugin's
+ * own window shows them. */
 function pluginControls(plugin: LoadedPlugin, p: Patch): FxControl[] {
-  const id = (key: string) => pluginParameterId(plugin.manifest.id, key);
-  const synced = getParameter(p, id("sync")) >= 0.5;
-  return plugin.manifest.parameters
-    .filter(({ key }) => (synced ? !["rate", "time"].includes(key) : key !== "division"))
+  return visiblePanelParameters(plugin.manifest, (key) => getParameter(p, pluginParameterId(plugin.manifest.id, key)))
     .map((c) => ({ key: c.key, label: c.label, min: c.min, max: c.max, default: c.default, unit: c.unit, log: c.log, step: c.step, options: c.options, event: c.event, button: c.button }));
 }
 

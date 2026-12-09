@@ -4251,6 +4251,17 @@ kbd {
 .plugin-warning {
   color: #8f9d83;
 }
+/* Track FX: opens the own interface of the slot's plugin (PLG-02). */
+.fx-base-row > .fx-plugin-open {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 7px;
+  font: 9px var(--mono);
+  white-space: nowrap;
+}
 .fx-plugin-note {
   margin: 4px 0 0;
   color: #8f9d83;
@@ -4293,6 +4304,12 @@ kbd {
   cursor: move;
   user-select: none;
   touch-action: none;
+}
+.plugin-window-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .plugin-window iframe {
   display: block;

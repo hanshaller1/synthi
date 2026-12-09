@@ -2,9 +2,9 @@
 
 Du arbeitest für den Nutzer an einer seiner Effekt-Webapps (z. B. Verb Night, da_filta, testaudio-app). Ziel: Die App bleibt eine eigenständige Webapp und erzeugt **zusätzlich** ein Effekt-Plugin für PHASE, eine Groovebox im Browser (React/TypeScript, Web Audio, AudioWorklets). PHASE lädt das Plugin zur Laufzeit aus einem Ordner, den der Nutzer wählt. Der Code der App wird nicht in PHASE übernommen.
 
-Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den verbindlichen Vertrag (Plugin-API v1 mit Erweiterung 1.1), die nötigen Arbeitsschritte und die Prüfungen. Zwei Apps sind bereits umgebaut und dienen dir als Vorlage, falls du Zugriff auf die Repositories hast:
+Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den verbindlichen Vertrag (Plugin-API v1 mit den Erweiterungen 1.1 und 1.2), die nötigen Arbeitsschritte und die Prüfungen. Zwei Apps sind bereits umgebaut und dienen dir als Vorlage, falls du Zugriff auf die Repositories hast:
 
-- **Locate Echo** (`C:\Projekte\locate-echo`): Effekt mit echten AudioParams, ohne eigene Oberfläche. Reines JavaScript ohne Build-Werkzeug, mit einem Node-Skript `tools/build-plugin.mjs`.
+- **Locate Echo** (`C:\Projekte\locate-echo`): **die Vorlage für Effekte mit echten AudioParams und eigener App-Oberfläche.** PHASEs Panels zeigen eine kleine Auswahl Grundregler (`manifest.panel`), **Öffnen** zeigt das Rack der App mit allen Parametern im Fenster, in Track FX wie in Send 1/2 (Erweiterung 1.2, Abschnitt 7.1). Reines JavaScript ohne Build-Werkzeug, mit einem Node-Skript `tools/build-plugin.mjs`; die Fenster-Oberfläche steht in `dist/phasefx-ui.html` und `dist/phasefx-ui.mjs`.
 - **da_resonator** (`C:\Projekte\da_resonator`): Effekt mit eigenem Zustand und kompletter Oberfläche im Fenster. TypeScript und Vite, Build mit esbuild in `scripts/build-plugin.mjs`; Plugin-Teile liegen in `src/plugin/`.
 - Der Vertrag selbst steht in PHASE unter `C:\Projekte\synthi\src\plugin-api.ts` und `C:\Projekte\synthi\PLUGINS.md`. **Diese Dateien sind maßgeblich.** Weicht etwas hier davon ab, gilt der Code.
 
@@ -15,7 +15,7 @@ Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den ver
 - **Sprache:** Mit dem Nutzer ausschließlich Deutsch, auch in Zwischenständen und Rückfragen. Code, Code-Kommentare und Commit-Nachrichten folgen dem Stil des jeweiligen Projekts.
 - **Ort:** Gearbeitet wird nur im Klon unter `C:\Projekte\<Repository>`. Vorher `git status` und `git fetch` ausführen; liegt der Klon zurück, nur per Fast-Forward aktualisieren.
 - **Fremde Änderungen:** Nie überschreiben, verwerfen oder stashen. Stage nur Dateien, die du selbst geändert hast.
-- **Branch:** Einen eigenen Feature-Branch anlegen, z. B. `feature/phasefx-plugin`. Committen ist in Ordnung, **pushen nur nach Rückfrage**. Keine zusätzlichen Worktrees.
+- **Branch:** Direkt auf `main` arbeiten, sofern der Auftrag nichts anderes sagt (Vorgabe des Nutzers vom 9. Dezember 2026). Committen ist in Ordnung, **pushen nur nach Rückfrage**. Keine zusätzlichen Worktrees.
 - **Projektregeln:** `AGENTS.md`/`CLAUDE.md` im Repository gelten zusätzlich. Wenn dort steht „keine Tests“, gilt das. Vorhandene Prüfskripte einer App darfst du ausführen, wenn der Nutzer zustimmt; frag im Zweifel.
 - **Abhängigkeiten:** Keine neuen. Hat die App esbuild, Vite o. ä. bereits, nutze das; sonst ein Node-Skript ohne Pakete.
 - **Plan zuerst:** Lies den Audio-Code der App und lege dem Nutzer einen kurzen Plan vor, bevor du Code schreibst. Inhalt: was in den Core kommt, welche Parameter, welcher PHASE-Slot, ob Zustand und Oberfläche nötig sind.
@@ -71,6 +71,7 @@ const manifest = {
   tail: 8,                       // Sekunden Ausklang nach Eingangsende, 0..120; bei Selbstoszillation großzügig
   uses: ['reverbMode'],          // Vorschlag: 'saturationMode' | 'modulationMode' | 'delayMode' | 'reverbMode' | 'send' | 'master'
   parameters: [ /* 0..64, Abschnitt 4.1 */ ],
+  panel: ['decay', 'size', 'mix', 'freeze'],  // optional (1.2): Grundregler der PHASE-Panels, Abschnitt 4.2
 };
 ```
 
@@ -101,7 +102,16 @@ const manifest = {
 **Konventionen:**
 - **Tempo-Sync:** Die Schlüssel `sync` (0/1), `time` (s), `rate` (Hz) und `division` heißen genau so. `division` ist in Vierteln angegeben (0,5 = Achtel). Ist `sync` an, zeigt PHASE `division` statt `time`/`rate`, wie bei den eingebauten Effekten.
 - **Was nicht ins Plugin gehört:** Eingangsverstärkung, Ausgangsbegrenzer, Mute, Bypass und Patch-Auswahl. Den Bypass macht PHASE.
-- **Sichtbare Regler:** Höchstens etwa 12 bis 16 Regler sind im Panel sinnvoll. Weitere Einstellungen gehören in den Zustand und die eigene Oberfläche (Abschnitt 6.3 und 7).
+- **Sichtbare Regler:** Ohne `panel` zeigt PHASE alle Parameter im Panel; mehr als etwa 12 bis 16 sind dort unübersichtlich. Hat der Effekt mehr, oder hat die App eine eigene Oberfläche, wähle mit `panel` die Grundregler aus (Abschnitt 4.2) und liefere `ui` (Abschnitt 7).
+
+### 4.2 Grundregler (`panel`, Erweiterung 1.2)
+
+- **Was:** Eine Liste von Parameter-Schlüsseln. PHASEs Panels (Track FX und Send 1/2) zeigen nur diese, in dieser Reihenfolge; das Fenster (`ui`) zeigt alle. Ohne `panel` zeigen die Panels alle Parameter.
+- **Auswahl:** die allgemeinen Regler, die man beim Spielen am häufigsten braucht: etwa 4 bis 6 Regler plus 1 bis 3 Schalter oder Menüs. Vorbild Locate Echo: `['time', 'feedback', 'mix', 'reverb', 'filter', 'freeze']`.
+- **Tempo-Sync:** `sync`, `time` und `division` zählen als eine Einheit. Nenne einen davon; PHASE zeigt dann die vorhandenen in der Reihenfolge Sync, Time, Division und mit Sync an Division statt Time und Rate.
+- **Send:** Den Parameter mit `role: 'mix'` blendet PHASE in Send 1/2 von selbst aus (Send-Instanzen spielen nur nass).
+- **Prüfung:** Jeder Schlüssel muss in `parameters` existieren und darf nur einmal vorkommen, sonst lehnt PHASE das Plugin mit Fehlermeldung ab.
+- **Nur Anzeige:** Auch nicht gelistete Parameter bleiben vollwertig: gespeichert, lockbar, modulierbar, per MIDI Learn steuerbar.
 
 **Was PHASE damit macht:** Jeder Parameter heißt in PHASE `plugin.<id>.<key>`. Er ist P-Lock-fähig, über die Track-Matrix modulierbar, steht im Parametermenü und ist per MIDI-Learn steuerbar. Gespeichert werden Plugin-ID, Version und Werte. Unbekannte Werte älterer oder neuerer Versionen ignoriert PHASE, neue Parameter bekommen ihren `default`. **Ändere `key`s daher nie stillschweigend:** Ein umbenannter Key verliert gespeicherte Werte.
 
@@ -177,7 +187,7 @@ Fehlt das Plugin beim Laden eines Projekts, spielt der Slot trocken; Werte, Lock
 
 Nur nötig, wenn der Effekt mehr hat als bis zu 64 einfache Regler, etwa Routen, Module, Sequenzen oder Presets im eigenen Format.
 
-> **Stand von PHASE:** Zustand, `stateControls`, `monitor`, `command` und `ui` nutzt PHASE im festen Master-Slot (da_resonator) und in Send 1/2 (dort mit `wet: true`). In Track FX übergibt PHASE nur `{ wet, processor }`, setzt das Tempo danach mit `setTempo` und speichert ausschließlich die Werte der Manifest-Parameter; ein Fenster gibt es dort nicht und ist auch nicht geplant. Für Track-FX-Plugins gehört deshalb alles, was den Klang bestimmt, in AudioParams, ohne `ui`. Send-Plugins mit eigener Oberfläche (da_console, da_orbit) halten ihre Einstellungen im Zustand; ihre Manifest-Parameter erscheinen zusätzlich als Regler im Send-Panel.
+> **Stand von PHASE:** `ui`, `monitor` und `command` nutzt PHASE überall: in Track FX, in Send 1/2 (dort mit `wet: true`) und im festen Master-Slot (da_resonator). **Zustand** und `stateControls` dagegen nur in Send 1/2 und im Master-Slot: In Track FX übergibt PHASE nur `{ wet, processor }`, setzt das Tempo danach mit `setTempo` und speichert ausschließlich die Werte der Manifest-Parameter. Für Effekte, die (auch) in Track FX gehören, gehört deshalb alles, was den Klang bestimmt, in AudioParams; ihre Oberfläche arbeitet mit `get`/`set` (Vorbild Locate Echo, Abschnitt 7.1). Send-Plugins mit eigener Oberfläche und komplexem Zustand (da_console, da_orbit) halten ihre Einstellungen im Zustand; ihre Manifest-Parameter erscheinen zusätzlich als Regler im Send-Panel.
 
 - **Zustand:** Beliebige JSON-Daten, am besten das Preset-/Snapshot-Format der App mit `format`, `version` und eigener Migration. PHASE speichert ihn mit dem Projekt und übergibt ihn:
   - beim Anlegen als `create(context, { state, tempo, … })`. Diese Werte müssen ab dem ersten Sample gelten; im Worklet also über `processorOptions`.
@@ -192,7 +202,7 @@ Nur nötig, wenn der Effekt mehr hat als bis zu 64 einfache Regler, etwa Routen,
   }
   ```
 - **`instance.command(name, data)`** ist für flüchtige Aktionen wie `'panic'` gedacht, also Dinge, die nicht in den Zustand gehören.
-- **`instance.monitor()`** liefert nur lesende Daten für die Oberfläche und nur in einem `AudioContext`, nicht offline:
+- **`instance.monitor()`** (auch ohne Zustand nutzbar) liefert nur lesende Daten für die Oberfläche und nur in einem `AudioContext`, nicht offline. Für Eingangspegel braucht `create` einen Knoten vor dem Prozessor, z. B. ein `GainNode` als `input` (Vorbild Locate Echo, `dist/phasefx-plugin.mjs`):
 
   ```js
   { subscribe(listener) { /* Port-Nachrichten weiterreichen */ return unsubscribe; },
@@ -202,13 +212,13 @@ Nur nötig, wenn der Effekt mehr hat als bis zu 64 einfache Regler, etwa Routen,
 
 ---
 
-## 7. Eigene Oberfläche (`ui`, Erweiterung 1.1)
+## 7. Eigene Oberfläche (`ui`, Erweiterungen 1.1 und 1.2)
 
 ```js
 ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 ```
 
-- **Laden:** PHASE zeigt `html` als vollständiges Dokument in einem **iframe** in einem nicht modalen, verschiebbaren Fenster und skaliert es passend. Bewusst kein Shadow DOM: Bestehende App-Oberflächen nutzen `document`, `window`, `:root`, Popover am `body` und eigene Tastenkürzel. Im iframe laufen sie unverändert, und PHASEs Tastenkürzel stören nicht.
+- **Laden:** PHASE zeigt `html` als vollständiges Dokument in einem **iframe** in einem nicht modalen, verschiebbaren Fenster. Bewusst kein Shadow DOM: Bestehende App-Oberflächen nutzen `document`, `window`, `:root`, Popover am `body` und eigene Tastenkürzel. Im iframe laufen sie unverändert, und PHASEs Tastenkürzel stören nicht.
 - **Inline-Inhalte:** Alle Skripte und Stile stehen inline im Dokument. Ersetze in eingebettetem Code `</script` durch `<\/script` und in CSS `</style` durch `<\/style`.
 - **Host holen:** Das Skript holt sich das Host-Objekt so:
 
@@ -219,7 +229,8 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 
   | Host-Methode | Zweck |
   |---|---|
-  | `get(key)`, `set(key, value)`, `subscribe(fn)` | Standard-Regler (`stateControls`) |
+  | `placement`, `location` | (1.2) wo die Instanz spielt: `'insert'` (Track FX), `'send'` (Send 1/2, nur nass) oder `'master'`; dazu eine Ortsangabe wie „T3 · Delay“ für eine Statuszeile |
+  | `get(key)`, `set(key, value)`, `subscribe(fn)` | Standard-Regler: die Manifest-Parameter (Track FX, Send) und `stateControls`. In Track FX liefert `get` den Wert, den das Panel zeigt (im P-Lock-Modus den Lock des gewählten Steps), und `set` schreibt wie ein Panel-Regler (im P-Lock-Modus einen Lock). `subscribe` meldet nur Änderungen von außen und Korrekturen (eingerastete oder abgelehnte Werte). |
   | `getState()`, `setState(state)` | Zustand lesen/schreiben (PHASE kopiert ihn) |
   | `subscribeState(fn)` | **nur Änderungen von außen**: Undo, Panel-Regler, geladenes Projekt. Die eigenen `setState`-Aufrufe kommen nicht zurück. |
   | `beginEdit()`, `endEdit()` | eine Geste (Fader ziehen) = ein Undo-Schritt; bei Gestenbeginn aufrufen, nicht bei jeder Änderung |
@@ -230,7 +241,21 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 - **Engine-Adapter:** Hat die App ihre Oberfläche schon gegen eine Engine-Schnittstelle geschrieben (wie da_resonator mit `EngineAPI`), baue einen Adapter, der diese Schnittstelle auf dem Host umsetzt; Vorbild `src/plugin/hostEngine.ts`. Er führt eine eigene Kopie des Zustands und sendet Änderungen gebündelt (einmal je Task) per `host.setState`. Was per `subscribeState` kommt, wendet er an, **ohne es zurückzuschicken**.
 - **Eingebettet-Modus:** Quellen, Audio-Eingang, Ausgabegerät, Start-Knopf und MIDI gehören PHASE. Blende sie im eingebetteten Modus aus oder zeige „läuft in PHASE“; die App merkt das z. B. an `engine.embedded`. In der eigenständigen App bleibt alles wie vorher.
 - **Speicher:** Die Oberfläche läuft im Origin von PHASE. Vergib eigene, eindeutige Namen für `localStorage`-Keys und IndexedDB-Datenbanken; nie `phase-studio` verwenden. Presets aus dem Fenster liegen dort getrennt von der eigenständigen App; sag das dem Nutzer.
-- **Wo es Fenster gibt:** im Master-Resonator-Slot und in Send 1/2, nicht in Track FX. Liefere `ui` nur für Effekte, die in die Sends oder den Master gehören.
+- **Wo es Fenster gibt:** überall, wo das Plugin spielt: Track FX (Knopf **Öffnen** im Slot), Send 1/2 und Master-Slot. Ein Track-FX-Fenster gehört zu Track und Slot und schließt, wenn ein anderer Track gewählt wird oder der Slot ein anderes Plugin spielt.
+- **Größe:** `width`/`height` sind die volle Größe des Dokuments. Auf kleinen Bildschirmen verkleinert PHASE das Fenster, ohne den Inhalt zu skalieren: Der `body` muss dann scrollen können (kein `overflow: hidden`).
+
+### 7.1 Vorgehen nach Vorlage Locate Echo (App-Oberfläche auf AudioParams)
+
+So wird aus einer Webapp mit eigenem Rack ein Plugin mit Grundreglern im Panel und vollständiger Oberfläche im Fenster:
+
+1. **Eigenes Fenster-Dokument statt Umbau der App-Seite:** Lege neben der Seite der App ein Dokument für das Fenster an (`phasefx-ui.html`) mit dem Markup des Racks ohne App-Hülle: ohne Audio-Start, Quellen, Geräte, Transport, MIDI, Tap, Fußschalter, Patch-Bank-Verwaltung und Hilfe-Links. Es nutzt das Stylesheet der App unverändert und ergänzt nur wenige Regeln für den eingebetteten Betrieb (kleinere Ränder, scrollbarer `body`). Die eigenständige App bleibt dadurch unberührt.
+2. **Eigenes Skript gegen den Host:** `phasefx-ui.mjs` baut die Regler wie das Skript der App (gleiche Klassen, gleiches Zieh-, Tasten- und Doppelklick-Verhalten), arbeitet aber mit den Plugin-Parametern in ihren Einheiten. Eine Tabelle je Regler bildet Wert ↔ Reglerweg (0…1) ab, wie es die App tut (log. Frequenz, dB, bipolare Werte, Notenwerte bei Sync). Gemeinsame Helfer (Notenwerte, Formatierung, Werkspatches) importiert es aus den Modulen der App; Seiteneffekte dürfen diese Module nicht haben.
+3. **Lesen und Schreiben trennen:** Beim Start und beim Zeichnen nur lesen (`get`, `subscribe`, `tempo`). Schreiben nur nach einer Bedienung, jede Geste geklammert mit `beginEdit()`/`endEdit()`: Ziehen von `pointerdown` bis `lostpointercapture`, ein Tastendruck, eine Menüwahl, ein Schieberegler von der ersten `input`- bis zur `change`-Meldung, ein Werkspatch oder Zufallspatch als **ein** Schritt. Werte vor `set` auf Bereich und Optionen begrenzen und nur Änderungen senden. Änderungen von außen (`subscribe`, `subscribeTempo`) sammeln und einmal pro Frame zeichnen.
+4. **Placement beachten:** In `'send'` wirken Dry/Wet (`role: 'mix'`) und ein Dub-/Send-Modus nicht; graue sie aus und sag es in der Statuszeile. Tempo-Sync folgt dem PHASE-Tempo (`host.tempo()`), eine eigene Tap- oder MIDI-Clock gibt es im Fenster nicht.
+5. **Presets:** Werkspatches der App dürfen ins Fenster (als „laden“-Menü, das danach wieder leer steht). Eigene Patch-Bänke in `localStorage` nicht: Das Fenster läuft im Origin von PHASE, und alles, was den Klang bestimmt, gehört ins PHASE-Projekt.
+6. **Anzeigen:** Scope und Pegel lesen `host.monitor()?.analysers?.()` je Frame; ohne Monitor bleiben sie leer. `subscribeMonitor` meldet, wenn die Instanz entsteht oder wechselt.
+7. **Ohne Host:** Öffnet jemand das Dokument direkt, zeigt es nur einen Hinweis.
+8. **Build:** Das Build-Skript fügt Stylesheet, Skript und dessen Imports in das Dokument ein (Imports und Re-Exporte entfernen; doppelte Namen auf oberster Ebene vermeiden oder das Fenster-Skript in eine Funktion fassen), ersetzt `</script` und `</style`, und hängt `ui: { html, width, height }` an den Default-Export. Prüfe das eingefügte Skript mit `node --check`.
 
 ---
 
@@ -258,9 +283,13 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
    - Ein P-Lock auf einen Plugin-Regler setzen und eine Matrix-Route anlegen.
    - Projekt speichern und neu laden; bis zur Ordnerfreigabe erscheint der Hinweis „fehlt“, danach greifen die Werte.
    - WAV-Export.
-4. Plugins mit Oberfläche: Fenster öffnen und prüfen:
-   - Fader-Bewegungen landen im Projekt.
-   - Undo in PHASE setzt sie im Fenster zurück.
+4. Plugins mit Oberfläche: Fenster öffnen (in Track FX und in einem Send) und prüfen:
+   - Öffnen und Schließen ohne Bedienung lässt das gespeicherte Projekt unverändert (Projekt vorher und nachher vergleichen).
+   - Das Panel zeigt nur die Grundregler (`panel`); im Send ohne Dry/Wet.
+   - Fader-Bewegungen landen im Projekt und im Panel, Panel-Bewegungen im Fenster.
+   - Undo in PHASE setzt sie im Fenster zurück; jede Geste ist genau ein Undo-Schritt, ein Werkspatch auch.
+   - Im P-Lock-Modus (Sequencer, Schloss) schreibt das Fenster einen Lock auf den gewählten Step, der Grundwert bleibt.
+   - Wechsel auf einen anderen Track schließt ein Track-FX-Fenster.
    - Anzeigen laufen bei Wiedergabe.
    - Öffnen vor „Audio starten“ funktioniert ohne Fehler.
    - Mehrfaches Öffnen und Schließen hinterlässt keine aktiven Abos.
@@ -282,7 +311,7 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 
 ## 10. Checkliste
 
-- [ ] Plan vorgelegt und bestätigt; Feature-Branch angelegt
+- [ ] Plan vorgelegt und bestätigt; auf `main` gearbeitet (oder wie im Auftrag angegeben)
 - [ ] Core von der Hülle getrennt; die App nutzt den Core; Klang Sample für Sample identisch nachgewiesen
 - [ ] Manifest gültig: ID, Version aus `package.json`, `apiVersion: 1`, `channels`, `latency`, `tail`, `uses`
 - [ ] Parameter in echten Einheiten; Sync-Konvention; keine Eingangsverstärkung, kein Begrenzer, kein Bypass im Plugin
@@ -290,6 +319,7 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 - [ ] Startwerte und Zustand über `processorOptions`; Offline-Render ab dem ersten Block korrekt
 - [ ] `create` synchron; `wet` für Send-Instanzen; `dispose` gibt alles frei
 - [ ] Optional: `setState` mit Diff, `stateControls`, `command`, `monitor`
-- [ ] Optional: `ui` als vollständiges Dokument, nur über den Host, Echo-Unterdrückung, Undo je Geste, Eingebettet-Modus, eigene Speichernamen
+- [ ] `panel` mit wenigen Grundreglern, wenn der Effekt viele Parameter oder eine eigene Oberfläche hat
+- [ ] Optional: `ui` als vollständiges Dokument, nur über den Host, nur Gesten schreiben, Undo je Geste, `placement` beachtet, scrollbar, Eingebettet-Modus, keine eigene Patch-Bank im Fenster
 - [ ] `npm run build:plugin` erzeugt `phasefx/<id>.phasefx.js`; Artefakt committet
 - [ ] README ergänzt; Bericht auf Deutsch; nicht gepusht ohne Rückfrage

@@ -38,6 +38,7 @@ import { modulationTargetCategories, targetName } from "./machine-modulation-tar
 import { RANDOM_PANEL_LABELS, panelHasControls } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import type {
+  FxSlot,
   MidiTarget,
   ModSource,
   Param,
@@ -53,6 +54,8 @@ type Props = {
   setTab: (tab: string) => void;
   onPatch: (patch: Partial<Patch>) => void;
   onCheckpoint: () => void;
+  /** Opens the own interface of a Track FX slot's plugin (PLG-02). */
+  onOpenPlugin?: (slot: FxSlot) => void;
   onParam: (key: Param, value: number) => void;
   locks: Partial<Record<Param, number>>;
   onLearn: (key: MidiTarget) => void;
@@ -389,6 +392,7 @@ export default function Instrument(props: Props) {
           tempo={props.tempo}
           onLearn={props.onLearn}
           onCheckpoint={props.onCheckpoint}
+          onOpenPlugin={props.onOpenPlugin}
         />
       )}
     </section>

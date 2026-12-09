@@ -148,6 +148,8 @@ export class WorkletRack {
     // The base patch of the last live update, not a step's locked one.
     if(context instanceof AudioContext)this.unsubscribe=subscribePlugins(()=>{const base=this.livePatch;if(base&&Object.keys(base.fxPlugins??{}).length)this.update(base,this.context.currentTime);});
   }
+  /** The plugin slot of a Track FX slot, if it has one (its window reads it). */
+  pluginTarget(slot:FxSlot){return this.plugins[slot];}
   private head(slot:FxSlot):AudioNode{return this.plugins[slot]?.entry??this.pre[slot]??this.stages[slot].input;}
   private tail(slot:FxSlot):AudioNode{return this.plugins[slot]?.exit??this.post[slot]??this.stages[slot].output;}
   /** Reconnects the chain after `change` (order or a new plugin slot); in one

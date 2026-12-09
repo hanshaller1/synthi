@@ -58,6 +58,12 @@ export type PluginManifest = {
   /** Suggested uses; the user decides in the studio settings. */
   uses: readonly PluginUse[];
   parameters: readonly PluginParameter[];
+  /** Extension 1.2: the keys of the basic controls PHASE's panels show, in
+   * this order; the plugin's own interface (`ui`) shows all of them. Without
+   * `panel` the panels show every parameter. `sync`, `time` and `division`
+   * count as one control: listing one of them shows those the plugin has.
+   * Every parameter stays lockable and modulatable, listed or not. */
+  panel?: readonly string[];
 };
 
 /** What `create` returns. `parameters` holds a real AudioParam per parameter
@@ -106,18 +112,31 @@ export type PluginCreateOptions = {
 /**
  * Extension 1.1 (PLG-02): the plugin's own interface. PHASE shows `html`, a
  * whole document, in a non-modal window (an iframe of `width` × `height`
- * pixels, scaled to fit). Its script waits for the host:
+ * pixels; a smaller screen gets a smaller window, so the document must
+ * scroll). Its script waits for the host:
  * `const host = await window.phasefxHost;`. The interface never talks to the
  * audio node; it reads and writes only through the host, so project, undo
  * and the standard controls stay consistent.
  */
 export type PluginUi = { html: string; width: number; height: number };
 
+/** Where the instance a window belongs to plays (extension 1.2): a Track FX
+ * slot (`insert`), Send 1/2 of the mix (`send`, played with `wet`, so a
+ * `role: "mix"` control has no effect) or the fixed master slot (`master`). */
+export type PluginPlacement = "insert" | "send" | "master";
+
 /** What the interface of a plugin gets from PHASE (`window.phasefxHost`). */
 export type PhasePluginHost = {
   readonly apiVersion: number;
   readonly manifest: PluginManifest;
-  /** Standard controls (manifest parameters) by key. */
+  /** Extension 1.2: where the instance plays. */
+  readonly placement: PluginPlacement;
+  /** Extension 1.2: where it plays, for the window's status line, e.g.
+   * "T3 · Delay" or "Send 1". */
+  readonly location: string;
+  /** Standard controls (manifest parameters) by key. In a Track FX slot
+   * `get` returns what the panel shows (the selected step's lock in P-Lock
+   * mode) and `set` writes like a panel knob (a lock in P-Lock mode). */
   get(key: string): number;
   set(key: string, value: number): void;
   subscribe(listener: (key: string, value: number) => void): () => void;
@@ -205,7 +224,50 @@ export function validatePluginModule(value: unknown): PluginValidation {
   if (stateControls !== undefined && (!Array.isArray(stateControls?.parameters) || stateControls.parameters.length > 16 || typeof stateControls.read !== "function" || typeof stateControls.write !== "function"))
     return fail("stateControls braucht parameters (bis 16), read und write.", m);
   if (m.parameters.length === 0 && !stateControls && !ui) return fail("Ein Plugin ohne Parameter braucht stateControls oder ui.", m);
+  if (m.panel !== undefined) {
+    if (!Array.isArray(m.panel) || m.panel.length === 0) return fail("panel muss eine nicht leere Liste von Parameter-Schlüsseln sein.", m);
+    const listed = new Set<string>();
+    for (const key of m.panel) {
+      if (typeof key !== "string" || !keys.has(key)) return fail(`panel nennt den unbekannten Parameter ${String(key)}.`, m);
+      if (listed.has(key)) return fail(`panel nennt ${key} doppelt.`, m);
+      listed.add(key);
+    }
+  }
   return { ok: true, module: module as PhasePluginModule };
+}
+
+/** The tempo-sync group: with Sync on a panel shows Division instead of
+ * Time (and Rate), see FxRack. */
+const SYNC_GROUP = ["sync", "time", "division"];
+
+/**
+ * The parameters PHASE's panels show (extension 1.2): those `panel` lists,
+ * in its order, or all without `panel`. Listing one of `sync`, `time` and
+ * `division` brings the others the plugin has, in that order, at the place
+ * of the first one listed. `send`: drop the dry/wet control (`role: "mix"`),
+ * which a send instance ignores.
+ */
+export function panelParameters(manifest: PluginManifest, send = false): PluginParameter[] {
+  const byKey = new Map(manifest.parameters.map((p) => [p.key, p]));
+  let keys: string[];
+  if (!manifest.panel) keys = manifest.parameters.map((p) => p.key);
+  else {
+    keys = [];
+    for (const key of manifest.panel) {
+      if (keys.includes(key)) continue;
+      if (SYNC_GROUP.includes(key)) keys.push(...SYNC_GROUP.filter((k) => byKey.has(k) && !keys.includes(k)));
+      else keys.push(key);
+    }
+  }
+  return keys.map((key) => byKey.get(key)).filter((p): p is PluginParameter => !!p && !(send && p.role === "mix"));
+}
+
+/** The panel's controls for the current values (`value` by key): with Sync
+ * on Division instead of Time and Rate, with Sync off no Division, as for
+ * PHASE's own effects. */
+export function visiblePanelParameters(manifest: PluginManifest, value: (key: string) => number, send = false) {
+  const synced = manifest.parameters.some((p) => p.key === "sync") && value("sync") >= 0.5;
+  return panelParameters(manifest, send).filter(({ key }) => (synced ? key !== "rate" && key !== "time" : key !== "division"));
 }
 
 /** Compares semantic versions; positive when `a` is newer. */
