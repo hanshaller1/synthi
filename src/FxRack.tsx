@@ -623,7 +623,11 @@ function FxModule({
         <small className="fx-base-controls">{plugin ? `Plugin: ${plugin.manifest.name} ${plugin.manifest.version}` : choice ? `Plugin: ${choice.id}` : `Basisparameter: ${label(mode)}`}</small>
         <PanelHelp panel={slot} patch={p} />
       </div>
-      {choices.length > 0 && <div className="fx-options">{choices.map(renderControl)}</div>}
+      {choices.length > 0 && (
+        // Plugins: three choices per row; built-in variants with several
+        // choices two per row.
+        <div className={`fx-options ${plugin ? "fx-options-3" : choices.length > 1 ? "fx-options-2" : ""}`}>{choices.map(renderControl)}</div>
+      )}
       <div className="knob-grid fx-controls">{knobs.map(renderControl)}</div>
     </section>
   );

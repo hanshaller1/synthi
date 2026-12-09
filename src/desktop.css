@@ -582,6 +582,9 @@ body, #root { overflow: hidden; }
 
 /* Extended engines follow the existing character module and shared knob size. */
 .engine-options, .fx-options { display: grid; gap: 8px; }
+.fx-options-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 6px; }
+.fx-options-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 6px; }
+.fx-options-2 .fx-choice > span, .fx-options-3 .fx-choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .engine-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .engine-options > :only-child { grid-column: 1 / -1; }
 .engine-choice { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
