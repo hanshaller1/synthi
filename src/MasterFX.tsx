@@ -7,6 +7,7 @@ import {
   Waves,
   AudioLines,
   Gauge,
+  ExternalLink,
 } from "lucide-react";
 import { Knob, Select, PanelHeader, formatHz, formatTime, percent } from "./components";
 import { MasterHelp } from "./HelpDialog";
@@ -21,6 +22,9 @@ import { EffectVisual } from "./FxRack";
 import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
 import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
+import { MASTER_RESONATOR_ID } from "./plugin-api";
+import { usePluginHost } from "./plugin-host";
+import { formatFx } from "./fx-format";
 
 const SPACE_TITLES: Record<SpaceSlot, string> = { delayMode: "Delay", reverbMode: "Reverb" };
 const SPACE_SWITCHES = { delayMode: "delayEnabled", reverbMode: "reverbEnabled" } as const;
@@ -91,9 +95,15 @@ export default function MasterFX({
   engine,
   tracks,
   tempo,
+  onResonatorState,
+  onOpenResonator,
 }: {
   value: MasterFx;
   onChange: (value: MasterFx) => void;
+  /** Stores the resonator plugin's state (its slot knobs write it). */
+  onResonatorState: (state: unknown) => void;
+  /** Opens the resonator plugin's own window. */
+  onOpenResonator: () => void;
   /** The project tempo, for the synced delay times. */
   tempo: number;
   /** The tracks a sidechain can listen to. */
@@ -102,6 +112,10 @@ export default function MasterFX({
   engine?: SynthEngine;
 }) {
   const taps = useMasterTaps(engine);
+  // The resonator slot plays the plugin da-resonator from the plugin folder.
+  const resonator = usePluginHost().plugins[MASTER_RESONATOR_ID];
+  const resonatorControls = resonator?.module.stateControls;
+  const resonatorValues = resonatorControls?.read(p.resonator?.state) ?? {};
   const [spaceTab, setSpaceTab] = useState<SpaceSlot>("delayMode");
   const change = (v: Partial<MasterFx>) => onChange({ ...p, ...v });
   const toggle = (
@@ -112,6 +126,7 @@ export default function MasterFX({
       | "delayEnabled"
       | "reverbEnabled"
       | "monoBassEnabled"
+      | "resonatorEnabled"
       | "limiterEnabled",
     label: string,
   ) => (
@@ -119,7 +134,7 @@ export default function MasterFX({
       type="button"
       className={`master-toggle ${p[key] ? "on" : ""}`}
       aria-label={label}
-      aria-pressed={p[key]}
+      aria-pressed={!!p[key]}
       title={`${label}: ${p[key] ? "ON" : "BYPASS"}`}
       onClick={() => change({ [key]: !p[key] })}
     >
@@ -383,6 +398,19 @@ export default function MasterFX({
               {knob("compressorMix", "Mix", 0, 1)}
               {knob("width", "Stereo width", 0, 2)}
             </div>
+            <section className="master-mono-bass">
+              <div className="master-section-title">
+                <h3>Mono-Bass</h3>
+                {toggle("monoBassEnabled", "Mono-Bass")}
+              </div>
+              <p className="master-description">
+                Legt alles unter der Trennfrequenz in die Mitte, auch den Bass
+                aus Echo und Hall. Eigener Schalter, wirkt nach den Sends.
+              </p>
+              <div className="master-knobs" style={{ "--knobs": 1 } as CSSProperties}>
+                {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
+              </div>
+            </section>
             <MasterScope title="Stereobild · Gain Reduction" note="Korrelation −1 … +1">
               <StereoDynamics taps={taps} />
             </MasterScope>
@@ -417,18 +445,40 @@ export default function MasterFX({
             <h3><Gauge size={12} aria-hidden="true" /> Output</h3>
             <div className="module-actions"><MasterHelp panel="masterOutput" /></div>
           </div>
-            <section>
+            <section className={`master-resonator ${p.resonatorEnabled && resonator ? "" : "off"}`}>
               <div className="master-section-title">
-                <h3>Mono-Bass</h3>
-                {toggle("monoBassEnabled", "Mono-Bass")}
+                <h3>Resonator</h3>
+                {resonator?.module.ui && (
+                  <button type="button" className="small-button master-open" onClick={onOpenResonator}
+                    title="Eigene Oberfläche des Resonators in einem Fenster öffnen">
+                    <ExternalLink size={11} aria-hidden="true" /> Öffnen
+                  </button>
+                )}
+                {toggle("resonatorEnabled", "Resonator")}
               </div>
-              <p className="master-description">
-                Legt alles unter der Trennfrequenz in die Mitte, auch den Bass
-                aus Echo und Hall.
+              <p className={`master-description ${resonator ? "" : "master-missing"}`} role={resonator ? undefined : "status"}>
+                {resonator
+                  ? `${resonator.manifest.name} ${resonator.manifest.version} · nach den Sends und Mono-Bass, vor dem Limiter.`
+                  : `Erwartet das Plugin „${MASTER_RESONATOR_ID}“ aus dem Plugin-Ordner (Studio-Einstellungen). Bis dahin bleibt der Slot auf Bypass${p.resonator?.state ? "; gespeicherte Einstellungen bleiben erhalten" : ""}.`}
               </p>
-              <div className="master-knobs" style={{ "--knobs": 1 } as CSSProperties}>
-                {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
-              </div>
+              {resonatorControls && (
+                <div className="master-knobs">
+                  {resonatorControls.parameters.map((c) => (
+                    <Knob
+                      modulation={false}
+                      key={c.key}
+                      label={c.label}
+                      value={resonatorValues[c.key] ?? c.default}
+                      defaultValue={c.default}
+                      min={c.min}
+                      max={c.max}
+                      log={c.log}
+                      format={formatFx(c)}
+                      onChange={(v) => onResonatorState(resonatorControls.write(p.resonator?.state, c.key, v))}
+                    />
+                  ))}
+                </div>
+              )}
             </section>
             <section>
               <div className="master-section-title">
@@ -455,7 +505,7 @@ export default function MasterFX({
         </section>
       </div>
       <footer className="master-chain">
-        DRIVE → EQ → COMPRESSOR → STEREO → + DELAY / REVERB (SENDS) → MONO BASS → MASTER → LIMITER
+        DRIVE → EQ → COMPRESSOR → STEREO → + DELAY / REVERB (SENDS) → MONO BASS → RESONATOR → MASTER → LIMITER
       </footer>
     </section>
   );

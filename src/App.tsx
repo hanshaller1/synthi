@@ -117,7 +117,10 @@ import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
-import { startPluginHost, usePluginHost } from "./plugin-host";
+import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
+import { MASTER_RESONATOR_ID } from "./plugin-api";
+import { MasterResonatorWindow } from "./PluginWindow";
+const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterMeta } from "./plugin-parameters";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
@@ -184,8 +187,10 @@ export default function App() {
   // Effect plugins: the remembered folder loads at start if the browser still
   // grants it. The whole studio re-renders when plugins change (catalogs,
   // panels).
-  usePluginHost();
+  const pluginHost = usePluginHost();
   useEffect(() => { void startPluginHost(); }, []);
+  /** The window of the master's resonator plugin (PLG-02/PLG-08). */
+  const [resonatorOpen, setResonatorOpen] = useState(false);
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
   useEffect(() => {
@@ -330,6 +335,11 @@ export default function App() {
     },
     [],
   );
+  /** Stores the master resonator plugin's state (window and slot knobs). */
+  const storeResonator = useCallback((state: unknown) => {
+    const version = pluginVersion(MASTER_RESONATOR_ID);
+    updateProject((p) => ({ ...p, masterFx: { ...p.masterFx, resonator: { version: version ?? p.masterFx.resonator?.version ?? "", state } } }));
+  }, [updateProject]);
   const changePatch = useCallback(
     (partial: Partial<Patch>, which = trackRef.current) => {
       const previous = projectRef.current.tracks[which].patch;
@@ -2045,6 +2055,8 @@ export default function App() {
               onChange={(masterFx) =>
                 updateProject((p) => ({ ...p, masterFx }))
               }
+              onResonatorState={storeResonator}
+              onOpenResonator={() => setResonatorOpen(true)}
             />
           )}
           {view === "sequencer" && (
@@ -2797,6 +2809,18 @@ export default function App() {
       )}
 
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
+      {resonatorOpen && pluginHost.plugins[MASTER_RESONATOR_ID]?.module.ui && (
+        <MasterResonatorWindow
+          plugin={pluginHost.plugins[MASTER_RESONATOR_ID]}
+          state={project.masterFx.resonator?.state}
+          tempo={project.tempo}
+          readState={() => projectRef.current.masterFx.resonator?.state}
+          store={storeResonator}
+          checkpoint={checkpoint}
+          slot={() => (audioReady ? engineRef.current?.masterResonator : undefined)}
+          onClose={() => setResonatorOpen(false)}
+        />
+      )}
       {modal === "help" && (
         <Modal
           title="A few keys to get going."

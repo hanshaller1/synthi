@@ -76,6 +76,20 @@ export type PluginInstance = {
   align(at: number): void;
   /** Stop processing and disconnect; the instance is not used again. */
   dispose(): void;
+  /** Extension 1.1: the plugin's whole state (JSON data) as PHASE stores it
+   * with the project; called whenever it changes. Apply only what changed. */
+  setState?(state: unknown): void;
+  /** Extension 1.1: a passing action of the plugin's interface (e.g. panic),
+   * forwarded by PHASE. */
+  command?(name: string, data?: unknown): void;
+  /** Extension 1.1: read-only data for the plugin's interface (meters,
+   * readouts, analysers). Only a live context offers it. */
+  monitor?(): PluginMonitor | undefined;
+};
+export type PluginMonitor = {
+  subscribe(listener: (message: unknown) => void): () => void;
+  /** Named analysers, e.g. input and output per channel. */
+  analysers?(): Record<string, AnalyserNode> | undefined;
 };
 
 export type PluginCreateOptions = {
@@ -83,22 +97,57 @@ export type PluginCreateOptions = {
   wet: boolean;
   /** The name PHASE registered `worklet` under in this context. */
   processor: string;
+  /** Extension 1.1: the stored state and the tempo to start with, so an
+   * export renders them from its first sample. */
+  state?: unknown;
+  tempo?: number;
 };
 
 /**
- * PLG-02, reserved: an own interface as a Web Component (Shadow DOM). It never
- * talks to the audio node; it reads and writes through this host object, so
- * patches, step locks and undo stay consistent. v1 hosts ignore `ui`.
+ * Extension 1.1 (PLG-02): the plugin's own interface. PHASE shows `html`, a
+ * whole document, in a non-modal window (an iframe of `width` × `height`
+ * pixels, scaled to fit). Its script waits for the host:
+ * `const host = await window.phasefxHost;`. The interface never talks to the
+ * audio node; it reads and writes only through the host, so project, undo
+ * and the standard controls stay consistent.
  */
+export type PluginUi = { html: string; width: number; height: number };
+
+/** What the interface of a plugin gets from PHASE (`window.phasefxHost`). */
 export type PhasePluginHost = {
+  readonly apiVersion: number;
+  readonly manifest: PluginManifest;
+  /** Standard controls (manifest parameters) by key. */
   get(key: string): number;
   set(key: string, value: number): void;
   subscribe(listener: (key: string, value: number) => void): () => void;
+  /** The stored state (a copy) and how to change it. `subscribeState` hears
+   * only changes from elsewhere (undo, panel, project load), not its own. */
+  getState(): unknown;
+  setState(state: unknown): void;
+  subscribeState(listener: (state: unknown) => void): () => void;
+  /** An edit gesture starts (one undo step) and ends. */
+  beginEdit(): void;
+  endEdit(): void;
+  /** Project tempo in BPM. */
   tempo(): number;
-  levels(): { input: [number, number]; output: [number, number] };
-  openParameterMenu(key: string, anchor: Element): void;
+  subscribeTempo(listener: (bpm: number) => void): () => void;
+  /** The instance's monitor while audio runs; changes on audio start/stop. */
+  monitor(): PluginMonitor | undefined;
+  subscribeMonitor(listener: (monitor: PluginMonitor | undefined) => void): () => void;
+  /** Forwards an action to the instance (see PluginInstance.command). */
+  command(name: string, data?: unknown): void;
+  /** Closes the window. */
+  close(): void;
 };
-export type PluginUi = { tag: string; define(host: PhasePluginHost): void };
+
+/** Extension 1.1: panel controls that live in the state, for plugins whose
+ * values are not AudioParams (e.g. in the master slot). Pure functions. */
+export type PluginStateControls = {
+  parameters: readonly PluginParameter[];
+  read(state: unknown): Record<string, number>;
+  write(state: unknown, key: string, value: number): unknown;
+};
 
 export type PhasePluginModule = {
   manifest: PluginManifest;
@@ -106,7 +155,11 @@ export type PhasePluginModule = {
   worklet: string;
   create(context: BaseAudioContext, options: PluginCreateOptions): PluginInstance;
   ui?: PluginUi;
+  stateControls?: PluginStateControls;
 };
+
+/** The plugin the fixed resonator slot of the master expects (PLG-08). */
+export const MASTER_RESONATOR_ID = "da-resonator";
 
 export const PLUGIN_ID = /^[a-z][a-z0-9-]{1,40}$/;
 export const PLUGIN_PARAMETER_KEY = /^[A-Za-z][A-Za-z0-9_]{0,40}$/;
@@ -134,7 +187,7 @@ export function validatePluginModule(value: unknown): PluginValidation {
   if (!finite(m.latency) || m.latency < 0) return fail("Latenz fehlt.", m);
   if (!finite(m.tail) || m.tail < 0 || m.tail > 120) return fail("Ausklingzeit (tail) muss zwischen 0 und 120 s liegen.", m);
   if (!Array.isArray(m.uses) || m.uses.some((use) => !(PLUGIN_USES as readonly string[]).includes(use))) return fail("Unbekannte Verwendung in uses.", m);
-  if (!Array.isArray(m.parameters) || m.parameters.length === 0 || m.parameters.length > 64) return fail("1 bis 64 Parameter erwartet.", m);
+  if (!Array.isArray(m.parameters) || m.parameters.length > 64) return fail("Höchstens 64 Parameter erwartet.", m);
   const keys = new Set<string>();
   for (const p of m.parameters) {
     if (!p || typeof p.key !== "string" || !PLUGIN_PARAMETER_KEY.test(p.key) || keys.has(p.key) || p.key.startsWith("__")) return fail(`Ungültiger oder doppelter Parameter ${String(p?.key)}.`, m);
@@ -147,6 +200,11 @@ export function validatePluginModule(value: unknown): PluginValidation {
   }
   if (typeof worklet !== "string" || !worklet.includes("PHASEFX_PROCESSOR")) return fail("Worklet-Code fehlt oder registriert PHASEFX_PROCESSOR nicht.", m);
   if (typeof create !== "function") return fail("create() fehlt.", m);
+  const { ui, stateControls } = module as Partial<PhasePluginModule>;
+  if (ui !== undefined && (typeof ui?.html !== "string" || !finite(ui.width) || !finite(ui.height) || ui.width < 100 || ui.height < 100)) return fail("ui braucht html, width und height.", m);
+  if (stateControls !== undefined && (!Array.isArray(stateControls?.parameters) || stateControls.parameters.length > 16 || typeof stateControls.read !== "function" || typeof stateControls.write !== "function"))
+    return fail("stateControls braucht parameters (bis 16), read und write.", m);
+  if (m.parameters.length === 0 && !stateControls && !ui) return fail("Ein Plugin ohne Parameter braucht stateControls oder ui.", m);
   return { ok: true, module: module as PhasePluginModule };
 }
 

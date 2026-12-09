@@ -1,6 +1,6 @@
 import { FolderOpen, RefreshCw, ShieldCheck } from "lucide-react";
 import { Select } from "./components";
-import { PHASE_PLUGIN_API_VERSION } from "./plugin-api";
+import { MASTER_RESONATOR_ID, PHASE_PLUGIN_API_VERSION } from "./plugin-api";
 import { choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, usePluginHost } from "./plugin-host";
 import type { PluginAssignment, PluginFileStatus } from "./plugin-host";
 
@@ -73,7 +73,9 @@ export function PluginSettings() {
                   {file.error && <small>{file.error}</small>}
                 </td>
                 <td>
-                  {file.state === "loaded" && file.id ? (
+                  {file.state === "loaded" && file.id === MASTER_RESONATOR_ID ? (
+                    "Master · Resonator-Slot (fest)"
+                  ) : file.state === "loaded" && file.id ? (
                     <Select label={`${file.name} anbieten in`} value={host.assignments[file.id] ?? ""} onChange={(v) => setPluginAssignment(file.id!, v as PluginAssignment)}>
                       {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                     </Select>

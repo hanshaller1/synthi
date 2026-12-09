@@ -47,6 +47,7 @@ import { FX_CONTROLS, FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
 import { VoiceFilter } from "./filters";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { loadedPlugin, preparePluginWorklets } from "./plugin-host";
+import { MASTER_RESONATOR_ID } from "./plugin-api";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
@@ -441,7 +442,10 @@ export class SynthEngine {
     for(const [id,clock]of this.lfoClocks)if(track===undefined||id===track){clock.resetClock(at);this.attackSerial[id]=0;}
     this.voiceCounters.forEach((counts,id)=>{if(track===undefined||id===track)counts.clear();});
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
+    if(track===undefined)this.masterProcessor.resonator.align(at);
   }
+  /** The master's resonator slot (its plugin window reads and commands it). */
+  get masterResonator(){return this.masterProcessor.resonator;}
   private trackKeys=new Map<number,string>();
   /** Root and scale of the pattern a track plays, for effect plugins. */
   setTrackScale(track:number,scale:ScaleConfig|undefined,at:number){
@@ -1235,7 +1239,7 @@ export class SynthEngine {
       this.combAvailable = Boolean(this.context.audioWorklet);
       // Effect plugins of the project, as far as they are loaded (a missing
       // one leaves its slot on bypass); also in an export's offline context.
-      await preparePluginWorklets(this.context, new Set(project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id))));
+      await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)), ...(project.masterFx.resonatorEnabled ? [MASTER_RESONATOR_ID] : [])]));
     } catch (error) {
       this.combAvailable = false;
       workletError = error;
@@ -3686,6 +3690,8 @@ export async function renderProject(
   const space = spacePatch(project.masterFx);
   const sent = (id: "delaySend" | "reverbSend") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
   end += effectTail({ ...space, fxEnabled: { ...space.fxEnabled, delayMode: space.fxEnabled.delayMode && sent("delaySend"), reverbMode: space.fxEnabled.reverbMode && sent("reverbSend") } }, project.tempo);
+  // The resonator slot of the master rings out after everything else.
+  if (project.masterFx.enabled && project.masterFx.resonatorEnabled) end += loadedPlugin(MASTER_RESONATOR_ID)?.manifest.tail ?? 0;
   if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);
   const ctx = new OfflineAudioContext(2, Math.ceil((end + 0.1) * 44100), 44100),
     engine = new SynthEngine(ctx, samples);

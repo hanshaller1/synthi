@@ -18,7 +18,7 @@ export default {
 
 - **`worklet`** registriert genau einen Prozessor unter dem Namen in der Konstanten `PHASEFX_PROCESSOR`. PHASE stellt dem Code `const PHASEFX_PROCESSOR = "<eindeutiger Name>";` voran und lädt ihn je Audio-Kontext mit `audioWorklet.addModule` aus einer Blob-URL, auch im `OfflineAudioContext` des WAV-Exports. Der Code darf nichts importieren und nichts nachladen.
 - **`create(context, { wet, processor })`** baut die Instanz synchron: in der Regel ein `AudioWorkletNode(context, processor, …)`. `wet: true` bedeutet eine Send-Instanz, die nur den Effekt spielt (Mix 100 %, kein Trockensignal). Diese Instanzen nutzt PHASE erst mit Send 1/2 (PLG-07).
-- **`ui`** (optional) ist für eine eigene Oberfläche reserviert (PLG-02, Web Component mit einem Host-Objekt `PhasePluginHost`). PHASE v1 ignoriert es.
+- **`ui`** und **`stateControls`** (optional) gehören zur Erweiterung 1.1, siehe unten.
 
 ### Manifest
 
@@ -32,7 +32,7 @@ export default {
 | `latency` | Latenz in Samples (in v1 nur informativ, ohne Ausgleich) |
 | `tail` | Sekunden, die der Ausgang nach dem Eingang noch klingen kann (WAV-Export, Freigabe der Instanz) |
 | `uses` | vorgeschlagene Verwendung: `saturationMode`, `modulationMode`, `delayMode`, `reverbMode`, `send`, `master`. Die Zuordnung legt der Nutzer fest. |
-| `parameters` | Regler, siehe unten (1–64) |
+| `parameters` | Regler als AudioParams, siehe unten (0–64; 0 nur mit `ui` oder `stateControls`) |
 
 ### Parameter
 
@@ -60,6 +60,27 @@ type PluginInstance = {
 - **`align(at)`** markiert den Transport-Start: Tempo-gebundene Uhren beginnen auf der Eins.
 - **`dispose()`** beendet die Verarbeitung (der Prozessor gibt danach `false` zurück) und trennt die Knoten.
 
+## Erweiterung 1.1: Zustand und eigene Oberfläche
+
+Abwärtskompatibel, weiter `apiVersion: 1`. Erstes Plugin damit ist da_resonator im festen Resonator-Slot des Masters.
+
+- **Zustand:** Ein Plugin kann einen eigenen Zustand haben, beliebige JSON-Daten, etwa ein Preset-Snapshot mit Routen. PHASE speichert ihn mit dem Projekt und übergibt ihn mit `create(context, { state, tempo, … })` sowie bei jeder Änderung über `instance.setState(state)`. Die Instanz wendet nur an, was sich geändert hat. Damit ein Export ab dem ersten Sample stimmt, sollte sie Startwerte schon beim Bau des Worklet-Knotens übergeben (`processorOptions`), nicht nur über den Port.
+- **`stateControls`:** Regler im PHASE-Panel, deren Werte im Zustand liegen, für Plugins ohne AudioParams: `parameters` (bis 16, Schema wie oben) sowie reine Funktionen `read(state)` und `write(state, key, value)`.
+- **`ui`:** `{ html, width, height }`, ein vollständiges HTML-Dokument. PHASE zeigt es in einem nicht modalen, verschiebbaren Fenster in einem eigenen iframe. Sein Skript holt sich das Host-Objekt mit `const host = await window.phasefxHost;`.
+- **Host-Objekt (`PhasePluginHost`):**
+  - `get`/`set`/`subscribe` für die Standard-Regler
+  - `getState`/`setState`/`subscribeState` für den Zustand (`subscribeState` meldet nur Änderungen von außen: Undo, Panel, geladenes Projekt)
+  - `beginEdit`/`endEdit` (eine Geste ist ein Undo-Schritt)
+  - `tempo`/`subscribeTempo`
+  - `monitor`/`subscribeMonitor`: nur lesende Daten der Instanz wie Pegel, Readouts und Analyser, solange Audio läuft
+  - `command(name, data)` für flüchtige Aktionen wie Panic
+  - `close()`
+  
+  Die Oberfläche spricht nie direkt mit dem Audio-Knoten; Werte, die über Fenstergrenzen gehen, kopiert PHASE.
+- **Instanz:** optional `setState`, `command` und `monitor()` (siehe `src/plugin-api.ts`).
+- **Abweichung vom Backlog:** PLG-02 sah eine Web Component im Shadow DOM vor. Umgesetzt ist ein iframe, weil vorhandene App-Oberflächen wie die von da_resonator auf `document` und `window` bauen: Popover am `body`, Tastenkürzel, Skalierung am Fenster, Stile an `:root`. Im iframe laufen sie unverändert und getrennt von PHASE, auch die Tastatur: Solange das Fenster den Fokus hat, greifen PHASEs Kürzel nicht. Die Regel „nur über das Host-Objekt“ gilt unverändert.
+- **Resonator-Slot (PLG-08):** PHASE erwartet dort das Plugin mit der ID `da-resonator`. Es erscheint in der Plugin-Liste als „Master · Resonator-Slot (fest)“ und nicht in den Track-FX-Menüs.
+
 ## In PHASE
 
 1. **Studio-Einstellungen → Effekt-Plugins → Ordner wählen** (File System Access API; nur Chrome oder Edge am Desktop, über HTTPS, localhost oder als lokale Datei). PHASE merkt sich den Ordner in IndexedDB. Hat der Browser die Freigabe beim nächsten Start vergessen, fragt der Knopf **Freigabe erteilen** erneut. PHASE fragt das nie ohne Klick.
@@ -77,7 +98,7 @@ type PluginInstance = {
 - Die Plugin-Wahl selbst ist weder lockbar noch modulierbar. Locks und Routen auf `fx.<slot>.mode` betreffen nur den eingebauten Modus, der bei aktivem Plugin stumm bleibt.
 - Ein Plugin spielt in höchstens einem Slot eines Patches.
 - Keine Latenzkompensation. Ein Slot mit Plugin läuft immer als Insert, nicht als gemeinsame Send-Instanz.
-- Send 1/2 (PLG-07), der Master-Slot (PLG-08), eigene Oberflächen (PLG-02) und der Import ohne Ordnerzugriff (Fallback für andere Browser und das Smartphone) folgen später.
+- Send 1/2 (PLG-07), der Knopf „Öffnen“ für Plugins in Track FX und der Import ohne Ordnerzugriff (Fallback für andere Browser und das Smartphone) folgen später. Das Fenster gibt es bisher nur für den Resonator-Slot des Masters.
 - Ändert sich der Plugin-Code ohne neue Version, **Neu laden** in den Einstellungen; laufende Instanzen wechseln beim nächsten Wählen.
 
 ## Sicherheit

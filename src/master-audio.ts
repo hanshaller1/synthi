@@ -1,6 +1,7 @@
 import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
 import { WorkletFxStage } from "./fx-worklet";
 import { clamp, spacePatch } from "./model";
+import { MasterPluginSlot } from "./master-plugin";
 import type { MasterFx, Patch } from "./model";
 type Context = AudioContext | OfflineAudioContext;
 /** The send effects of the mix (Space). */
@@ -99,6 +100,8 @@ export class MasterProcessor {
   private driveTimer?: number;
   /** Likewise the mono-bass crossover. */
   private monoBass = false;
+  /** The fixed resonator slot after Mono-Bass, before the limiter (PLG-08). */
+  readonly resonator: MasterPluginSlot;
   private monoTimer?: number;
   constructor(
     private c: Context,
@@ -196,10 +199,12 @@ export class MasterProcessor {
     this.bassSum.channelCount = 1;
     this.bassSum.channelCountMode = "explicit";
     this.bassSum.channelInterpretation = "speakers";
-    this.spaceOut.connect(this.monoDry).connect(output);
+    // After Mono-Bass the resonator slot; switched off it is a unity path.
+    this.resonator = new MasterPluginSlot(c, output);
+    this.spaceOut.connect(this.monoDry).connect(this.resonator.input);
     this.bassHigh[0].connect(this.bassHigh[1]).connect(this.monoWet);
     this.bassSum.connect(this.bassLow[0]).connect(this.bassLow[1]).connect(this.monoWet);
-    this.monoWet.connect(output);
+    this.monoWet.connect(this.resonator.input);
     // The mix and the returns of its send effects (in parallel) meet here.
     merge.connect(this.spaceOut);
     const send = (): [GainNode, { feed: GainNode; level: GainNode }] => {
@@ -317,6 +322,7 @@ export class MasterProcessor {
     for (const filter of [...this.bassHigh, ...this.bassLow]) set(filter.frequency, p.monoBassFrequency);
     this.routeMonoBass(mono);
     this.updateSpace(p, time);
+    this.resonator.update(p, tempo, this.immediate);
   }
   /** The send effects: switching one off closes its feed and return at once,
    * as an insert's bypass did; a track turning its send down lets the tail
@@ -416,6 +422,7 @@ export class MasterProcessor {
     if (this.driveTimer !== undefined) window.clearTimeout(this.driveTimer);
     if (this.monoTimer !== undefined) window.clearTimeout(this.monoTimer);
     for (const slot of SPACE_SLOTS) this.returns[slot].stage?.dispose();
+    this.resonator.dispose();
     this.nodes.forEach((node) => node.disconnect());
   }
 }

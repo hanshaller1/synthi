@@ -1266,6 +1266,10 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
     { title: "Stereo", items: [
       { name: "Stereo width", text: "0 % legt die Summe in Mono, 100 % lässt das Stereobild unverändert, 200 % verdoppelt den Seitenanteil. Wirkt nur, wenn die Spalte eingeschaltet ist.", detail: "0–200 %" },
     ] },
+    { title: "Mono-Bass", intro: "Steht hier bei der Stereobreite, wirkt aber wie bisher erst nach der Summe mit Delay und Reverb, damit auch deren Bass mittig liegt. Er hat seinen eigenen Schalter; der Schalter der Spalte lässt ihn unberührt.", items: [
+      { name: "ON / BYPASS", text: BYPASS },
+      { name: "Crossover", text: "Trennfrequenz einer Linkwitz-Riley-Weiche (24 dB/Oktave): Darunter werden links und rechts zur Mitte summiert, darüber bleibt das Stereobild. Die Bänder ergeben zusammen einen flachen Frequenzgang. Wirkt auch auf den Bass aus Echo und Hall.", detail: "40–300 Hz" },
+    ] },
     { title: "Visualisierungen", items: [
       { name: "Kennlinie", text: "Eingangspegel waagerecht (−60 … 0 dB) gegen Ausgangspegel: unter Threshold 1:1, darüber flacher nach Ratio. Gezeichnet mit hartem Knie und ohne Makeup." },
       { name: "Stereobild", text: "Goniometer nach der Stereobreite: Mitte senkrecht, Seite waagerecht. Ein Monosignal ist eine senkrechte Linie, breite Signale füllen den Kreis, eine waagerechte Linie bedeutet gegenphasige Kanäle." },
@@ -1289,10 +1293,12 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Ohne AudioWorklet", text: "Die Send-Effekte brauchen AudioWorklet; ohne bleiben sie stumm." },
     ] },
   ] },
-  masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: Mono-Bass bündelt die Tiefen, danach folgt der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [
-    { title: "Mono-Bass", items: [
-      { name: "ON / BYPASS", text: BYPASS },
-      { name: "Crossover", text: "Trennfrequenz einer Linkwitz-Riley-Weiche (24 dB/Oktave): Darunter werden links und rechts zur Mitte summiert, darüber bleibt das Stereobild. Die Bänder ergeben zusammen einen flachen Frequenzgang. Wirkt auch auf den Bass aus Echo und Hall.", detail: "40–300 Hz" },
+  masterOutput: { title: "Output", lead: "Die letzte Station vor dem Ausgang: der Resonator nach der Summe mit den Sends und Mono-Bass, danach der Master-Pegel und am Ende der Limiter, der die Spitzen begrenzt.", sections: [
+    { title: "Resonator", intro: "Fester Slot für das Effekt-Plugin da_resonator (resonante Filterbank mit zehn Bändern) aus dem Plugin-Ordner der Studio-Einstellungen. Ohne das Plugin bleibt der Slot auf Bypass und nennt, was fehlt; gespeicherte Einstellungen bleiben erhalten. Ausgeschaltet ist er ein reiner Durchgang, der Klang bleibt wie bisher.", items: [
+      { name: "ON / BYPASS", text: `Schaltet den Resonator ein oder aus; der Wechsel blendet über. ${BYPASS}` },
+      { name: "Öffnen", text: "Zeigt die komplette Oberfläche des Resonators in einem verschiebbaren Fenster, das beim Wechsel zu Synthesizer oder Sequencer offen bleibt. Ziehen am Titel verschiebt es, Doppelklick wechselt die Größe, Esc außerhalb des Fensters schließt es. Alles dort gehört zum Projekt: Speichern, Laden und Undo (je Bewegung ein Schritt) erfassen es. Quelle, Audio-Eingang und MIDI des Resonators gibt es hier nicht – PHASE speist ihn mit der Summe; seine Clock folgt dem Projekttempo und startet mit dem Sequencer." },
+      { name: "Regler", text: "Resonance, Spread, Analog, Input Gain, Dry/Wet und Output des Resonators für den schnellen Zugriff; dieselben Werte wie im Fenster. Dry/Wet steht anfangs auf 100 %: Die ganze Summe läuft dann durch die Filterbank." },
+      { name: "Banddynamik", text: "Die Banddynamik (DYN EQ) im Resonator regelt die einzelnen Bänder, ist aber kein Limiter für die Summe: Resonanz und Feedback können schmale, laute Spitzen bis zur Selbstoszillation erzeugen. Der Limiter danach fängt sie ab." },
     ] },
     { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus; BYPASS ALL lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
       { name: "ON / BYPASS", text: "Nimmt den Limiter samt Gain heraus. Ohne ihn können Spitzen über 0 dBFS clippen; die LIM-Anzeige bleibt dann leer." },

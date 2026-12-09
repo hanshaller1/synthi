@@ -4240,3 +4240,37 @@ kbd {
 .step-editor .condition-select .condition-polarity {
   flex: 1 1 48px;
 }
+/* Plugin window (PLG-02): non-modal, movable; the plugin's document in an iframe. */
+.plugin-window {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: #1b1d1d;
+  border: 1px solid #505e47;
+  border-radius: 4px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .55);
+  overflow: hidden;
+}
+.plugin-window-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  color: #c8d0bf;
+  font: 10px var(--mono);
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.plugin-window iframe {
+  display: block;
+  border: 0;
+  background: #111;
+}
+/* Master · Output: the resonator slot (PLG-08). */
+.master-resonator.off .master-knobs { opacity: .5; }
+.master-resonator .master-open { margin-left: auto; }
+.master-description.master-missing { color: #edc18e; }

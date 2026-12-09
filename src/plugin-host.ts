@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { compareVersions, PLUGIN_USES, validatePluginModule } from "./plugin-api";
+import { compareVersions, MASTER_RESONATOR_ID, PLUGIN_USES, validatePluginModule } from "./plugin-api";
 import type { PhasePluginModule, PluginManifest, PluginTrackUse, PluginUse } from "./plugin-api";
 import { registerPluginParameters } from "./plugin-parameters";
 import { readStored, writeStored } from "./storage";
@@ -166,10 +166,21 @@ export async function reloadPlugins() {
   const assignments = { ...state.assignments };
   for (const { manifest } of Object.values(plugins)) {
     registerPluginParameters(manifest);
+    // The resonator has its fixed slot in the master, not in Track FX.
+    if (manifest.id === MASTER_RESONATOR_ID) continue;
     if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.find((use): use is PluginTrackUse => (TRACK_USES as readonly PluginUse[]).includes(use)) ?? "";
   }
   update({ loading: false, files, plugins, assignments });
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
+}
+
+// Plugin instances created or released (the master slot), for the plugin
+// window's monitor.
+const instanceListeners = new Set<() => void>();
+export function notifyPluginInstances() { for (const listener of instanceListeners) listener(); }
+export function subscribePluginInstances(listener: () => void) {
+  instanceListeners.add(listener);
+  return () => { instanceListeners.delete(listener); };
 }
 
 export function setPluginAssignment(id: string, use: PluginAssignment) {

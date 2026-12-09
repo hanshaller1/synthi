@@ -1,0 +1,165 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { X } from "lucide-react";
+import type { PhasePluginHost, PluginMonitor } from "./plugin-api";
+import { subscribePluginInstances } from "./plugin-host";
+import type { LoadedPlugin } from "./plugin-host";
+
+/**
+ * The window of a plugin's own interface (PLG-02): non-modal, movable, with
+ * the plugin's document in an iframe of its own, so its styles, popovers and
+ * keyboard handling stay apart from PHASE (and PHASE's shortcuts stay off
+ * while it has the focus). The interface reaches PHASE only through `host`
+ * (`window.phasefxHost` in the frame).
+ */
+export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; onClose: () => void }) {
+  const ui = plugin.module.ui!;
+  const frame = useRef<HTMLIFrameElement>(null);
+  // The largest size that fits the screen, in the plugin's aspect ratio.
+  const fit = () => {
+    const scale = Math.min(1, (window.innerWidth * 0.94) / ui.width, (window.innerHeight * 0.88 - 32) / ui.height);
+    return { width: Math.round(ui.width * scale), height: Math.round(ui.height * scale) };
+  };
+  const [size, setSize] = useState(fit);
+  const [position, setPosition] = useState(() => ({ x: Math.max(8, (window.innerWidth - size.width) / 2), y: Math.max(8, (window.innerHeight - size.height - 32) / 2) }));
+  // The document is set once; the host object stays the same for its life.
+  useLayoutEffect(() => {
+    const element = frame.current as (HTMLIFrameElement & { __phasefxHost?: PhasePluginHost }) | null;
+    if (!element) return;
+    element.__phasefxHost = host;
+    const bootstrap = "<script>window.phasefxHost = Promise.resolve(window.frameElement && window.frameElement.__phasefxHost);</script>";
+    element.srcdoc = ui.html.includes("<head>") ? ui.html.replace("<head>", `<head>${bootstrap}`) : bootstrap + ui.html;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const start = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    drag.current = { x: e.clientX - position.x, y: e.clientY - position.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    setPosition({
+      x: Math.min(window.innerWidth - 80, Math.max(-size.width + 80, e.clientX - drag.current.x)),
+      y: Math.min(window.innerHeight - 32, Math.max(0, e.clientY - drag.current.y)),
+    });
+  };
+  const larger = () => setSize(size.width < fit().width ? fit() : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) });
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape" && document.activeElement !== frame.current) onClose(); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return (
+    <div className="plugin-window" role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
+      <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={() => (drag.current = null)} onDoubleClick={larger}
+        title="Ziehen: verschieben · Doppelklick: Größe wechseln">
+        <span>{plugin.manifest.name} {plugin.manifest.version}</span>
+        <button type="button" className="small-button" aria-label="Fenster schließen" onClick={onClose}><X size={12} /></button>
+      </div>
+      <iframe ref={frame} title={`${plugin.manifest.name} – Oberfläche`} style={{ width: size.width, height: size.height }} />
+    </div>
+  );
+}
+
+/** What a host needs from where the plugin lives (here: the master slot). */
+export type PluginHostBinding = {
+  plugin: LoadedPlugin;
+  /** The stored state, read when called (never a stale copy). */
+  state(): unknown;
+  /** Stores a state (the host passes its own copy). */
+  store(state: unknown): void;
+  checkpoint(): void;
+  tempo(): number;
+  monitor(): PluginMonitor | undefined;
+  command(name: string, data?: unknown): void;
+  close(): void;
+};
+
+/**
+ * The host object a plugin's interface gets. Its own writes are not echoed
+ * back to it; `external()` passes changes from elsewhere (undo, the panel's
+ * knobs, a loaded project) and `monitorChanged()`/`tempoChanged()` the rest.
+ */
+export function createPluginHost(binding: PluginHostBinding) {
+  const copy = <T,>(value: T): T => (value === undefined ? value : structuredClone(value));
+  const stateListeners = new Set<(state: unknown) => void>();
+  const valueListeners = new Set<(key: string, value: number) => void>();
+  const tempoListeners = new Set<(bpm: number) => void>();
+  const monitorListeners = new Set<(monitor: PluginMonitor | undefined) => void>();
+  let own: unknown;
+  let editing = false;
+  const controls = binding.plugin.module.stateControls;
+  const values = (state: unknown) => controls?.read(state) ?? {};
+  const host: PhasePluginHost = {
+    apiVersion: binding.plugin.manifest.apiVersion,
+    manifest: binding.plugin.manifest,
+    get: (key) => values(binding.state())[key] ?? NaN,
+    set: (key, value) => { if (controls) host.setState(controls.write(binding.state(), key, value)); },
+    subscribe: (listener) => { valueListeners.add(listener); return () => valueListeners.delete(listener); },
+    getState: () => copy(binding.state()),
+    setState: (state) => {
+      own = copy(state);
+      binding.store(own);
+    },
+    subscribeState: (listener) => { stateListeners.add(listener); return () => stateListeners.delete(listener); },
+    beginEdit: () => { if (!editing) binding.checkpoint(); editing = true; },
+    endEdit: () => { editing = false; },
+    tempo: () => binding.tempo(),
+    subscribeTempo: (listener) => { tempoListeners.add(listener); return () => tempoListeners.delete(listener); },
+    monitor: () => binding.monitor(),
+    subscribeMonitor: (listener) => { monitorListeners.add(listener); return () => monitorListeners.delete(listener); },
+    command: (name, data) => binding.command(name, copy(data)),
+    close: () => binding.close(),
+  };
+  let lastValues = values(binding.state());
+  return {
+    host,
+    /** The stored state changed; tells the interface unless it wrote it. */
+    external(state: unknown) {
+      const next = values(state);
+      for (const [key, value] of Object.entries(next)) if (lastValues[key] !== value) for (const listener of valueListeners) listener(key, value);
+      lastValues = next;
+      if (state === own) return;
+      own = undefined;
+      for (const listener of stateListeners) listener(copy(state));
+    },
+    tempoChanged(bpm: number) { for (const listener of tempoListeners) listener(bpm); },
+    monitorChanged() { const monitor = binding.monitor(); for (const listener of monitorListeners) listener(monitor); },
+  };
+}
+
+/** The window of the master's resonator slot, kept by the App so it stays
+ * open across the workspaces. */
+export function MasterResonatorWindow({ plugin, state, tempo, readState, store, checkpoint, slot, onClose }: {
+  plugin: LoadedPlugin;
+  /** The stored state as rendered now (for external changes). */
+  state: unknown;
+  tempo: number;
+  readState: () => unknown;
+  store: (state: unknown) => void;
+  checkpoint: () => void;
+  /** The engine's resonator slot while audio runs. */
+  slot: () => { monitor(): PluginMonitor | undefined; command(name: string, data?: unknown): void } | undefined;
+  onClose: () => void;
+}) {
+  const latest = useRef({ readState, store, checkpoint, slot, onClose, tempo });
+  latest.current = { readState, store, checkpoint, slot, onClose, tempo };
+  const [bridge] = useState(() => createPluginHost({
+    plugin,
+    state: () => latest.current.readState(),
+    store: (s) => latest.current.store(s),
+    checkpoint: () => latest.current.checkpoint(),
+    tempo: () => latest.current.tempo,
+    monitor: () => latest.current.slot()?.monitor(),
+    command: (name, data) => latest.current.slot()?.command(name, data),
+    close: () => latest.current.onClose(),
+  }));
+  useEffect(() => bridge.external(state), [bridge, state]);
+  useEffect(() => bridge.tempoChanged(tempo), [bridge, tempo]);
+  useEffect(() => {
+    bridge.monitorChanged();
+    return subscribePluginInstances(() => bridge.monitorChanged());
+  }, [bridge]);
+  return <PluginWindow plugin={plugin} host={bridge.host} onClose={onClose} />;
+}

@@ -878,6 +878,11 @@ export type MasterFx = {
   /** Output limiter: its own switch, input gain (dB), true-peak ceiling
    * (dBTP) and release (s). Bypassing all Master FX leaves it as it is. */
   limiterEnabled: boolean;
+  /** The fixed resonator slot after Mono-Bass (PLG-08): the plugin
+   * `da-resonator` and its whole state (the plugin's preset format). Absent
+   * until it is used, so older projects keep their form. */
+  resonatorEnabled?: boolean;
+  resonator?: { version: string; state?: unknown };
   limiterGain: number;
   limiterCeiling: number;
   limiterRelease: number;
@@ -2143,8 +2148,15 @@ export function sanitizeProject(value: unknown): Project {
       "reverbEnabled",
       "monoBassEnabled",
       "limiterEnabled",
+      "resonatorEnabled",
     ] as const)
       if (typeof m[key] === "boolean") p.masterFx[key] = m[key];
+    // The resonator's state is the plugin's own data: kept as it is (JSON
+    // data up to 4 MB); the plugin migrates and checks it.
+    if (isRecord(m.resonator)) {
+      const state = m.resonator.state, size = state === undefined ? 0 : JSON.stringify(state)?.length ?? Infinity;
+      p.masterFx.resonator = { version: typeof m.resonator.version === "string" ? m.resonator.version.slice(0, 40) : "", ...(state !== undefined && size < 4_000_000 ? { state } : {}) };
+    }
     const ranges = {
       driveMode: [0, 7],
       drive: [0, 1],
