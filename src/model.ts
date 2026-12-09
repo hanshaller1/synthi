@@ -1023,13 +1023,17 @@ export function sendPatch(m: MasterFx, index: 0 | 1): Patch {
     [slot]: send.mode, fxSettings, mods: [],
   } as Patch;
 }
-/** The return level of a send: its variant's Mix, or the plugin's return.
- * Beat repeat passes its input through while Repeat is off: as a return that
- * would only add a dry copy of the sends, so it sounds only while it repeats. */
+/** Whether a send's effect output counts at all: beat repeat passes its
+ * input through while Repeat is off, which as a send would only add a dry
+ * copy of the sends (into the sum or into Send 2), so it sounds only while
+ * it repeats. */
+export function sendWet(send: MasterSend) {
+  return !send.plugin && send.mode === "repeat" && (send.settings.repeat?.gate ?? 0) < 0.5 ? 0 : 1;
+}
+/** The return level of a send: its variant's Mix, or the plugin's return. */
 export function sendReturn(send: MasterSend) {
   if (send.plugin) return send.pluginReturn;
-  const v = send.settings[send.mode] ?? {};
-  return send.mode === "repeat" && (v.gate ?? 0) < 0.5 ? 0 : v.mix ?? 1;
+  return sendWet(send) * (send.settings[send.mode]?.mix ?? 1);
 }
 /** Common step lengths, in steps: the choices for turning piano notes into steps. */
 export const STEP_SPANS = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8];

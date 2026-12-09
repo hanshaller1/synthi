@@ -320,7 +320,7 @@ export class MasterProcessor {
       this.cross = this.c.createGain();
       this.cross.gain.value = 0;
       this.nodes.push(this.cross);
-      this.returns[0].level.connect(this.cross).connect(this.returns[1].bus);
+      this.returns[0].tap.connect(this.cross).connect(this.returns[1].bus);
     }
     if (this.cross) this.level(this.cross.gain, p.send1To2, time);
   }

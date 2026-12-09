@@ -51,7 +51,7 @@ import { MASTER_RESONATOR_ID } from "./plugin-api";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
-import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn } from "./model";
+import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn, sendWet } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
 import { resolveVoicePlay, voiceFitStretch, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
@@ -3696,12 +3696,14 @@ export async function renderProject(
   const sent = (id: "send1" | "send2") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
   const sendTail = (index: 0 | 1) => {
     const send = mf.sends[index];
-    if (!mf.enabled || !send.enabled || sendReturn(send) <= 0) return 0;
+    if (!mf.enabled || !send.enabled || sendWet(send) <= 0) return 0;
     if (send.plugin) return (loadedPlugin(send.plugin.id)?.manifest.tail ?? 0) + 0.05;
     return effectTail(sendPatch(mf, index), project.tempo);
   };
-  const tail1 = sent("send1") ? sendTail(0) : 0, fed2 = sent("send2") || tail1 > 0 && mf.send1To2 > 0;
-  const tail2 = fed2 ? sendTail(1) : 0;
+  // Send 1 counts when it returns or feeds Send 2 (taken before its return).
+  const ring1 = sent("send1") ? sendTail(0) : 0, fed2 = sent("send2") || ring1 > 0 && mf.send1To2 > 0;
+  const tail2 = fed2 && sendReturn(mf.sends[1]) > 0 ? sendTail(1) : 0;
+  const tail1 = sendReturn(mf.sends[0]) > 0 || tail2 > 0 ? ring1 : 0;
   end += tail1 + tail2;
   // The resonator slot of the master rings out after everything else.
   if (project.masterFx.enabled && project.masterFx.resonatorEnabled) end += loadedPlugin(MASTER_RESONATOR_ID)?.manifest.tail ?? 0;
