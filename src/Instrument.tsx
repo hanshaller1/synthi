@@ -336,8 +336,8 @@ export default function Instrument(props: Props) {
                 )}
                 {knob("tune", "Transpose", (v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`, false, 1)}
                 {knob("panSpread", "Spread", percent, false, undefined, "Voice pan spread: verteilt gleichzeitig gehaltene Noten im Stereobild")}
-                {knob("delaySend", "Delay send", percent, false, undefined, "Schickt den Track nach Fader und Pan in das Delay der Summe (Master FX · Space)")}
-                {knob("reverbSend", "Reverb send", percent, false, undefined, "Schickt den Track nach Fader und Pan in den Reverb der Summe (Master FX · Space)")}
+                {knob("send1", "Send 1", percent, false, undefined, "Schickt den Track nach Fader und Pan in Send 1 der Summe (Master FX · Sends)")}
+                {knob("send2", "Send 2", percent, false, undefined, "Schickt den Track nach Fader und Pan in Send 2 der Summe (Master FX · Sends)")}
               </div>
               <Disclosure title="Envelope Shape">
                 <div className="knob-grid envelope-knobs">

@@ -224,7 +224,7 @@ export function fxValues(patch: Patch, id: string) {
 }
 /** The track's sends into the mix's delay and reverb (Master FX · Space):
  * bus parameters, modulated by the track's FX modulator like the effects. */
-export const SEND_PARAMETERS=["delaySend","reverbSend"] as const satisfies readonly Param[];
+export const SEND_PARAMETERS=["send1","send2"] as const satisfies readonly Param[];
 /** Canonical common parameters are discovered from the controls, never maintained twice. */
 export const FX_PARAMETERS=new Set<Param>([...Object.values(FX_CONTROLS).flatMap(controls=>controls.flatMap(c=>c.param?[c.param]:[])),...SEND_PARAMETERS]);
 export const FX_PARAMETER_META=Object.fromEntries(Object.entries(FX_SLOT_MODES).flatMap(([slot,modes])=>modes.flatMap(mode=>FX_CONTROLS[mode].filter(c=>c.param).map(c=>[c.param!,{label:`${slot.replace("Mode","")} · ${c.label}`,group:"Track FX",log:!!c.log}]))));

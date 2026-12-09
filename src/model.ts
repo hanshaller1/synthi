@@ -191,8 +191,8 @@ export const BASE_PARAMS = {
   // Spreads the notes sounding together across the stereo field.
   panSpread: [0, 1, 0],
   // Post-fader sends into the mix's delay and reverb (Master FX · Space).
-  delaySend: [0, 1, 0],
-  reverbSend: [0, 1, 0],
+  send1: [0, 1, 0],
+  send2: [0, 1, 0],
   filterAttack: [0.002, 4, 0.006],
   filterDecay: [0.01, 4, 0.4],
   filterSustain: [0, 1, 0.15],
@@ -316,8 +316,8 @@ const TARGET_SPEC = {
   ampDecayCurve: destination("Amp decay curve", "Amp envelope", true),
   ampReleaseCurve: destination("Amp release curve", "Amp envelope", true),
   panSpread: destination("Voice pan spread", "Amplifier", true),
-  delaySend: destination("Delay send", "Amplifier"),
-  reverbSend: destination("Reverb send", "Amplifier"),
+  send1: destination("Send 1", "Amplifier"),
+  send2: destination("Send 2", "Amplifier"),
 };
 export const MOD_TARGETS = TARGET_SPEC as typeof TARGET_SPEC & Record<DynamicParam,ReturnType<typeof destination>>;
 // Event targets are sampled on the note/step timeline; continuous controls are smoothed.
@@ -330,6 +330,24 @@ export const PARAM_LABELS = Object.fromEntries((Object.keys(PARAMS) as Param[]).
   } as Partial<Record<Param, string>>)[key] ?? key,
 ])) as Record<Param, string>;
 export type Numbers = Record<Param, number>;
+/** PLG-07: the tracks' sends were named after the effects they fed (Delay
+ * and Reverb of Master FX · Space); they are Send 1 and Send 2 now. Older
+ * patches, locks, routes and MIDI bindings are renamed on load. */
+const LEGACY_SEND_IDS: Record<string, "send1" | "send2"> = { delaySend: "send1", reverbSend: "send2" };
+export const migrateSendId = (id: string) => LEGACY_SEND_IDS[id] ?? id;
+/** A record with the legacy send keys renamed (a new key already there wins). */
+export function migrateSendKeys<T>(record: T): T {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return record;
+  const source = record as Record<string, unknown>;
+  if (!Object.keys(LEGACY_SEND_IDS).some((id) => id in source)) return record;
+  const result: Record<string, unknown> = { ...source };
+  for (const [old, id] of Object.entries(LEGACY_SEND_IDS))
+    if (old in result) {
+      if (!(id in result)) result[id] = result[old];
+      delete result[old];
+    }
+  return result as T;
+}
 // Effect plugin parameters (plugin-parameters.ts) join these tables at run time.
 addPluginParameterSink((id, meta) => {
   (PARAMS as Record<string, readonly [number, number, number]>)[id] = [meta.min, meta.max, meta.default];
@@ -1839,7 +1857,7 @@ const num = (v: unknown, min: number, max: number, fallback: number) =>
 const waves: Wave[] = ["sine", "sawtooth", "triangle", "square"];
 export function sanitizePatch(value: unknown): Patch {
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
-  value = migrateLfoPatch(value);
+  value = migrateLfoPatch(migrateSendKeys(value));
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
   const p = makePatch();
   for (const key of Object.keys(BASE_PARAMS) as BaseParam[])
@@ -1972,11 +1990,11 @@ export function sanitizePatch(value: unknown): Patch {
       .filter(
         (m) =>
           Object.keys(MOD_SOURCES).includes(String(m.source)) &&
-          typeof m.target === "string" && (Object.hasOwn(MOD_TARGETS, m.target) || ensurePluginParameter(m.target)),
+          typeof m.target === "string" && (Object.hasOwn(MOD_TARGETS, migrateSendId(m.target)) || ensurePluginParameter(m.target)),
       )
       .map((m) => ({
         source: m.source as ModSource,
-        target: m.target as ModTarget,
+        target: migrateSendId(m.target as string) as ModTarget,
         amount: num(m.amount, -1, 1, 0),
         curve: ["exponential","logarithmic"].includes(String(m.curve)) ? m.curve as "exponential"|"logarithmic" : "linear",
       }));
@@ -2038,7 +2056,7 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
     s.endless = q.endless === true;
     s.chord = sanitizeChord(q.chord, microLimit(s.span));
     if (isCondition(q.condition)) s.condition = q.condition;
-    const stepLocks = migrateLfoLocks(q.locks,legacyLfos);
+    const stepLocks = migrateSendKeys(migrateLfoLocks(q.locks,legacyLfos));
     if (isRecord(stepLocks))
       for (const key of Object.keys(stepLocks) as Param[])
         if (LOCK_PARAMS.includes(key) || ensurePluginParameter(key))
@@ -2055,7 +2073,7 @@ function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
     while (ids.has(id)) id += `-${k}`;
     ids.add(id);
     const locks: Partial<Numbers> = {};
-    const noteLocks = migrateLfoLocks(n.locks,legacyLfos);
+    const noteLocks = migrateSendKeys(migrateLfoLocks(n.locks,legacyLfos));
     if (isRecord(noteLocks)) for (const key of Object.keys(noteLocks)) ensurePluginParameter(key);
     if (isRecord(noteLocks)) for (const key of LOCK_PARAMS)
       if (key in noteLocks) locks[key] = sanitizeLockNumber(key, noteLocks[key]);
@@ -2316,7 +2334,7 @@ export function sanitizeProject(value: unknown): Project {
   });
   if (sendAll.delay || sendAll.reverb)
     for (const track of p.tracks)
-      track.patch = { ...track.patch, ...(sendAll.delay && { delaySend: 1 }), ...(sendAll.reverb && { reverbSend: 1 }) };
+      track.patch = { ...track.patch, ...(sendAll.delay && { send1: 1 }), ...(sendAll.reverb && { send2: 1 }) };
   return p;
 }
 export function encodeWav(buffer: AudioBuffer): Blob {

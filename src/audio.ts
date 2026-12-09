@@ -168,7 +168,7 @@ function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   for (const pattern of track.patterns)
     for (const locks of [...pattern.steps.map((step) => step.locks), ...pattern.notes.map((note) => note.locks)])
       for (const key of Object.keys(locks ?? {})) {
-        if (key === "pan" && version !== 2 || key === "delaySend" || key === "reverbSend" || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
+        if (key === "pan" && version !== 2 || key === "send1" || key === "send2" || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
         const slot = key.startsWith("fx.") ? key.split(".")[1] as FxSlot : FX_LOCK_SLOTS.get(key);
         if (slot) policy[slot] = false;
       }
@@ -595,7 +595,7 @@ export class SynthEngine {
       return [slot, send];
     })) as Record<SpaceSlot, GainNode>;
     // FX routes to a send level drive its gain, see WorkletRack.
-    const sendTargets = (id: string) => id === "delaySend" ? [sends.delayMode.gain] : id === "reverbSend" ? [sends.reverbMode.gain] : [];
+    const sendTargets = (id: string) => id === "send1" ? [sends.delayMode.gain] : id === "send2" ? [sends.reverbMode.gain] : [];
     return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }, sendTargets), {
       sends,
       input,
@@ -821,7 +821,7 @@ export class SynthEngine {
    * which would otherwise lower only what enters a ringing tail. */
   private sharingPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
     const project = this.project, p = track.patch;
-    if (track.id === this.sampledTrack || p.delaySend > 0 || p.reverbSend > 0) return NO_SHARING;
+    if (track.id === this.sampledTrack || p.send1 > 0 || p.send2 > 0) return NO_SHARING;
     if (project && (project.masterFx.sidechainSource === track.id || relationSources(project.tracks, track.id, "duck").length)) return NO_SHARING;
     return sendPolicy(track);
   }
@@ -875,7 +875,7 @@ export class SynthEngine {
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
-    for (const [slot, id] of [["delayMode", "delaySend"], ["reverbMode", "reverbSend"]] as const)
+    for (const [slot, id] of [["delayMode", "send1"], ["reverbMode", "send2"]] as const)
       if (previous?.[id] !== p[id]) {
         const gain = b.sends[slot].gain;
         gain.cancelScheduledValues(t);
@@ -944,8 +944,8 @@ export class SynthEngine {
     const values: [AudioParam, number][] = [
       [b.levelControl.offset, this.audible[track] ? this.faders[track] ?? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
-      [b.sends.delayMode.gain, patch.delaySend],
-      [b.sends.reverbMode.gain, patch.reverbSend],
+      [b.sends.delayMode.gain, patch.send1],
+      [b.sends.reverbMode.gain, patch.send2],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
     b.scheduleEffects(patch, when);
@@ -3688,8 +3688,8 @@ export async function renderProject(
   // a track's delay and reverb (their Mix is the return level), for an effect
   // that a played patch (with its locks) sends to or routes its send to.
   const space = spacePatch(project.masterFx);
-  const sent = (id: "delaySend" | "reverbSend") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
-  end += effectTail({ ...space, fxEnabled: { ...space.fxEnabled, delayMode: space.fxEnabled.delayMode && sent("delaySend"), reverbMode: space.fxEnabled.reverbMode && sent("reverbSend") } }, project.tempo);
+  const sent = (id: "send1" | "send2") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
+  end += effectTail({ ...space, fxEnabled: { ...space.fxEnabled, delayMode: space.fxEnabled.delayMode && sent("send1"), reverbMode: space.fxEnabled.reverbMode && sent("send2") } }, project.tempo);
   // The resonator slot of the master rings out after everything else.
   if (project.masterFx.enabled && project.masterFx.resonatorEnabled) end += loadedPlugin(MASTER_RESONATOR_ID)?.manifest.tail ?? 0;
   if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);

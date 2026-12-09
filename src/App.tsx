@@ -117,6 +117,7 @@ import { download, fileData, readStored, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
+import { migrateSendId } from "./model";
 import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
 import { MasterResonatorWindow } from "./PluginWindow";
@@ -904,7 +905,7 @@ export default function App() {
         if (Array.isArray(presets)) setUserPresets(presets.map(sanitizePatch));
         if (Array.isArray(mapping))
           setBindings(
-            mapping.map((m) => m && m.param === "resonance" && restored?.tracks[m.track]?.patch.legacyPeakModulation ? { ...m, param: "filterPeakGain" as const, legacyPeak: true } : m&&/^lfo\.[1-3]\.retrigger$/.test(m.param)?{...m,param:lfoParameterId(m.param) as MidiTarget,legacyRetrigger:true}:m).filter(
+            mapping.map((m) => m && { ...m, param: migrateSendId(m.param) as MidiTarget }).map((m) => m && m.param === "resonance" && restored?.tracks[m.track]?.patch.legacyPeakModulation ? { ...m, param: "filterPeakGain" as const, legacyPeak: true } : m&&/^lfo\.[1-3]\.retrigger$/.test(m.param)?{...m,param:lfoParameterId(m.param) as MidiTarget,legacyRetrigger:true}:m).filter(
               (m) =>
                 m &&
                 (Object.hasOwn(PARAMS, m.param) || m.param === "fmAlgorithm" || ensurePluginParameter(m.param)) &&

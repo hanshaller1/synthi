@@ -207,7 +207,7 @@ const amplifierCategory = () => category("Amplifier", [
   section("Amp Envelope", [["attack", "Attack"], ["decay", "Decay"], ["sustain", "Sustain"], ["release", "Release"]]),
   section("Envelope Shape", [["ampHold", "Hold"], ["ampAttackCurve", "Attack curve"], ["ampDecayCurve", "Decay curve"], ["ampReleaseCurve", "Release curve"]]),
   section("Output", [["level", "Level"], ["pan", "Pan"], ["tune", "Transpose"], ["panSpread", "Pan spread"], ["amplitude", "Amplitude"]]),
-  section("Sends", [["delaySend", "Delay send"], ["reverbSend", "Reverb send"]]),
+  section("Sends", [["send1", "Send 1"], ["send2", "Send 2"]]),
 ]);
 function lfoCategory(p: Patch, index: 1 | 2 | 3): TargetCategory {
   const l = p.lfos[index - 1];
