@@ -605,11 +605,15 @@ function FxModule({
         ))}
         {(offered.length > 0 || choice) && (
           <optgroup label="Effekt-Plugins">
-            {offered.map((o) => (
-              <option key={o.manifest.id} value={`plugin:${o.manifest.id}`}>
-                Plugin: {o.manifest.name}
-              </option>
-            ))}
+            {offered.map((o) => {
+              // A plugin plays in one slot of a patch: choosing it here moves it.
+              const elsewhere = (Object.keys(p.fxPlugins ?? {}) as FxSlot[]).find((other) => other !== slot && p.fxPlugins?.[other]?.id === o.manifest.id);
+              return (
+                <option key={o.manifest.id} value={`plugin:${o.manifest.id}`}>
+                  Plugin: {o.manifest.name}{elsewhere ? ` · verschiebt aus ${titles[elsewhere]}` : ""}
+                </option>
+              );
+            })}
             {choice && !plugin && (
               <option value={`plugin:${choice.id}`} disabled>
                 Plugin: {choice.id} (fehlt)

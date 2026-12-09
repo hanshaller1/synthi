@@ -6,13 +6,19 @@ import { readStored, writeStored } from "./storage";
 
 /**
  * Effect plugins (PLUGINS.md): the folder the user picked, the plugins loaded
- * from it and their assignment to a Track FX type. Plugins stay in the
- * browser: the folder handle and the assignments are kept in IndexedDB, the
- * files are read locally, nothing is uploaded.
+ * from it and where each is offered (Track FX types, the sends). The folder
+ * may hold the plugin files itself or be a folder of projects (such as
+ * C:\Projekte): then every project's `phasefx` folder is read. Plugins stay
+ * in the browser: the folder handle and the assignments are kept in
+ * IndexedDB, the files are read locally, nothing is uploaded.
  */
 type Context = BaseAudioContext;
 export type PluginFileStatus = {
+  /** Path inside the chosen folder, e.g. `locate-echo/phasefx/x.phasefx.js`. */
   file: string;
+  /** The project whose `phasefx` folder holds it; none for files directly
+   * in the chosen folder. */
+  project?: string;
   state: "loaded" | "error" | "incompatible" | "duplicate";
   id?: string;
   name?: string;
@@ -27,8 +33,11 @@ export type LoadedPlugin = {
   processor: string;
   file: string;
 };
-/** Where a plugin is offered: a Track FX type or the master's sends. */
-export type PluginAssignment = PluginTrackUse | "send" | "";
+/** Where a plugin can be offered: a Track FX type or the master's sends. */
+export type PluginAssignment = PluginTrackUse | "send";
+/** A `phasefx` folder found in the chosen folder and how many plugin files
+ * it holds. */
+export type PluginFolder = { path: string; project?: string; files: number };
 export type PluginHostState = {
   /** The browser offers the File System Access API (Chrome/Edge desktop). */
   supported: boolean;
@@ -37,8 +46,12 @@ export type PluginHostState = {
   permission: "none" | "granted" | "prompt" | "denied";
   loading: boolean;
   files: PluginFileStatus[];
+  /** The `phasefx` folders found, with the chosen folder itself first when
+   * it holds plugin files. */
+  folders: PluginFolder[];
   plugins: Record<string, LoadedPlugin>;
-  assignments: Record<string, PluginAssignment>;
+  /** Plugin id → every place it is offered (none: not offered). */
+  assignments: Record<string, PluginAssignment[]>;
   message?: string;
 };
 
@@ -54,7 +67,7 @@ const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments";
 const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginTrackUse | "send" => use !== "master");
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
 
-let state: PluginHostState = { supported, permission: "none", loading: false, files: [], plugins: {}, assignments: {} };
+let state: PluginHostState = { supported, permission: "none", loading: false, files: [], folders: [], plugins: {}, assignments: {} };
 let handle: DirectoryHandle | undefined;
 let serial = 0;
 const listeners = new Set<() => void>();
@@ -72,8 +85,15 @@ export const usePluginHost = () => useSyncExternalStore(subscribePlugins, plugin
 export const loadedPlugin = (id: string): LoadedPlugin | undefined => state.plugins[id];
 /** Loaded plugins offered in the mode menu of a Track FX type, or for the
  * master's sends. */
-export const pluginsFor = (slot: PluginTrackUse | "send") =>
-  Object.values(state.plugins).filter((plugin) => state.assignments[plugin.manifest.id] === slot);
+export const pluginsFor = (slot: PluginAssignment) =>
+  Object.values(state.plugins).filter((plugin) => state.assignments[plugin.manifest.id]?.includes(slot));
+const offeredUse = (use: unknown): use is PluginAssignment => (OFFERED_USES as readonly unknown[]).includes(use);
+/** Stored assignments: older versions kept one place per plugin ("" none). */
+function readAssignments(stored: unknown): Record<string, PluginAssignment[]> {
+  if (!stored || typeof stored !== "object") return {};
+  return Object.fromEntries(Object.entries(stored as Record<string, unknown>).map(([id, uses]) =>
+    [id, [...new Set((Array.isArray(uses) ? uses : [uses]).filter(offeredUse))]]));
+}
 
 let started: Promise<void> | undefined;
 /** Restores the folder at start. Loads only if the browser still grants
@@ -81,9 +101,8 @@ let started: Promise<void> | undefined;
 export function startPluginHost() {
   started ??= (async () => {
     try {
-      const [stored, assignments] = await Promise.all([readStored<DirectoryHandle>(FOLDER_KEY), readStored<Record<string, PluginAssignment>>(ASSIGNMENTS_KEY)]);
-      if (assignments && typeof assignments === "object")
-        update({ assignments: Object.fromEntries(Object.entries(assignments).filter(([, use]) => use === "" || (OFFERED_USES as readonly string[]).includes(use))) });
+      const [stored, assignments] = await Promise.all([readStored<DirectoryHandle>(FOLDER_KEY), readStored<unknown>(ASSIGNMENTS_KEY)]);
+      update({ assignments: readAssignments(assignments) });
       if (!stored || !supported) return;
       handle = stored;
       const permission = await stored.queryPermission?.({ mode: "read" }) ?? "prompt";
@@ -120,18 +139,53 @@ export async function grantPluginFolder() {
   if (permission === "granted") await reloadPlugins();
 }
 
-/** Reads every `*.phasefx.js` of the folder again. */
+const PLUGIN_FILE = /\.phasefx\.js$/i;
+const pluginFiles = async (folder: DirectoryHandle) => {
+  const found: FileSystemFileHandle[] = [];
+  for await (const entry of folder.values())
+    if (entry.kind === "file" && PLUGIN_FILE.test(entry.name)) found.push(entry as FileSystemFileHandle);
+  return found.sort((a, b) => a.name.localeCompare(b.name));
+};
+/** The plugin files of the chosen folder: those in it, in its own `phasefx`
+ * folder, and in the `phasefx` folder at the root of each folder in it (a
+ * folder of projects). Only these levels are read, never deeper. */
+async function findPluginFiles(root: DirectoryHandle) {
+  const entries: { file: FileSystemFileHandle; path: string; project?: string }[] = [];
+  const folders: PluginFolder[] = [];
+  const take = (files: FileSystemFileHandle[], prefix: string, project?: string) => {
+    for (const file of files) entries.push({ file, path: prefix + file.name, project });
+  };
+  const direct = await pluginFiles(root);
+  if (direct.length) { folders.push({ path: root.name, files: direct.length }); take(direct, ""); }
+  const children: DirectoryHandle[] = [];
+  for await (const entry of root.values())
+    if (entry.kind === "directory" && !entry.name.startsWith(".") && entry.name !== "node_modules") children.push(entry as DirectoryHandle);
+  children.sort((a, b) => a.name.localeCompare(b.name));
+  for (const child of children) {
+    // The chosen folder is a project (its own phasefx) or holds projects.
+    const own = child.name.toLowerCase() === "phasefx";
+    try {
+      const phasefx = own ? child : await child.getDirectoryHandle("phasefx") as DirectoryHandle;
+      const files = await pluginFiles(phasefx);
+      const project = own ? root.name : child.name;
+      folders.push({ path: own ? `${child.name}` : `${child.name}/${phasefx.name}`, project, files: files.length });
+      take(files, own ? `${child.name}/` : `${child.name}/${phasefx.name}/`, project);
+    } catch { /* No phasefx folder there, or not readable. */ }
+  }
+  return { entries, folders };
+}
+
+/** Reads every `*.phasefx.js` of the folder (and of its projects) again. */
 export async function reloadPlugins() {
   if (!handle || state.loading) return;
   update({ loading: true, message: undefined });
   const files: PluginFileStatus[] = [], plugins: Record<string, LoadedPlugin> = {};
+  let folders: PluginFolder[] = [];
   try {
-    const entries: FileSystemFileHandle[] = [];
-    for await (const entry of handle.values())
-      if (entry.kind === "file" && entry.name.toLowerCase().endsWith(".phasefx.js")) entries.push(entry as FileSystemFileHandle);
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const status: PluginFileStatus = { file: entry.name, state: "error" };
+    const found = await findPluginFiles(handle);
+    folders = found.folders;
+    for (const { file: entry, path, project } of found.entries) {
+      const status: PluginFileStatus = { file: path, project, state: "error" };
       files.push(status);
       try {
         const text = await (await entry.getFile()).text();
@@ -152,10 +206,10 @@ export async function reloadPlugins() {
         }
         if (other) {
           const previous = files.find((f) => f.file === other.file);
-          if (previous) Object.assign(previous, { state: "duplicate", error: `Neuere Version in ${entry.name}.` });
+          if (previous) Object.assign(previous, { state: "duplicate", error: `Neuere Version in ${path}.` });
         }
         const number = ++serial;
-        plugins[manifest.id] = { module: result.module, manifest, serial: number, file: entry.name, processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}` };
+        plugins[manifest.id] = { module: result.module, manifest, serial: number, file: path, processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}` };
         status.state = "loaded";
       } catch (error) {
         status.error = (error as Error).message || String(error);
@@ -170,9 +224,10 @@ export async function reloadPlugins() {
     registerPluginParameters(manifest);
     // The resonator has its fixed slot in the master, not in Track FX.
     if (manifest.id === MASTER_RESONATOR_ID) continue;
-    if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.find((use): use is PluginTrackUse | "send" => (OFFERED_USES as readonly PluginUse[]).includes(use)) ?? "";
+    // At first every place the plugin suggests.
+    if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.filter((use: PluginUse): use is PluginAssignment => offeredUse(use));
   }
-  update({ loading: false, files, plugins, assignments });
+  update({ loading: false, files, folders, plugins, assignments });
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
 }
 
@@ -185,8 +240,11 @@ export function subscribePluginInstances(listener: () => void) {
   return () => { instanceListeners.delete(listener); };
 }
 
-export function setPluginAssignment(id: string, use: PluginAssignment) {
-  const assignments = { ...state.assignments, [id]: use };
+/** Offers a plugin in a place, or no longer. */
+export function setPluginAssignment(id: string, use: PluginAssignment, offered: boolean) {
+  const current = state.assignments[id] ?? [];
+  const uses = OFFERED_USES.filter((u) => u === use ? offered : current.includes(u));
+  const assignments = { ...state.assignments, [id]: uses };
   update({ assignments });
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
 }

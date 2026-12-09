@@ -4204,8 +4204,37 @@ kbd {
   font-size: 9px;
   overflow-wrap: anywhere;
 }
-.plugin-table .select-wrap {
-  min-width: 150px;
+.plugin-table .plugin-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.plugin-table .plugin-places .small-button {
+  padding: 3px 6px;
+  font-size: 9px;
+}
+.plugin-table .plugin-places .small-button:not(.on) {
+  opacity: .55;
+}
+.plugin-table .plugin-places .small-button.on {
+  color: var(--accent);
+  border-color: #9a7957;
+  background: #e5ac8615;
+}
+.plugin-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 10px;
+  color: #c8d0bf;
+}
+.plugin-folders small {
+  margin-left: 5px;
+  color: #8f9d83;
+  font-size: 9px;
 }
 .plugin-table .plugin-error td:nth-child(3),
 .plugin-table .plugin-incompatible td:nth-child(3),

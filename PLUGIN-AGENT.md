@@ -76,7 +76,7 @@ const manifest = {
 
 **Wahl von `uses`:**
 - Track-FX-Typen: Verzerrung `saturationMode`, Chorus/Phaser/Tremolo usw. `modulationMode`, Echo `delayMode`, Hall `reverbMode`. Der Nutzer kann die Zuordnung in PHASE ändern.
-- `send` bietet das Plugin in Send 1/2 der Master-Summe an. Nimm es als ersten Eintrag, wenn der Effekt dorthin gehört (z. B. da_console, da_orbit), und unterstütze dafür die Option `wet`. PHASE bietet ein Plugin genau an einer Stelle an: dem ersten passenden Eintrag aus `uses`, bis der Nutzer es umstellt.
+- `send` bietet das Plugin in Send 1/2 der Master-Summe an. Nimm es als ersten Eintrag, wenn der Effekt dorthin gehört (z. B. da_console, da_orbit), und unterstütze dafür die Option `wet`. PHASE bietet ein Plugin anfangs an allen Stellen aus `uses` an (außer `master`); der Nutzer kann es beliebig vielen Stellen zuordnen. Nenne in `uses` deshalb nur die Stellen, für die der Effekt wirklich taugt.
 - `master` gilt nur für da_resonator: Der feste Master-Slot erwartet genau die ID `da-resonator`.
 
 ### 4.1 Parameter (Schema der PHASE-Regler)
@@ -252,7 +252,7 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 
 **In PHASE (mit dem Nutzer oder selbst, falls du PHASE starten kannst)**
 1. In `C:\Projekte\synthi` `npm run dev` ausführen und http://localhost:5173 in Chrome oder Edge öffnen.
-2. Studio-Einstellungen → Effekt-Plugins → Ordner `phasefx` wählen. Das Plugin muss als „geladen“ erscheinen.
+2. Studio-Einstellungen → Effekt-Plugins → Ordner `C:\Projekte` wählen (falls noch nicht geschehen; PHASE findet `<Projekt>/phasefx/` von selbst) oder **Neu laden**. Das Plugin muss mit seinem Projekt als „geladen“ erscheinen. Das Artefakt gehört deshalb nach `phasefx/` im Projektwurzelverzeichnis.
 3. Track-FX-Plugins: In den Effects des Tracks im Modusmenü des Typs „Plugin: <Name>“ wählen und BASE ON einschalten. Prüfen:
    - Sequencer spielen.
    - Ein P-Lock auf einen Plugin-Regler setzen und eine Matrix-Route anlegen.
