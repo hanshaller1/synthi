@@ -1,5 +1,6 @@
 import type { Modulator } from "./modulation-worklet";
 import { WorkletRack } from "./worklet-rack";
+import { KeyTimeline } from "./plugin-slot";
 import type { ScaleKey } from "./plugin-slot";
 import { fxValues } from "./fx-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
@@ -758,9 +759,12 @@ export class EffectRack {
   setLfoClock(clock:Modulator){this.lfoClock=clock;}
   /** Transport start: BPM-synced modulation effects restart on the beat. */
   alignModulation(at:number){this.worklet?.alignModulation(at);}
-  private key:ScaleKey=null;
+  /** The scale over time: a rack or plugin made later (an export creates
+   * them at the first lock that needs them) starts with the key of its
+   * moment, not the last one planned. */
+  private keys=new KeyTimeline();
   /** Root and scale of the playing pattern, for effect plugins. */
-  effectScale(key:ScaleKey,at:number){this.key=key;this.worklet?.setKey(key,at);}
+  effectScale(key:ScaleKey,at:number){this.keys.set(key,at,this.context.currentTime);this.worklet?.setKey(key,at);}
   /** The effect plugin of a Track FX slot, for its window. */
   pluginTarget(slot:FxSlot){return this.worklet?.pluginTarget(slot);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;
@@ -775,7 +779,7 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);this.worklet.setKey(this.key,at);}
+    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets,this.keys);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
       for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){

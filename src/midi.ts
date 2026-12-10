@@ -8,15 +8,20 @@ export class MidiController {
   output = "none";
   channel = 0;
   clockOut = false;
-  onNote: (note: number, velocity: number, channel: number) => void = () => {};
-  onOff: (note: number, channel: number) => void = () => {};
-  onCC: (cc: number, value: number, channel: number) => void = () => {};
+  // `port`: the input the message came from (held notes and the pedal
+  // belong to it, see onInputLost).
+  onNote: (note: number, velocity: number, channel: number, port: string) => void = () => {};
+  onOff: (note: number, channel: number, port: string) => void = () => {};
+  onCC: (cc: number, value: number, channel: number, port: string) => void = () => {};
   onPressure:(value:number,channel:number,note?:number)=>void=()=>{};
   onBend: (value: number, channel: number) => void = () => {};
   onClock: (status: number) => void = () => {};
   /** Song Position Pointer, in 16th notes since the song start. */
   onSongPosition: (sixteenths: number) => void = () => {};
   onPorts: () => void = () => {};
+  /** An input went away (unplugged): its note-offs and pedal releases will
+   * not come. */
+  onInputLost: (port: string) => void = () => {};
   get supported() {
     return "requestMIDIAccess" in navigator;
   }
@@ -39,7 +44,9 @@ export class MidiController {
       );
     const access = await navigator.requestMIDIAccess({ sysex: false });
     this.access = access;
-    access.onstatechange = () => {
+    access.onstatechange = (event) => {
+      const port = (event as MIDIConnectionEvent).port;
+      if (port?.type === "input" && port.state === "disconnected") this.onInputLost(port.id);
       this.attach();
       this.onPorts();
     };
@@ -63,9 +70,9 @@ export class MidiController {
         const channel = status & 15,
           cmd = status & 0xf0;
         if (this.channel && channel !== this.channel - 1) return;
-        if (cmd === 0x90 && b > 0) this.onNote(a, b / 127, channel);
-        if (cmd === 0x80 || (cmd === 0x90 && b === 0)) this.onOff(a, channel);
-        if (cmd === 0xb0) this.onCC(a, b / 127, channel);
+        if (cmd === 0x90 && b > 0) this.onNote(a, b / 127, channel, port.id);
+        if (cmd === 0x80 || (cmd === 0x90 && b === 0)) this.onOff(a, channel, port.id);
+        if (cmd === 0xb0) this.onCC(a, b / 127, channel, port.id);
         if(cmd===0xd0)this.onPressure(a/127,channel);
         if(cmd===0xa0)this.onPressure(b/127,channel,a);
         if (cmd === 0xe0) this.onBend((((b << 7) | a) - 8192) / 8192, channel);

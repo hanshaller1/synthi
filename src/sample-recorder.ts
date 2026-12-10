@@ -5,7 +5,7 @@
  * IndexedDB and assigned to the sampler from there. Nothing leaves the
  * browser. */
 import { clamp, encodeWav } from "./model";
-import { deleteStored, fileData, readStored, writeStored } from "./storage";
+import { fileData, readStored, updateStored } from "./storage";
 
 /** Hard cap of one recording: 128 steps at the slowest tempo (40 BPM). A
  * 48 s stereo take is about 12 M characters as a WAV data URL at 48 kHz
@@ -278,30 +278,25 @@ const isCustomSample = (value: unknown): value is CustomSample => {
     typeof q.created === "number" && typeof q.loop === "boolean" && typeof q.loopStart === "number" &&
     typeof q.loopEnd === "number" && typeof q.crossfade === "number";
 };
+const libraryOf = (list: unknown) => Array.isArray(list) ? list.filter(isCustomSample) : [];
 export async function listCustomSamples(): Promise<CustomSample[]> {
-  const list = await readStored<unknown>(LIBRARY_KEY);
-  return Array.isArray(list) ? list.filter(isCustomSample) : [];
+  return libraryOf(await readStored<unknown>(LIBRARY_KEY));
 }
 export async function readCustomSample(id: string): Promise<string | undefined> {
   const data = await readStored<unknown>(audioKey(id));
   return typeof data === "string" && data.startsWith("data:audio/") ? data : undefined;
 }
-/** Saves (or, with the id of an entry, replaces) a library entry: the audio
- * first, so the list never names audio that is missing. */
-export async function saveCustomSample(entry: CustomSample, data: string): Promise<CustomSample[]> {
-  await writeStored(audioKey(entry.id), data);
-  const list = (await listCustomSamples()).filter((item) => item.id !== entry.id);
-  const next = [...list, entry].sort((a, b) => a.created - b.created);
-  await writeStored(LIBRARY_KEY, next);
-  return next;
+/** Saves (or, with the id of an entry, replaces) a library entry: audio and
+ * list in one transaction, so the list never names audio that is missing or
+ * the wrong one, and a save or delete running at the same time keeps its
+ * entry (see updateStored). */
+export function saveCustomSample(entry: CustomSample, data: string): Promise<CustomSample[]> {
+  return updateStored(LIBRARY_KEY, (list) => [...libraryOf(list).filter((item) => item.id !== entry.id), entry].sort((a, b) => a.created - b.created),
+    { [audioKey(entry.id)]: data });
 }
-/** Removes an entry: from the list first, so an interrupted delete leaves at
- * most unlisted audio, never a listed entry without audio. */
-export async function deleteCustomSample(id: string): Promise<CustomSample[]> {
-  const next = (await listCustomSamples()).filter((item) => item.id !== id);
-  await writeStored(LIBRARY_KEY, next);
-  await deleteStored(audioKey(id));
-  return next;
+/** Removes an entry and its audio, in one transaction. */
+export function deleteCustomSample(id: string): Promise<CustomSample[]> {
+  return updateStored(LIBRARY_KEY, (list) => libraryOf(list).filter((item) => item.id !== id), {}, [audioKey(id)]);
 }
 export const customSampleId = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

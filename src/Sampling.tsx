@@ -62,6 +62,9 @@ export default function Sampling(props: Props) {
   const [previewing, setPreviewing] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const recorder = useRef<SampleRecorder | null>(null);
+  /** Counts session starts: closing a session (audio off, leaving) makes a
+   * start that still waits for audio or the input a stale one. */
+  const startId = useRef(0);
   const preview = useRef<{ source: AudioBufferSourceNode; gain: GainNode; context: BaseAudioContext } | null>(null);
   const engineRef = useRef<SynthEngine | null>(null);
   const cluster = useRef<HTMLDivElement>(null);
@@ -150,6 +153,7 @@ export default function Sampling(props: Props) {
   }, [edit, take, playPreview]);
 
   const closeSession = useCallback(() => {
+    startId.current++;
     recorder.current?.close();
     recorder.current = null;
     setPhase("idle");
@@ -161,7 +165,7 @@ export default function Sampling(props: Props) {
     closeSession();
     stopPreview(true);
   }, [audioReady, closeSession, stopPreview]);
-  useEffect(() => () => { recorder.current?.close(); recorder.current = null; stopPreview(true); }, [stopPreview]);
+  useEffect(() => () => { startId.current++; recorder.current?.close(); recorder.current = null; stopPreview(true); }, [stopPreview]);
 
   const receive = (recording: Recording) => {
     stopPreview(true);
@@ -188,6 +192,7 @@ export default function Sampling(props: Props) {
       return;
     }
     if (phase !== "idle") return;
+    const id = ++startId.current, current = () => startId.current === id;
     setPhase("starting");
     setSettingsOpen(false);
     stopPreview();
@@ -195,9 +200,11 @@ export default function Sampling(props: Props) {
     try {
       engine = await ensureAudio();
     } catch {
-      setPhase("idle");
+      if (current()) setPhase("idle");
       return;
     }
+    // Audio was switched off (and maybe on again) meanwhile: this start is over.
+    if (!current()) return;
     engineRef.current = engine;
     if (!engine.combAvailable) {
       notify("Sampling benötigt AudioWorklet über HTTPS oder localhost.");
@@ -218,11 +225,17 @@ export default function Sampling(props: Props) {
           // The signal as it is: no processing meant for calls.
           echoCancellation: false, noiseSuppression: false, autoGainControl: false,
         } });
-        const input = engine.context.createMediaStreamSource(stream);
+        const stopStream = () => stream.getTracks().forEach((track) => track.stop());
+        // The input arrived after audio was switched off (or on again), or
+        // after leaving: the microphone goes off at once, nothing records.
+        if (!current()) { stopStream(); return; }
+        let input: MediaStreamAudioSourceNode;
+        try { input = engine.context.createMediaStreamSource(stream); } catch (error) { stopStream(); throw error; }
         source = input;
-        release = () => { input.disconnect(); stream.getTracks().forEach((track) => track.stop()); };
+        release = () => { input.disconnect(); stopStream(); };
         void navigator.mediaDevices.enumerateDevices().then((list) => setDevices(list.filter((d) => d.kind === "audioinput"))).catch(() => undefined);
       } catch (error) {
+        if (!current()) return;
         notify(`Audio-Eingang: ${message(error)}`);
         setPhase("idle");
         return;
@@ -233,9 +246,9 @@ export default function Sampling(props: Props) {
       release = () => engine.setSampledTrack(null);
     } else source = engine.sampleTap("master");
     // Audio may have been switched off while the input was requested.
-    if (engine.context.state !== "running" || engineRef.current !== engine) {
+    if (!current() || engine.context.state !== "running" || engineRef.current !== engine) {
       release?.();
-      setPhase("idle");
+      if (current()) setPhase("idle");
       return;
     }
     let session: SampleRecorder;

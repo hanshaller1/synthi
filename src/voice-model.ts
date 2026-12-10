@@ -116,6 +116,8 @@ export type VoiceBank = {
 export const VOICE_SLICE_KINDS: readonly [VoiceSliceKind, string][] = [["phrase", "Phrasen"], ["word", "Wörter"], ["syllable", "Silben"]];
 export const VOICE_GROUPS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 export const VOICE_MAX_PHRASES = 32;
+/** Styles a bank keeps: the editor adds no more than loading keeps. */
+export const VOICE_MAX_STYLES = 32;
 export const VOICE_MAX_TAKES = 8;
 export const VOICE_MAX_TEXT = 600;
 /** The C3 key plays the first slice in slice mode (as chord memory). */
@@ -239,7 +241,7 @@ const SLICE_KINDS = new Set<VoiceSliceKind>(["phrase", "word", "syllable"]);
 export function sanitizeVoiceBank(v: unknown): VoiceBank | null {
   if (!isRecord(v)) return null;
   const fallback = makeVoiceBank();
-  const styles = Array.isArray(v.styles) ? v.styles.slice(0, 32).map((s, i) => sanitizeStyle(s, i + 1)) : [];
+  const styles = Array.isArray(v.styles) ? v.styles.slice(0, VOICE_MAX_STYLES).map((s, i) => sanitizeStyle(s, i + 1)) : [];
   if (!styles.length) styles.push(...fallback.styles);
   const phrases = Array.isArray(v.phrases) ? v.phrases.slice(0, VOICE_MAX_PHRASES).map((p) => sanitizePhrase(p, styles)).filter((p): p is VoicePhrase => !!p) : [];
   const slices = Array.isArray(v.slices) ? v.slices.slice(0, 2000).filter(isRecord).map((s): VoiceSlice | undefined => {

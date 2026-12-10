@@ -475,6 +475,11 @@ export class SynthEngine {
   private voiceTakeSerial = 0;
   private voiceCounters = Array.from({ length: TRACK_COUNT }, () => new Map<string, number>());
   private regionPreview?: { source: AudioBufferSourceNode; gain: GainNode };
+  /** Counts preview requests and stops: a decode that ends after a newer
+   * request or a stop starts nothing. */
+  private regionRequest = 0;
+  /** Plugins whose worklet failed to load in this context (see prepare). */
+  readonly failedPlugins = new Set<string>();
   /** Tech Kick factory one-shots: 24 short buffers (about 1.5 MB at 48 kHz if all are used), kept for the context. */
   private techBuiltins = new Map<string, AudioBuffer>();
   private reversed = new WeakMap<AudioBuffer, AudioBuffer>();
@@ -1193,8 +1198,10 @@ export class SynthEngine {
   /** Plays seconds start–end of a sample payload dry, after the limiter
    * (heard, not recorded): the DA_VOICE editor's slice and take preview. */
   async previewRegion(audio: string, start: number, end: number) {
+    const request = ++this.regionRequest;
     const buffer = await this.loadSample(audio);
-    this.stopRegionPreview();
+    if (request !== this.regionRequest || this.disposed) return;
+    this.stopPlayingRegion();
     const c = this.context, source = c.createBufferSource(), gain = c.createGain();
     source.buffer = buffer;
     gain.gain.value = .9;
@@ -1210,6 +1217,10 @@ export class SynthEngine {
     this.regionPreview = playing;
   }
   stopRegionPreview() {
+    this.regionRequest++;
+    this.stopPlayingRegion();
+  }
+  private stopPlayingRegion() {
     const playing = this.regionPreview;
     if (!playing) return;
     this.regionPreview = undefined;
@@ -1246,8 +1257,9 @@ export class SynthEngine {
       // one leaves its slot on bypass); also in an export's offline context.
       // The sends' plugins too: an export's master never hears of a worklet
       // that is ready only after its last update (see MasterChain).
-      await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)),
+      const failed = await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)),
         ...project.masterFx.sends.flatMap((send) => send.plugin ? [send.plugin.id] : []), ...(project.masterFx.resonatorEnabled ? [MASTER_RESONATOR_ID] : [])]));
+      for (const id of failed) this.failedPlugins.add(id);
     } catch (error) {
       this.combAvailable = false;
       workletError = error;
@@ -3550,13 +3562,37 @@ function effectTail(patch: Patch,tempo:number) {
 const MAX_RENDER_SECONDS = 30 * 60;
 const renderTooLong = (seconds: number) =>
   new Error(`Der Export wäre ${Math.ceil(seconds / 60)} Minuten lang, möglich sind höchstens ${MAX_RENDER_SECONDS / 60}. Weniger Takte oder eine kürzere Kette wählen.`);
+/** At most this many grid and note events in one export: the plan holds all
+ * of them on the main thread before rendering, as the render then holds a
+ * voice for every note. Dense long chains reach millions within 30 minutes. */
+const MAX_RENDER_EVENTS = 1_000_000;
+const renderTooDense = () =>
+  new Error(`Der Export enthielte mehr als ${MAX_RENDER_EVENTS.toLocaleString("de-DE")} Noten- und Rasterereignisse. Weniger Takte, eine kürzere Kette oder weniger dichte Patterns wählen.`);
+/** The effect plugins an export of `project` plays: in a Track FX slot that
+ * is on in the patch or switched by a route or lock, in a send that is on,
+ * or the master's resonator. */
+export function exportPlugins(project: Project) {
+  const ids = new Set<string>(), mf = project.masterFx;
+  for (const track of project.tracks)
+    for (const [slot, choice] of Object.entries(track.patch.fxPlugins ?? {})) {
+      const bypass = `fx.${slot}.bypass`;
+      if (choice && (track.patch.fxEnabled[slot as keyof Patch["fxEnabled"]] || track.patch.mods.some((r) => r.amount !== 0 && r.target === bypass) ||
+        track.patterns.some((p) => p.steps.some((s) => bypass in s.locks) || p.notes.some((n) => bypass in n.locks)))) ids.add(choice.id);
+    }
+  if (mf.enabled) for (const send of mf.sends) if (send.enabled && send.plugin) ids.add(send.plugin.id);
+  if (mf.enabled && mf.resonatorEnabled) ids.add(MASTER_RESONATOR_ID);
+  return ids;
+}
 /** Renders the active pattern for `bars` bars, or with `chain` the pattern
- * chain from its first entry: for `bars` bars or, with `bars` 0, one pass. */
+ * chain from its first entry: for `bars` bars or, with `bars` 0, one pass.
+ * `missing` receives the names of plugins the mix plays that are missing or
+ * failed to load: their slots stay on bypass, as live. */
 export async function renderProject(
   project: Project,
   bars = 4,
   fill = false,
   chain = false,
+  missing?: string[],
 ): Promise<AudioBuffer> {
   const quarter = 60 / project.tempo,
     segments = playbackSegments(project, bars * 32, chain),
@@ -3575,6 +3611,19 @@ export async function renderProject(
   let end = seconds;
   // Tracks one after the other: NEI reads the track before as of each tick.
   const conditions = new ConditionState();
+  // Notes with the same locks object (one step's, a note's) share one locked
+  // patch, and a track's notes without locks one more: a long chain does not
+  // copy the whole patch for every note. Nothing writes to them (the engine
+  // copies a patch before it changes anything, see triggerPatch).
+  const lockedPatches = new Map<number, { plain?: Patch; byLocks: WeakMap<object, Patch> }>();
+  const locked = (track: Track, locks: Partial<Numbers>) => {
+    let cache = lockedPatches.get(track.id);
+    if (!cache) lockedPatches.set(track.id, (cache = { byLocks: new WeakMap() }));
+    if (!Object.keys(locks).length) return (cache.plain ??= lockedPatch(track.patch, locks));
+    let patch = cache.byLocks.get(locks);
+    if (!patch) cache.byLocks.set(locks, (patch = lockedPatch(track.patch, locks)));
+    return patch;
+  };
   for (const track of project.tracks) {
     // Muted tracks have no trigs; tracks silenced by solo still layer and
     // choke. Their conditions are still evaluated, as in the live sequencer.
@@ -3594,20 +3643,21 @@ export async function renderProject(
         }
         if (frame.trigger) {
           const locks = frame.locks ?? earlyLocks(frame.notes);
-          events.push({ at: baseTime, track: track.id, patch: locks ? lockedPatch(track.patch, locks) : track.patch, grid: true, locks,
+          events.push({ at: baseTime, track: track.id, patch: locks ? locked(track, locks) : track.patch, grid: true, locks,
             lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
         }
         position += frame.advance;
         tick += 32 / pat.division * frame.advance;
         for (const n of frame.notes) {
-          const locked = lockedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
+          const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
           // The trig also plays the tracks it layers, each with its own sound.
           for (const id of layeredTracks(project.tracks, track.id)) {
-            const patch = id === track.id ? locked : project.tracks[id].patch;
+            const patch = id === track.id ? sound : project.tracks[id].patch;
             events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
               note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate } });
           }
         }
+        if (events.length > MAX_RENDER_EVENTS) throw renderTooDense();
       }
     }
   }
@@ -3725,6 +3775,7 @@ export async function renderProject(
   try {
     engine.update(project);
     await engine.prepare(project);
+    if (missing) for (const id of exportPlugins(project)) if (!loadedPlugin(id) || engine.failedPlugins.has(id)) missing.push(loadedPlugin(id)?.manifest.name ?? id);
     engine.resetLfoClocks(0);
     // Voice limits and shared paraphonic articulation depend on note order.
     // A full track or a long ratchet must not be scheduled ahead of earlier notes.

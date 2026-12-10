@@ -72,7 +72,7 @@ import type { StepClip, StepsClip } from "./Sequencer";
 import { activeChain, makeNote, migrateToSteps, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
-import { SynthEngine, Transport, lockedPatch, renderProject } from "./audio";
+import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
 import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput } from "./chords";
 import type { ChordInput } from "./chords";
 import { ChordInputControls } from "./ChordInput";
@@ -113,7 +113,7 @@ import {
   sanitizeProject,
 } from "./model";
 import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
-import { download, fileData, readStored, writeStored } from "./storage";
+import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
@@ -139,6 +139,9 @@ type ModalName =
   | "preset"
   | null;
 type Binding = { cc: number; track: number; param: MidiTarget; legacyPeak?: boolean; legacyRetrigger?:boolean };
+/** A MIDI note held (or held by the pedal): where it plays and where it came from. */
+type MidiHeld = { track: number; note: number; port: string; channel: number };
+const midiKey = (port: string, channel: number, note?: number) => JSON.stringify(note === undefined ? [port, channel] : [port, channel, note]);
 /** Audio buffer size, chosen via the AudioContext latency hint. */
 const LATENCY_MODES = [
   { id: "interactive", label: "Niedrig", hint: "Kleinster Puffer, direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
@@ -223,7 +226,7 @@ export default function App() {
     [activeNotes, setActiveNotes] = useState(new Set<number>()),
     [keyboardVisible, setKeyboardVisible] = useState(true),
     [toast, setToast] = useState(""),
-    [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved"),
+    [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "conflict">("saved"),
     [loaded, setLoaded] = useState(false);
   const [userPresets, setUserPresets] = useState<Patch[]>([]),
     [search, setSearch] = useState(""),
@@ -299,10 +302,41 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined),
     undoRef = useRef<Project[]>([]),
     keyboardHeld = useRef(new Map<string, { note: number; track: number }>()),
-    midiHeld = useRef(new Map<string, { track: number; note: number }>()),
-    sustainRef = useRef(new Set<number>()),
-    deferredNotes = useRef(new Map<string, { track: number; note: number }>()),
+    // Per input port, channel and note (see midiKey): two devices playing
+    // the same note keep their own note-off, and an unplugged one releases
+    // only its own notes and pedal.
+    midiHeld = useRef(new Map<string, MidiHeld>()),
+    sustainRef = useRef(new Set<string>()),
+    deferredNotes = useRef(new Map<string, MidiHeld>()),
     liveVoices = useRef(new Map<number, number>());
+  /** Local saving (see storeProject): the stored revision this tab read or
+   * wrote last, the project object stored then, and the saves in order. */
+  const revisionRef = useRef<string | undefined>(undefined),
+    storedRef = useRef<Project | null>(null),
+    saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  /** The project that is open, as a number given when it was opened (start,
+   * file, new, demo): an operation that waits (a sample load) writes only
+   * into the project it started in. Undo and redo return to the number of
+   * the project they restore (`snapshotSession`), so undoing back past an
+   * opened project counts as a switch, an ordinary undo does not. */
+  const projectSession = useRef(0),
+    sessionCounter = useRef(0),
+    snapshotSession = useRef(new WeakMap<Project, number>());
+  const newProjectSession = () => { projectSession.current = ++sessionCounter.current; };
+  /** A copy of the open project for the undo or redo stack, with its session. */
+  const snapshot = () => {
+    const copy = clone(projectRef.current);
+    snapshotSession.current.set(copy, projectSession.current);
+    return copy;
+  };
+  /** Opens an undo or redo snapshot: its project and its session. */
+  const restoreSnapshot = (p: Project) => {
+    projectSession.current = snapshotSession.current.get(p) ?? projectSession.current;
+    projectRef.current = p;
+    setProject(p);
+  };
+  /** Counts DA_VOICE preview requests (see onVoicePreview). */
+  const voicePreview = useRef(0);
   projectRef.current = project;
   trackRef.current = track;
   recordRef.current = recording;
@@ -319,7 +353,7 @@ export default function App() {
   const checkpoint = useCallback(() => {
     redoRef.current = [];
     setRedoAvailable(false);
-    undoRef.current.push(clone(projectRef.current));
+    undoRef.current.push(snapshot());
     if (undoRef.current.length > 20) undoRef.current.shift();
     setUndoAvailable(true);
   }, []);
@@ -428,6 +462,9 @@ export default function App() {
       ),
     }));
   const setParam = (key: Param, value: number) => {
+    // From the newest state, not the rendered one: a plugin window may set
+    // several values in one gesture, and each must keep the locks before it.
+    const project = projectRef.current;
     if (lockMode && project.tracks[track].mode === "step") {
       if (!LOCK_PARAMS.includes(key)) {
         notify(
@@ -878,10 +915,9 @@ export default function App() {
     const p = undoRef.current.pop();
     if (p) {
       stop();
-      redoRef.current.push(clone(projectRef.current));
+      redoRef.current.push(snapshot());
       setRedoAvailable(true);
-      projectRef.current = p;
-      setProject(p);
+      restoreSnapshot(p);
       setUndoAvailable(undoRef.current.length > 0);
       notify("Letzte Aktion rückgängig gemacht.");
     }
@@ -889,8 +925,8 @@ export default function App() {
 
   const redo = useCallback(() => {
     const next = redoRef.current.pop(); if (!next) return;
-    stop(); undoRef.current.push(clone(projectRef.current));
-    projectRef.current = next; setProject(next);
+    stop(); undoRef.current.push(snapshot());
+    restoreSnapshot(next);
     setUndoAvailable(true); setRedoAvailable(redoRef.current.length > 0);
     notify("Aktion wiederhergestellt.");
   }, [stop, notify]);
@@ -906,15 +942,17 @@ export default function App() {
     // so autosave stays off and does not replace it.
     let cancelled = false, keepStored = false;
     void Promise.all([
-      readStored<unknown>("project"),
+      // The project with its revision, from the same moment.
+      readStoredMany(["project", "projectRevision"]),
       readStored<Patch[]>("presets"),
       readStored<Binding[]>("midiBindings"),
       readStored<unknown>("audioLatency"),
       readStored<unknown>("audioOutput"),
       readStored<unknown>("chordInput"),
     ])
-      .then(async ([p, presets, mapping, latency, output, chords]) => {
+      .then(async ([[p, revision], presets, mapping, latency, output, chords]) => {
         if (cancelled) return;
+        revisionRef.current = typeof revision === "string" ? revision : undefined;
         // A stored project this version cannot read is kept under its own key
         // before autosave may replace it; the other settings still load.
         let restored: Project | null = null;
@@ -943,7 +981,14 @@ export default function App() {
           latencyRef.current = latency as LatencyMode;
           setLatencyMode(latency as LatencyMode);
         }
-        if (restored) setProject(restored);
+        // What is stored (or, without a project, the demo it starts with) is
+        // not written back until it changes: a tab only opened writes nothing.
+        storedRef.current = restored ?? projectRef.current;
+        if (restored) {
+          newProjectSession();
+          projectRef.current = restored;
+          setProject(restored);
+        }
         if (Array.isArray(presets)) setUserPresets(presets.map(sanitizePatch));
         if (Array.isArray(mapping))
           setBindings(
@@ -972,16 +1017,37 @@ export default function App() {
       cancelled = true;
     };
   }, [notify]);
+  /** Saves the project locally, one save after the other, and only over the
+   * revision this tab read or wrote last (see writeRevisioned): another tab
+   * that saved meanwhile is not overwritten unless `force` (Save) says so. */
+  const storeProject = useCallback((value: Project, force: boolean) => {
+    const run = saveChain.current.then(async () => {
+      const revision = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const result = await writeRevisioned("project", value, revisionRef.current, revision, "projectConflict", force);
+      if (result !== "conflict") {
+        revisionRef.current = revision;
+        storedRef.current = value;
+      }
+      return result;
+    });
+    saveChain.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  const savePaused = saveState === "conflict";
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || savePaused || project === storedRef.current) return;
     setSaveState("saving");
     const timer = window.setTimeout(() => {
-      void writeStored("project", project)
-        .then(() => setSaveState("saved"))
+      void storeProject(project, false)
+        .then((result) => {
+          if (result !== "conflict") { setSaveState("saved"); return; }
+          setSaveState("conflict");
+          notify("Ein anderer Tab hat dieses Projekt inzwischen gespeichert. Automatisches Speichern ist hier angehalten, damit nichts überschrieben wird: Neu laden übernimmt die andere Fassung, „Projekt speichern“ ersetzt sie durch diese, oder das Projekt als JSON exportieren.");
+        })
         .catch(() => setSaveState("error"));
     }, 600);
     return () => clearTimeout(timer);
-  }, [project, loaded]);
+  }, [project, loaded, savePaused, storeProject, notify]);
   useEffect(() => {
     const engine = engineRef.current;
     if (engine) {
@@ -1000,22 +1066,32 @@ export default function App() {
   useEffect(() => {
     const midi = midiRef.current;
     midi.onPorts = () => setMidiVersion((v) => v + 1);
-    midi.onNote = (note, velocity, ch) => {
+    midi.onNote = (note, velocity, ch, port) => {
       const which = trackRef.current;
-      const id = `${ch}:${note}`;
-      midiHeld.current.set(id, { track: which, note });
+      const id = midiKey(port, ch, note);
+      midiHeld.current.set(id, { track: which, note, port, channel: ch });
       deferredNotes.current.delete(id);
       keyDownRef.current(note, velocity, which, false);
     };
-    midi.onOff = (note, ch) => {
-      const id = `${ch}:${note}`,
+    midi.onOff = (note, ch, port) => {
+      const id = midiKey(port, ch, note),
         held = midiHeld.current.get(id);
       if (!held) return;
       midiHeld.current.delete(id);
-      if (sustainRef.current.has(ch)) deferredNotes.current.set(id, held);
+      if (sustainRef.current.has(midiKey(port, ch))) deferredNotes.current.set(id, held);
       else keyUpRef.current(note, held.track, false);
     };
-    midi.onCC = (cc, value, ch) => {
+    // An unplugged input sends no note-off and no pedal release any more.
+    midi.onInputLost = (port) => {
+      for (const notes of [midiHeld.current, deferredNotes.current])
+        for (const [id, held] of notes)
+          if (held.port === port) {
+            notes.delete(id);
+            keyUpRef.current(held.note, held.track, false);
+          }
+      for (let channel = 0; channel < 16; channel++) sustainRef.current.delete(midiKey(port, channel));
+    };
+    midi.onCC = (cc, value, ch, port) => {
       if (learnRef.current) {
         const target = learnRef.current;
         const next = [
@@ -1071,11 +1147,11 @@ export default function App() {
         engineRef.current?.panic();
       }
       if (cc === 64) {
-        if (value >= 0.5) sustainRef.current.add(ch);
+        if (value >= 0.5) sustainRef.current.add(midiKey(port, ch));
         else {
-          sustainRef.current.delete(ch);
+          sustainRef.current.delete(midiKey(port, ch));
           for (const [id, note] of deferredNotes.current)
-            if (id.startsWith(`${ch}:`)) {
+            if (note.port === port && note.channel === ch) {
               keyUpRef.current(note.note, note.track, false);
               deferredNotes.current.delete(id);
             }
@@ -1320,8 +1396,15 @@ export default function App() {
   const randomizePanel = (panels: RandomPanel[]) =>
     setPanelValues((p) => randomPanelValues(p, panels, { comb: typeof AudioWorkletNode !== "undefined" }));
   const resetPanel = (panel: RandomPanel) => setPanelValues((p) => defaultPanelValues(p, [panel]));
+  /** Whether the project an operation started in is still open; otherwise
+   * says that its result was dropped. */
+  const sameProject = (session: number, what: string) => {
+    if (projectSession.current === session) return true;
+    notify(`${what}: verworfen, inzwischen wurde ein anderes Projekt geöffnet.`);
+    return false;
+  };
   const uploadSample = async (file: File, slot?: SampleSlot) => {
-    const which = track;
+    const which = track, session = projectSession.current;
     if (file.size > 15 * 1024 * 1024) {
       notify("Bitte ein Sample unter 15 MB verwenden.");
       return;
@@ -1334,6 +1417,7 @@ export default function App() {
         notify("Bitte ein Sample mit maximal 60 Sekunden verwenden.");
         return;
       }
+      if (!sameProject(session, `Sample ${file.name}`)) return;
       checkpoint();
       changePatch(slot === 1 ? { twinSample1: data, twinSampleName1: file.name, twSample1: twinImportedIndex }
         : slot === 2 ? { twinSample2: data, twinSampleName2: file.name, twSample2: twinImportedIndex }
@@ -1349,6 +1433,7 @@ export default function App() {
    * pitch on `root`. The audio is copied into the project, as an import is,
    * so projects and their export keep working without the library. */
   const assignCustomSample = async (sample: CustomSample, which: number, root = 60) => {
+    const session = projectSession.current;
     try {
       const data = await readCustomSample(sample.id);
       if (!data) {
@@ -1362,6 +1447,7 @@ export default function App() {
       }
       // Loaded first: a voice reads the decoded sample synchronously.
       await engine.loadSample(data);
+      if (!sameProject(session, `„${sample.name}“`)) return false;
       checkpoint();
       engine.panic(which);
       changePatch({
@@ -1393,11 +1479,12 @@ export default function App() {
   };
   const saveNow = async () => {
     try {
-      await writeStored("project", project);
+      // Saved on purpose: also over what another tab saved meanwhile.
+      const result = await storeProject(project, true);
       setSaveState("saved");
-      // Saved on purpose: autosave, if it was held back at start, resumes.
+      // Autosave, if it was held back at start or by another tab, resumes.
       setLoaded(true);
-      notify("Projekt lokal gespeichert.");
+      notify(result === "replaced" ? "Projekt lokal gespeichert; es ersetzt die Fassung, die ein anderer Tab gespeichert hatte." : "Projekt lokal gespeichert.");
     } catch {
       setSaveState("error");
       notify(
@@ -1426,11 +1513,17 @@ export default function App() {
     }
     try {
       const raw = JSON.parse(await file.text());
-      if ([1, 2].includes(raw.version) && raw.tracks) {
+      // A project is recognised by its tracks, whatever its version: one this
+      // version cannot read is refused, not taken for a preset.
+      if (raw && typeof raw === "object" && "tracks" in raw) {
+        if (![1, 2].includes(raw.version))
+          throw new Error(`Projektdatei der Version ${typeof raw.version === "number" || typeof raw.version === "string" ? raw.version : "?"} wird von dieser PHASE-Version nicht unterstützt`);
         const imported = sanitizeProject(raw);
         if (engineRef.current) await engineRef.current.prepare(imported);
         checkpoint();
         stop();
+        newProjectSession();
+        projectRef.current = imported;
         setProject(imported);
         setModal(null);
         notify("Projekt importiert.");
@@ -1449,12 +1542,15 @@ export default function App() {
     setRendering(true);
     try {
       const chain = !!activeChain(project), bars = exportBars === 0 && !chain ? 4 : exportBars;
-      const rendered = await renderProject(clone(project), bars, fill, chain);
+      const missing: string[] = [];
+      const rendered = await renderProject(clone(project), bars, fill, chain, missing);
       download(
         encodeWav(rendered),
         `${project.name.replace(/[^a-z0-9_-]/gi, "-")}-${chain ? "chain-" : ""}${bars ? `${bars}bars` : "once"}.wav`,
       );
-      notify("Stereo-WAV exportiert · 44,1 kHz / 16 Bit.");
+      notify(missing.length
+        ? `Stereo-WAV exportiert · 44,1 kHz / 16 Bit, aber ohne ${missing.join(", ")}: Plugin fehlt oder ließ sich nicht laden, sein Slot wurde umgangen.`
+        : "Stereo-WAV exportiert · 44,1 kHz / 16 Bit.");
       setModal(null);
     } catch (e) {
       notify(`WAV-Export: ${errorMessage(e)}`);
@@ -1467,6 +1563,7 @@ export default function App() {
     checkpoint();
     stop();
     const next = makeProject(template);
+    newProjectSession();
     projectRef.current = next;
     setProject(next);
     setModal(null);
@@ -1711,7 +1808,7 @@ export default function App() {
         <div className="topbar-divider" />
         <button className="project-switch" onClick={() => setModal("project")}>
           <span>
-            <i className={saveState === "error" ? "error" : ""} />
+            <i className={saveState === "error" || saveState === "conflict" ? "error" : ""} />
             {project.name}
           </span>
           <small>STUDIO SESSION / A0{project.activePattern + 1}</small>
@@ -1831,13 +1928,15 @@ export default function App() {
                 ? "Lokal gespeichert"
                 : saveState === "error"
                   ? "Speichern fehlgeschlagen – Projekt exportieren"
-                  : "Wird gespeichert"
+                  : saveState === "conflict"
+                    ? "Ein anderer Tab hat gespeichert: Neu laden übernimmt seine Fassung, „Projekt speichern“ ersetzt sie"
+                    : "Wird gespeichert"
             }
             aria-live="polite"
           >
             {saveState === "saved" ? (
               <Check size={11} />
-            ) : saveState === "error" ? (
+            ) : saveState === "error" || saveState === "conflict" ? (
               <Circle size={10} />
             ) : (
               <LoaderCircle size={11} className="spin" />
@@ -1846,7 +1945,9 @@ export default function App() {
               ? "SAVED LOCALLY"
               : saveState === "error"
                 ? "EXPORT TO SAVE"
-                : "SAVING…"}
+                : saveState === "conflict"
+                  ? "OTHER TAB SAVED"
+                  : "SAVING…"}
           </span>
           <IconButton
             label={debugOn ? "Debug-Monitor (läuft)" : "Debug-Monitor"}
@@ -2088,8 +2189,12 @@ export default function App() {
               customSamples={customSamples}
               bindVoiceBank={bindVoiceBank}
               onVoicePreview={(audio, start = 0, end = 0) => {
+                // Only the newest request plays: a stop (the editor closing)
+                // or a newer preview cancels one still waiting for audio.
+                const request = ++voicePreview.current;
                 if (!audio) { engineRef.current?.stopRegionPreview(); return; }
-                void ensureAudio().then((engine) => engine.previewRegion(audio, start, end)).catch((e) => notify(errorMessage(e)));
+                void ensureAudio().then((engine) => { if (request === voicePreview.current) return engine.previewRegion(audio, start, end); })
+                  .catch((e) => notify(errorMessage(e)));
               }}
               onCustomSample={(id) => {
                 const sample = customSamples.find((item) => item.id === id), which = track;
@@ -2731,6 +2836,16 @@ export default function App() {
               </>
             )}
           </button>
+          {/* Known before rendering: plugins the mix plays that the folder
+              lacks. One that fails to load is named after the export. */}
+          {(() => {
+            const missing = pluginHost.loading ? [] : [...exportPlugins(project)].filter((id) => !pluginHost.plugins[id]);
+            return missing.length > 0 && (
+              <p className="info-note" role="status">
+                Nicht im Plugin-Ordner: {missing.join(", ")}. Im WAV werden diese Effekte umgangen. Den Ordner in den Studio-Einstellungen wählen oder neu laden.
+              </p>
+            );
+          })()}
           <p className="info-note">
             Wahrscheinlichkeits-Trigs und Granular-/Physical-Zufall werden für
             jeden Export neu berechnet. Bei langen Track-Patterns entsprechend
@@ -2850,7 +2965,10 @@ export default function App() {
               onClick={() => {
                 checkpoint();
                 stop();
-                setProject(makeProject());
+                const demo = makeProject();
+                newProjectSession();
+                projectRef.current = demo;
+                setProject(demo);
                 notify("Demo-Session wiederhergestellt.");
                 setModal(null);
               }}

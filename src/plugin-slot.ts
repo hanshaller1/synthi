@@ -7,6 +7,32 @@ import type { PluginInstance, PluginMonitor } from "./plugin-api";
 
 type Context = AudioContext | OfflineAudioContext;
 export type ScaleKey = { root: number; intervals: readonly number[] } | null;
+/** A track's scale over time (see SynthEngine.setTrackScale), for plugin
+ * instances made later: a WAV export plans every scale change before the
+ * first note, and an instance created then must start with the key of its
+ * moment and still get the changes after it. */
+export class KeyTimeline {
+  private changes: { key: ScaleKey; at: number }[] = [{ key: null, at: -Infinity }];
+  /** The change in effect at `now` (the first one is always in effect). */
+  private current(now: number) {
+    let index = 0;
+    for (let i = 1; i < this.changes.length; i++) if (this.changes[i].at <= now) index = i;
+    return index;
+  }
+  set(key: ScaleKey, at: number, now: number) {
+    // A change replaces what was planned from its time on; of the past only
+    // the key in effect now still matters.
+    this.changes = this.changes.filter((change) => change.at < at);
+    this.changes.push({ key, at });
+    this.changes = this.changes.slice(this.current(now));
+  }
+  /** Gives an instance the key in effect `now` and every change after it. */
+  apply(setKey: (key: ScaleKey, at: number) => void, now: number) {
+    const index = this.current(now);
+    setKey(this.changes[index].key, now);
+    for (const change of this.changes.slice(index + 1)) setKey(change.key, change.at);
+  }
+}
 export type RunningPlugin = {
   plugin: LoadedPlugin;
   instance: PluginInstance;
@@ -39,13 +65,14 @@ export class PluginSlot {
   private retired = new Set<RunningPlugin>();
   private levels = new Map<AudioParam, number>();
   private tempo?: number;
-  private key: ScaleKey = null;
   constructor(
     private context: Context,
     readonly slot: FxSlot,
     stageHead: AudioNode,
     stageTail: AudioNode,
     private events: { created(running: RunningPlugin): void; released(running: RunningPlugin): void },
+    /** The track's scale over time, shared with its rack (see KeyTimeline). */
+    private keys: KeyTimeline,
   ) {
     this.entry = context.createGain();
     this.exit = context.createGain();
@@ -106,7 +133,7 @@ export class PluginSlot {
       if (param) param.value = getParameter(p, pluginParameterId(plugin.manifest.id, key));
     }
     instance.setTempo(tempo, this.context.currentTime);
-    instance.setKey?.(this.key, this.context.currentTime);
+    this.keys.apply((key, at) => instance.setKey?.(key, at), this.context.currentTime);
     const running: RunningPlugin = { plugin, instance, input, output, live: new Map() };
     this.events.created(running);
     notifyPluginInstances();
@@ -119,6 +146,8 @@ export class PluginSlot {
       if (old.timer !== undefined) window.clearTimeout(old.timer);
       old.timer = undefined;
       old.live.clear();
+      // A retired instance missed the scale changes since.
+      this.keys.apply((key, at) => old.instance.setKey?.(key, at), this.context.currentTime);
       notifyPluginInstances();
       return old;
     }
@@ -175,8 +204,8 @@ export class PluginSlot {
   monitor(): PluginMonitor | undefined { return this.current?.instance.monitor?.(); }
   /** A passing action of the plugin's window (panic …). */
   command(name: string, data?: unknown) { this.current?.instance.command?.(name, data); }
+  /** A scale change for the playing instance (the timeline has it already). */
   setKey(key: ScaleKey, at: number) {
-    this.key = key;
     this.current?.instance.setKey?.(key, at);
   }
   /** The rack fell back to the native path: everything closes; update()

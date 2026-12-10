@@ -270,10 +270,26 @@ export function visiblePanelParameters(manifest: PluginManifest, value: (key: st
   return panelParameters(manifest, send).filter(({ key }) => (synced ? key !== "rate" && key !== "time" : key !== "division"));
 }
 
-/** Compares semantic versions; positive when `a` is newer. */
+/** Compares semantic versions; positive when `a` is newer. With the same
+ * core a pre-release is older than the release (1.2.3-beta < 1.2.3); its
+ * identifiers compare one by one, numbers below names (SemVer 11). Build
+ * metadata (+…) does not count. */
 export function compareVersions(a: string, b: string) {
-  const parts = (v: string) => v.split(/[-+]/)[0].split(".").map(Number);
-  const x = parts(a), y = parts(b);
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  const split = (v: string) => {
+    const [core, ...pre] = v.split("+")[0].split("-");
+    return { core: core.split(".").map(Number), pre: pre.length ? pre.join("-").split(".") : [] };
+  };
+  const x = split(a), y = split(b);
+  for (let i = 0; i < 3; i++) if ((x.core[i] ?? 0) !== (y.core[i] ?? 0)) return (x.core[i] ?? 0) - (y.core[i] ?? 0);
+  if (!x.pre.length || !y.pre.length) return y.pre.length - x.pre.length;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i], q = y.pre[i];
+    if (p === undefined || q === undefined) return p === undefined ? -1 : 1;
+    if (p === q) continue;
+    const numeric = (id: string) => /^\d+$/.test(id);
+    if (numeric(p) && numeric(q)) return Number(p) - Number(q);
+    if (numeric(p) !== numeric(q)) return numeric(p) ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
   return 0;
 }

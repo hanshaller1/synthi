@@ -6,7 +6,7 @@ import { DYNAMIC_META } from "./parameter-spec";
 import { PARAMETER_REGISTRY } from "./parameters";
 import { Modulator } from "./modulation-worklet";
 import { WorkletFxStage } from "./fx-worklet";
-import { PluginSlot } from "./plugin-slot";
+import { KeyTimeline, PluginSlot } from "./plugin-slot";
 import type { RunningPlugin, ScaleKey } from "./plugin-slot";
 import { subscribePlugins } from "./plugin-host";
 import { pluginParameterMeta } from "./plugin-parameters";
@@ -128,15 +128,17 @@ export class WorkletRack {
   private sends:Partial<Record<FxSlot,SlotSend>>={};private levels=new Map<AudioParam,number>();
   private sendPolicy:Partial<Record<FxSlot,boolean>>={};
   /** Slots that can play effect plugins (see PluginSlot), created on first use. */
-  private plugins:Partial<Record<FxSlot,PluginSlot>>={};private key:ScaleKey=null;private unsubscribe?:()=>void;
+  private plugins:Partial<Record<FxSlot,PluginSlot>>={};private unsubscribe?:()=>void;
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;}
   setAudible(audible:boolean,at:number){for(const send of Object.values(this.sends))send.setAudible(audible,at);}
   alignModulation(at:number){this.stages.modulationMode.align(at);for(const slot of Object.values(this.plugins))slot.align(at);}
   /** Root and scale of the playing pattern, passed on to effect plugins. */
-  setKey(key:ScaleKey,at:number){this.key=key;for(const slot of Object.values(this.plugins))slot.setKey(key,at);}
+  /** A scale change of the track: `keys` (shared with the slots) has it already. */
+  setKey(key:ScaleKey,at:number){for(const slot of Object.values(this.plugins))slot.setKey(key,at);}
   /** `targets`: AudioParams outside the stages that FX routes drive, the
    * track's send gains (see EffectRack). */
-  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[]){
+  /** `keys`: the track's scale over time, for plugin instances made later. */
+  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[],private keys=new KeyTimeline()){
     this.stages=Object.fromEntries(Object.keys(FX_SLOT_MODES).map(slot=>[slot,new WorkletFxStage(context,slot as FxSlot)])) as Record<FxSlot,WorkletFxStage>;
     this.sink=context.createGain();this.sink.gain.value=0;this.sink.connect(output);
     if(sharing)for(const slot of SHAREABLE_SLOTS){
@@ -164,8 +166,7 @@ export class WorkletRack {
     let path=this.plugins[slot];
     if(!path)this.rewire(()=>{
       const head=this.pre[slot]??this.stages[slot].input,tail=this.post[slot]??this.stages[slot].output;
-      path=this.plugins[slot]=new PluginSlot(this.context,slot,head,tail,{created:running=>this.connectPlugin(running),released:running=>this.disconnectPlugin(running)});
-      path.setKey(this.key,this.context.currentTime);
+      path=this.plugins[slot]=new PluginSlot(this.context,slot,head,tail,{created:running=>this.connectPlugin(running),released:running=>this.disconnectPlugin(running)},this.keys);
     });
     return path!;
   }

@@ -5,7 +5,7 @@ import { IconButton, Modal, NumberInput, Select } from "./components";
 import { noteName } from "./model";
 import type { Patch } from "./model";
 import {
-  VOICE_FIRST_KEY, VOICE_LANGUAGES, VOICE_MAX_PHRASES, VOICE_MAX_TAKES, VOICE_MODELS, VOICE_PRESETS, VOICE_SLICE_KINDS,
+  VOICE_FIRST_KEY, VOICE_LANGUAGES, VOICE_MAX_PHRASES, VOICE_MAX_STYLES, VOICE_MAX_TAKES, VOICE_MODELS, VOICE_PRESETS, VOICE_SLICE_KINDS,
   activeTake, applyVoiceText, duplicateSlice, makeVoiceBank, markOf, mergeSlice, removeSlice, sliceName, splitPhrases, splitSlice,
   syncVoiceSlices, visibleSlices, VOICE_GROUPS,
 } from "./voice-model";
@@ -204,7 +204,11 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, bindBank, onPreview,
     update((b) => syncVoiceSlices({ ...b, phrases: b.phrases.map((p) => p.id === id ? { ...p, ...patchPhrase } : p) }), checkpoint);
   const editStyle = (values: Partial<VoiceStyle>) =>
     update((b) => ({ ...b, styles: b.styles.map((s) => s.id === style.id ? { ...s, ...values } : s) }), `style:${style.id}:${Object.keys(values).join()}`);
+  // Loading keeps VOICE_MAX_STYLES styles (see sanitizeVoiceBank): a further
+  // one would be gone after loading and its phrases would speak with another.
+  const stylesFull = bank.styles.length >= VOICE_MAX_STYLES;
   const addStyle = (preset: VoiceStyle) => update((b) => {
+    if (b.styles.length >= VOICE_MAX_STYLES) return b;
     const id = b.nextId;
     setStyleId(id);
     return { ...b, styles: [...b.styles, { ...preset, id, language: style.language }], nextId: id + 1 };
@@ -337,11 +341,12 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, bindBank, onPreview,
           <Select label="Stimme bearbeiten" value={style.id} onChange={(v) => setStyleId(+v)}>
             {bank.styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
-          <Select label="Neue Stimme aus Vorlage" value="" onChange={(v) => { if (v !== "") addStyle(VOICE_PRESETS[+v]); }}>
-            <option value="">+ Neue Stimme …</option>
+          <Select label="Neue Stimme aus Vorlage" value="" disabled={stylesFull} onChange={(v) => { if (v !== "") addStyle(VOICE_PRESETS[+v]); }}>
+            <option value="">{stylesFull ? `Höchstens ${VOICE_MAX_STYLES} Stimmen` : "+ Neue Stimme …"}</option>
             {VOICE_PRESETS.map((s, i) => <option key={s.name} value={i}>{s.name}</option>)}
           </Select>
-          <button type="button" className="small-button" onClick={() => addStyle({ ...style, name: `${style.name} 2`.slice(0, 40) })}>Duplizieren</button>
+          <button type="button" className="small-button" disabled={stylesFull} title={stylesFull ? `Höchstens ${VOICE_MAX_STYLES} Stimmen: zuerst eine löschen` : undefined}
+            onClick={() => addStyle({ ...style, name: `${style.name} 2`.slice(0, 40) })}>Duplizieren</button>
           <button type="button" className="small-button" disabled={bank.styles.length < 2} onClick={removeStyle}>Löschen</button>
           <button type="button" className="small-button" disabled={!!busy} onClick={() => void auditionStyle()}><Play size={11} /> Hörprobe</button>
         </div>

@@ -175,50 +175,70 @@ async function findPluginFiles(root: DirectoryHandle) {
   return { entries, folders };
 }
 
-/** Reads every `*.phasefx.js` of the folder (and of its projects) again. */
-export async function reloadPlugins() {
-  if (!handle || state.loading) return;
-  update({ loading: true, message: undefined });
+/** Reads every `*.phasefx.js` of `folder` (and of its projects). */
+async function scanPluginFolder(folder: DirectoryHandle) {
   const files: PluginFileStatus[] = [], plugins: Record<string, LoadedPlugin> = {};
   let folders: PluginFolder[] = [];
-  try {
-    const found = await findPluginFiles(handle);
-    folders = found.folders;
-    for (const { file: entry, path, project } of found.entries) {
-      const status: PluginFileStatus = { file: path, project, state: "error" };
-      files.push(status);
-      try {
-        const text = await (await entry.getFile()).text();
-        const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
-        let loaded: unknown;
-        try { loaded = await import(/* @vite-ignore */ url); } finally { URL.revokeObjectURL(url); }
-        const result = validatePluginModule(loaded);
-        if (!result.ok) {
-          Object.assign(status, { state: result.incompatible ? "incompatible" : "error", error: result.error, id: result.manifest?.id, name: result.manifest?.name, version: result.manifest?.version });
-          continue;
-        }
-        const { manifest } = result.module;
-        Object.assign(status, { id: manifest.id, name: manifest.name, version: manifest.version });
-        const other = plugins[manifest.id];
-        if (other && compareVersions(other.manifest.version, manifest.version) >= 0) {
-          Object.assign(status, { state: "duplicate", error: `ID schon geladen aus ${other.file} (v${other.manifest.version}).` });
-          continue;
-        }
-        if (other) {
-          const previous = files.find((f) => f.file === other.file);
-          if (previous) Object.assign(previous, { state: "duplicate", error: `Neuere Version in ${path}.` });
-        }
-        const number = ++serial;
-        plugins[manifest.id] = { module: result.module, manifest, serial: number, file: path, processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}` };
-        status.state = "loaded";
-      } catch (error) {
-        status.error = (error as Error).message || String(error);
+  const found = await findPluginFiles(folder);
+  folders = found.folders;
+  for (const { file: entry, path, project } of found.entries) {
+    const status: PluginFileStatus = { file: path, project, state: "error" };
+    files.push(status);
+    try {
+      const text = await (await entry.getFile()).text();
+      const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+      let loaded: unknown;
+      try { loaded = await import(/* @vite-ignore */ url); } finally { URL.revokeObjectURL(url); }
+      const result = validatePluginModule(loaded);
+      if (!result.ok) {
+        Object.assign(status, { state: result.incompatible ? "incompatible" : "error", error: result.error, id: result.manifest?.id, name: result.manifest?.name, version: result.manifest?.version });
+        continue;
       }
+      const { manifest } = result.module;
+      Object.assign(status, { id: manifest.id, name: manifest.name, version: manifest.version });
+      const other = plugins[manifest.id];
+      if (other && compareVersions(other.manifest.version, manifest.version) >= 0) {
+        Object.assign(status, { state: "duplicate", error: `ID schon geladen aus ${other.file} (v${other.manifest.version}).` });
+        continue;
+      }
+      if (other) {
+        const previous = files.find((f) => f.file === other.file);
+        if (previous) Object.assign(previous, { state: "duplicate", error: `Neuere Version in ${path}.` });
+      }
+      const number = ++serial;
+      plugins[manifest.id] = { module: result.module, manifest, serial: number, file: path, processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}` };
+      status.state = "loaded";
+    } catch (error) {
+      status.error = (error as Error).message || String(error);
     }
-  } catch (error) {
-    update({ loading: false, message: `Plugin-Ordner konnte nicht gelesen werden: ${(error as Error).message}` });
+  }
+  return { files, folders, plugins };
+}
+/** A reload asked for while one runs (another folder chosen): it runs once
+ * the current scan ends, and that scan's result is dropped. */
+let reloadAgain = false;
+/** Reads every `*.phasefx.js` of the folder (and of its projects) again. */
+export async function reloadPlugins() {
+  if (!handle) return;
+  if (state.loading) { reloadAgain = true; return; }
+  update({ loading: true, message: undefined });
+  for (;;) {
+    reloadAgain = false;
+    const folder: DirectoryHandle | undefined = handle;
+    if (!folder) { update({ loading: false }); return; }
+    let scanned: Awaited<ReturnType<typeof scanPluginFolder>> | undefined, failure: unknown;
+    try { scanned = await scanPluginFolder(folder); } catch (error) { failure = error; }
+    // Another folder was chosen meanwhile: its plugins, not these.
+    if (reloadAgain || handle !== folder) continue;
+    if (!scanned) {
+      update({ loading: false, message: `Plugin-Ordner konnte nicht gelesen werden: ${(failure as Error).message}` });
+      return;
+    }
+    publishPlugins(scanned);
     return;
   }
+}
+function publishPlugins({ files, folders, plugins }: Awaited<ReturnType<typeof scanPluginFolder>>) {
   const assignments = { ...state.assignments };
   for (const { manifest } of Object.values(plugins)) {
     registerPluginParameters(manifest);
@@ -271,11 +291,14 @@ function addWorklet(context: Context, plugin: LoadedPlugin) {
   });
   return pending;
 }
-/** Registers the worklets of the given (or all loaded) plugins in a context. */
-export async function preparePluginWorklets(context: Context, ids?: Iterable<string>) {
+/** Registers the worklets of the given (or all loaded) plugins in a context;
+ * returns the ids whose worklet failed to load there (they stay on bypass). */
+export async function preparePluginWorklets(context: Context, ids?: Iterable<string>): Promise<string[]> {
   const wanted = ids ? [...ids].map(loadedPlugin).filter((p): p is LoadedPlugin => !!p) : Object.values(state.plugins);
-  if (!context.audioWorklet) return;
-  await Promise.all(wanted.map((plugin) => addWorklet(context, plugin).catch(() => {})));
+  if (!context.audioWorklet) return [];
+  const failed: string[] = [];
+  await Promise.all(wanted.map((plugin) => addWorklet(context, plugin).catch(() => { failed.push(plugin.manifest.id); })));
+  return failed;
 }
 /** The loaded plugin, if its worklet is ready in this context; otherwise
  * starts registering it (subscribers hear when it is ready). */

@@ -2,7 +2,7 @@
    and kept in this browser (IndexedDB). The ONNX runtime's JavaScript part
    is bundled (src/vendor/onnxruntime-web, MIT) and loaded on first use; its
    WebAssembly binary is imported once like a voice. Nothing is fetched. */
-import { deleteStored, readStored, writeStored } from "./storage";
+import { readStored, readStoredMany, updateStored, writeStored } from "./storage";
 
 /** The runtime file that matches the bundled JavaScript part. */
 export const PIPER_RUNTIME = {
@@ -72,16 +72,17 @@ export async function importPiperVoice(files: File[]): Promise<PiperVoice> {
     id: name, name, espeak, sampleRate: config.audio.sample_rate, bytes: model.size,
     speakers: config.num_speakers > 1 ? Object.entries(config.speaker_id_map ?? {}).sort((a, b) => a[1] - b[1]).map(([n]) => n) : [],
   };
-  await writeStored(modelKey(voice.id), await model.arrayBuffer());
-  await writeStored(configKey(voice.id), config);
-  await writeStored(LIST_KEY, [...(await piperVoices()).filter((v) => v.id !== voice.id), voice]);
+  // Model, configuration and list in one transaction: a voice imported again
+  // under its name never pairs the new model with the old configuration.
+  const data = await model.arrayBuffer();
+  await updateStored(LIST_KEY, (list) => [...voiceList(list).filter((v) => v.id !== voice.id), voice],
+    { [modelKey(voice.id)]: data, [configKey(voice.id)]: config });
   sessions.delete(voice.id);
   return voice;
 }
+const voiceList = (list: unknown) => Array.isArray(list) ? list as PiperVoice[] : [];
 export async function deletePiperVoice(id: string) {
-  await deleteStored(modelKey(id));
-  await deleteStored(configKey(id));
-  await writeStored(LIST_KEY, (await piperVoices()).filter((v) => v.id !== id));
+  await updateStored(LIST_KEY, (list) => voiceList(list).filter((v) => v.id !== id), {}, [modelKey(id), configKey(id)]);
   const session = sessions.get(id);
   sessions.delete(id);
   void session?.then((s) => s.session.release()).catch(() => undefined);
@@ -110,7 +111,8 @@ function session(id: string) {
   if (!loading) {
     loading = (async () => {
       const ort = await loadRuntime();
-      const [model, config] = await Promise.all([readStored<ArrayBuffer>(modelKey(id)), readStored<PiperConfig>(configKey(id))]);
+      // Read together: a voice imported again meanwhile is never half the old one.
+      const [model, config] = await readStoredMany([modelKey(id), configKey(id)]) as [ArrayBuffer | undefined, PiperConfig | undefined];
       if (!model || !config) throw new Error(`Die Piper-Stimme „${id}“ ist in diesem Browser nicht importiert.`);
       return { session: await ort.InferenceSession.create(model, { executionProviders: ["wasm"] }), config };
     })();
