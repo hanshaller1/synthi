@@ -82,6 +82,25 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
   - Ob die Register-Leiste bei schmalen Fenstern Platz für ein fünftes Register hat, ist noch zu prüfen.
 
+## Sample-Werkzeuge (offen)
+
+Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
+
+- [ ] **SMP-01 – Samples mit einem Plugin bearbeiten, zuerst da_fiasco:** Ein Plugin kann als Sample-Werkzeug dienen. Als erstes die komplette da_fiasco-App als eigenes großes Artefakt (z. B. `fiasco-lab.phasefx.js`), getrennt von den Effekt-Plugins aus `FIASCO-PLUGIN-AGENT.md`. Dort spielen Latenz und doppelte Sequencer keine Rolle, und die eigenen Sequencer, Macros und Modulatoren der App sind ein Vorteil.
+  - **Ort:** Im Dialog „Sample bearbeiten“ (Sampling) ein Knopf „MIT FIASCO BEARBEITEN“ neben VORHÖREN; bei mehreren Werkzeugen eine Auswahl. Er öffnet das Plugin-Fenster mit allen Seiten der App (TIME, FX, ANIMATE, PERFORM). Das getrimmte Sample ist der Loop, den das Werkzeug bearbeitet.
+  - **Vorhören:** Das Werkzeug spielt den Loop im Projekttempo über die Vorhör-Ausgabe des Sampling-Dialogs, unabhängig vom Sequencer. Abspielen und Stoppen im Fenster.
+  - **Übernehmen:** mit einer Länge in Takten. PHASE rendert offline (`OfflineAudioContext`) und legt das Ergebnis als **neue Aufnahme** in den Editor; das Original bleibt erhalten. Danach Trim, Loop, Crossfade, Speichern und Zuweisen wie bisher. Höchstens 48 s, die Grenze der Aufnahmen.
+  - **Vertrag (Erweiterung 1.3):** Ein neuer Einsatzort `sample` in `uses` statt einer festen ID wie beim Resonator-Slot, damit später auch andere Apps (z. B. da_orbit) Sample-Werkzeug sein können. Dazu:
+    - eine Erzeugungsoption für das Sample, damit es auch im Offline-Render ab dem ersten Sample anliegt
+    - Abspielen und Stoppen des Werkzeugs
+    - die Platzierung `sample` für das Fenster
+    - der Zustand nach Erweiterung 1.1 (bei da_fiasco das vorhandene Preset-JSON)
+    - Dokumentation in `PLUGINS.md` und `PLUGIN-AGENT.md`
+  - **In da_fiasco:** ganze Engine und komplette Oberfläche im Artefakt, die Oberfläche über einen Host-Adapter nach dem Vorbild da_resonator. Im eingebetteten Betrieb ohne Quellenwahl, LIVE IN und MIDI, denn das Sample kommt von PHASE. Der Prozessor registriert sich unter `PHASEFX_PROCESSOR`, nicht als `debacle`.
+  - **Bedienung:** Neue Knöpfe im Dialog übernehmen die vorhandenen Stile, Vorbild ist der Knopf VORHÖREN (`small-button`).
+  - **Später:** „Bearbeiten“ in der Custom-Bibliothek (heute nur Zuweisen und Löschen); „Sample bearbeiten …“ im Sampler-Panel eines Tracks, auch für die Werks-Samples; die verwendeten Einstellungen mit dem Ergebnis speichern, damit „Erneut bearbeiten“ möglich ist.
+  - **Bewusst nicht:** da_fiasco als fester Live-Slot im Master oder in den Tracks. Sequencer und Modulation wären doppelt, und PHASE gleicht die Latenz nicht aus.
+
 ## Weiter geltende Projektvorgaben
 
 - Keine Tests anlegen, schreiben oder ausführen; keine Test-Abhängigkeiten hinzufügen.
