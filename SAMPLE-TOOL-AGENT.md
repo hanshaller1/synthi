@@ -4,7 +4,7 @@ Dieser Auftrag setzt **SMP-01** aus `C:\Projekte\synthi\BACKLOG.md` um. Ein Effe
 
 Das erste Werkzeug ist die komplette da_fiasco-App (App-Name DEBACLE) als eigenes großes Artefakt.
 
-Der Auftrag hat **zwei Teile in zwei Repositories**. Sie können von verschiedenen Agenten nacheinander bearbeitet werden:
+Der Auftrag hat **zwei Teile in zwei Repositories**. Sie können von verschiedenen Agenten bearbeitet werden, Teil B schon parallel zu anderer Arbeit in PHASE (siehe „Reihenfolge und Startbedingungen“):
 
 - **Teil A – PHASE** (`C:\Projekte\synthi`): Vertragserweiterung 1.3 und Einbau in den Sampling-Dialog.
 - **Teil B – da_fiasco** (`C:\Projekte\da_fiasco`): das Artefakt `fiasco-lab` mit kompletter Engine und Oberfläche.
@@ -21,9 +21,23 @@ Zeilenangaben beziehen sich auf den Stand vom 10. Dezember 2026 und dienen nur d
 
 ## Reihenfolge und Startbedingungen
 
-1. **Teil A zuerst.** PHASE lehnt heute jedes Manifest mit einem unbekannten `uses`-Wert ab („Unbekannte Verwendung in uses.“, `plugin-api.ts`, etwa Zeile 208). Ein Artefakt mit `uses: ['sample']` lädt erst, wenn Teil A fertig ist.
-2. **Teil A erst, wenn die REC-01-Arbeit committet ist.** Am 10. Dezember 2026 lag sie nicht committet in diesem Checkout, unter anderem in `App.tsx`, `audio.ts`, `model.ts` und `filter-worklet.ts`.
-3. **Teil B erst, wenn die Etappen 1–3 aus `FIASCO-PLUGIN-AGENT.md` fertig und committet sind.** Dort arbeitet gerade ein anderer Agent im selben Repository; es arbeiten nie zwei Agenten gleichzeitig darin. Der Build von `fiasco-lab` darf in dasselbe `tools/build-plugin.mjs`.
+Stand 10. Dezember 2026, angepasst auf Wunsch des Nutzers: Teil B darf parallel laufen.
+
+1. **Teil B darf sofort beginnen, auch parallel zum Channel Strip.**
+   - Die Fiasco-Effekt-Plugins aus `FIASCO-PLUGIN-AGENT.md` sind fertig und gepusht (da_fiasco `acfff6d`, `5deb7b0`, `462e869`). In da_fiasco arbeitet kein anderer Agent mehr. Es arbeiten nie zwei Agenten gleichzeitig darin.
+   - Teil B baut `fiasco-lab` gegen den Vertrag, wie A1 ihn festlegt. Der Build darf in dasselbe `tools/build-plugin.mjs`.
+   - Bis Teil A in `main` ist, lehnt PHASE das Artefakt ab („Unbekannte Verwendung in uses.“, `plugin-api.ts`, etwa Zeile 208). Bis dahin prüft Teil B nur außerhalb von PHASE (B4: App unverändert, Offline-Render). Die Prüfung in PHASE folgt, sobald Teil A gemergt ist.
+   - Muss Teil A beim Vertrag von A1 abweichen, sagt sein Agent das dem Nutzer, und Teil B zieht nach.
+2. **Teil A erst nach dem Channel Strip.** In `C:\Projekte\synthi` entsteht gerade MIX-01 auf dem Branch `feature/channel-strip`.
+   - Es gibt nur diese eine Arbeitskopie: keine weiteren Klone, keine Worktrees.
+   - Beide Aufträge ändern dieselben Dateien, unter anderem `App.tsx`, `help-content.ts` und das CSS.
+   - Beide erzeugen `index.html`, `docs/index.html` und `release/PHASE.html` neu.
+
+   Teil A beginnt deshalb erst, wenn `feature/channel-strip` in `main` gemergt ist, auf einem eigenen Branch von `main`. Die REC-01-Arbeit ist inzwischen committet und keine Startbedingung mehr.
+3. **PHASE nur zum Testen benutzen, solange dort ein anderer Agent arbeitet.**
+   - Startet der Agent von Teil B PHASE (`npm run dev`), ändert er in `C:\Projekte\synthi` keine Datei und wechselt keinen Branch.
+   - Es läuft höchstens ein Entwicklungsserver gleichzeitig.
+   - Am besten testet er, wenn der andere Agent gerade eine Etappe abgeschlossen hat.
 4. **`apiVersion` bleibt 1.** Version 1.3 ist eine Ergänzung wie 1.1 und 1.2.
 5. Fremde Änderungen nie überschreiben, verwerfen oder stashen. Nach jeder Etappe committen und berichten. Gepusht wird nur nach Rückfrage.
 
@@ -145,7 +159,7 @@ Nach der Umsetzung per Screenshot mit den Vorbildern vergleichen.
 
 ## B0. Vor dem ersten Code
 
-1. Startbedingungen oben prüfen. Arbeite auf dem Branch, den der Nutzer für `FIASCO-PLUGIN-AGENT.md` festgelegt hat.
+1. Startbedingungen oben prüfen. Arbeite in da_fiasco auf `main`, wie bei den Effekt-Plugins.
 2. Plan vorlegen (PA §1) und fragen:
    - **ID und Name** des Artefakts. Vorschlag: `fiasco-lab` / „Fiasco LAB“. Beides ist danach für immer fest.
 
@@ -196,7 +210,7 @@ Nach der Umsetzung per Screenshot mit den Vorbildern vergleichen.
 
 - **App unverändert:** Sample-genauer Vergleich nach PA §8.2, weil sich `core.js` und die Zustandsfunktion ändern. Die vorhandenen Prüfwerkzeuge laufen nur mit Zustimmung des Nutzers. Neue Prüfskripte liegen außerhalb des Repos.
 - **Offline-Render:** Mit einem deutlich anderen Zustand als dem Standard stimmt das Ergebnis ab dem ersten Block.
-- **In PHASE (nach Teil A):**
+- **In PHASE (sobald Teil A in `main` ist):**
   - Werkzeug öffnen, vorhören, übernehmen.
   - Das Ergebnis klingt wie das Vorhören.
   - Fenster und Editor sind gleichzeitig bedienbar.
