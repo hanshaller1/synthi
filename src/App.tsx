@@ -2162,6 +2162,7 @@ export default function App() {
           {view === "synthesizer" && (
             <Instrument
               patch={patch}
+              strip={audioReady ? engineRef.current?.trackStrip(track) : undefined}
               color={current.color}
               tempo={project.tempo}
               sampleRate={audioInfo.sampleRate || 48000}

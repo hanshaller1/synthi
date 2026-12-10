@@ -21,6 +21,18 @@ const frequency = (label: string, min: number, max: number, fallback: number) =>
 const gain = (label: string) => knob(label, -18, 18, 0, "dB");
 const quality = (label: string, fallback: number) => knob(label, .3, 10, fallback, undefined, "log");
 
+export const STRIP_COMPRESSOR = { title: "Compressor", on: "strip.comp.on", controls: {
+  "strip.comp.on": choice("On", onOff, true),
+  "strip.comp.threshold": knob("Threshold", -60, 0, -18, "dB"),
+  "strip.comp.ratio": knob("Ratio", 1, 20, 3, undefined, "log"),
+  "strip.comp.attack": knob("Attack", .0001, .1, .01, "ms", "log"),
+  "strip.comp.release": knob("Release", .01, 2, .15, "ms", "log"),
+  "strip.comp.knee": knob("Knee", 0, 24, 6, "dB"),
+  "strip.comp.makeup": knob("Makeup", 0, 24, 0, "dB"),
+  "strip.comp.mix": knob("Mix", 0, 1, 1, "%"),
+  "strip.comp.detectorHp": frequency("Detector HP", 20, 500, 20),
+}} as const;
+
 export const STRIP_MODULES = [
   { title: "High-pass", on: "strip.hp.on", controls: {
     "strip.hp.on": choice("On", onOff, true),
@@ -49,6 +61,7 @@ export const STRIP_MODULES = [
     "strip.eq.b4.gain": gain("Band 4 gain"),
     "strip.eq.b4.q": quality("Band 4 Q", .7),
   }},
+  STRIP_COMPRESSOR,
 ] as const;
 
 type StripModule = (typeof STRIP_MODULES)[number];

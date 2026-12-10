@@ -11,6 +11,7 @@ import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
 import FxRack from "./FxRack";
 import ChannelStrip from "./ChannelStrip";
+import type { ChannelStrip as StripAudio } from "./strip-audio";
 import { STRIP_MODULES } from "./strip-spec";
 import FilterEditor from "./FilterEditor";
 import { controlEntry } from "./machine-ui";
@@ -50,6 +51,7 @@ import type {
 
 type Props = {
   patch: Patch;
+  strip?: StripAudio;
   color: string;
   tempo: number;
   sampleRate: number;
@@ -393,7 +395,7 @@ export default function Instrument(props: Props) {
         </>
       )}
       {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} random={random} />}
-      {tab === "mix" && <ChannelStrip patch={p} locks={props.locks} onPatch={onPatch} onParam={onParam}
+      {tab === "mix" && <ChannelStrip patch={p} strip={props.strip} locks={props.locks} onPatch={onPatch} onParam={onParam}
         onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
       {tab === "relations" && props.relations}
       {tab === "effects" && (

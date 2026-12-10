@@ -145,6 +145,38 @@ export function MasterScope({ title, note, children }: { title: string; note?: R
 }
 
 type MeterRow = { label: string; tap: (taps: MasterTaps) => StereoTap; channel: 0 | 1 };
+function drawReductionBar(g: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, db: number, range: number) {
+  const span = width * Math.min(1, Math.max(0, -db / range));
+  g.fillStyle = COLORS.track;
+  g.fillRect(x, y, width, height);
+  g.fillStyle = COLORS.gold;
+  g.fillRect(x + width - span, y + height * .15, span, height * .7);
+}
+
+export function ReductionMeter({ source }: { source?: GainReduction }) {
+  const output = useRef<HTMLOutputElement>(null);
+  const ref = useCanvas(({ g, w, h, dpr }) => {
+    const db = source?.reduction ?? 0, range = 24;
+    const pad = 12 * dpr, width = w - pad * 2, barHeight = 8 * dpr;
+    if (width <= 0) return;
+    g.clearRect(0, 0, w, h);
+    drawReductionBar(g, pad, 2 * dpr, width, barHeight, db, range);
+    g.fillStyle = COLORS.label;
+    font(g, 9, dpr);
+    g.textBaseline = "top";
+    g.textAlign = "center";
+    for (const tick of [-24, -18, -12, -6, 0])
+      g.fillText(String(tick).replace("-", "−"), pad + (tick + range) / range * width, barHeight + 7 * dpr);
+    const text = `${dbText(db > -.05 ? 0 : db)} dB`;
+    if (output.current && output.current.value !== text) output.current.value = text;
+  });
+  return (
+    <MasterScope title="Gain Reduction" note={<output ref={output} aria-label="Gain Reduction" aria-live="off">0.0 dB</output>}>
+      <canvas ref={ref} className="master-scope-canvas" aria-hidden="true" />
+    </MasterScope>
+  );
+}
+
 /** Horizontal level meters (RMS bar, peak bar and hold mark) with an
  * optional gain-reduction row and an optional RMS difference readout. */
 export function LevelMeters({ taps, rows, reduction, difference, label }: {
@@ -214,11 +246,7 @@ export function LevelMeters({ taps, rows, reduction, difference, label }: {
     if (reduction) {
       const node = reduction.node(taps), y = top + rows.length * (rowH + gap);
       s.gr = Math.min(s.gr * .6 + node.reduction * .4, 0);
-      const span = (w - left - right) * Math.min(1, -s.gr / reduction.range);
-      g.fillStyle = COLORS.track;
-      g.fillRect(left, y, w - left - right, rowH);
-      g.fillStyle = COLORS.gold;
-      g.fillRect(w - right - span, y + rowH * .15, span, rowH * .7);
+      drawReductionBar(g, left, y, w - left - right, rowH, s.gr, reduction.range);
       g.fillStyle = COLORS.label;
       g.textAlign = "right";
       g.fillText(dbText(s.gr > -0.05 ? 0 : s.gr), w - 4 * dpr, y + rowH / 2);

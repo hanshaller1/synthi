@@ -7,7 +7,7 @@ import { lfoValue } from "./lfo";
 import { effectiveSwing, triggerEventOrder } from "./swing";
 import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import { ChannelStrip } from "./strip-audio";
-import { STRIP_MODULES, isStripSwitch } from "./strip-spec";
+import { STRIP_COMPRESSOR, STRIP_MODULES, isStripSwitch } from "./strip-spec";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
@@ -636,6 +636,9 @@ export class SynthEngine {
   }
   trackMeter(track: number) {
     return this.buses[track]?.meter?.channels;
+  }
+  trackStrip(track: number) {
+    return this.buses[track]?.strip;
   }
   /** FREE LFO waveforms per track, read from the shared clock's phase. */
   private lfoTaps = new Map<string, { shaper: WaveShaperNode; users: number }>();
@@ -1296,6 +1299,11 @@ export class SynthEngine {
       throw new Error("Diese Synthese benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
     if (!this.combAvailable && project.tracks.some((t) => requiresModulationWorklet(t.patch)))
       throw new Error("Laufende Spektral- und Drive-Modulation benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
+    if (!this.combAvailable && project.tracks.some(({ patch, patterns }) => {
+      const id = STRIP_COMPRESSOR.on;
+      return getParameter(patch, id) >= .5 || patch.mods.some((route) => route.target === id && route.amount !== 0) ||
+        patterns.some((pattern) => [...pattern.steps, ...pattern.notes].some(({ locks }) => (locks?.[id] ?? 0) >= .5));
+    })) throw new Error("Der Mix-Kompressor benötigt AudioWorklet über HTTPS oder localhost.", { cause: workletError });
     if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){
       this.limiter.upgrade();
@@ -1307,6 +1315,7 @@ export class SynthEngine {
           const clock=new Modulator(this.context,patch,[],0,60,0,true,t.id+1,undefined,true);
           clock.setSink(this.clockSink);clock.setReporting(this.observedModulationTrack===t.id);clock.expression("tempo",this.tempo);this.lfoClocks.set(t.id,clock);
           this.buses[t.id].setLfoClock(clock);
+          this.buses[t.id].strip.prepareDynamics(patch, this.context.currentTime);
           this.buses[t.id].prepareEffects(patch, this.tempo);
           this.buses[t.id].paraFilter.setReporting(this.observedModulationTrack===t.id,this.clockSink);
         }
