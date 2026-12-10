@@ -127,6 +127,7 @@ const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
+import type { VoiceBankWriter } from "./voice-model";
 
 type ModalName =
   | "library"
@@ -372,6 +373,25 @@ export default function App() {
     },
     [updateProject, notify],
   );
+  /** DA_VOICE renders and imports asynchronously, and the editor can close
+   * meanwhile: the result goes to the track selected at the start, and only
+   * while that track still has the bank it started from. */
+  const bindVoiceBank = useCallback((): VoiceBankWriter => {
+    const which = trackRef.current, base = projectRef.current.tracks[which]?.patch.voiceBank;
+    return (next) => {
+      const before = projectRef.current;
+      // The editor may be closed by now: a toast also tells what happened.
+      if (before.tracks[which]?.patch.voiceBank !== base) {
+        notify("DA_VOICE: Ergebnis verworfen, die Voice-Bank wurde inzwischen geändert.");
+        return false;
+      }
+      checkpoint();
+      changePatch({ voiceBank: next }, which);
+      if (projectRef.current === before) return false;
+      if (which !== trackRef.current) notify(`DA_VOICE: Ergebnis in Track ${which + 1} übernommen.`);
+      return true;
+    };
+  }, [checkpoint, changePatch, notify]);
   /** Edits one step; with the Euclidean sequencer only a generated trig
    * (see editStep). */
   const changeStep = useCallback(
@@ -809,6 +829,16 @@ export default function App() {
   }, [noteOff]);
   const keyUpRef = useRef(keyUp), keyDownRef = useRef(keyDown);
   keyUpRef.current = keyUp;
+  /** A new MIDI input or channel filters out the note-offs and pedal
+   * releases of the old one: its held and sustained notes end first. */
+  const switchMidiInput = useCallback((change: () => void) => {
+    for (const held of [...midiHeld.current.values(), ...deferredNotes.current.values()]) keyUpRef.current(held.note, held.track, false);
+    midiHeld.current.clear();
+    deferredNotes.current.clear();
+    sustainRef.current.clear();
+    change();
+    setMidiVersion((n) => n + 1);
+  }, []);
   keyDownRef.current = keyDown;
   const changeChordInput = (next: ChordInput) => {
     setChordInput(next);
@@ -2056,6 +2086,7 @@ export default function App() {
               onPreset={cyclePreset}
               onSample={(file, slot) => void uploadSample(file, slot)}
               customSamples={customSamples}
+              bindVoiceBank={bindVoiceBank}
               onVoicePreview={(audio, start = 0, end = 0) => {
                 if (!audio) { engineRef.current?.stopRegionPreview(); return; }
                 void ensureAudio().then((engine) => engine.previewRegion(audio, start, end)).catch((e) => notify(errorMessage(e)));
@@ -2390,10 +2421,7 @@ export default function App() {
               <Select
                 label="MIDI Input"
                 value={midi.input}
-                onChange={(v) => {
-                  midi.input = v;
-                  setMidiVersion((n) => n + 1);
-                }}
+                onChange={(v) => switchMidiInput(() => { midi.input = v; })}
               >
                 <option value="all">All MIDI inputs</option>
                 {midi.inputs.map((port) => (
@@ -2408,10 +2436,7 @@ export default function App() {
               <Select
                 label="MIDI input channel"
                 value={midi.channel}
-                onChange={(v) => {
-                  midi.channel = +v;
-                  setMidiVersion((n) => n + 1);
-                }}
+                onChange={(v) => switchMidiInput(() => { midi.channel = +v; })}
               >
                 <option value="0">Omni / all channels</option>
                 {Array.from({ length: 16 }, (_, i) => (

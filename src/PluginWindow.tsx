@@ -45,10 +45,13 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
       y: Math.min(window.innerHeight - 32, Math.max(0, e.clientY - drag.current.y)),
     });
   };
+  const end = () => { drag.current = null; };
   const larger = () => setSize(size.width < fit().width ? fit() : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) });
   return (
     <div className="plugin-window" role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
-      <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={() => (drag.current = null)} onDoubleClick={larger}
+      {/* The gesture also ends when the browser cancels it or the capture is
+          lost: else the next move without a pressed button would drag on. */}
+      <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={larger}
         title="Ziehen: verschieben · Doppelklick: Größe wechseln">
         <span title={title}>{title}</span>
         <button type="button" className="small-button" aria-label="Fenster schließen" onClick={onClose}><X size={12} /></button>

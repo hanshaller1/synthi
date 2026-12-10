@@ -74,7 +74,8 @@ class SlotSend {
     for(const link of this.links.values()){
       const value=link===active?mix:0;
       this.sharing.pool.sending(link.engine,link,value>0&&this.audible,at,off);
-      if(value!==link.value){link.send.gain.setTargetAtTime(value,at,.004);if(value===0)link.send.gain.setValueAtTime(0,at+.04);link.value=value;link.watch.activity.record(at,value>0,false);}
+      // As WorkletRack.level: a reopened send drops the 0 a close planned.
+      if(value!==link.value){link.send.gain.cancelScheduledValues(at);link.send.gain.setTargetAtTime(value,at,.004);if(value===0)link.send.gain.setValueAtTime(0,at+.04);link.value=value;link.watch.activity.record(at,value>0,false);}
       link.watch.plan();
     }
   }
@@ -203,7 +204,10 @@ export class WorkletRack {
   private level(param:AudioParam,value:number,at:number){
     const previous=this.levels.get(param);if(previous===value)return;
     if(previous===undefined)param.setValueAtTime(value,at);
-    else{param.setTargetAtTime(value,at,.004);if(value===0)param.setValueAtTime(0,at+.04);}
+    // From `at` on this value replaces what was planned: a close lands on
+    // exactly 0 40 ms later, which would else shut a path reopened meanwhile
+    // while the cache already counts it as open.
+    else{param.cancelScheduledValues(at);param.setTargetAtTime(value,at,.004);if(value===0)param.setValueAtTime(0,at+.04);}
     this.levels.set(param,value);
   }
   /** All effects of the track are off and the native path takes over: the

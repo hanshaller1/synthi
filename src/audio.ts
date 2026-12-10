@@ -53,7 +53,7 @@ import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorkl
 import { ampEnvelope } from "./modulation-math";
 import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn, sendWet } from "./model";
 import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
-import { resolveVoicePlay, voiceFitStretch, voicePlaySeconds } from "./voice-model";
+import { resolveVoicePlay, voiceFitStretch, voiceLongestSeconds, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
 
@@ -1244,7 +1244,10 @@ export class SynthEngine {
       this.combAvailable = Boolean(this.context.audioWorklet);
       // Effect plugins of the project, as far as they are loaded (a missing
       // one leaves its slot on bypass); also in an export's offline context.
-      await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)), ...(project.masterFx.resonatorEnabled ? [MASTER_RESONATOR_ID] : [])]));
+      // The sends' plugins too: an export's master never hears of a worklet
+      // that is ready only after its last update (see MasterChain).
+      await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)),
+        ...project.masterFx.sends.flatMap((send) => send.plugin ? [send.plugin.id] : []), ...(project.masterFx.resonatorEnabled ? [MASTER_RESONATOR_ID] : [])]));
     } catch (error) {
       this.combAvailable = false;
       workletError = error;
@@ -3535,8 +3538,10 @@ function effectTail(patch: Patch,tempo:number) {
     const decay=upper(id("decay")),pre=Object.hasOwn(PARAMETER_REGISTRY,id("predelay"))?upper(id("predelay")):0;
     reverb=Math.max(reverb,decay+pre+.2+(mode==="gated"?upper(id("hold"))+upper(id("gate"))*decay*.5+upper(id("release"))*7:0));
   }
-  // Effect plugins: the tail their manifest states.
-  const plugins=Object.entries(patch.fxPlugins??{}).reduce((longest,[slot,choice])=>patch.fxEnabled[slot as keyof Patch["fxEnabled"]]||routed(`fx.${slot}.bypass`)?Math.max(longest,(loadedPlugin(choice!.id)?.manifest.tail??0)+.05):longest,0);
+  // Effect plugins: the tail their manifest states. The slots play one after
+  // the other, so each rings out after the ones before it (a reverb after
+  // the last echo of a delay): the tails add up, as delay and reverb do.
+  const plugins=Object.entries(patch.fxPlugins??{}).reduce((sum,[slot,choice])=>patch.fxEnabled[slot as keyof Patch["fxEnabled"]]||routed(`fx.${slot}.bypass`)?sum+(loadedPlugin(choice!.id)?.manifest.tail??0)+.05:sum,0);
   // The modulation delay itself also retains a short signal tail.
   return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0);
 }
@@ -3662,7 +3667,9 @@ export async function renderProject(
       if (isElektronEngine(articulation.engine)) audibleGate = elektronOneShot(articulation, false, project.tempo) ?? audibleGate;
       if(articulation.engine === "voice" && (articulation.samplePlayback === 1 || articulation.voiceFit >= .5 || Math.round(articulation.voiceSource) === 1)){
         // One-shot words: the slice (or announcement) at the note's speed.
-        const seconds=voicePlaySeconds(resolveVoicePlay(articulation.voiceBank,articulation,n.note,()=>0,project.tempo));
+        // The engine counts Cycle and draws Random only when it plays: reserve
+        // the longest take or group member the note can pick.
+        const seconds=voiceLongestSeconds(articulation.voiceBank,articulation,n.note,project.tempo);
         const fit=voiceFitStretch(articulation.voiceFit,seconds,project.tempo);
         const slowest=articulation.unison>1?-articulation.unisonDetune:0;
         const semitones=Math.round(articulation.voiceKeys)===0||articulation.voiceVocoder>.001?articulation.tune:n.note+articulation.tune-articulation.sampleRoot;
@@ -3696,14 +3703,17 @@ export async function renderProject(
   // lets Send 2 ring out after Send 1.
   const mf = project.masterFx;
   const sent = (id: "send1" | "send2") => events.some(({ patch }) => patch[id] > 0 || patch.mods.some((r) => r.amount !== 0 && r.target === id));
+  const playing = (index: 0 | 1) => mf.enabled && mf.sends[index].enabled && sendWet(mf.sends[index]) > 0;
   const sendTail = (index: 0 | 1) => {
     const send = mf.sends[index];
-    if (!mf.enabled || !send.enabled || sendWet(send) <= 0) return 0;
+    if (!playing(index)) return 0;
     if (send.plugin) return (loadedPlugin(send.plugin.id)?.manifest.tail ?? 0) + 0.05;
     return effectTail(sendPatch(mf, index), project.tempo);
   };
   // Send 1 counts when it returns or feeds Send 2 (taken before its return).
-  const ring1 = sent("send1") ? sendTail(0) : 0, fed2 = sent("send2") || ring1 > 0 && mf.send1To2 > 0;
+  // It feeds Send 2 whenever it plays, also without a tail of its own (a
+  // saturation): the signal path decides, not the duration.
+  const fed1 = sent("send1") && playing(0), ring1 = fed1 ? sendTail(0) : 0, fed2 = sent("send2") || fed1 && mf.send1To2 > 0;
   const tail2 = fed2 && sendReturn(mf.sends[1]) > 0 ? sendTail(1) : 0;
   const tail1 = sendReturn(mf.sends[0]) > 0 || tail2 > 0 ? ring1 : 0;
   end += tail1 + tail2;

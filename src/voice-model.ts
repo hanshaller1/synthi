@@ -98,6 +98,10 @@ export type VoiceSlice = {
   loopEnd?: number;
 };
 export type LexiconEntry = { written: string; spoken: string; language: VoiceLanguage | "all" };
+/** Writes the result of a render or import to the track and bank it started
+ * from; false (and nothing written) once that bank is no longer the
+ * track's: another project, an undo, another edit. */
+export type VoiceBankWriter = (next: VoiceBank) => boolean;
 export type VoiceBank = {
   text: string;
   styles: VoiceStyle[];
@@ -215,7 +219,9 @@ function sanitizeTake(v: unknown): VoiceTake | undefined {
   const duration = num(v.duration, 0, 60, 0);
   if (!duration || !int(v.id)) return undefined;
   return {
-    id: int(v.id), audio: v.audio, duration, starred: v.starred === true, text: str(v.text, VOICE_MAX_TEXT), signature: str(v.signature, 400),
+    // The signature is compared whole (phrase text, style and the lexicon
+    // entries it uses, see takeSignature): the bound only stops abuse.
+    id: int(v.id), audio: v.audio, duration, starred: v.starred === true, text: str(v.text, VOICE_MAX_TEXT), signature: str(v.signature, 100_000),
     phrase: sanitizeMark(v.phrase, duration) ?? { name: "", start: 0, end: duration }, words: marks(v.words, duration), syllables: marks(v.syllables, duration),
   };
 }
@@ -334,16 +340,25 @@ export function sliceLabel(bank: VoiceBank, id: number) {
 /* ------------------------------------------------------------ playback */
 export type VoiceRegion = { audio: string; start: number; end: number; fadeIn: number; fadeOut: number; name: string; loop?: [number, number] };
 export type VoicePlay = { kind: "slice"; region: VoiceRegion } | { kind: "announcement"; parts: { region: VoiceRegion; pause: number }[] } | { kind: "silent" };
-/** The take a trig plays: a take lock (by id), else the take mode: the
- * phrase's take, all takes in turn (`counter`), or a random starred one. */
-function takeFor(phrase: VoicePhrase, lock: number, mode: number, next: VoiceCounter, random: () => number) {
-  if (lock > 0) return phrase.takes.find((t) => t.id === lock) ?? activeTake(phrase);
-  if (mode === 1 && phrase.takes.length) return phrase.takes[next(`take:${phrase.id}`) % phrase.takes.length];
+/** The takes a trig can play: a take lock (by id), else the take mode: the
+ * phrase's take, all takes in turn (`by` 1, Cycle), or a starred one (`by`
+ * 2, Random). */
+function takeChoice(phrase: VoicePhrase, lock: number, mode: number): { takes: VoiceTake[]; by?: 1 | 2 } {
+  const single = (take: VoiceTake | undefined) => ({ takes: take ? [take] : [] });
+  if (lock > 0) return single(phrase.takes.find((t) => t.id === lock) ?? activeTake(phrase));
+  if (mode === 1 && phrase.takes.length) return { takes: phrase.takes, by: 1 };
   if (mode === 2) {
     const starred = phrase.takes.filter((t) => t.starred);
-    if (starred.length) return starred[Math.floor(random() * starred.length) % starred.length];
+    if (starred.length) return { takes: starred, by: 2 };
   }
-  return activeTake(phrase);
+  return single(activeTake(phrase));
+}
+/** The take a trig plays, see takeChoice(). */
+function takeFor(phrase: VoicePhrase, lock: number, mode: number, next: VoiceCounter, random: () => number) {
+  const { takes, by } = takeChoice(phrase, lock, mode);
+  if (by === 1) return takes[next(`take:${phrase.id}`) % takes.length];
+  if (by === 2) return takes[Math.floor(random() * takes.length) % takes.length];
+  return takes[0];
 }
 function regionOf(bank: VoiceBank, slice: VoiceSlice, take: VoiceTake): VoiceRegion | undefined {
   const mark = markOf(take, slice.kind, slice.index);
@@ -359,19 +374,40 @@ export type VoiceTrigger = {
   voiceSource: number; voiceKeys: number; voiceSlice: number; voiceTake: number; voiceTakeMode: number;
   voiceSliceMode: number; voiceStutter: number; voiceStutterStart: number;
 };
+/** The slices a trigger can end on: in a group with Cycle or Random its
+ * members, else the slice itself. */
+function groupMembers(bank: VoiceBank, slice: VoiceSlice, mode: number) {
+  if (!slice.group || mode === 0) return [slice];
+  const visible = visibleSlices(bank);
+  const members = [...visible, ...bank.slices.filter((s) => !visible.includes(s))].filter((s) => s.group === slice.group);
+  return members.length < 2 ? [slice] : members;
+}
 /** The slice a trigger ends on: in a group with Cycle the next member, with
  * Random any member (else the slice itself). */
 function groupMember(bank: VoiceBank, slice: VoiceSlice, mode: number, next: VoiceCounter, random: () => number) {
-  if (!slice.group || mode === 0) return slice;
-  const visible = visibleSlices(bank);
-  const members = [...visible, ...bank.slices.filter((s) => !visible.includes(s))].filter((s) => s.group === slice.group);
+  const members = groupMembers(bank, slice, mode);
   if (members.length < 2) return slice;
   return mode === 1 ? members[next(`group:${slice.group}`) % members.length] : members[Math.floor(random() * members.length) % members.length];
 }
-/** What a note plays. voiceSlice > 0 is a fixed slice (a step lock, or the
- * slice chosen in chromatic mode); a deleted one plays nothing. 0: in slice
- * mode the key picks the slice (C3 = first), in chromatic mode the first
- * slice plays. */
+/** The slice a note starts from. voiceSlice > 0 is a fixed slice (a step
+ * lock, or the slice chosen in chromatic mode); a deleted one plays nothing.
+ * 0: in slice mode the key picks the slice (C3 = first), in chromatic mode
+ * the first slice plays. */
+function noteSlice(bank: VoiceBank, p: VoiceTrigger, note: number) {
+  const id = Math.round(p.voiceSlice), list = visibleSlices(bank);
+  return id > 0 ? bank.slices.find((s) => s.id === id) : Math.round(p.voiceKeys) === 0 ? list[note - VOICE_FIRST_KEY] : list[0];
+}
+/** What a slice plays of a take; Stutter keeps only a window of it, from a
+ * point inside it. */
+function playedRegion(bank: VoiceBank, slice: VoiceSlice, take: VoiceTake, p: VoiceTrigger): VoiceRegion | undefined {
+  const region = regionOf(bank, slice, take);
+  if (!region) return undefined;
+  const length = region.end - region.start, from = region.start + Math.min(.95, Math.max(0, p.voiceStutterStart)) * length;
+  if (p.voiceStutter > .004) return { ...region, start: from, end: Math.min(region.end, from + p.voiceStutter), loop: undefined };
+  return from > region.start ? { ...region, start: from } : region;
+}
+/** What a note plays: with Whole announcement every phrase with its take
+ * and pause, else one slice (see noteSlice). */
 export function resolveVoicePlay(bank: VoiceBank | null, p: VoiceTrigger, note: number, next: VoiceCounter,
   tempo: number, random: () => number = Math.random): VoicePlay {
   if (!bank) return { kind: "silent" };
@@ -386,18 +422,36 @@ export function resolveVoicePlay(bank: VoiceBank | null, p: VoiceTrigger, note: 
     });
     return parts.length ? { kind: "announcement", parts } : { kind: "silent" };
   }
-  const id = Math.round(p.voiceSlice);
-  const list = visibleSlices(bank);
-  const chosen = id > 0 ? bank.slices.find((s) => s.id === id)
-    : Math.round(p.voiceKeys) === 0 ? list[note - VOICE_FIRST_KEY] : list[0];
+  const chosen = noteSlice(bank, p, note);
   const slice = chosen && groupMember(bank, chosen, Math.round(p.voiceSliceMode), next, random);
   const phrase = slice && bank.phrases.find((x) => x.id === slice.phrase), take = phrase && pick(phrase);
-  const region = slice && take && regionOf(bank, slice, take);
-  if (!region) return { kind: "silent" };
-  // Stutter: only a window of the slice, from a point inside it.
-  const length = region.end - region.start, from = region.start + Math.min(.95, Math.max(0, p.voiceStutterStart)) * length;
-  if (p.voiceStutter > .004) return { kind: "slice", region: { ...region, start: from, end: Math.min(region.end, from + p.voiceStutter), loop: undefined } };
-  return { kind: "slice", region: from > region.start ? { ...region, start: from } : region };
+  const region = slice && take && playedRegion(bank, slice, take, p);
+  return region ? { kind: "slice", region } : { kind: "silent" };
+}
+/** The longest a note can play at its original speed (see voicePlaySeconds):
+ * over every take and group member Cycle or Random may pick, since a WAV
+ * export plans its length before the engine counts and draws. */
+export function voiceLongestSeconds(bank: VoiceBank | null, p: VoiceTrigger, note: number, tempo: number) {
+  if (!bank) return 0;
+  const takes = (phrase: VoicePhrase) => takeChoice(phrase, Math.round(p.voiceTake), Math.round(p.voiceTakeMode)).takes;
+  if (Math.round(p.voiceSource) === 1) {
+    const step = 60 / Math.max(20, tempo) / 4;
+    const parts = bank.phrases.flatMap((phrase) => {
+      const lengths = takes(phrase).map((take) => take.phrase.end - take.phrase.start);
+      return lengths.length ? [{ seconds: Math.max(...lengths), pause: phrase.pauseMs / 1000 + phrase.pauseSteps * step }] : [];
+    });
+    return parts.reduce((sum, part, i) => sum + part.seconds + (i < parts.length - 1 ? part.pause : 0), 0);
+  }
+  const chosen = noteSlice(bank, p, note);
+  let longest = 0;
+  for (const slice of chosen ? groupMembers(bank, chosen, Math.round(p.voiceSliceMode)) : []) {
+    const phrase = bank.phrases.find((x) => x.id === slice.phrase);
+    for (const take of phrase ? takes(phrase) : []) {
+      const region = playedRegion(bank, slice, take, p);
+      if (region) longest = Math.max(longest, region.end - region.start);
+    }
+  }
+  return longest;
 }
 /** Fit to step: the stretch that makes a note last `voiceFit` sixteenths
  * at the tempo (pitch stays), or undefined. */

@@ -45,14 +45,15 @@ export function retrigCurve(velocity: number, time: number, length: number) {
  * and `division` its pattern's steps per bar. Without retrig once. With
  * retrig it repeats every rate interval over the step's length, each time
  * for the interval × gate; an ∞ step repeats up to the next note trig and
- * its last retrig holds there. `notes`: how many notes the step plays,
+ * its last retrig holds there (an older ∞ step plays its retrigCount and
+ * holds the last). `notes`: how many notes the step plays,
  * which share MAX_RETRIGS. The velocity follows the retrig curve, over its
  * LEN in steps or, with INF, the whole retrig. */
 export function stepHits(s: Step, n: StepNote, span: number, division: number, hold: number | undefined, notes = 1): StepHit[] {
   const start = n.micro * span, length = stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, hold);
   if (!s.retrig) return [{ at: start, duration: length, velocity: n.velocity }];
   const interval = division / s.retrigRate, run = s.endless ? length : span;
-  const count = clamp(Math.ceil(run / interval - 1e-9), 1, Math.max(1, Math.floor(MAX_RETRIGS / notes)));
+  const count = clamp(s.endless && s.retrigCount ? s.retrigCount : Math.ceil(run / interval - 1e-9), 1, Math.max(1, Math.floor(MAX_RETRIGS / notes)));
   const curve = s.retrigLength === RETRIG_INF ? run : s.retrigLength;
   return Array.from({ length: count }, (_, k) => ({
     at: start + k * interval,
@@ -107,6 +108,22 @@ export function monoSilentNotes(pattern: Pattern): Set<string> {
     if (previous && Math.floor(previous.start) === Math.floor(n.start) && sameMoment(previous.start + previous.micro, n.start + n.micro)) silent.add(n.id);
   });
   return silent;
+}
+/** Per pattern: the notes its converted steps silence on a mono track, or
+ * null when it no longer matches its steps (see monoSilentNote). */
+const monoStepNotes = new WeakMap<Pattern, Set<string> | null>();
+/** Whether Piano Roll note `n` stays silent on a mono track in this pass,
+ * as in sequenceFrame(): notes that match their converted steps play as
+ * those steps (Note 1, see monoSilentNotes()); otherwise the highest of the
+ * notes starting together that play (`plays`: chance and condition), the
+ * earlier one in the list among equal notes. */
+export function monoSilentNote(pattern: Pattern, n: PianoNote, plays: (other: PianoNote) => boolean) {
+  let steps = monoStepNotes.get(pattern);
+  if (steps === undefined) monoStepNotes.set(pattern, (steps = matchesSteps(pattern) ? monoSilentNotes(pattern) : null));
+  if (steps) return steps.has(n.id);
+  const index = pattern.notes.findIndex((o) => o.id === n.id);
+  return pattern.notes.some((o, i) => o.id !== n.id && o.start < pattern.length && Math.floor(o.start) === Math.floor(n.start) &&
+    sameMoment(o.start + o.micro, n.start + n.micro) && (o.note > n.note || o.note === n.note && index >= 0 && i < index) && plays(o));
 }
 const rounded = (n: number) => Math.round(n * 1e8) / 1e8;
 const lockKey = (locks: Partial<Numbers>) => JSON.stringify(Object.entries(locks).sort());
@@ -179,9 +196,12 @@ export type ChanceState = Map<string, { cycle: number; trigger: boolean }>;
  * other, so NEI reads the neighbour's outcome as of the trig's tick. */
 export class ConditionState {
   private history = new Map<number, { tick: number; result: boolean }[]>();
+  /** Tracks whose ticks went back at some point (a jump of the live clock). */
+  private unordered = new Set<number>();
   constructor(private keep = Infinity) {}
   record(track: number, tick: number, result: boolean) {
     const list = this.history.get(track) ?? [];
+    if (list.length && tick < list[list.length - 1].tick) this.unordered.add(track);
     list.push({ tick, result });
     if (list.length > this.keep) list.splice(0, list.length - this.keep);
     this.history.set(track, list);
@@ -189,9 +209,22 @@ export class ConditionState {
   /** The last outcome of `track` at or before `tick`; false before any. */
   latest(track: number, tick = Infinity) {
     const list = this.history.get(track);
-    if (!list) return false;
-    for (let i = list.length - 1; i >= 0; i--) if (list[i].tick <= tick) return list[i].result;
-    return false;
+    if (!list?.length) return false;
+    // The newest entry answers the live sequencer and PRE.
+    if (list[list.length - 1].tick <= tick) return list[list.length - 1].result;
+    if (this.unordered.has(track)) {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].tick <= tick) return list[i].result;
+      return false;
+    }
+    // Ticks in order (as the export, which asks the neighbour's complete
+    // history for every trig): a binary search, not a walk from its end.
+    let low = 0, high = list.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (list[middle].tick <= tick) low = middle + 1;
+      else high = middle;
+    }
+    return low > 0 && list[low - 1].result;
   }
 }
 /** Evaluates one trig's chance and condition and counts its outcome. */

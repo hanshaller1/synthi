@@ -35,9 +35,12 @@ export class PluginRunner implements PluginTarget {
         running.state = o.state;
         running.instance.setState?.(o.state);
       }
-      // Manifest parameters (AudioParams) at their stored values.
-      for (const { key } of running.plugin.manifest.parameters) {
-        const value = o.values?.[key];
+      // Manifest parameters (AudioParams) at their stored values. A send
+      // stores only the values set so far: a missing one is the manifest's
+      // default, as its panel shows (also when a project or undo drops it
+      // while the instance plays on).
+      for (const { key, default: fallback } of running.plugin.manifest.parameters) {
+        const value = o.values ? o.values[key] ?? fallback : undefined;
         const param = running.instance.parameters.get(key);
         if (param && typeof value === "number" && running.values[key] !== value) {
           running.values[key] = value;
@@ -74,6 +77,8 @@ export class PluginRunner implements PluginTarget {
     if (!running) return;
     this.running = undefined;
     try { running.instance.dispose(); } catch (error) { console.error(error); }
+    // The input stays: only its edge to this instance goes.
+    try { this.input.disconnect(running.feed); } catch { /* Already detached. */ }
     running.feed.disconnect();
     running.back.disconnect();
     notifyPluginInstances();

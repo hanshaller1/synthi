@@ -1,6 +1,6 @@
 import { SynthEngine, lockedPatch } from "./audio";
 import { clamp, conditionEvaluated, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
-import { ConditionState } from "./sequence";
+import { ConditionState, monoSilentNote } from "./sequence";
 import type { Numbers, Pattern, PianoNote, Project } from "./model";
 import { effectiveSwing, swingOffset, triggerEventOrder } from "./swing";
 import type { Swing } from "./swing";
@@ -112,6 +112,20 @@ export class TrackPlayback {
       if (!s.emitted.has(key)) this.pending.push({ key, segment: s, at: s.at + (step - s.from) * s.unit, gate: 0, cell: step });
     }
   }
+  /** Whether note `n` plays in this pass. A failed chance counts for PRE
+   * like a failed condition, and a chord plays or stays silent as a whole:
+   * decided once per note group, at the first of its notes asked. */
+  private passes(segment: Segment, n: PianoNote, at: number) {
+    const group = n.group ?? n.id;
+    let passed = segment.decisions.get(group);
+    if (passed === undefined) {
+      passed = shouldTrigger({ ...makeStep(), on: true, probability: n.probability, condition: n.condition }, segment.cycle, this.fill, Math.random,
+        { previous: this.conditions.latest(this.track), neighbor: false });
+      if (conditionEvaluated(n.condition, n.probability)) this.conditions.record(this.track, at, passed);
+      segment.decisions.set(group, passed);
+    }
+    return passed;
+  }
   private sortEvents() {
     this.pending.sort((a,b)=>triggerEventOrder(a,b,this.engine.context.sampleRate));
   }
@@ -198,17 +212,11 @@ export class TrackPlayback {
         this.engine.scheduleTrack(this.track, locks && Object.keys(locks).length ? lockedPatch(track.patch, locks) : track.patch, at);
         continue;
       }
-      const n = event.note, group = n.group ?? n.id;
-      // A failed chance counts for PRE like a failed condition, and a chord
-      // plays or stays silent as a whole.
-      let passed = event.segment.decisions.get(group);
-      if (passed === undefined) {
-        passed = shouldTrigger({ ...makeStep(), on: true, probability: n.probability, condition: n.condition }, event.segment.cycle, this.fill, Math.random,
-          { previous: this.conditions.latest(this.track), neighbor: false });
-        if (conditionEvaluated(n.condition, n.probability)) this.conditions.record(this.track, event.at, passed);
-        event.segment.decisions.set(group, passed);
-      }
-      if (track.mute || !passed) continue;
+      const n = event.note, passes = (note: PianoNote) => this.passes(event.segment, note, event.at);
+      if (!passes(n) || track.mute) continue;
+      // A mono track plays one of the notes starting together, as the main
+      // transport and the WAV export do: not the last one the engine gets.
+      if (track.patch.voiceMode === "mono" && monoSilentNote(pattern, n, passes)) continue;
       if (event.cell !== undefined) event.segment.early.set(event.cell, n.locks);
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));

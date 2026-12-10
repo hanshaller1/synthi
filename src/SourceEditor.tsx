@@ -5,6 +5,7 @@ import { ListStepper } from "./machine-ui";
 import { VoiceEditor, VoiceWave, sliceRegion } from "./VoiceEditor";
 import { VOICE_FIRST_KEY, VOICE_SOUNDS, VOICE_START, VOICE_VOICE, makeVoiceBank, voiceSoundEdit, sliceLabel, visibleSlices } from "./voice-model";
 import type { KnobFn } from "./machine-ui";
+import type { VoiceBankWriter } from "./voice-model";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
@@ -44,6 +45,8 @@ type Props = {
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
   onVoicePreview: (audio?: string, start?: number, end?: number) => void;
+  /** DA_VOICE: binds the track and bank a render or import starts from. */
+  bindVoiceBank: () => VoiceBankWriter;
   knob: KnobFn;
   /** The source column's reset and random buttons. */
   random: ReactNode;
@@ -154,6 +157,7 @@ export default function SourceEditor({
   customSamples,
   onCustomSample,
   onVoicePreview,
+  bindVoiceBank,
   knob,
   onCheckpoint,
   onLearn,
@@ -614,7 +618,7 @@ export default function SourceEditor({
             </div>
             <button className={`small-button ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</button>
           </Disclosure>}
-          {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
+          {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} bindBank={bindVoiceBank} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
           {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>
             <div className="knob-grid source-detail-controls">{extra[p.engine]}</div>
           </Disclosure>}

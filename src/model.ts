@@ -600,6 +600,10 @@ export type Step = {
   /** Velocity curve, −128 (fades out completely over retrigLength) to 127
    * (fades in from silence); 0 is flat. */
   retrigVelocity: number;
+  /** Older projects only: an ∞ step's ratchets, this many within its
+   * position, the last one holding until the next note trig (see stepHits).
+   * An edit of the retrig or the length drops it. */
+  retrigCount?: number;
   condition: Condition;
   locks: Partial<Numbers>;
   /** Lock trig: an enabled step that plays no note. At its grid point its
@@ -1204,7 +1208,11 @@ export function editStep(pattern: Pattern, index: number, partial: Partial<Step>
 function changedStep(s: Step, partial: Partial<Step>): Step {
   if (partial.on === false && s.on) return { ...makeStep(), ...partial };
   if (partial.on === true && !s.on && Object.keys(partial).length === 1) return { ...makeStep(), on: true };
-  return { ...s, ...partial };
+  const next = { ...s, ...partial };
+  // An older ∞ step keeps its count of ratchets (Step.retrigCount) only
+  // until its retrig or length is edited.
+  if (next.retrigCount !== undefined && (["retrig", "retrigRate", "endless", "span"] as const).some((key) => key in partial)) delete next.retrigCount;
+  return next;
 }
 /** Switches the Euclidean sequencer on or off. Off with `convert` makes the
  * generated sequence the track's steps and removes the earlier trigs (FUNC
@@ -2104,15 +2112,18 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
       // Older projects: 1–8 ratchets spread evenly over the step, each with
       // the step's gate. The same rate over the length the step plays with
       // (cut at the pattern end) plays them exactly; rates outside
-      // RETRIG_RATES stay as they are.
+      // RETRIG_RATES stay as they are. An ∞ step played them within its one
+      // position, the last holding until the next note trig: it keeps that
+      // count instead of repeating up to the next trig.
       const count = Math.round(num(q.retrig, 1, 8, 1));
       const played = q.endless === true ? 1 : k < length ? Math.min(s.span, length - k) : s.span;
-      if (count > 1) Object.assign(s, { retrig: true, retrigRate: count * division / played });
+      if (count > 1) Object.assign(s, { retrig: true, retrigRate: count * division / played, ...(q.endless === true ? { retrigCount: count } : {}) });
     } else {
       s.retrig = q.retrig === true;
       s.retrigRate = num(q.retrigRate, RETRIG_RATE_RANGE[0], RETRIG_RATE_RANGE[1], 32);
       s.retrigLength = Number(q.retrigLength) === RETRIG_INF ? RETRIG_INF : num(q.retrigLength, RETRIG_LENGTHS[0], RETRIG_LENGTHS[RETRIG_LENGTHS.length - 1], 1);
       s.retrigVelocity = Math.round(num(q.retrigVelocity, -128, 127, 0));
+      if (q.endless === true && s.retrig && q.retrigCount !== undefined) s.retrigCount = Math.round(num(q.retrigCount, 2, 8, 2));
     }
     s.trigless = q.trigless === true;
     s.slide = s.trigless && q.slide === true;

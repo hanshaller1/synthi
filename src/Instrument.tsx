@@ -8,6 +8,7 @@ import SourceEditor from "./SourceEditor";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
+import type { VoiceBankWriter } from "./voice-model";
 import FxRack from "./FxRack";
 import FilterEditor from "./FilterEditor";
 import { controlEntry } from "./machine-ui";
@@ -73,6 +74,8 @@ type Props = {
   onCustomSample: (id: string) => void;
   /** DA_VOICE: plays seconds start–end of a take (undefined: stops). */
   onVoicePreview: (audio?: string, start?: number, end?: number) => void;
+  /** DA_VOICE: binds the track and bank a render or import starts from. */
+  bindVoiceBank: () => VoiceBankWriter;
   /** Content of the track relations tab and the number of its relations. */
   relations: ReactNode;
   relationCount: number;
@@ -298,6 +301,7 @@ export default function Instrument(props: Props) {
               customSamples={props.customSamples}
               onCustomSample={props.onCustomSample}
               onVoicePreview={props.onVoicePreview}
+              bindVoiceBank={props.bindVoiceBank}
               knob={knob}
               random={random("source")}
               characterTools={panelHasControls(setParameters(p, props.locks), "character") ? random("character") : null}

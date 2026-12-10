@@ -148,12 +148,14 @@ export class PluginSlot {
     notifyPluginInstances();
   }
   // As WorkletRack.level: the first value applies at once; a closed path
-  // lands on exactly 0.
+  // lands on exactly 0. From `at` on a change replaces what was planned, so
+  // a lock that reopens the path within the 40 ms drops the planned 0.
   private level(param: AudioParam, value: number, at: number) {
     const previous = this.levels.get(param);
     if (previous === value) return;
     if (previous === undefined) param.setValueAtTime(value, at);
     else {
+      param.cancelScheduledValues(at);
       param.setTargetAtTime(value, at, .004);
       if (value === 0) param.setValueAtTime(0, at + .04);
     }

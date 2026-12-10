@@ -5,11 +5,11 @@ import { IconButton, Modal, NumberInput, Select } from "./components";
 import { noteName } from "./model";
 import type { Patch } from "./model";
 import {
-  VOICE_FIRST_KEY, VOICE_LANGUAGES, VOICE_MAX_TAKES, VOICE_MODELS, VOICE_PRESETS, VOICE_SLICE_KINDS,
+  VOICE_FIRST_KEY, VOICE_LANGUAGES, VOICE_MAX_PHRASES, VOICE_MAX_TAKES, VOICE_MODELS, VOICE_PRESETS, VOICE_SLICE_KINDS,
   activeTake, applyVoiceText, duplicateSlice, makeVoiceBank, markOf, mergeSlice, removeSlice, sliceName, splitPhrases, splitSlice,
   syncVoiceSlices, visibleSlices, VOICE_GROUPS,
 } from "./voice-model";
-import type { LexiconEntry, VoiceBank, VoicePhrase, VoiceSlice, VoiceSliceKind, VoiceStyle, VoiceTake } from "./voice-model";
+import type { LexiconEntry, VoiceBank, VoiceBankWriter, VoicePhrase, VoiceSlice, VoiceSliceKind, VoiceStyle, VoiceTake } from "./voice-model";
 import { importRecording, renderPhrase, takeSignature } from "./voice-synth";
 import { PIPER_GERMAN_URL, PIPER_RUNTIME, PIPER_VOICES_URL, deletePiperVoice, hasPiperRuntime, importPiperRuntime, importPiperVoice, piperVoices } from "./piper";
 import type { PiperVoice } from "./piper";
@@ -77,6 +77,8 @@ type Props = {
   patch: Patch;
   onPatch: (p: Partial<Patch>) => void;
   onCheckpoint: () => void;
+  /** Binds the selected track and its bank, for a result that arrives later. */
+  bindBank: () => VoiceBankWriter;
   onPreview: (audio?: string, start?: number, end?: number) => void;
   onClose: () => void;
 };
@@ -103,7 +105,7 @@ const ms = (s: number) => Math.round(s * 1000);
 const ESPEAK_ONLY = new Set<keyof VoiceStyle>(["pitch", "articulation"]);
 const piperLanguage = (espeak: string): VoiceStyle["language"] => espeak === "de" ? "de" : espeak === "en-us" ? "en-US" : "en";
 
-export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }: Props) {
+export function VoiceEditor({ patch, onPatch, onCheckpoint, bindBank, onPreview, onClose }: Props) {
   const bank = patch.voiceBank ?? makeVoiceBank();
   const latest = useRef(bank);
   latest.current = bank;
@@ -161,11 +163,24 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }
     });
     return syncVoiceSlices({ ...b, phrases, nextId: takeId + 1 });
   };
+  /** Ends a render or import that started from `base`: the result goes to
+   * the track and bank it started from, also when the editor was closed or
+   * shows another track by now (one undo step); otherwise it is dropped. */
+  const finish = (write: VoiceBankWriter, base: VoiceBank, next: VoiceBank) => {
+    if (!write(next)) {
+      setError("Die Voice-Bank wurde inzwischen geändert (anderes Projekt, Rückgängig oder eine andere Bearbeitung). Das Ergebnis wurde verworfen.");
+      return false;
+    }
+    lastField.current = null;
+    if (latest.current === base) latest.current = next;
+    return true;
+  };
   /** Renders the given phrases one after the other; one undo step. */
   const render = async (ids: number[]) => {
     if (busy || !ids.length) return;
     setError(null);
-    let b = textChanged ? applyVoiceText(latest.current, draft) : latest.current;
+    const write = bindBank(), base = latest.current;
+    let b = textChanged ? applyVoiceText(base, draft) : base;
     try {
       for (const id of ids) {
         const target = b.phrases.find((p) => p.id === id);
@@ -174,8 +189,7 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }
         const s = b.styles.find((x) => x.id === target.style) ?? b.styles[0];
         b = addTake(b, id, await renderPhrase(target, s, b.lexicon));
       }
-      const result = b;
-      update(() => result);
+      finish(write, base, b);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -214,20 +228,30 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }
       setBusy(null);
     }
   };
+  const full = bank.phrases.length >= VOICE_MAX_PHRASES;
   const importFile = async (file: File) => {
+    const base = latest.current;
+    // A bank keeps at most VOICE_MAX_PHRASES phrases (see sanitizeVoiceBank):
+    // a further recording would be gone after loading.
+    if (base.phrases.length >= VOICE_MAX_PHRASES) {
+      setError(`Höchstens ${VOICE_MAX_PHRASES} Phrasen. Für eine weitere Aufnahme zuerst eine Phrase aus dem Text entfernen.`);
+      return;
+    }
+    const write = bindBank();
     setBusy(`Importiere ${file.name} …`);
     setError(null);
     try {
       const name = file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Aufnahme";
       const take = await importRecording(file, name);
-      update((b) => {
-        const id = b.nextId, takeId = id + 1;
-        const recording: VoicePhrase = { id, text: name, style: b.styles[0].id, pauseMs: 0, pauseSteps: 0, take: takeId, takes: [{ ...take, id: takeId, starred: false }], recording: true };
+      const id = base.nextId, takeId = id + 1;
+      const recording: VoicePhrase = { id, text: name, style: base.styles[0].id, pauseMs: 0, pauseSteps: 0, take: takeId, takes: [{ ...take, id: takeId, starred: false }], recording: true };
+      // The recording joins the text as its own phrase, at the end.
+      const next = syncVoiceSlices({ ...base, text: [...splitPhrases(base.text), name].join(" | "), phrases: [...base.phrases, recording], nextId: takeId + 1 });
+      const shown = latest.current === base;
+      if (finish(write, base, next) && shown) {
         setPhraseId(id);
-        // The recording joins the text as its own phrase, at the end.
-        return syncVoiceSlices({ ...b, text: [...splitPhrases(b.text), name].join(" | "), phrases: [...b.phrases, recording], nextId: takeId + 1 });
-      });
-      setDraft((d) => [...splitPhrases(d), file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Aufnahme"].join(" | "));
+        setDraft((d) => [...splitPhrases(d), name].join(" | "));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -260,9 +284,10 @@ export function VoiceEditor({ patch, onPatch, onCheckpoint, onPreview, onClose }
           <button type="button" className="small-button" disabled={!!busy || !stale.length && !textChanged} onClick={() => void render(textChanged ? splitPhrases(draft).map((_, i) => applyVoiceText(latest.current, draft).phrases[i].id) : stale)}>
             {textChanged ? "Übernehmen & rendern" : stale.length ? `Rendern (${stale.length})` : "Alles aktuell"}
           </button>
-          <label className="small-button upload" title="Eine eigene Aufnahme (WAV, MP3 …) als weitere Phrase; Teile werden an Pausen geschnitten">
+          <label className="small-button upload" title={full ? `Höchstens ${VOICE_MAX_PHRASES} Phrasen: zuerst eine Phrase aus dem Text entfernen`
+            : "Eine eigene Aufnahme (WAV, MP3 …) als weitere Phrase; Teile werden an Pausen geschnitten"}>
             <Upload size={12} /> Aufnahme
-            <input type="file" accept="audio/*" disabled={!!busy} onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) void importFile(f); }} />
+            <input type="file" accept="audio/*" disabled={!!busy || full} onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) void importFile(f); }} />
           </label>
         </div>
       </section>
