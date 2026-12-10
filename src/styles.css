@@ -2834,7 +2834,8 @@ h1 > i {
   border-top: 1px solid #505e47;
   border-bottom: 1px solid #505e47;
 }
-.toggle-row strong {
+.toggle-row strong,
+.settings-text.audio-recording-settings > h3 {
   font-size: 11px;
   font-weight: 500;
   color: #c8d0bf;
@@ -2846,9 +2847,16 @@ h1 > i {
   margin-top: 7px;
   line-height: 1.5;
 }
-/* Rows that follow each other share one dividing line. */
-.toggle-row + .toggle-row {
+/* Adjacent settings rows and sections share one dividing line. */
+.toggle-row + .toggle-row,
+.plugin-settings + .toggle-row {
   border-top: 0;
+}
+.audio-recording-settings > .toggle-row {
+  border-top: 0;
+}
+.audio-recording-settings > .toggle-row:not(:last-child) {
+  border-bottom: 0;
 }
 .toggle-row input {
   accent-color: #b1b8a3;

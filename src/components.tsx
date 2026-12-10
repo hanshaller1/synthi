@@ -192,6 +192,34 @@ export function Disclosure({ title, className = "", initiallyOpen, children }: {
     <div className="disclosure-content">{children}</div>
   </details>;
 }
+export function SettingsSegments<T extends string | number>({
+  label, options, value, onChange, disabled,
+}: {
+  label: string;
+  options: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="latency-options" role="radiogroup" aria-label={label}>
+      {options.map(option => (
+        <button
+          key={option.id}
+          type="button"
+          role="radio"
+          aria-checked={option.id === value}
+          className={option.id === value ? "active" : ""}
+          disabled={disabled}
+          onClick={() => onChange(option.id)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Select({
   label,
   value,

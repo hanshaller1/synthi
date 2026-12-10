@@ -1252,7 +1252,8 @@
 .studio-viewport .modal h2 {
   font-size: 28px;
 }
-.studio-viewport .modal .toggle-row strong {
+.studio-viewport .modal .toggle-row strong,
+.studio-viewport .modal .settings-text.audio-recording-settings > h3 {
   font-size: 14px;
 }
 .studio-viewport .modal .toggle-row small {

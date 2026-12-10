@@ -64,6 +64,7 @@ import {
   Modal,
   Scope,
   Select,
+  SettingsSegments,
   Waveform,
 } from "./components";
 import Instrument from "./Instrument";
@@ -2918,20 +2919,12 @@ export default function App() {
                 {LATENCY_MODES.find((mode) => mode.id === latencyMode)?.hint}
               </small>
             </span>
-            <div className="latency-options" role="radiogroup" aria-label="Audio-Latenz">
-              {LATENCY_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={latencyMode === mode.id}
-                  className={latencyMode === mode.id ? "active" : ""}
-                  onClick={() => void changeLatency(mode.id)}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
+            <SettingsSegments
+              label="Audio-Latenz"
+              options={LATENCY_MODES}
+              value={latencyMode}
+              onChange={mode => void changeLatency(mode)}
+            />
           </div>
           <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
           <AudioRecordingSettings recording={audioRecording} tracks={project.tracks} />
