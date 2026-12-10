@@ -1,6 +1,8 @@
 import { FX_CONTROLS, FX_SLOT_MODES, FX_PARAMETERS } from "./fx-spec";
 import { LFO_FIELDS, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import type { DynamicParam, LfoField } from "./modulation-spec";
+import { STRIP_MODULES, stripControls } from "./strip-spec";
+import type { StripParam } from "./strip-spec";
 import type { FxSlot, Modulation, Numbers, Param, Patch } from "./model";
 import { addPluginParameterSink, isPluginParameterId, pluginParameterMeta, pluginValue, splitPluginParameter } from "./plugin-parameters";
 export type ParameterMeta = {
@@ -19,6 +21,11 @@ for(const [slot,modes] of Object.entries(FX_SLOT_MODES)) {
   dynamic[`fx.${slot}.mode`]={label:`${slot.replace("Mode","")} · Algorithm`,group:"Track FX · Switching",min:0,max:modes.length-1,default:0,scale:"linear",scope:"fx",trigger:true,slot:slot as FxSlot,key:"mode",options:modes.map((label,value)=>({label,value}))};
   for(const mode of modes)for(const control of FX_CONTROLS[mode])dynamic[`fx.${slot}.${mode}.${control.key}`]={label:`${mode} · ${control.label}`,group:`Track FX · ${slot.replace("Mode","")} · ${mode}`,min:control.min,max:control.max,default:control.default,scale:control.log?"log":"linear",scope:"fx",trigger:control.event??false,options:control.options,canonical:control.param,slot:slot as FxSlot,variant:mode,key:control.key};
 }
+for (const module of STRIP_MODULES) for (const [id, control] of stripControls(module))
+  dynamic[id] = {
+    ...control, label: `Mix · ${module.title} ${control.label}`, group: `Mix · ${module.title}`,
+    trigger: control.trigger ?? false, scope: "fx",
+  };
 export const DYNAMIC_META=dynamic as Record<DynamicParam,ParameterMeta>;
 export const DYNAMIC_PARAMS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,[v.min,v.max,v.default] as const])) as Record<DynamicParam,readonly [number,number,number]>;
 export const DYNAMIC_TARGETS=Object.fromEntries(Object.entries(dynamic).map(([id,v])=>[id,{label:v.label,group:v.group,trigger:v.trigger}])) as Record<DynamicParam,{label:string;group:string;trigger:boolean}>;
@@ -45,6 +52,7 @@ export function getParameter(p:Patch,id:string):number {
   if(isPluginParameterId(id))return pluginParameter(p,id);
   const meta=dynamic[id];
   if(!meta)return (p as unknown as Record<string,number>)[id]??0;
+  if (id.startsWith("strip.")) return p.strip?.values[id as StripParam] ?? meta.default;
   if(id.startsWith("lfo.")) {
     const [,index,key]=id.split("."),l=p.lfos[+index-1];
     if(key==="shape")return LFO_SHAPES.indexOf(l.shape);
@@ -70,7 +78,10 @@ export function setParameters(p:Patch,values:Partial<Numbers>):Patch {
     const meta=dynamic[id];if(!meta){Object.assign(result,{[id]:raw});continue;}
     let value=Math.max(meta.min,Math.min(meta.max,raw));
     if(meta.options)value=meta.options.reduce((best,o)=>Math.abs(o.value-value)<Math.abs(best-value)?o.value:best,meta.options[0].value);
-    if(id.startsWith("lfo.")){
+    if (id.startsWith("strip.")) {
+      if (result.strip === p.strip) result.strip = { ...p.strip, values: { ...p.strip.values } };
+      result.strip.values[id as StripParam] = value;
+    } else if(id.startsWith("lfo.")){
       const [,index,key]=id.split("."),l=result.lfos[+index-1];
       if(key==="shape")l.shape=LFO_SHAPES[value];else if(key==="mode")l.mode=LFO_MODES[value];
       else Object.assign(l,{[key]:key==="sync"?value>=.5:value});
@@ -118,7 +129,7 @@ export function normalizeModulationPatch(p:Patch):Patch {
   let result=Object.keys(values).length?setParameters(p,values):p;
   const advanced=result.lfos.some(l=>l.shape==="smooth"||l.depth<0||[l.phase,l.delay,l.fade,l.fadeOut,l.skew,l.slew,l.polarity,l.randomRepeat].some(v=>!!v)||(l.pulseWidth??.5)!==.5)||result.mods.some(r=>!(["lfo1","lfo2","lfo3","velocity","keytrack","modwheel","filterEnv"] as string[]).includes(r.source)||isDynamicParameter(r.target)||r.curve&&r.curve!=="linear"||FX_PARAMETERS.has(r.target as Param));
   if(advanced||result.mods.length>8)result={...result,modVersion:2};
-  if(result.mods.some(r=>r.target.startsWith("fx.")||r.target.startsWith("plugin.")||FX_PARAMETERS.has(r.target as Param)))result={...result,fxVersion:2};
+  if(result.mods.some(r=>r.target.startsWith("fx.")||r.target.startsWith("plugin.")||r.target.startsWith("strip.")||FX_PARAMETERS.has(r.target as Param)))result={...result,fxVersion:2};
   const routes=validModulationRoutes(result.mods);return routes.length===result.mods.length?result:{...result,mods:routes};
 }
 export const lfoId=(index:number,key:LfoField)=>`lfo.${index+1}.${key}` as Param;

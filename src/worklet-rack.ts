@@ -226,6 +226,11 @@ export class WorkletRack {
     }
   }
   setReporting(enabled:boolean){this.reporting=enabled;this.mod?.setReporting(enabled);for(const stage of Object.values(this.stages))stage.setReporting(enabled);}
+  /** A node outside the rack was created or released after the modulator. */
+  setExternalTarget(id: string, param: AudioParam, connected: boolean) {
+    if (connected) this.mod?.connect(id, param);
+    else this.mod?.disconnectDestination(id, param);
+  }
   private destinations(id:string){return [...Object.values(this.stages).flatMap(stage=>stage.parameters(id)),...Object.values(this.plugins).flatMap(slot=>slot.parameters(id)),...this.targets?.(id)??[]];}
   // Routes to a plugin that is not loaded have no range yet (placeholder):
   // they join once it loads, then with the manifest's range.

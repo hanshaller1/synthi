@@ -1,0 +1,335 @@
+import type { Patch } from "./model";
+import { getParameter } from "./parameter-spec";
+import { IdleWatch } from "./fx-share";
+import { STRIP_MODULES } from "./strip-spec";
+import type { StripParam, StripSettings, StripSwitch } from "./strip-spec";
+
+type Context = AudioContext | OfflineAudioContext;
+type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
+
+const FADE = .008;
+const RETIRE = .1;
+const UNIT_INTERVAL = new Float32Array([0, 0, 1]);
+const SHELF_SHAPE = Float32Array.from({ length: 1025 }, (_, i) => {
+  const q = Math.max(.3, 10 * (2 * i / 1024 - 1));
+  return Math.min(.5, .16 * Math.log2(q / .7));
+});
+
+function hold(param: AudioParam, at: number) {
+  if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(at);
+  else {
+    const current = param.value;
+    param.cancelScheduledValues(at);
+    param.setValueAtTime(current, at);
+  }
+}
+
+function automate(param: AudioParam, value: number, at: number, smooth: number) {
+  if (smooth) param.setTargetAtTime(value, at, smooth);
+  else param.setValueAtTime(value, at);
+}
+
+class StripStage {
+  readonly input: GainNode;
+  readonly output: GainNode;
+  readonly targets = new Map<StripParam, AudioParam[]>();
+  readonly watch: IdleWatch;
+  private nodes: AudioNode[] = [];
+  private controls: ConstantSourceNode[] = [];
+  private base = new Map<StripParam, number>();
+
+  constructor(private context: Context, readonly on: StripSwitch, private targetChange: TargetChange, onIdle: () => void) {
+    this.input = this.keep(context.createGain());
+    this.output = this.keep(context.createGain());
+    const wet = on === "strip.eq.on"
+      ? this.eq(this.input)
+      : this.cut(this.input, on === "strip.hp.on" ? "hp" : "lp");
+    this.crossfade(this.input, wet, this.output, on);
+    this.watch = new IdleWatch(context, () => RETIRE, onIdle);
+  }
+
+  private keep<T extends AudioNode>(node: T): T {
+    this.nodes.push(node);
+    return node;
+  }
+
+  private bind(id: StripParam, ...params: AudioParam[]) {
+    const list = this.targets.get(id) ?? [];
+    this.targets.set(id, [...list, ...params]);
+    for (const param of params) this.targetChange(id, param, true);
+  }
+
+  private control(id: StripParam) {
+    const source = this.keep(this.context.createConstantSource());
+    source.offset.value = 0;
+    source.start();
+    this.controls.push(source);
+    this.bind(id, source.offset);
+    return source;
+  }
+
+  private crossfade(a: AudioNode, b: AudioNode, output: AudioNode, id: StripParam) {
+    const control = this.control(id);
+    const mix = this.keep(this.context.createWaveShaper());
+    const inverse = this.keep(this.context.createGain());
+    inverse.gain.value = -1;
+    const aGain = this.keep(this.context.createGain());
+    const bGain = this.keep(this.context.createGain());
+    bGain.gain.value = 0;
+    mix.curve = UNIT_INTERVAL;
+    control.connect(mix).connect(inverse).connect(aGain.gain);
+    mix.connect(bGain.gain);
+    a.connect(aGain).connect(output);
+    b.connect(bGain).connect(output);
+  }
+
+  private biquad(type: BiquadFilterType) {
+    const node = this.keep(this.context.createBiquadFilter());
+    node.type = type;
+    return node;
+  }
+
+  private cut(input: AudioNode, kind: "hp" | "lp"): AudioNode {
+    const type = kind === "hp" ? "highpass" : "lowpass";
+    const first = this.biquad(type), second = this.biquad(type);
+    // Two cascaded Butterworth sections give the steeper Linkwitz-Riley slope.
+    first.Q.value = second.Q.value = -10 * Math.log10(2);
+    input.connect(first).connect(second);
+    this.bind(`strip.${kind}.freq`, first.frequency, second.frequency);
+    const output = this.keep(this.context.createGain());
+    this.crossfade(first, second, output, `strip.${kind}.slope`);
+    return output;
+  }
+
+  private eq(input: AudioNode): AudioNode {
+    const low = this.shelfOrBell(input, "b1", "lowshelf");
+    const middle = this.bell(this.bell(low, "b2"), "b3");
+    return this.shelfOrBell(middle, "b4", "highshelf");
+  }
+
+  private bell(input: AudioNode, band: "b2" | "b3"): BiquadFilterNode {
+    const filter = this.biquad("peaking");
+    this.bind(`strip.eq.${band}.freq`, filter.frequency);
+    this.bind(`strip.eq.${band}.gain`, filter.gain);
+    this.bind(`strip.eq.${band}.q`, filter.Q);
+    input.connect(filter);
+    return filter;
+  }
+
+  private shelfOrBell(input: AudioNode, band: "b1" | "b4", shelfType: "lowshelf" | "highshelf") {
+    const shelf = this.biquad(shelfType), bell = this.biquad("peaking");
+    const shape = this.biquad("peaking");
+    this.bind(`strip.eq.${band}.freq`, shelf.frequency, shape.frequency, bell.frequency);
+
+    // Web Audio shelves ignore Q. A bell centred on the shelf turnover adds
+    // adjustable curvature without changing the level at either end. Its
+    // gain follows both Q and shelf gain, so 0 dB and the default Q stay flat
+    // and at the native shelf shape, respectively.
+    const gain = this.control(`strip.eq.${band}.gain`);
+    gain.connect(shelf.gain);
+    gain.connect(bell.gain);
+    const q = this.control(`strip.eq.${band}.q`);
+    // Q is driven by the summed source on all three branches of this control.
+    for (const node of [shape, bell]) {
+      node.Q.value = 0;
+      q.connect(node.Q);
+    }
+    const scale = this.keep(this.context.createGain());
+    scale.gain.value = .1;
+    const curve = this.keep(this.context.createWaveShaper());
+    curve.curve = SHELF_SHAPE;
+    const colour = this.keep(this.context.createGain());
+    colour.gain.value = 0;
+    q.connect(scale).connect(curve).connect(colour.gain);
+    gain.connect(colour).connect(shape.gain);
+    input.connect(shelf).connect(shape);
+    input.connect(bell);
+    const output = this.keep(this.context.createGain());
+    this.crossfade(shape, bell, output, `strip.eq.${band}.type`);
+    return output;
+  }
+
+  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean, active: boolean) {
+    for (const [id, params] of this.targets) {
+      const value = getParameter(patch, id);
+      const previous = this.base.get(id);
+      if (scheduled && value === previous) continue;
+      this.base.set(id, value);
+      const smooth = immediate || previous === undefined && id !== this.on ? 0 : scheduled ? .003 : FADE;
+      for (const param of params) {
+        if (!scheduled) hold(param, at);
+        automate(param, value, at, smooth);
+      }
+    }
+    if (!scheduled || this.watch.activity.last?.active !== active) {
+      this.watch.activity.record(at, active, !scheduled);
+      this.watch.plan();
+    }
+  }
+
+  hold(at: number) {
+    this.base.clear();
+    for (const params of this.targets.values()) for (const param of params) hold(param, at);
+    this.watch.cancel();
+  }
+
+  dispose() {
+    this.watch.cancel();
+    for (const [id, params] of this.targets) for (const param of params) this.targetChange(id, param, false);
+    for (const source of this.controls) source.stop();
+    for (const node of this.nodes) node.disconnect();
+  }
+}
+
+/** One side of the FX rack. The dry connection needs no extra processing
+ * nodes. A rack move crossfades two independent paths, so the graph cannot
+ * feed the rack's output back into its input while the move is in progress. */
+class StripPath {
+  private stages = new Map<StripSwitch, StripStage>();
+  private branch?: { input: GainNode; dry: GainNode; wet: GainNode };
+  private watch: IdleWatch;
+  private connections: [AudioNode, AudioNode][] = [];
+
+  constructor(private context: Context, private input: AudioNode, private output: AudioNode, private targetChange: TargetChange) {
+    input.connect(output);
+    this.watch = new IdleWatch(context, () => RETIRE, () => this.clear());
+  }
+
+  targets(id: StripParam) {
+    return [...this.stages.values()].flatMap((stage) => stage.targets.get(id) ?? []);
+  }
+
+  private wire() {
+    const branch = this.branch!;
+    for (const [from, to] of this.connections) from.disconnect(to);
+    this.connections = [];
+    let from: AudioNode = branch.input;
+    for (const { on } of STRIP_MODULES) {
+      const stage = this.stages.get(on);
+      if (!stage) continue;
+      this.connections.push([from, stage.input]);
+      from = stage.output;
+    }
+    this.connections.push([from, branch.wet]);
+    for (const [head, tail] of this.connections) head.connect(tail);
+  }
+
+  private remove(on: StripSwitch) {
+    const stage = this.stages.get(on);
+    if (!stage) return;
+    this.stages.delete(on);
+    this.wire();
+    stage.dispose();
+    if (!this.stages.size) this.clear();
+  }
+
+  private open() {
+    const input = this.context.createGain(), dry = this.context.createGain(), wet = this.context.createGain();
+    this.branch = { input, dry, wet };
+    dry.gain.value = 1;
+    wet.gain.value = 0;
+    this.input.disconnect(this.output);
+    this.input.connect(dry).connect(this.output);
+    this.input.connect(input);
+    wet.connect(this.output);
+  }
+
+  private select(at: number, wet: boolean, immediate: boolean, scheduled: boolean) {
+    const branch = this.branch;
+    if (!branch || scheduled && this.watch.activity.last?.active === wet) return;
+    for (const [param, value] of [[branch.dry.gain, Number(!wet)], [branch.wet.gain, Number(wet)]] as const) {
+      if (!scheduled) hold(param, at);
+      automate(param, value, at, immediate ? 0 : FADE);
+    }
+    this.watch.activity.record(at, wet, !scheduled);
+    this.watch.plan();
+  }
+
+  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean) {
+    for (const { on } of STRIP_MODULES) {
+      const keep = getParameter(patch, on) >= .5 || patch.mods.some((route) => route.target === on && route.amount !== 0);
+      if (keep && !this.stages.has(on)) {
+        if (!this.branch) this.open();
+        this.stages.set(on, new StripStage(this.context, on, this.targetChange, () => this.remove(on)));
+        this.wire();
+      }
+      this.stages.get(on)?.update(patch, at, scheduled, immediate, keep);
+    }
+    this.select(at, true, immediate, scheduled);
+  }
+
+  suspend(at: number) {
+    if (!this.branch) return;
+    for (const stage of this.stages.values()) stage.hold(at);
+    this.select(at, false, false, false);
+  }
+
+  private clear() {
+    this.watch.cancel();
+    this.watch.activity.clear();
+    const branch = this.branch;
+    if (!branch) return;
+    this.input.disconnect(branch.input);
+    this.input.disconnect(branch.dry);
+    branch.input.disconnect();
+    branch.dry.disconnect();
+    branch.wet.disconnect();
+    for (const stage of this.stages.values()) stage.dispose();
+    this.stages.clear();
+    this.connections = [];
+    this.branch = undefined;
+    this.input.connect(this.output);
+  }
+
+  dispose() {
+    this.clear();
+    this.input.disconnect(this.output);
+  }
+}
+
+export class ChannelStrip {
+  private paths: Record<StripSettings["position"], StripPath>;
+  private position: StripSettings["position"] = "pre";
+  private suspended = false;
+
+  constructor(context: Context, input: AudioNode, rackInput: AudioNode, rackOutput: AudioNode, output: AudioNode, targetChange: TargetChange) {
+    this.paths = {
+      pre: new StripPath(context, input, rackInput, targetChange),
+      post: new StripPath(context, rackOutput, output, targetChange),
+    };
+  }
+
+  targets(id: string) {
+    return [...this.paths.pre.targets(id as StripParam), ...this.paths.post.targets(id as StripParam)];
+  }
+
+  update(patch: Patch, at: number, immediate: boolean) {
+    this.suspended = false;
+    const position = patch.strip.position;
+    if (position !== this.position) this.paths[this.position].suspend(at);
+    this.position = position;
+    this.paths[position].update(patch, at, false, immediate);
+  }
+
+  schedule(patch: Patch, at: number) {
+    // Look-ahead patches carry the preset they were planned with. Only a
+    // live edit may move the strip, never a step queued before that edit.
+    this.suspended = false;
+    this.paths[this.position].update(patch, at, true, at === 0);
+  }
+
+  resume(patch: Patch, at: number) {
+    if (this.suspended) this.schedule(patch, at);
+  }
+
+  stop(at: number) {
+    this.suspended = true;
+    this.paths.pre.suspend(at);
+    this.paths.post.suspend(at);
+  }
+
+  dispose() {
+    this.paths.pre.dispose();
+    this.paths.post.dispose();
+  }
+}

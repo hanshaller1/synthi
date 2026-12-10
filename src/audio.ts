@@ -6,6 +6,8 @@ import { controlFrame } from "./lfo-phase";
 import { lfoValue } from "./lfo";
 import { effectiveSwing, triggerEventOrder } from "./swing";
 import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
+import { ChannelStrip } from "./strip-audio";
+import { STRIP_MODULES, isStripSwitch } from "./strip-spec";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
@@ -125,6 +127,7 @@ type Voice = {
   release: (time: number) => void;
 };
 type Bus = EffectRack & {
+  strip: ChannelStrip;
   meter?: { splitter: ChannelSplitterNode; channels: [AnalyserNode, AnalyserNode] };
   input: GainNode;
   paraFilter: VoiceFilter;
@@ -161,19 +164,24 @@ const NO_SHARING: Partial<Record<FxSlot, boolean>> = Object.freeze({});
  * the switching of any effect, (matrix v1) the bus panning or a send level
  * into Master FX · Sends (the shared instance's output bypasses the bus). */
 function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
-  const version = track.patch.modVersion, byVersion = sendPolicies.get(track.patterns) ?? new Map();
+  const version = track.patch.modVersion, post = track.patch.strip.position === "post";
+  const cacheKey = version + (post ? 2 : 0), byVersion = sendPolicies.get(track.patterns) ?? new Map();
   sendPolicies.set(track.patterns, byVersion);
-  const cached = byVersion.get(version);
+  const cached = byVersion.get(cacheKey);
   if (cached) return cached;
   const policy: Partial<Record<FxSlot, boolean>> = { delayMode: true, reverbMode: true };
   for (const pattern of track.patterns)
     for (const locks of [...pattern.steps.map((step) => step.locks), ...pattern.notes.map((note) => note.locks)])
-      for (const key of Object.keys(locks ?? {})) {
+      for (const [key, value] of Object.entries(locks ?? {})) {
+        if (post && isStripSwitch(key) && (value ?? 0) >= .5) {
+          byVersion.set(cacheKey, NO_SHARING);
+          return NO_SHARING;
+        }
         if (key === "pan" && version !== 2 || key === "send1" || key === "send2" || /^fx\.[^.]+\.bypass$/.test(key)) { policy.delayMode = policy.reverbMode = false; continue; }
         const slot = key.startsWith("fx.") ? key.split(".")[1] as FxSlot : FX_LOCK_SLOTS.get(key);
         if (slot) policy[slot] = false;
       }
-  byVersion.set(version, policy);
+  byVersion.set(cacheKey, policy);
   return policy;
 }
 /** Parameters a slide moves gradually: continuous numbers, never choices,
@@ -604,10 +612,15 @@ export class SynthEngine {
       pan.connect(send).connect(bus);
       return send;
     }) as [GainNode, GainNode];
-    // FX routes to a send level drive its gain, see WorkletRack.
-    const sendTargets = (id: string) => id === "send1" ? [sends[0].gain] : id === "send2" ? [sends[1].gain] : [];
-    return Object.assign(new EffectRack(c, input, level, { pool: this.sharedFx, level: duck, signalEnd }, sendTargets), {
+    // Track modulation drives both sends and strip controls outside the rack.
+    const rackInput = c.createGain(), rackOutput = c.createGain();
+    const rack = new EffectRack(c, rackInput, rackOutput, { pool: this.sharedFx, level: duck, signalEnd },
+      (id) => id === "send1" ? [sends[0].gain] : id === "send2" ? [sends[1].gain] : strip.targets(id));
+    const strip = new ChannelStrip(c, input, rackInput, rackOutput, level,
+      (id, param, connected) => rack.setExternalTarget(id, param, connected));
+    return Object.assign(rack, {
       sends,
+      strip,
       input,
       duck,
       meter,
@@ -832,6 +845,8 @@ export class SynthEngine {
   private sharingPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
     const project = this.project, p = track.patch;
     if (track.id === this.sampledTrack || p.send1 > 0 || p.send2 > 0) return NO_SHARING;
+    if (p.strip.position === "post" && (STRIP_MODULES.some(({ on }) => getParameter(p, on) >= .5) ||
+      p.mods.some((route) => route.amount !== 0 && isStripSwitch(route.target)))) return NO_SHARING;
     if (project && (project.masterFx.sidechainSource === track.id || relationSources(project.tracks, track.id, "duck").length)) return NO_SHARING;
     return sendPolicy(track);
   }
@@ -894,6 +909,7 @@ export class SynthEngine {
         else gain.setTargetAtTime(p[id], t, 0.02);
       }
     if (tempoChanged) b.effectExpression("tempo",this.tempo,t);
+    b.strip.update(p, t, t === 0);
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
       b.paraFilter.update(p, previous, t);
@@ -958,6 +974,7 @@ export class SynthEngine {
       [b.sends[1].gain, patch.send2],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
+    b.strip.schedule(patch, when);
     b.scheduleEffects(patch, when);
   }
   /** Voices a lock trig changed, per track, with the patch last applied. */
@@ -1557,6 +1574,7 @@ export class SynthEngine {
       this.debugCounters.maxLate = Math.max(this.debugCounters.maxLate, late);
       this.debugListener?.("late", { track, note, late });
     }
+    this.buses[track].strip.resume(this.trackPatches[track] ?? patch, start);
     const attackSeed=triggerLfo?++this.attackSerial[track]:this.attackSerial[track],effectId=++this.voiceSerial;
     // Granular voices always keep a planner: the grain scheduler samples it for
     // every new grain, including routes added while the note is held.
@@ -3078,6 +3096,7 @@ export class SynthEngine {
       bus.paraAmp.gain.cancelScheduledValues(now);
       bus.paraAmp.gain.setTargetAtTime(0, now, 0.005);
       bus.effectPanic(now);
+      bus.strip.stop(now);
       bus.paraFilter.reset();
     });
   }
@@ -3092,6 +3111,7 @@ export class SynthEngine {
     for (const voice of [...this.voices]) this.cleanupVoice(voice);
     this.voices = [];
     for (const b of this.buses) {
+      b.strip.dispose();
       b.disposeEffects();
       b.paraFilter.dispose();
       b.paraAmp.disconnect();

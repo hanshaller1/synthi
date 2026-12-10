@@ -10,6 +10,8 @@ import type { SampleSlot } from "./elektron-config";
 import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
 import FxRack from "./FxRack";
+import ChannelStrip from "./ChannelStrip";
+import { STRIP_MODULES } from "./strip-spec";
 import FilterEditor from "./FilterEditor";
 import { controlEntry } from "./machine-ui";
 import {
@@ -156,6 +158,7 @@ export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
   /** Track effect slots switched on, shown on the Effects tab. */
   const activeEffects = Object.values(p.fxEnabled).filter(Boolean).length;
+  const activeStripModules = STRIP_MODULES.filter(({ on }) => (props.locks[on] ?? getParameter(p, on)) >= .5).length;
   const knob = (
     key: Param,
     label: string,
@@ -224,6 +227,7 @@ export default function Instrument(props: Props) {
             { id: "synth", label: "Synthesis" },
             { id: "modulation", label: "Modulation" },
             { id: "effects", label: "Effects" },
+            { id: "mix", label: "Mix" },
             { id: "relations", label: "Relations" },
           ].map((t) => (
             <button
@@ -239,6 +243,9 @@ export default function Instrument(props: Props) {
               )}
               {t.id === "effects" && activeEffects > 0 && (
                 <small>{activeEffects}<span className="sr-only"> aktive Effekte</span></small>
+              )}
+              {t.id === "mix" && activeStripModules > 0 && (
+                <small>{activeStripModules}<span className="sr-only"> aktive Mix-Module</span></small>
               )}
               {t.id === "relations" && props.relationCount > 0 && (
                 <small>{props.relationCount}<span className="sr-only"> Track Relations</span></small>
@@ -386,6 +393,8 @@ export default function Instrument(props: Props) {
         </>
       )}
       {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} random={random} />}
+      {tab === "mix" && <ChannelStrip patch={p} locks={props.locks} onPatch={onPatch} onParam={onParam}
+        onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
       {tab === "relations" && props.relations}
       {tab === "effects" && (
         <FxRack

@@ -765,6 +765,9 @@ export class EffectRack {
   private keys=new KeyTimeline();
   /** Root and scale of the playing pattern, for effect plugins. */
   effectScale(key:ScaleKey,at:number){this.keys.set(key,at,this.context.currentTime);this.worklet?.setKey(key,at);}
+  setExternalTarget(id: string, param: AudioParam, connected: boolean) {
+    this.worklet?.setExternalTarget(id, param, connected);
+  }
   /** The effect plugin of a Track FX slot, for its window. */
   pluginTarget(slot:FxSlot){return this.worklet?.pluginTarget(slot);}
   private legacy:LegacyEffectRack;private worklet?:WorkletRack;private advanced=false;private ready=false;

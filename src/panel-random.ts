@@ -19,7 +19,7 @@ const CATEGORIES: Record<Exclude<RandomPanel, "source" | "character">, string> =
   filter: "Filter", amp: "Amplifier", lfo1: "LFO 1", lfo2: "LFO 2", lfo3: "LFO 3",
   env1: "Mod envelope 1", env2: "Mod envelope 2",
 };
-const NOT_SOURCE = new Set([...Object.values(CATEGORIES), "Macros / Random"]);
+const NOT_SOURCE = new Set([...Object.values(CATEGORIES), "Macros / Random", "Mix"]);
 /** The voice block's category: it sits in the source column. */
 const VOICE = "Global";
 

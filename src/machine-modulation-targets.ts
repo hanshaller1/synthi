@@ -1,4 +1,5 @@
 import { getParameter } from "./parameter-spec";
+import { STRIP_MODULES, stripControls } from "./strip-spec";
 import { loadedPlugin } from "./plugin-host";
 import { pluginParameterId } from "./plugin-parameters";
 import { FX_CONTROLS, fxValues } from "./fx-spec";
@@ -269,6 +270,8 @@ export function modulationTargetCategories(patch: Patch, forLocks = false) {
     // Older routes can use a parameter shared across several variants of the slot.
     for (const { param } of FX_CONTROLS[mode]) if (param) fxAliases.set(param, fx);
   }
+  categories.push(category("Mix", STRIP_MODULES.map((module) => section(module.title,
+    stripControls(module).map(([id, control]): Entry => [id, control.label])))));
   const byTarget = new Map(fxAliases);
   for (const c of categories) for (const { targets } of c.sections) for (const { id } of targets) byTarget.set(id, c);
   return { categories, byTarget, fxAliases };

@@ -4,6 +4,8 @@ import { MODULATION_PARAMS, MODULATION_LABELS, MOD_SOURCES, LFO_MODES, LFO_SHAPE
 import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
 import type { DynamicParam } from "./modulation-spec";
 import { DYNAMIC_META, DYNAMIC_PARAMS, DYNAMIC_TARGETS, normalizeModulationPatch } from "./parameter-spec";
+import { makeStrip, sanitizeStrip } from "./strip-spec";
+import type { StripSettings } from "./strip-spec";
 import { ENGINE_PARAMS, ENGINE_KEYS, ENGINE_TARGETS, ENGINE_DISCRETE, sampleSliceSelection, normalizeSampleLocks } from "./engine-config";
 import { KICK_PARAMS, KICK_TARGETS } from "./kick-config";
 import { SNARE_PARAMS, SNARE_TARGETS } from "./snare-config";
@@ -478,6 +480,7 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     fxOrder: FxSlot[];
     fxEnabled: Record<FxSlot, boolean>;
     fxSettings: FxSettings;
+    strip: StripSettings;
     sampleId: string;
     grainSampleId: string;
     fmAlgorithm: FmAlgorithm;
@@ -1562,6 +1565,7 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     techSampleName: "",
     techSampleSeconds: 0,
     voiceBank: null,
+    strip: makeStrip(),
     ...overrides,
   };
   if (overrides.fmVersion !== 2 && !FM_KEYS.some((key) => key in overrides) && LEGACY_FM_KEYS.some((key) => key in overrides)) migrateFmPatch(patch);
@@ -2076,6 +2080,7 @@ export function sanitizePatch(value: unknown): Patch {
     if (value.fmIndex32 === undefined) p.fmIndex32 = 0;
     if (value.fmIndex31 === undefined) p.fmIndex31 = 0;
   }
+  p.strip = sanitizeStrip(value.strip);
   sanitizePlugins(value, p);
   if (value.fmVersion !== 2 && !FM_KEYS.some((key) => key in value)) migrateFmPatch(p);
   for (const key of Object.keys(FM_PARAMS) as (keyof typeof FM_PARAMS)[]) if (/(?:Wave|Mode)$/.test(key)) p[key] = Math.round(p[key]);

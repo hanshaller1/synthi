@@ -1417,3 +1417,50 @@
   display: block;
   font-variant-numeric: tabular-nums;
 }
+
+.mix-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.mix-routing.toggle-row {
+  justify-content: flex-start;
+  padding: 6px 12px;
+  border-top: 0;
+  flex-wrap: wrap;
+}
+.mix-modules {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+}
+.studio-viewport .mix-modules.serial-fx .effect-module {
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+.mix-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+.mix-eq-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+}
+.mix-eq-bands .fx-options {
+  margin-top: 8px;
+}
+.studio-viewport .instrument .mix-filters .knob-grid > .knob-control {
+  grid-column: 1 / -1;
+}
+.studio-viewport .instrument .mix-eq-bands .knob-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.studio-viewport .instrument .mix-eq-bands .knob-grid > .knob-control:nth-child(n) {
+  grid-column: auto;
+}
+@media (max-width: 1000px) {
+  .mix-modules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

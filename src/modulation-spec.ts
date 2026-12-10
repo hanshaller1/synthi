@@ -54,7 +54,7 @@ export type LfoParam = `lfo.${1|2|3}.${LfoField}`;
 export type DynamicFxParam = `fx.${string}`;
 /** Parameters of effect plugins, see plugin-parameters.ts. */
 export type DynamicPluginParam = `plugin.${string}`;
-export type DynamicParam = LfoParam | DynamicFxParam | DynamicPluginParam;
+export type DynamicParam = LfoParam | DynamicFxParam | DynamicPluginParam | import("./strip-spec").StripParam;
 
 const words=(text:string)=>{const spaced=text.replace(/([a-z])([A-Z])/g,"$1 $2").toLowerCase();return spaced.charAt(0).toUpperCase()+spaced.slice(1);};
 /** "Macro 1", "Mod envelope 1 · Attack curve", "Random rate". */
