@@ -65,6 +65,23 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Hinweise in der Bedienung:** Es ist eine Echtzeitaufnahme; Aussetzer durch Überlast landen mit in der Datei (anders als beim WAV-Export). Eine unterbrochene Aufnahme (Tab geschlossen, Fehler) soll eine gültige WAV-Datei bis zum letzten geschriebenen Block hinterlassen.
 - [ ] **EXP-01 – WAV-Export gründlich von Hand prüfen:** Kein automatischer Test (Projektvorgabe), sondern eine Prüfung im Browser mit Protokoll der Ergebnisse. Mindestens: alle Effekt-Plugins (Locate Echo, Verb Night, DA SKY, da_resonator) in Track FX, in Send 1 / 2 und im Resonator-Slot; P-Locks und Track-Matrix-Modulation auf Plugin-Reglern; Tempo-Sync; Ausklang am Ende; Pattern-Ketten und Taktlängen; Vergleich mit dem, was live zu hören ist; Projekte ohne Plugins klingen wie bisher. Gefundene Abweichungen als eigene Backlog-Punkte festhalten.
 
+## Mix (offen)
+
+Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen. Ziel: präzise Mischwerkzeuge pro Spur. Für die Summe übernimmt das der da_resonator-Slot im Master (10-Band-EQ mit Güte je Band, DYN EQ, Analyse); pro Spur fehlen sie bisher.
+
+- [ ] **MIX-01 – Channel Strip pro Spur:** Fest eingebauter Kanalzug je Track in einem eigenen Register „Mix“ zwischen „Effects“ und „Relations“. Das Effects-Register ist mit vier Spalten voll, und als Plugin würde der Strip einen der vier Effekt-Slots belegen; deshalb eingebaut und unabhängig von den Track FX.
+  - **Filter:** Hoch- und Tiefpass mit 12 oder 24 dB/Oktave.
+  - **Parametrischer EQ:** vier Bänder (unten Shelf oder Glocke, zwei Glocken, oben Shelf oder Glocke), je Frequenz, Gain und Güte; ziehbare Kurve über dem Spektrum der Spur.
+  - **Kompressor:** Threshold, Ratio, Attack, Release, Knee, Makeup, Mix (Parallelkompression), Hochpass im Detektor, Gain-Reduction-Anzeige. Er hört nur auf die eigene Spur, **kein Sidechain**: Ducking durch andere Spuren bleibt bei Relations, das Pumpen des ganzen Mixes beim Master-Kompressor.
+  - **Transient-Shaper:** Attack und Sustain.
+  - **Gate / Expander:** Threshold, Range, Attack, Hold, Release.
+  - **Reihenfolge und Position:** EQ vor oder nach dem Kompressor umschaltbar; der Strip wirkt wahlweise vor oder nach den Track FX (Standard: vor).
+  - **Optional:** De-Esser als dynamischer Modus des oberen EQ-Bands, für Gesang mit DA_VOICE.
+  - **Bedienung:** Jeder Teil einzeln abschaltbar; die Zahl am Register zeigt wie bei „Effects“ die eingeschalteten Teile.
+  - **Technik:** ohne Lookahead, also ohne Latenz. Alle Regler bekommen eine `parameterId` aus `PARAMETER_REGISTRY` (P-Locks, Track-Matrix, MIDI Learn). Läuft auch im WAV-Export. Neue und bestehende Projekte starten mit ausgeschaltetem Strip und klingen unverändert.
+  - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
+  - Ob die Register-Leiste bei schmalen Fenstern Platz für ein fünftes Register hat, ist noch zu prüfen.
+
 ## Weiter geltende Projektvorgaben
 
 - Keine Tests anlegen, schreiben oder ausführen; keine Test-Abhängigkeiten hinzufügen.
