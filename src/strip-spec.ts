@@ -33,6 +33,25 @@ export const STRIP_COMPRESSOR = { title: "Compressor", on: "strip.comp.on", cont
   "strip.comp.detectorHp": frequency("Detector HP", 20, 500, 20),
 }} as const;
 
+export const STRIP_GATE = { title: "Gate", on: "strip.gate.on", controls: {
+  "strip.gate.on": choice("On", onOff, true),
+  "strip.gate.threshold": knob("Threshold", -80, 0, -50, "dB"),
+  "strip.gate.range": knob("Range", 0, 80, 80, "dB"),
+  "strip.gate.attack": knob("Attack", .0001, .05, .001, "ms", "log"),
+  "strip.gate.hold": knob("Hold", 0, .5, .02, "ms"),
+  "strip.gate.release": knob("Release", .01, 2, .15, "ms", "log"),
+}} as const;
+
+export const STRIP_TRANSIENT = { title: "Transient-Shaper", on: "strip.trans.on", controls: {
+  "strip.trans.on": choice("On", onOff, true),
+  "strip.trans.attack": knob("Attack", -1, 1, 0, "%"),
+  "strip.trans.sustain": knob("Sustain", -1, 1, 0, "%"),
+}} as const;
+
+export const STRIP_DYNAMICS = [STRIP_GATE, STRIP_TRANSIENT, STRIP_COMPRESSOR] as const;
+export type StripDynamicsSwitch = (typeof STRIP_DYNAMICS)[number]["on"];
+export const isStripDynamicsSwitch = (id: string): id is StripDynamicsSwitch => STRIP_DYNAMICS.some(({ on }) => on === id);
+
 export const STRIP_MODULES = [
   { title: "High-pass", on: "strip.hp.on", controls: {
     "strip.hp.on": choice("On", onOff, true),
@@ -61,7 +80,7 @@ export const STRIP_MODULES = [
     "strip.eq.b4.gain": gain("Band 4 gain"),
     "strip.eq.b4.q": quality("Band 4 Q", .7),
   }},
-  STRIP_COMPRESSOR,
+  ...STRIP_DYNAMICS,
 ] as const;
 
 type StripModule = (typeof STRIP_MODULES)[number];

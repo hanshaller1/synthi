@@ -7,7 +7,7 @@ import { lfoValue } from "./lfo";
 import { effectiveSwing, triggerEventOrder } from "./swing";
 import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import { ChannelStrip } from "./strip-audio";
-import { STRIP_COMPRESSOR, STRIP_MODULES, isStripSwitch } from "./strip-spec";
+import { STRIP_DYNAMICS, STRIP_MODULES, isStripDynamicsSwitch, isStripSwitch } from "./strip-spec";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
@@ -1299,11 +1299,12 @@ export class SynthEngine {
       throw new Error("Diese Synthese benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
     if (!this.combAvailable && project.tracks.some((t) => requiresModulationWorklet(t.patch)))
       throw new Error("Laufende Spektral- und Drive-Modulation benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
-    if (!this.combAvailable && project.tracks.some(({ patch, patterns }) => {
-      const id = STRIP_COMPRESSOR.on;
-      return getParameter(patch, id) >= .5 || patch.mods.some((route) => route.target === id && route.amount !== 0) ||
-        patterns.some((pattern) => [...pattern.steps, ...pattern.notes].some(({ locks }) => (locks?.[id] ?? 0) >= .5));
-    })) throw new Error("Der Mix-Kompressor benötigt AudioWorklet über HTTPS oder localhost.", { cause: workletError });
+    if (!this.combAvailable && project.tracks.some(({ patch, patterns }) =>
+      STRIP_DYNAMICS.some(({ on }) => getParameter(patch, on) >= .5) ||
+      patch.mods.some(({ target, amount }) => isStripDynamicsSwitch(target) && amount !== 0) ||
+      patterns.some((pattern) => [...pattern.steps, ...pattern.notes].some(({ locks }) =>
+        STRIP_DYNAMICS.some(({ on }) => (locks?.[on] ?? 0) >= .5))),
+    )) throw new Error("Die Dynamik-Module im Mix-Register benötigen AudioWorklet über HTTPS oder localhost.", { cause: workletError });
     if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){
       this.limiter.upgrade();

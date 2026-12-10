@@ -1477,6 +1477,43 @@
 .studio-viewport .instrument .mix-eq-bands .knob-grid > .knob-control:nth-child(n) {
   grid-column: auto;
 }
+.mix-dynamics {
+  --studio-knob-size: clamp(43px, 5.8vh, 55px);
+  min-width: 0;
+}
+.mix-dynamics-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(156px, 1fr);
+  border-top: 1px solid var(--panel-line);
+}
+.mix-dynamics-lower .module-title h3 {
+  white-space: nowrap;
+}
+.mix-dynamics-lower .module-title h3 > svg {
+  display: none;
+}
+.studio-viewport .instrument .mix-dynamics .knob-grid {
+  grid-template-columns: repeat(var(--mix-dynamics-knobs), minmax(0, 1fr));
+  row-gap: 6px;
+}
+.mix-compressor-controls {
+  --mix-dynamics-knobs: 8;
+}
+.mix-gate-controls {
+  --mix-dynamics-knobs: 5;
+}
+.mix-transient-controls {
+  --mix-dynamics-knobs: 2;
+}
+.studio-viewport .instrument .mix-dynamics .knob-grid.fx-controls > .knob-control[data-parameter-id]:nth-child(n) {
+  grid-column: auto;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.studio-viewport .mix-dynamics .knob-control > .knob-label,
+.studio-viewport .mix-dynamics .knob-value {
+  min-height: 16px;
+}
 .mix-compressor-displays {
   display: grid;
   gap: 8px;

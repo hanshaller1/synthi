@@ -8,7 +8,7 @@ import { compressorGainDb, gainDbToLinear } from "./strip-worklet";
 import type { MidiTarget, Param, Patch } from "./model";
 import { useParameterMenu } from "./parameter-menu";
 import { PARAMETER_REGISTRY, getParameter } from "./parameters";
-import { STRIP_COMPRESSOR, STRIP_MODULES, stripControls } from "./strip-spec";
+import { STRIP_COMPRESSOR, STRIP_GATE, STRIP_MODULES, STRIP_TRANSIENT, stripControls } from "./strip-spec";
 import type { StripParam, StripSwitch } from "./strip-spec";
 
 type Props = {
@@ -26,6 +26,7 @@ const ORDERS = [{ id: "eqFirst", label: "EQ → Comp" }, { id: "compFirst", labe
 const BANDS = ["Low", "Low Mid", "High Mid", "High"];
 const formatDb = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)} dB`;
 const formatQ = (value: number) => value.toFixed(2);
+const signedPercent = (value: number) => `${value > 0 ? "+" : ""}${percent(value)}`;
 const shortLabel = (label: string) => label.replace(/^Band \d+ /, "").replace(/^./, (letter) => letter.toUpperCase());
 
 function StripModule({ name, id, on, locked, disabled, onLearn, onToggle, children }: {
@@ -137,11 +138,14 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
 
   const [hp, lp, eq] = STRIP_MODULES;
   const control = ([id, meta]: ReturnType<typeof stripControls>[number]) => {
-    const label = meta.unit === "Hz" && meta.label !== "Detector HP" ? "Freq" : shortLabel(meta.label);
+    const label = meta.label === "Threshold" ? "Thresh"
+      : meta.label === "Detector HP" ? "Det. HP"
+      : meta.unit === "Hz" ? "Freq" : shortLabel(meta.label);
     const format = meta.unit === "Hz" ? formatHz
+      : id === "strip.gate.range" ? (v: number) => `${v.toFixed(1)} dB`
       : meta.unit === "dB" ? formatDb
-      : meta.unit === "ms" ? (v: number) => v < .01 ? `${(v * 1000).toFixed(1)} ms` : formatTime(v)
-      : meta.unit === "%" ? percent
+      : meta.unit === "ms" ? (v: number) => v > 0 && v < .01 ? `${(v * 1000).toFixed(1)} ms` : formatTime(v)
+      : meta.unit === "%" ? (meta.min < 0 ? signedPercent : percent)
       : id === "strip.comp.ratio" ? (v: number) => `${v.toFixed(1)}:1`
       : formatQ;
     const units = meta.unit ? { unit: meta.unit, factor: meta.unit === "ms" ? 1000 : meta.unit === "%" ? 100 : 1 } : undefined;
@@ -161,6 +165,10 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
         onChange={(v) => onParam(id, v)} />
     );
   };
+
+  const knobs = (spec: (typeof STRIP_MODULES)[number]) =>
+    stripControls(spec).filter(([, meta]) => !meta.options).map(control);
+  const dynamicsDisabled = strip && !strip.dynamicsReady;
 
   return (
     <div className="mix-panel">
@@ -199,14 +207,18 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
         </div>
         <div className="mix-dynamics">
           {module(STRIP_COMPRESSOR, <>
-            {strip && !strip.dynamicsReady && <small className="module-note">Benötigt AudioWorklet über HTTPS oder localhost.</small>}
+            {dynamicsDisabled && <small className="module-note">Dynamik benötigt AudioWorklet über HTTPS oder localhost.</small>}
             <div className="mix-compressor-displays">
               <CompressorCurve threshold={value("strip.comp.threshold")} ratio={value("strip.comp.ratio")}
                 knee={value("strip.comp.knee")} makeup={value("strip.comp.makeup")} mix={value("strip.comp.mix")} />
               <ReductionMeter source={strip} />
             </div>
-            <div className="knob-grid fx-controls">{stripControls(STRIP_COMPRESSOR).filter(([, meta]) => !meta.options).map(control)}</div>
-          </>, strip && !strip.dynamicsReady)}
+            <div className="knob-grid fx-controls mix-compressor-controls">{knobs(STRIP_COMPRESSOR)}</div>
+          </>, dynamicsDisabled)}
+          <div className="mix-dynamics-lower">
+            {module(STRIP_GATE, <div className="knob-grid fx-controls mix-gate-controls">{knobs(STRIP_GATE)}</div>, dynamicsDisabled)}
+            {module(STRIP_TRANSIENT, <div className="knob-grid fx-controls mix-transient-controls">{knobs(STRIP_TRANSIENT)}</div>, dynamicsDisabled)}
+          </div>
         </div>
       </div>
     </div>

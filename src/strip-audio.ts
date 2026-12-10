@@ -1,15 +1,20 @@
 import type { Patch } from "./model";
 import { getParameter } from "./parameter-spec";
 import { IdleWatch } from "./fx-share";
-import { STRIP_MODULES } from "./strip-spec";
-import type { StripParam, StripSettings, StripSwitch } from "./strip-spec";
-import { STRIP_DYNAMICS_PROCESSOR, stripCompressorParameters } from "./strip-worklet";
+import { STRIP_MODULES, isStripDynamicsSwitch } from "./strip-spec";
+import type { StripDynamicsSwitch, StripParam, StripSettings, StripSwitch } from "./strip-spec";
+import { STRIP_DYNAMICS_PROCESSOR, stripDynamicsParameters } from "./strip-worklet";
 
 type Context = AudioContext | OfflineAudioContext;
 type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
 
 const FADE = .008;
 const RETIRE = .1;
+const STRIP_INPUT_STAGES = ["strip.hp.on", "strip.lp.on", "strip.gate.on", "strip.trans.on"] as const;
+const STRIP_ORDER = {
+  eqFirst: [...STRIP_INPUT_STAGES, "strip.eq.on", "strip.comp.on"],
+  compFirst: [...STRIP_INPUT_STAGES, "strip.comp.on", "strip.eq.on"],
+} as const satisfies Record<StripSettings["order"], readonly StripSwitch[]>;
 const UNIT_INTERVAL = new Float32Array([0, 0, 1]);
 const SHELF_SHAPE = Float32Array.from({ length: 1025 }, (_, i) => {
   const q = Math.max(.3, 10 * (2 * i / 1024 - 1));
@@ -45,8 +50,8 @@ class StripStage {
   constructor(private context: Context, readonly on: StripSwitch, private targetChange: TargetChange, onIdle: () => void) {
     this.input = this.keep(context.createGain());
     this.output = this.keep(context.createGain());
-    if (on === "strip.comp.on") {
-      this.input.connect(this.compressor()).connect(this.output);
+    if (isStripDynamicsSwitch(on)) {
+      this.input.connect(this.worklet(on)).connect(this.output);
     } else {
       const wet = on === "strip.eq.on" ? this.eq(this.input) : this.cut(this.input, on === "strip.hp.on" ? "hp" : "lp");
       this.crossfade(this.input, wet, this.output, on);
@@ -89,20 +94,21 @@ class StripStage {
     b.connect(bGain).connect(output);
   }
 
-  private compressor() {
+  private worklet(stage: StripDynamicsSwitch) {
     const node = this.keep(new AudioWorkletNode(this.context, STRIP_DYNAMICS_PROCESSOR, {
       numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2, channelCountMode: "clamped-max",
+      processorOptions: { stage },
     }));
     this.dynamics = node;
-    for (const [id, name] of stripCompressorParameters) this.bind(id, node.parameters.get(name)!);
-    node.port.onmessage = ({ data }: MessageEvent<number>) => {
+    for (const id of stripDynamicsParameters(stage)) this.bind(id, node.parameters.get(id)!);
+    if (stage === "strip.comp.on") node.port.onmessage = ({ data }: MessageEvent<number>) => {
       if (this.reporting) this.reduction = data;
     };
     return node;
   }
 
   setReporting(enabled: boolean) {
-    if (!this.dynamics || this.reporting === enabled) return;
+    if (this.on !== "strip.comp.on" || !this.dynamics || this.reporting === enabled) return;
     this.reporting = enabled;
     this.reduction = 0;
     this.dynamics.port.postMessage(enabled ? "report" : "quiet");
@@ -222,6 +228,9 @@ class StripPath {
   private order: StripSettings["order"] = "eqFirst";
   private pendingOrder?: StripSettings["order"];
   private reporting = false;
+  private onContextSuspend = () => {
+    if (this.context.state !== "running") this.clear();
+  };
   dynamicsReady = false;
   private connections: [AudioNode, AudioNode][] = [];
 
@@ -283,10 +292,7 @@ class StripPath {
     for (const [from, to] of this.connections) from.disconnect(to);
     this.connections = [];
     let from: AudioNode = branch.input;
-    const modules: readonly StripSwitch[] = this.order === "eqFirst"
-      ? ["strip.hp.on", "strip.lp.on", "strip.eq.on", "strip.comp.on"]
-      : ["strip.hp.on", "strip.lp.on", "strip.comp.on", "strip.eq.on"];
-    for (const on of modules) {
+    for (const on of STRIP_ORDER[this.order]) {
       const stage = this.stages.get(on);
       if (!stage) continue;
       this.connections.push([from, stage.input]);
@@ -333,8 +339,9 @@ class StripPath {
   }
 
   update(patch: Patch, at: number, scheduled: boolean, immediate: boolean) {
+    this.context.removeEventListener("statechange", this.onContextSuspend);
     for (const { on } of STRIP_MODULES) {
-      if (on === "strip.comp.on" && !this.dynamicsReady) continue;
+      if (isStripDynamicsSwitch(on) && !this.dynamicsReady) continue;
       const keep = getParameter(patch, on) >= .5 || patch.mods.some((route) => route.target === on && route.amount !== 0);
       if (keep && !this.stages.has(on)) {
         if (!this.branch) this.open();
@@ -354,12 +361,18 @@ class StripPath {
 
   suspend(at: number) {
     if (!this.branch) return;
+    if (this.context instanceof AudioContext) {
+      // The audio clock used by the fade cannot advance while suspended.
+      if (this.context.state !== "running") { this.clear(); return; }
+      this.context.addEventListener("statechange", this.onContextSuspend);
+    }
     this.cancelOrderSwitch();
     for (const stage of this.stages.values()) stage.hold(at);
     this.select(at, false, false, false);
   }
 
   private clear() {
+    this.context.removeEventListener("statechange", this.onContextSuspend);
     this.cancelOrderSwitch();
     this.watch.cancel();
     this.watch.activity.clear();
