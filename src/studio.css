@@ -1256,6 +1256,9 @@
 .studio-viewport .modal .settings-text.audio-recording-settings > h3 {
   font-size: 14px;
 }
+.studio-viewport .modal .audio-recording-settings > .toggle-row:has(.latency-options, .select-wrap) > span > strong {
+  font-size: 13px;
+}
 .studio-viewport .modal .toggle-row small {
   font-size: 12px;
 }
