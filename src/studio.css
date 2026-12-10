@@ -1402,3 +1402,14 @@
 .studio-viewport .audio-button i {
   flex-shrink: 0;
 }
+
+.studio-viewport .audio-rec-button {
+  margin-left: 0;
+  inline-size: 130px;
+}
+.audio-rec-button i { background: #e09585; }
+.audio-rec-button.recording i { box-shadow: 0 0 6px #e0958560; }
+.audio-rec-detail {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}

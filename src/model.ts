@@ -1,4 +1,5 @@
 import { SAMPLER_SAMPLES } from "./catalog";
+import { pcmWavHeader, WAV_HEADER_BYTES } from "./wav-header";
 import { MODULATION_PARAMS, MODULATION_LABELS, MOD_SOURCES, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
 import type { DynamicParam } from "./modulation-spec";
@@ -2414,27 +2415,13 @@ export function sanitizeProject(value: unknown): Project {
 export function encodeWav(buffer: AudioBuffer): Blob {
   const channels = buffer.numberOfChannels,
     length = buffer.length * channels * 2,
-    array = new ArrayBuffer(44 + length),
+    array = new ArrayBuffer(WAV_HEADER_BYTES + length),
     view = new DataView(array);
-  const text = (offset: number, s: string) =>
-    [...s].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
-  text(0, "RIFF");
-  view.setUint32(4, 36 + length, true);
-  text(8, "WAVE");
-  text(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, channels, true);
-  view.setUint32(24, buffer.sampleRate, true);
-  view.setUint32(28, buffer.sampleRate * channels * 2, true);
-  view.setUint16(32, channels * 2, true);
-  view.setUint16(34, 16, true);
-  text(36, "data");
-  view.setUint32(40, length, true);
+  pcmWavHeader(view, buffer.sampleRate, channels, 16, length);
   const data = Array.from({ length: channels }, (_, c) =>
     buffer.getChannelData(c),
   );
-  let offset = 44;
+  let offset = WAV_HEADER_BYTES;
   for (let i = 0; i < buffer.length; i++)
     for (let c = 0; c < channels; c++) {
       const v = clamp(data[c][i], -1, 1);

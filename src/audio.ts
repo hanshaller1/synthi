@@ -3184,6 +3184,8 @@ export class Transport {
   onStep: (event: StepEvent) => void = () => {};
   /** A pattern switch, when it becomes audible; at start, the first pattern. */
   onPattern: (event: PatternEvent) => void = () => {};
+  onPlaybackStart?: (time: number) => void;
+  onPlaybackStop?: (time: number) => void;
   onClock: (status: number, time: number) => void = () => {};
   /** Song Position Pointer for MIDI clock out, in 16th notes. */
   onSongPosition: (sixteenths: number, time: number) => void = () => {};
@@ -3229,7 +3231,10 @@ export class Transport {
     this.external = external;
     // An external clock starts at its first pulse (see clock()), not 70 ms
     // after MIDI Start: the LFOs and the earliest note time follow it there.
-    if (!external) this.engine.resetLfoClocks(this.epoch);
+    if (!external) {
+      this.onPlaybackStart?.(this.epoch);
+      this.engine.resetLfoClocks(this.epoch);
+    }
     this.clockPulses = 0;
     this.announce({ pattern, chainPosition: chain ? position : -1, time: this.next });
     if (!external && point) { this.onSongPosition(this.tick / 2, this.next); this.onClock(0xfb, this.next); }
@@ -3370,6 +3375,7 @@ export class Transport {
       if (first) {
         // The first pulse is the downbeat: notes pulled ahead of it start with it.
         this.epoch = at;
+        this.onPlaybackStart?.(at);
         this.engine.resetLfoClocks(at);
       }
       for (let planned = Math.max(tick, this.plannedTick); planned <= last; planned++)
@@ -3492,6 +3498,7 @@ export class Transport {
     this.resumePoint = null;
   }
   private halt() {
+    if (this.running) this.onPlaybackStop?.(this.engine.context.currentTime);
     if (this.timer !== undefined) window.clearInterval(this.timer);
     this.timer = undefined;
     this.external = false;

@@ -115,6 +115,9 @@ import {
 import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
+import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
+import { AudioRecording } from "./audio-recording";
+import { AUDIO_RECORDING_HELP } from "./help-content";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
 import { migrateSendId } from "./model";
@@ -350,6 +353,8 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 4200);
   }, []);
+  const [audioRecording] = useState(() => new AudioRecording(notify));
+  useEffect(() => audioRecording.load(), [audioRecording]);
   const checkpoint = useCallback(() => {
     redoRef.current = [];
     setRedoAvailable(false);
@@ -548,6 +553,7 @@ export default function App() {
   }, [releaseLiveNotes]);
   /** Releases the audio context and everything that runs on it. */
   const closeAudio = useCallback(() => {
+    audioRecording.interruptAudio();
     const context = engineRef.current?.context;
     transportRef.current?.stop();
     previewRef.current?.stop(false);
@@ -562,7 +568,7 @@ export default function App() {
     transportRef.current = null;
     previewRef.current = null;
     setAudioReady(false);
-  }, [releaseLiveNotes]);
+  }, [audioRecording, releaseLiveNotes]);
   const ensureAudio = useCallback(() => {
     if (audioInit.current) return audioInit.current;
     if (!engineRef.current || engineRef.current.context.state !== "running")
@@ -586,6 +592,8 @@ export default function App() {
         preview.onPosition = (track, step) => playheads.set(track, step);
         engine.update(projectRef.current);
         transport.onStep = (e) => playheads.set(e.track, e.step);
+        transport.onPlaybackStart = audioRecording.transportStart;
+        transport.onPlaybackStop = audioRecording.transportStop;
         // The editor follows the pattern that is heard. A switch is no edit:
         // it neither adds an undo step nor drops the redo history.
         transport.onPattern = (e) => {
@@ -667,7 +675,7 @@ export default function App() {
       });
     audioInit.current = pending;
     return pending;
-  }, [closeAudio, notify]);
+  }, [audioRecording, closeAudio, notify]);
   /** The buffer size is fixed when an AudioContext is created. A new setting
    * therefore restarts the audio engine; this click is the user gesture. */
   const changeLatency = useCallback(async (mode: LatencyMode) => {
@@ -681,9 +689,10 @@ export default function App() {
     const running = engine.context.state === "running";
     setPlaying(false);
     playheads.clear();
+    await audioRecording.stopAudio();
     closeAudio();
     if (running) await ensureAudio().catch(() => {});
-  }, [closeAudio, ensureAudio]);
+  }, [audioRecording, closeAudio, ensureAudio]);
   /** The output device can change while the context runs. */
   const changeOutput = useCallback(async (id: string) => {
     const previous = outputRef.current;
@@ -702,15 +711,16 @@ export default function App() {
     const request = ++playRequest.current;
     try {
       await ensureAudio();
-      if (request !== playRequest.current) return;
-      transportRef.current!.fill = fill;
-      transportRef.current!.start(externalRef.current, true);
+      await audioRecording.waitForArm();
+      if (request !== playRequest.current || !transportRef.current) return;
+      transportRef.current.fill = fill;
+      transportRef.current.start(externalRef.current, true);
       setPlaying(true);
       if (externalRef.current) notify("Bereit für eingehende MIDI Clock.");
     } catch {
       /* Audio error is displayed at its source. */
     }
-  }, [ensureAudio, fill, notify, stop]);
+  }, [audioRecording, ensureAudio, fill, notify, stop]);
   const playTrack = async (which: number) => {
     const resume = previewRef.current?.state === "paused" && previewRef.current.track === which;
     if (!resume) stop();
@@ -1282,6 +1292,7 @@ export default function App() {
   }, [noteOff, stop]);
   useEffect(
     () => () => {
+      audioRecording.interruptAudio();
       transportRef.current?.stop();
       previewRef.current?.stop(false);
       const ctx = engineRef.current?.context;
@@ -1289,7 +1300,7 @@ export default function App() {
       if (ctx instanceof AudioContext) void ctx.close();
       midiRef.current.dispose();
     },
-    [],
+    [audioRecording],
   );
 
   const current = project.tracks[track],
@@ -1880,6 +1891,7 @@ export default function App() {
         <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
           selectedTrack={track} library={customSamples} onLibrary={setCustomSamples}
           onAssign={assignCustomSample} notify={notify} onTake={stopAfterSampling} />
+        <AudioRecordButton recording={audioRecording} ensureAudio={ensureAudio} />
         <div className="topbar-actions">
 
           <IconButton label="Projekt speichern" onClick={() => void saveNow()}>
@@ -1899,6 +1911,7 @@ export default function App() {
             onClick={async () => {
               if (audioReady) {
                 stop();
+                await audioRecording.stopAudio();
                 await (engineRef.current?.context as AudioContext)?.suspend();
                 setAudioReady(false);
               } else
@@ -2921,6 +2934,7 @@ export default function App() {
             </div>
           </div>
           <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
+          <AudioRecordingSettings recording={audioRecording} tracks={project.tracks} />
           <PluginSettings />
           <label className="toggle-row">
             <span>
@@ -3099,6 +3113,10 @@ export default function App() {
                 Piano Roll werden polyphone Noten mit Anschlagstärke und gemessener
                 Dauer aufgenommen, auch über Loop-Grenzen hinweg.
               </p>
+            </section>
+            <section>
+              <h3>Audio-Aufnahme</h3>
+              {AUDIO_RECORDING_HELP.map(item => <p key={item.name}><b>{item.name}.</b> {item.text}</p>)}
             </section>
             <section>
               <h3>Piano Roll</h3>
