@@ -1,3 +1,46 @@
+# Vollständiger Code-Review vom 10.12.2026
+
+Geprüfter Stand ist [`d65fb6e` auf GitHub `main`](https://github.com/hanshaller1/synthi/commit/d65fb6e3a30fa06be751b4d1346cbe775c3fa6ec). Der Review umfasst Projekt- und Presetdaten, Migrationen, Step-Sequencer, Piano Roll, Synthese, Modulation, Sampling, DA_VOICE, Audio-Lebenszyklus, Track- und Master-FX, Plugin-Host, MIDI und WAV-Export.
+
+| Priorität | Anzahl |
+| --- | ---: |
+| Hoch (P1) | 3 |
+| Mittel (P2) | 10 |
+| Niedrig (P3) | 2 |
+
+## Hoch (P1)
+
+1. **DA_VOICE kann die Sprachdaten der falschen Spur überschreiben.** Rendern und Aufnahme-Import schreiben die Voice-Bank nach Abschluss einer asynchronen Operation zurück. Der Dialog lässt sich vorher schließen. Wechselt der Nutzer anschließend den Track, ermittelt `changePatch` das Ziel beim Zurückschreiben über den dann ausgewählten Track. Den Zieltrack beim Start festhalten und das Ergebnis verwerfen, wenn Projekt oder Ausgangsdaten inzwischen gewechselt haben. [Rendern](src/VoiceEditor.tsx#L165) · [Aufnahme-Import](src/VoiceEditor.tsx#L217) · [Trackauswahl beim Schreiben](src/App.tsx#L356).
+2. **DA_VOICE verliert Aufnahmen ab der 33. Phrase beim Laden.** Der Aufnahme-Import hängt eine Phrase auch an eine volle Voice-Bank an. Beim Laden behält der Sanitizer nur die ersten 32 Phrasen, sodass weitere Aufnahmen und ihre Slices entfallen. Das Limit vor dem Anlegen durchsetzen und eine Meldung anzeigen. [Aufnahme-Import](src/VoiceEditor.tsx#L217) · [Ladegrenze](src/voice-model.ts#L238).
+3. **Der WAV-Export kann ein aktives Send-Plugin auslassen.** Die abgewartete Vorbereitung umfasst Track-Plugins und Master-Resonator. Die IDs der Send-Plugins fehlen. Send 1 und 2 stoßen das Laden nebenläufig an. Der Offline-Master reagiert auf die spätere Fertigmeldung nicht. Ist das Modul beim letzten Master-Update noch nicht geladen, bleibt sein Return stumm. Die Send-Plugins vor dem Rendern gemeinsam mit den übrigen Worklets abwarten. [Vorbereitung](src/audio.ts#L1243) · [Send-Routing](src/master-sends.ts#L72) · [Master-Update bei Ladeabschluss](src/master-audio.ts#L210).
+
+## Mittel (P2)
+
+1. **Der Ausklang serieller Track-Plugins kann abgeschnitten werden.** Die Slots liegen hintereinander. Die Exportplanung nimmt für alle Track-Plugins nur die längste einzelne Ausklingzeit. Ein Hall hinter einem Delay kann aber erst nach dessen letztem Echo ausklingen. Die Ausklingzeiten entlang der seriellen Kette berücksichtigen. [Track-Rack](src/worklet-rack.ts#L157) · [Exportreserve](src/audio.ts#L3538).
+2. **Der WAV-Export kann den Ausklang von Send 2 unterschätzen.** Die Berechnung erkennt Send 1 → 2 nur bei positiver Ausklingzeit von Send 1. Eine Sättigung kann Send 2 trotz berechneter Ausklingzeit null speisen. Ohne direkten Track-Send zu Send 2 entfällt dann beispielsweise die Hallreserve. Den aktiven Signalweg separat von der Dauer ermitteln. [Rückweg vor dem Return](src/master-audio.ts#L317) · [Exportreserve](src/audio.ts#L3697).
+3. **DA_VOICE kann im WAV mitten in einer Phrase enden.** Die Längenplanung setzt den Zähler für Take- und Slice-Gruppen stets auf null und löst Zufallsauswahlen separat aus. Beim Rendern zählt die Engine weiter und kann für die letzte Note längeres Material wählen. Planung und Rendering auf dieselbe Auswahl stützen oder für die längste mögliche Auswahl reservieren. [Längenplanung](src/audio.ts#L3663) · [Wiedergabeauswahl](src/audio.ts#L1127).
+4. **Schnelle Bypass-Locks können einen Track-Plugin-Pfad stummschalten.** Beim Schließen wird ein fester Nullwert 40 ms später geplant. Öffnet ein späterer Lock den Pfad innerhalb dieses Fensters wieder, bleibt der Nullwert geplant. Der Cache führt den Zustand bereits als offen und überspringt weitere Updates auf denselben Wert. Den ausstehenden Nullwert beim Wiederöffnen aus der Automation entfernen. [Plugin-Pegelautomation](src/plugin-slot.ts#L152).
+5. **Master-Plugin-Wechsel hinterlassen Audioverbindungen.** Beim Freigeben trennt `PluginRunner` die Ausgänge des Feed- und Return-Knotens. Die Verbindung vom dauerhaften Eingang zum Feed bleibt bestehen und kann sich bei wiederholten Wechseln ansammeln. Auch diese Kante beim Freigeben gezielt trennen. [Erzeugung und Freigabe](src/master-plugin.ts#L64).
+6. **Fehlende Send-Parameter übernehmen den vorherigen Klang.** Bleibt bei einem Projektwechsel oder Undo dasselbe Plugin aktiv, überspringt die laufende Instanz Parameter ohne gespeicherten Wert. Die Oberfläche zeigt dafür bereits den Manifest-Default. Fehlende Werte beim Zustandswechsel auch am AudioParam auf den Default setzen. [Parameteranwendung](src/master-plugin.ts#L38) · [Send-Oberfläche](src/MasterFX.tsx#L134).
+7. **Die Piano-Einzelwiedergabe kann bei Mono-Akkorden einen anderen Ton spielen.** Haupttransport und WAV verwenden die Mono-Auswahl aus der gemeinsamen Sequenzlogik. Die Einzelwiedergabe schickt alle passenden Noten an die Engine. Bei einem aus Steps übernommenen Mono-Akkord kann so der letzte Akkordton Note 1 verdrängen. Dieselbe Auswahl vor dem Einplanen der Noten anwenden. [Einzelwiedergabe](src/track-playback.ts#L201) · [Gemeinsame Sequenzlogik](src/sequence.ts#L228).
+8. **Alte unendliche Steps ändern bei der Migration ihren Retrig-Rhythmus.** Früher lagen die Ratchets innerhalb des Steps und der letzte hielt bis zum nächsten Trig. Die Migration speichert nur eine Rate. Der neue Algorithmus wiederholt bei unendlichen Steps über den gesamten Abstand zum nächsten Trig. Aus vier Anschlägen in einem Step können bei vier Steps Abstand 16 werden. Die alte feste Zahl der Anschläge samt anschließendem Halten bei der Migration erhalten. [Migration](src/model.ts#L2103) · [Aktuelle Retrig-Berechnung](src/sequence.ts#L51) · [Frühere Berechnung](https://github.com/hanshaller1/synthi/blob/ba153fadea25e5635a7c9351f8fa54b88d58f197/src/sequence.ts).
+9. **MIDI-Noten können nach einem Eingangswechsel hängen bleiben.** Geräte- und Kanalwechsel schalten den Eingangsfilter sofort um. Ein nachfolgendes Note-off oder das Lösen des Sustain-Pedals am alten Eingang kann dadurch herausgefiltert werden. Die betroffenen Noten und den Sustain-Zustand vor dem Filterwechsel auflösen. [MIDI-Filter](src/midi.ts#L49) · [Eingangswahl](src/App.tsx#L2389).
+10. **Der Export sucht in dichten Patterns wiederholt durch die Nachbarhistorie.** Der Offline-Renderer wertet eine Spur vollständig vor der nächsten aus. Für jeden Trig läuft die Bedingungsabfrage vom Ende der bereits vollständigen Nachbarhistorie zurück. Das erzeugt bei vielen Chance- oder Bedingungsereignissen quadratischen Aufwand. Eine binäre Suche oder ein fortlaufender Index reicht für die zeitlich sortierte Historie. [Historienabfrage](src/sequence.ts#L189) · [Reihenfolge der Spuren](src/audio.ts#L3571).
+
+## Niedrig (P3)
+
+1. **DA_VOICE markiert aktuelle Takes nach dem Laden als veraltet.** Der gespeicherte Vergleichswert wird auf 400 Zeichen gekürzt, obwohl er Phrasentext, Stimme und Lexikon serialisiert. Bei längeren gültigen Werten schlägt der Vergleich nach dem Laden fehl. Die Signatur vollständig erhalten oder einen festen Hash speichern. [Ladegrenze](src/voice-model.ts#L213) · [Signaturbildung](src/voice-synth.ts#L64).
+2. **Abgebrochenes Ziehen kann ein Plugin-Fenster weiter verschieben.** Der Drag-Zustand wird nur bei `pointerup` gelöscht. Beendet der Browser die Geste mit `pointercancel` oder geht der Pointer-Capture verloren, kann die nächste Zeigerbewegung das Fenster ohne gedrückte Taste verschieben. Den Zustand auch beim Abbruch und beim Verlust des Captures zurücksetzen. [Fenstergeste](src/PluginWindow.tsx#L35).
+
+## Verifikation und Grenzen
+
+- Der lokale Git-Abruf scheiterte am Schreibzugriff auf `.git/FETCH_HEAD`. Der direkte GitHub-Vergleich bestätigte, dass der geprüfte lokale Commit dem Remote-`main` entspricht.
+- TypeScript mit `--noEmit` und der Vite-Produktionsbuild im Speicher waren erfolgreich. Die daraus erzeugte Einzeldatei stimmt bytegenau mit `index.html`, `docs/index.html` und `release/PHASE.html` überein. Vite meldete zwei Warnungen zu den WASM-Pfaden von eSpeak und ONNX Runtime. `git diff --check` war sauber.
+- Die Befunde sind statisch hergeleitet und offen. Der Review hat keinen Anwendungs- oder Veröffentlichungscode geändert. Gemäß Projektvorgabe wurden keine Tests ausgeführt. Hörprüfung, gerenderter WAV-Inhalt und Hardware-MIDI sind unbestätigt.
+- Referenzen zur Web-Audio-Semantik. [Worklet.addModule](https://developer.mozilla.org/en-US/docs/Web/API/Worklet/addModule) · [AudioParam](https://developer.mozilla.org/en-US/docs/Web/API/AudioParam).
+
+---
+
 # Effekte nach dem Ausschalten weiter hörbar vom 02.12.2026
 
 Basis: GitHub-`main`, Commit `3d15ead`. Meldung: Nach dem Deaktivieren von Effekten waren sie weiter zu hören. Geprüft wurden Track-FX (Legacy und Worklet, Insert und gemeinsamer Send) und Master-FX.
