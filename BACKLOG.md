@@ -52,6 +52,19 @@ Vom Nutzer am 9. Dezember 2026 als Konzept aufgenommen; erst auf ausdrückliche 
 - [x] **PLG-08 – Fester da_resonator-Slot im Master** (Mono-Bass steht in der Spalte Dynamics / Stereo und wirkt nach der Stereobreite, also auch auf die Sends)**:** Mono-Bass aus dem Output-Modul ins Stereo-Modul verschieben (Projekte mit eingeschaltetem Mono-Bass klingen unverändert). An seine Stelle tritt ein fester Resonator-Slot mit Standard-Reglern, An/Aus und „Öffnen“-Dialog; in der Kette nach der Summe mit den Sends und vor dem Limiter. Der Slot erwartet das Plugin `da-resonator` aus dem Plugin-Ordner; fehlt es, zeigt das Panel einen Hinweis und bleibt auf Bypass. Limiter, Pegelanzeigen und Scopes bleiben immer hinter der Kette.
 - [x] **PLG-09 – Speichern und fehlende Plugins:** Projekte und Patches speichern Plugin-ID, Version und Werte. Fehlt ein Plugin beim Laden, wird der Slot auf Bypass gesetzt und angezeigt, was fehlt; die gespeicherten Werte bleiben erhalten. Unbekannte Parameter einer neueren oder älteren Plugin-Version werden ignoriert, fehlende mit Defaults belegt.
 
+## Aufnahme und Export (offen)
+
+Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
+
+- [ ] **REC-01 – Audio-Aufnahme ohne Zeitlimit:** Ein eigener Knopf in der Titelleiste (z. B. „AUDIO REC“ mit roter Lampe), klar getrennt von Live Rec (Noten) und Sampling (Samples bis 48 s). Er nimmt in Echtzeit auf, was zu hören ist, und zeigt währenddessen laufende Zeit und Dateigröße. Audio startet nur nach einer Benutzerinteraktion; keine externen Dienste oder Uploads.
+  - **Quelle:** standardmäßig die Gesamtsumme nach Master FX und Limiter; wahlweise ein einzelner Track nach seinen Effekten und seinem Pegel (wie beim Sampling).
+  - **Konfigurationsdialog:** Alle folgenden Einstellungen sind dort wählbar und werden gemerkt. Voreinstellung jeweils der erste Eintrag.
+    - **Speichern:** direkt in eine Datei, die beim Start über den Speichern-Dialog des Browsers gewählt wird (File System Access API, Chrome/Edge am Desktop). PHASE schreibt laufend in diese Datei, der Arbeitsspeicher füllt sich nicht, die Länge ist nur durch den Plattenplatz begrenzt. **Oder** Aufnahme im Speicher sammeln und beim Stoppen als Download speichern; das ist zugleich der Fallback für andere Browser und das Smartphone, dann durch den Arbeitsspeicher begrenzt.
+    - **Format:** WAV mit 24 Bit oder 16 Bit, in der Abtastrate des Audio-Kontexts. Eine WAV-Datei endet bei 4 GB (bei 48 kHz / 24 Bit Stereo gut 4 Stunden); dann sauber beenden und darauf hinweisen. RF64 für längere Aufnahmen erst bei Bedarf.
+    - **Start:** frei per Klick (Start und Stopp unabhängig vom Transport), **oder** an den Transport gekoppelt: Die Aufnahme startet sample-genau mit Play und endet mit Stop.
+  - **Hinweise in der Bedienung:** Es ist eine Echtzeitaufnahme; Aussetzer durch Überlast landen mit in der Datei (anders als beim WAV-Export). Eine unterbrochene Aufnahme (Tab geschlossen, Fehler) soll eine gültige WAV-Datei bis zum letzten geschriebenen Block hinterlassen.
+- [ ] **EXP-01 – WAV-Export gründlich von Hand prüfen:** Kein automatischer Test (Projektvorgabe), sondern eine Prüfung im Browser mit Protokoll der Ergebnisse. Mindestens: alle Effekt-Plugins (Locate Echo, Verb Night, DA SKY, da_resonator) in Track FX, in Send 1 / 2 und im Resonator-Slot; P-Locks und Track-Matrix-Modulation auf Plugin-Reglern; Tempo-Sync; Ausklang am Ende; Pattern-Ketten und Taktlängen; Vergleich mit dem, was live zu hören ist; Projekte ohne Plugins klingen wie bisher. Gefundene Abweichungen als eigene Backlog-Punkte festhalten.
+
 ## Weiter geltende Projektvorgaben
 
 - Keine Tests anlegen, schreiben oder ausführen; keine Test-Abhängigkeiten hinzufügen.
