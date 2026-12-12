@@ -1,4 +1,6 @@
 import type { Engine, FxSlot } from "./model";
+import { STRIP_COMPRESSOR, STRIP_GATE, STRIP_MODULES, STRIP_TRANSIENT, stripControls } from "./strip-spec";
+import type { StripParam } from "./strip-spec";
 
 /* Help texts for the panel dialogs (Klangquelle/Machine with Character,
    Filter, Amplifier, Relations, Modulation, the track effect slots and the
@@ -829,20 +831,102 @@ export const AUDIO_RECORDING_HELP: readonly HelpItem[] = [
   { name: "Quelle", text: "Die Gesamtsumme umfasst Master FX und Limiter. Ein Einzeltrack wird hinter seiner Effektkette und seinem Pegel abgegriffen. Gemeinsame Send-Effekte gehören zur Summe." },
 ];
 export type HelpSection = { title: string; intro?: string; items: readonly HelpItem[] };
+
+const STRIP_PARAMETER_HELP: Record<StripParam, Omit<HelpItem, "detail">> = {
+  "strip.hp.on": { name: "ON / BYPASS", text: "Schaltet den Hochpass ein oder umgeht ihn." },
+  "strip.hp.freq": { name: "Freq · Grenzfrequenz", text: "Unterhalb dieser Frequenz dämpft der Hochpass zunehmend. Höhere Werte entfernen mehr Bass und Rumpeln." },
+  "strip.hp.slope": { name: "Slope · Flankensteilheit", text: "Bestimmt, wie stark die Dämpfung pro Oktave unter der Grenzfrequenz zunimmt. 12 dB/oct greift sanfter, 24 dB/oct trennt steiler." },
+  "strip.lp.on": { name: "ON / BYPASS", text: "Schaltet den Tiefpass ein oder umgeht ihn." },
+  "strip.lp.freq": { name: "Freq · Grenzfrequenz", text: "Oberhalb dieser Frequenz dämpft der Tiefpass zunehmend. Niedrigere Werte nehmen mehr Höhen heraus." },
+  "strip.lp.slope": { name: "Slope · Flankensteilheit", text: "Bestimmt, wie stark die Dämpfung pro Oktave über der Grenzfrequenz zunimmt. 12 dB/oct greift sanfter, 24 dB/oct trennt steiler." },
+  "strip.eq.on": { name: "ON / BYPASS", text: "Schaltet alle vier EQ-Bänder gemeinsam ein oder umgeht sie. Die Bänder bleiben einstellbar." },
+  "strip.eq.b1.type": { name: "Low · Type", text: "Shelf hebt oder senkt den Bereich unterhalb des Übergangs. Bell bearbeitet einen Bereich rund um die gewählte Frequenz." },
+  "strip.eq.b1.freq": { name: "Low · Freq", text: "Übergangsfrequenz des tiefen Shelfs oder Mittenfrequenz der Glocke." },
+  "strip.eq.b1.gain": { name: "Low · Gain", text: "Hebt den Bassbereich beim Shelf oder den ausgewählten Bereich bei Bell an oder senkt ihn ab. Bei 0 dB ist das Band neutral." },
+  "strip.eq.b1.q": { name: "Low · Q", text: "Bei Bell machen höhere Werte die Glocke schmaler. Beim Shelf verändert Q die Form am Übergang. Der Pegel tief unterhalb des Übergangs folgt Gain." },
+  "strip.eq.b2.freq": { name: "Low Mid · Freq", text: "Mittenfrequenz der unteren Glocke. Damit lässt sich zum Beispiel ein dröhnender Bereich in den unteren Mitten treffen." },
+  "strip.eq.b2.gain": { name: "Low Mid · Gain", text: "Anhebung oder Absenkung an der Mittenfrequenz dieser Glocke. Bei 0 dB ist das Band neutral." },
+  "strip.eq.b2.q": { name: "Low Mid · Q", text: "Bestimmt die Breite der unteren Glocke. Kleine Werte greifen breit, hohe Werte konzentrieren die Korrektur um die Mittenfrequenz." },
+  "strip.eq.b3.freq": { name: "High Mid · Freq", text: "Mittenfrequenz der oberen Glocke. Damit lässt sich zum Beispiel Präsenz betonen oder ein scharfer Mittenbereich absenken." },
+  "strip.eq.b3.gain": { name: "High Mid · Gain", text: "Anhebung oder Absenkung an der Mittenfrequenz dieser Glocke. Bei 0 dB ist das Band neutral." },
+  "strip.eq.b3.q": { name: "High Mid · Q", text: "Bestimmt die Breite der oberen Glocke. Kleine Werte greifen breit, hohe Werte konzentrieren die Korrektur um die Mittenfrequenz." },
+  "strip.eq.b4.type": { name: "High · Type", text: "Shelf hebt oder senkt den Bereich oberhalb des Übergangs. Bell bearbeitet einen Bereich rund um die gewählte Frequenz." },
+  "strip.eq.b4.freq": { name: "High · Freq", text: "Übergangsfrequenz des hohen Shelfs oder Mittenfrequenz der Glocke." },
+  "strip.eq.b4.gain": { name: "High · Gain", text: "Hebt die Höhen beim Shelf oder den ausgewählten Bereich bei Bell an oder senkt ihn ab. Bei 0 dB ist das Band neutral." },
+  "strip.eq.b4.q": { name: "High · Q", text: "Bei Bell machen höhere Werte die Glocke schmaler. Beim Shelf verändert Q die Form am Übergang. Der Pegel weit oberhalb des Übergangs folgt Gain." },
+  "strip.comp.on": { name: "ON / BYPASS", text: "Schaltet den Spurkompressor samt Makeup und Parallelmischung ein oder umgeht ihn." },
+  "strip.comp.threshold": { name: "Thresh · Threshold", text: "Pegel, ab dem der Kompressor im Bereich des Knies zunehmend absenkt. Niedrigere Werte lassen ihn früher eingreifen." },
+  "strip.comp.ratio": { name: "Ratio", text: "Stärke der Kompression oberhalb des Knies. Bei 4:1 werden aus 4 dB zusätzlichem Eingangspegel 1 dB zusätzlicher Ausgangspegel. 1:1 komprimiert nicht." },
+  "strip.comp.attack": { name: "Attack", text: "Bestimmt, wie schnell die Absenkung zunimmt. Eine längere Attack lässt mehr vom Anschlag durch." },
+  "strip.comp.release": { name: "Release", text: "Bestimmt, wie schnell der Kompressor die Absenkung wieder zurücknimmt, wenn der Pegel fällt. Kurze Werte lassen den Pegel schneller zurückkehren." },
+  "strip.comp.knee": { name: "Knee", text: "Breite des Übergangs rund um den Threshold. Bei 0 dB setzt die volle Ratio abrupt ein. Größere Werte machen den Übergang weicher." },
+  "strip.comp.makeup": { name: "Makeup", text: "Hebt den komprimierten Anteil nach der Absenkung an. Der Pegel des trockenen Anteils bleibt gleich." },
+  "strip.comp.mix": { name: "Mix", text: "Mischt trockenes und komprimiertes Signal für Parallelkompression. Bei 0 % hörst du nur trocken, bei 100 % nur den komprimierten Anteil samt Makeup." },
+  "strip.comp.detectorHp": { name: "Det. HP · Detector HP", text: "Grenzfrequenz des Hochpasses im Detektor. Höhere Werte lassen Bass und Kick weniger stark komprimieren. Der Hochpass bearbeitet nur das Signal zur Pegelerkennung." },
+  "strip.gate.on": { name: "ON / BYPASS", text: "Schaltet das Gate ein oder umgeht es." },
+  "strip.gate.threshold": { name: "Thresh · Threshold", text: "Eingangspegel, ab dem das Gate öffnet. Für das Schließen gelten Hold und Release." },
+  "strip.gate.range": { name: "Range", text: "Absenkung bei geschlossenem Gate. 0 dB lässt den Pegel unverändert. Bei 80 dB wird der leise Anteil fast stumm." },
+  "strip.gate.attack": { name: "Attack", text: "Bestimmt, wie schnell das Gate öffnet, nachdem der Pegel die Schwelle erreicht hat. Kurze Zeiten lassen den Anschlag besser durch." },
+  "strip.gate.hold": { name: "Hold", text: "Wie lange das Gate offen bleibt, nachdem der Pegel unter die Schließschwelle gefallen ist. Das hilft bei kurzen Pegellücken." },
+  "strip.gate.release": { name: "Release", text: "Bestimmt, wie schnell die Absenkung nach Hold bis zum eingestellten Range zunimmt. Längere Werte lassen den Ausklang sanfter abfallen." },
+  "strip.trans.on": { name: "ON / BYPASS", text: "Schaltet den Transient-Shaper ein oder umgeht ihn." },
+  "strip.trans.attack": { name: "Attack", text: "Bestimmt den Pegel des Anschlags. Positive Werte betonen kurze Impulse, negative Werte machen den Anschlag weicher. 0 % lässt ihn unverändert." },
+  "strip.trans.sustain": { name: "Sustain", text: "Bestimmt den Pegel des Klangkörpers und Ausklangs. Positive Werte holen beide nach vorn, negative Werte dämpfen sie. 0 % lässt sie unverändert." },
+};
+
+const stripHelpNumber = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+const [stripHighPass, stripLowPass, stripEq] = STRIP_MODULES;
+
+function stripModuleHelp(module: Parameters<typeof stripControls>[0], intro: string, extra: readonly HelpItem[] = []): HelpSection {
+  const parameters = stripControls(module).map(([id, control]) => {
+    const { default: initial, min, max, options, unit } = control;
+    let detail: string;
+    if (id === module.on) {
+      detail = initial ? "Standard ON" : "Standard BYPASS";
+    } else if (options) {
+      const initialLabel = options.find(({ value }) => value === initial)?.label;
+      detail = options.map(({ label }) => label).join(" / ");
+      if (initialLabel) detail += ` · Standard ${initialLabel}`;
+    } else {
+      const format = (value: number) => {
+        const number = stripHelpNumber.format(value);
+        if (unit === "Hz" && value >= 1000) return `${stripHelpNumber.format(value / 1000)} kHz`;
+        if (unit === "ms") return value < 1 ? `${stripHelpNumber.format(value * 1000)} ms` : `${number} s`;
+        if (unit === "%") return `${stripHelpNumber.format(value * 100)} %`;
+        if (id === "strip.comp.ratio") return `${number}:1`;
+        return unit ? `${number} ${unit}` : number;
+      };
+      detail = `${format(min)} … ${format(max)} · Standard ${format(initial)}`;
+    }
+    return { ...STRIP_PARAMETER_HELP[id], detail };
+  });
+  return { title: module.title, intro, items: [...parameters, ...extra] };
+}
+
 export const STRIP_HELP: readonly HelpSection[] = [
   { title: "Signalweg", intro: "Hochpass und Tiefpass → Gate → Transient-Shaper → EQ und Kompressor. Die Reihenfolge der letzten beiden Module ist umschaltbar.", items: [
-    { name: "Mix · ON / BYPASS", text: "Schaltet den gesamten Kanalzug dieser Spur ein oder aus. Die Modulschalter und Reglerwerte bleiben gespeichert. Der Bypass gilt auch für P-Locks, Modulation und WAV-Export des Strips." },
-    { name: "Pre FX / Post FX", text: "Pre FX setzt den Kanalzug vor die vier Track-Effekte. Post FX bearbeitet auch deren Ausklang. Bei aktivem Strip in Post FX laufen Hall und Delay dafür in eigenen Instanzen der Spur." },
+    { name: "Mix · ON / BYPASS", text: "Schaltet den gesamten Kanalzug dieser Spur um. Die Modulzustände und Reglerwerte bleiben gespeichert. Bei BYPASS bleibt der Strip auch dann umgangen, wenn ein P-Lock oder eine Modulationsroute ein Modul einschaltet. Der Bypass gilt beim WAV-Export.", detail: "Standard ON · alle Module starten in BYPASS" },
+    { name: "Position · Pre FX / Post FX", text: "Pre FX setzt den Kanalzug vor die vier Track-Effekte. Post FX bearbeitet auch deren Ausklang. Bei aktivem Strip in Post FX laufen Hall und Delay dafür in eigenen Instanzen der Spur.", detail: "Standard Pre FX" },
+    { name: "Reihenfolge · EQ → Comp / Comp → EQ", text: "Bei EQ → Comp reagiert der Kompressor auf das vom EQ geformte Signal. Bei Comp → EQ formt der EQ das bereits komprimierte Signal.", detail: "Standard EQ → Comp" },
     { name: "Master-Sidechain, Sends und Aufnahme", text: "Master-Sidechain, Send 1/2 und AUDIO REC einer Einzelspur greifen hinter Fader, Ducking und Pan ab. Sie hören den Strip in beiden Positionen. Ducking durch Relations wirkt nach dem Strip. Gemeinsame Send-Rückwege gehören zur Summe." },
   ] },
-  { title: "EQ und Dynamik", items: [
-    { name: "EQ-Verlauf", text: "Ziehe einen der vier Punkte waagerecht für Frequenz und senkrecht für Gain. Mit fokussiertem Punkt gehen auch die Pfeiltasten. Shift stellt feiner ein. Q ändert die Breite beziehungsweise Shelf-Form in den Bandreglern. Das Live-Spektrum zeigt das Signal hinter dem EQ." },
-    { name: "Kompressor", text: "Der Detektor hört die eigene Spur. Detector HP blendet tiefe Frequenzen im Detektor aus. Mix mischt das komprimierte und das trockene Signal. Gain Reduction zeigt die Absenkung vor Makeup und Mix." },
-    { name: "Gate / Transient-Shaper", text: "Das Gate senkt Signale unter der Schwelle um bis zu Range ab. Hold hält es nach einem Signal noch kurz offen. Attack und Sustain des Transient-Shapers betonen oder dämpfen Anschlag und späteren Klangverlauf." },
-  ] },
+  stripModuleHelp(stripHighPass, "Der Hochpass räumt tiefe Frequenzen auf, bevor das Signal den EQ und die Dynamik erreicht."),
+  stripModuleHelp(stripLowPass, "Der Tiefpass begrenzt die Höhen vor dem EQ und der Dynamik."),
+  stripModuleHelp(stripEq, "Low und High sind zwischen Shelf und Bell umschaltbar. Low Mid und High Mid sind Glockenfilter.", [
+    { name: "EQ-Verlauf", text: "Die Linie zeigt den gemeinsamen Frequenzgang der vier Bänder. Jeder Punkt steht an der Frequenz und beim eingestellten Gain seines Bands. Ein Shelf erreicht seinen vollen Gain erst weiter vom Übergang entfernt, und andere Bänder können die Kurve dort mitformen. Bei EQ-BYPASS ist die eingestellte Kurve gestrichelt." },
+    { name: "EQ-Punkte ziehen", text: "Waagerecht änderst du die Frequenz, senkrecht den Gain. Fokussiere einen Punkt und nutze die Pfeiltasten für dieselben Achsen. Umschalt plus Pfeiltaste stellt feiner ein." },
+    { name: "Live-Spektrum", text: "Die Fläche zeigt das aktuelle Signal der ausgewählten Spur hinter dem EQ. Sie reagiert auf das gespielte Material, sobald Audio läuft und der Mix-Strip eingeschaltet ist." },
+  ]),
+  stripModuleHelp(STRIP_COMPRESSOR, "Der Kompressor reagiert auf das Signal seiner eigenen Spur. Ducking durch eine andere Spur stellst du unter Relations ein.", [
+    { name: "Kennlinie · IN → OUT", text: "Zeigt die statische Beziehung zwischen Ein- und Ausgangspegel. Threshold, Ratio, Knee, Makeup und Mix formen die Linie. Det. HP, Attack und Release wirken auf das erkannte Signal und den zeitlichen Verlauf der Regelung. Ihre Wirkung lässt sich in der Live-Anzeige Gain Reduction beobachten." },
+    { name: "Gain Reduction", text: "Zeigt in dB, um wie viel der Kompressor den Pegel gerade absenkt. Die Anzeige misst die Absenkung vor Makeup und vor der Mischung mit dem trockenen Signal." },
+  ]),
+  stripModuleHelp(STRIP_GATE, "Das Gate dämpft leise Signalanteile. Mit einer kleinen Range bleiben sie leiser hörbar."),
+  stripModuleHelp(STRIP_TRANSIENT, "Der Transient-Shaper bearbeitet den Anschlag und den darauffolgenden Klangkörper getrennt."),
   { title: "P-Locks und Modulation", items: [
-    { name: "Regler und Schalter", text: "Regler und Modulschalter haben P-Locks und sind Ziele der Track-Matrix. Im P-Lock-Modus schreibt ein gezogener EQ-Punkt Frequenz und Gain gemeinsam in den gewählten Step. MIDI Learn findest du im Rechtsklick-Menü der Regler." },
-    { name: "Patch-Routing", text: "Position und Reihenfolge gelten für den ganzen Patch. Jedes Modul startet ausgeschaltet. Der Kanalzug wirkt auch im WAV-Export." },
+    { name: "P-Locks", text: "Modulschalter und Regler können eigene Step-Werte bekommen. Im P-Lock-Modus schreibt ein gezogener EQ-Punkt Frequenz und Gain gemeinsam in den gewählten Step." },
+    { name: "Track-Matrix", text: "Die Modulparameter sind Ziele der Track-Matrix. Mix-Gesamtschalter, Position und Reihenfolge gelten für den ganzen Patch." },
+    { name: "MIDI Learn", text: "Öffne am Modulschalter oder Regler das Rechtsklick-Menü, wähle MIDI Learn und bewege den gewünschten Hardware-Regler." },
   ] },
 ];
 export const FILTER_HELP: readonly HelpSection[] = [
@@ -1326,7 +1410,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Regler", text: "Resonance, Spread, Analog, Input Gain, Dry/Wet und Output des Resonators für den schnellen Zugriff; dieselben Werte wie im Fenster. Dry/Wet steht anfangs auf 100 %: Die ganze Summe läuft dann durch die Filterbank." },
       { name: "Banddynamik", text: "Die Banddynamik (DYN EQ) im Resonator regelt die einzelnen Bänder, ist aber kein Limiter für die Summe: Resonanz und Feedback können schmale, laute Spitzen bis zur Selbstoszillation erzeugen. Der Limiter danach fängt sie ab." },
     ] },
-    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus; Der Master-FX-Bypass lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
+    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus. Der Master-FX-Bypass lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
       { name: "ON / BYPASS", text: "Nimmt den Limiter samt Gain heraus. Ohne ihn können Spitzen über 0 dBFS clippen; die LIM-Anzeige bleibt dann leer." },
       { name: "Gain", text: "Hebt den Pegel vor dem Limiter an. Mehr Gain macht lauter, aber auch dichter.", detail: "0–12 dB" },
       { name: "Ceiling", text: "Höchster Ausgangspegel, auch zwischen den Samples (dBTP).", detail: "−12 … 0 dBTP" },
