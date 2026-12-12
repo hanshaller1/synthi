@@ -904,7 +904,7 @@ function stripModuleHelp(module: Parameters<typeof stripControls>[0], intro: str
 }
 
 export const STRIP_HELP: readonly HelpSection[] = [
-  { title: "Signalweg", intro: "Hochpass und Tiefpass → Gate → Transient-Shaper → EQ und Kompressor. Die Reihenfolge der letzten beiden Module ist umschaltbar.", items: [
+  { title: "Signalweg", intro: "Hochpass und Tiefpass → Gate → Transient-Shaper → EQ und Kompressor. Die Reihenfolge der letzten beiden Module ist umschaltbar. Die Zeile neben den Schaltern zeigt den Weg samt Track FX; eingeschaltete Module sind hervorgehoben.", items: [
     { name: "Mix · ON / BYPASS", text: "Schaltet den gesamten Kanalzug dieser Spur um. Die Modulzustände und Reglerwerte bleiben gespeichert. Bei BYPASS bleibt der Strip auch dann umgangen, wenn ein P-Lock oder eine Modulationsroute ein Modul einschaltet. Der Bypass gilt beim WAV-Export.", detail: "Standard ON · alle Module starten in BYPASS" },
     { name: "Position · Pre FX / Post FX", text: "Pre FX setzt den Kanalzug vor die vier Track-Effekte. Post FX bearbeitet auch deren Ausklang. Bei aktivem Strip in Post FX laufen Hall und Delay dafür in eigenen Instanzen der Spur.", detail: "Standard Pre FX" },
     { name: "Reihenfolge · EQ → Comp / Comp → EQ", text: "Bei EQ → Comp reagiert der Kompressor auf das vom EQ geformte Signal. Bei Comp → EQ formt der EQ das bereits komprimierte Signal.", detail: "Standard EQ → Comp" },
@@ -913,8 +913,8 @@ export const STRIP_HELP: readonly HelpSection[] = [
   stripModuleHelp(stripHighPass, "Der Hochpass räumt tiefe Frequenzen auf, bevor das Signal den EQ und die Dynamik erreicht."),
   stripModuleHelp(stripLowPass, "Der Tiefpass begrenzt die Höhen vor dem EQ und der Dynamik."),
   stripModuleHelp(stripEq, "Low und High sind zwischen Shelf und Bell umschaltbar. Low Mid und High Mid sind Glockenfilter.", [
-    { name: "EQ-Verlauf", text: "Die Linie zeigt den gemeinsamen Frequenzgang der vier Bänder. Jeder Punkt steht an der Frequenz und beim eingestellten Gain seines Bands. Ein Shelf erreicht seinen vollen Gain erst weiter vom Übergang entfernt, und andere Bänder können die Kurve dort mitformen. Bei EQ-BYPASS ist die eingestellte Kurve gestrichelt." },
-    { name: "EQ-Punkte ziehen", text: "Waagerecht änderst du die Frequenz, senkrecht den Gain. Fokussiere einen Punkt und nutze die Pfeiltasten für dieselben Achsen. Umschalt plus Pfeiltaste stellt feiner ein." },
+    { name: "Frequenzgang", text: "Die Linie zeigt, was Hochpass, Tiefpass und die vier EQ-Bänder zusammen mit dem Signal machen; ausgeschaltete Module zählen nicht mit. Jeder Punkt 1–4 steht an der Frequenz und beim eingestellten Gain seines Bands, HP und LP stehen an der Grenzfrequenz der Filter. Ein Shelf erreicht seinen vollen Gain erst weiter vom Übergang entfernt, und andere Bänder können die Kurve dort mitformen. Bei EQ- oder Mix-BYPASS ist die eingestellte Kurve gestrichelt." },
+    { name: "Punkte ziehen", text: "Waagerecht änderst du die Frequenz, senkrecht den Gain. HP und LP bewegen sich nur waagerecht. Fokussiere einen Punkt und nutze die Pfeiltasten für dieselben Achsen. Umschalt plus Pfeiltaste stellt feiner ein." },
     { name: "Live-Spektrum", text: "Die Fläche zeigt das aktuelle Signal der ausgewählten Spur hinter dem EQ. Sie reagiert auf das gespielte Material, sobald Audio läuft und der Mix-Strip eingeschaltet ist." },
   ]),
   stripModuleHelp(STRIP_COMPRESSOR, "Der Kompressor reagiert auf das Signal seiner eigenen Spur. Ducking durch eine andere Spur stellst du unter Relations ein.", [
@@ -925,7 +925,7 @@ export const STRIP_HELP: readonly HelpSection[] = [
   stripModuleHelp(STRIP_TRANSIENT, "Der Transient-Shaper bearbeitet den Anschlag und den darauffolgenden Klangkörper getrennt."),
   { title: "P-Locks und Modulation", items: [
     { name: "P-Locks", text: "Modulschalter und Regler können eigene Step-Werte bekommen. Im P-Lock-Modus schreibt ein gezogener EQ-Punkt Frequenz und Gain gemeinsam in den gewählten Step." },
-    { name: "Track-Matrix", text: "Die Modulparameter sind Ziele der Track-Matrix. Mix-Gesamtschalter, Position und Reihenfolge gelten für den ganzen Patch." },
+    { name: "Track-Matrix", text: "Die Modulparameter sind Ziele der Track-Matrix. Routen auf einen Modulschalter werden wie bei den Track FX bei jedem Anschlag ausgewertet. Mix-Gesamtschalter, Position und Reihenfolge gelten für den ganzen Patch." },
     { name: "MIDI Learn", text: "Öffne am Modulschalter oder Regler das Rechtsklick-Menü, wähle MIDI Learn und bewege den gewünschten Hardware-Regler." },
   ] },
 ];

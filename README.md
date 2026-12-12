@@ -322,6 +322,15 @@ Die Anzeigen unterscheiden kontinuierliche DSP-Werte von hohlen Markern für **b
 
 **Kompatibilität und Export:** Alte Presets/Projekte behalten `modVersion: 1` und `fxVersion: 1` sowie die native FX-Verarbeitung. Neue Modulations-/FX-Funktionen aktivieren Version 2; die neuen FX-Algorithmen können dann anders klingen. LFOs werden unabhängig davon auf die fünf neuen Modi migriert; die frühere zyklische Random-Hold-Bedeutung wird durch das tatsächliche Abtasten der Wellenform ersetzt. Parameter, Routen und MIDI-Zuordnungen bleiben gespeichert; Undo/Redo nutzt die vorhandenen Projektsnapshots. Live und WAV verwenden dieselben neuen Worklets. Der Export reserviert konservativ auch modulierte/synchronisierte Delay-Zeiten, Feedback und Reverb-/Gate-Tails; sehr lange Feedback-Tails benötigen entsprechend große WAV-Puffer. Zufall und Free-Run-Phase ergeben keine sampleidentische Aufnahme einer vorherigen Live-Wiedergabe. Klang, Browser-Bedienung, Hardware-MIDI und CPU-Last wurden gemäß Projektvorgabe nicht praktisch geprüft.
 
+### Mix: Channel Strip je Track
+
+Das Register **Mix** ist ein Kanalzug für die gewählte Spur. Er wird mit dem Patch gespeichert; alle Module starten auf **BYPASS**. Der Schalter **ON / BYPASS** oben rechts umgeht den ganzen Strip, ohne Einstellungen zu ändern.
+
+- **Signalweg:** Filter → Gate → Transient-Shaper → EQ → Kompressor. Die Zeile oben zeigt ihn; eingeschaltete Module sind hervorgehoben. **Reihenfolge** tauscht EQ und Kompressor, **Position** setzt den Strip vor (Pre FX) oder hinter (Post FX) die Track FX.
+- **Frequenzgang:** Die Kurve zeigt Hoch-, Tiefpass und die vier EQ-Bänder zusammen über dem Spektrum der Spur. Die Punkte 1–4 ziehst du für Frequenz und Gain, **HP** und **LP** für die Grenzfrequenz. Low und High sind zwischen Shelf und Bell umschaltbar, die Filter zwischen 12 und 24 dB/Oktave.
+- **Dynamik:** Der Kompressor hört nur auf die eigene Spur. Ducking durch andere Spuren liegt unter **Relations**, das Pumpen des ganzen Mixes im Master-Kompressor.
+- **Automation:** Regler und Modulschalter haben P-Locks, Matrix-Ziele und MIDI Learn. Routen auf einen Modulschalter werden bei jedem Anschlag ausgewertet. Gesamt-Bypass, Position und Reihenfolge gelten für den ganzen Patch.
+
 ## Sequencer
 
 Acht Pattern-Speicher **A01–A08**, jeder mit zwölf Tracks. Pro Track unabhängig:

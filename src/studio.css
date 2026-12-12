@@ -1421,10 +1421,14 @@
 .mix-panel {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
 }
 .mix-routing.toggle-row {
+  flex: none;
   justify-content: flex-start;
+  gap: 4px 20px;
   padding: 4px 12px;
   border-top: 0;
   flex-wrap: wrap;
@@ -1434,100 +1438,234 @@
   align-items: center;
   gap: 8px;
 }
+.mix-routing > .mix-signal-path {
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.mix-signal-path > .on {
+  color: var(--accent);
+}
+.mix-routing > .mix-routing-actions {
+  margin-left: auto;
+}
+/* Both columns fill the panel: the curves take the room the controls leave. */
 .mix-modules {
+  flex: 1 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
 }
+.mix-tone,
+.mix-dynamics {
+  --studio-knob-size: clamp(36px, 5vh, 55px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mix-tone {
+  border-right: 1px solid var(--panel-line);
+  container: mix-tone / inline-size;
+}
+.mix-bands,
+.mix-dynamics-input {
+  display: grid;
+  flex: none;
+}
+.mix-bands {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--panel-line);
+}
+.mix-dynamics-input {
+  grid-template-columns: minmax(0, 2fr) minmax(162px, 1fr);
+  border-bottom: 1px solid var(--panel-line);
+}
 .studio-viewport .mix-modules.serial-fx .effect-module {
-  padding-bottom: 8px;
+  padding: 6px 10px 8px;
   overflow: visible;
   scrollbar-gutter: auto;
 }
-.mix-tone {
-  --studio-knob-size: clamp(36px, 5vh, 55px);
-  border-right: 1px solid var(--panel-line);
+:is(.mix-tone, .mix-dynamics) > .effect-module {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
-.mix-routing-actions {
-  margin-left: auto;
+.mix-modules .module-title h3 {
+  white-space: nowrap;
 }
-.mix-panel .fx-slot-header .fx-power > span {
+.mix-modules .effect-module > .master-scope {
+  min-height: 0;
+}
+.mix-modules .effect-module > .master-scope:has(.compressor-art) {
+  flex: 1;
+}
+.mix-modules .compressor-art {
+  flex: 1 0 96px;
+  max-height: none;
+}
+.mix-modules .master-scope-canvas {
+  flex: none;
+  height: 28px;
+  min-height: 0;
+}
+.mix-modules .fx-slot-header .fx-power > span {
   display: inline;
   white-space: nowrap;
 }
-.studio-viewport .mix-tone .fx-controls > .knob-control {
-  margin-bottom: 0;
+/* Narrow modules keep the symbol: room for "Transient-Shaper", "High-pass". */
+@container (max-width: 184px) {
+  .mix-dynamics-input .fx-slot-header .fx-power > span {
+    display: none;
+  }
 }
-.studio-viewport .mix-tone .knob-control > .knob-label,
-.studio-viewport .mix-tone .knob-value {
+@container (max-width: 132px) {
+  .mix-bands .fx-slot-header .fx-power > span {
+    display: none;
+  }
+}
+.studio-viewport .instrument .mix-modules .knob-grid {
+  grid-template-columns: repeat(var(--mix-knobs, 3), minmax(0, 1fr));
+  row-gap: 6px;
+}
+.studio-viewport .instrument .mix-modules .knob-grid.fx-controls > .knob-control[data-parameter-id]:nth-child(n) {
+  grid-column: auto;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.mix-bands > .effect-module > .mix-band {
+  --mix-knobs: 1;
+}
+/* Without room for six columns the filters share a row above the EQ. */
+@container mix-tone (max-width: 899px) {
+  .mix-bands > :nth-child(2) {
+    grid-column: 1 / -1;
+    order: 1;
+    border-top: 1px solid var(--panel-line);
+    border-left: 0;
+  }
+  .studio-viewport .mix-bands > :not(:nth-child(2)) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .studio-viewport .mix-bands > :not(:nth-child(2)) > .module-title {
+    flex: 1 0 auto;
+    justify-content: flex-start;
+  }
+  .mix-bands > .effect-module > .mix-band {
+    display: flex;
+    align-items: center;
+  }
+  .mix-bands > .effect-module > .mix-band > .knob-grid {
+    min-width: 64px;
+  }
+}
+@container mix-tone (min-width: 900px) {
+  .mix-bands {
+    grid-template-columns: minmax(104px, 3fr) minmax(0, 13fr) minmax(104px, 3fr);
+  }
+}
+.mix-compressor-controls {
+  --mix-knobs: 8;
+}
+.mix-gate-controls {
+  --mix-knobs: 5;
+}
+.mix-transient-controls {
+  --mix-knobs: 2;
+}
+.studio-viewport .mix-modules .knob-control > .knob-label,
+.studio-viewport .mix-modules .knob-value {
   min-height: 16px;
 }
-.mix-tone .master-scope {
-  min-height: 0;
+.mix-eq-bands {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
-.mix-eq-chart {
+.mix-eq-bands > .mix-band + .mix-band {
+  border-left: 1px solid var(--panel-line);
+  padding-left: 8px;
+}
+.mix-band {
+  display: grid;
+  gap: 8px;
+}
+.mix-band-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 25px;
+  white-space: nowrap;
+}
+.fx-bypassed .mix-band-title {
+  opacity: .55;
+}
+.mix-chart {
   position: relative;
-  flex: none;
-  height: clamp(113px, calc(100vh - 644px), 194px);
-  max-height: none;
-  padding: 10px 24px 20px 34px;
+  padding: 14px 24px 20px 44px;
 }
-.mix-eq-plot {
+.mix-plot {
   position: relative;
   width: 100%;
-  height: 100%;
 }
-.mix-eq-plot > canvas,
-.mix-eq-plot > svg,
-.mix-eq-ticks {
+.mix-plot > canvas,
+.mix-plot > svg,
+.mix-ticks {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
 }
-.mix-eq-plot svg path {
+.mix-plot svg path {
   fill: none;
   vector-effect: non-scaling-stroke;
 }
-.mix-eq-zero {
+.mix-zero {
   stroke: var(--muted);
   opacity: .45;
 }
-.mix-eq-response {
+.mix-curve {
   stroke: var(--accent);
   stroke-width: 1.5;
 }
-.mix-eq-response.bypassed {
+.mix-curve.bypassed {
   stroke-dasharray: 4 3;
   opacity: .7;
 }
-.mix-eq-ticks > span {
+.mix-ticks > span {
   position: absolute;
   white-space: nowrap;
 }
-.mix-eq-frequency {
+.mix-tick-x {
   top: calc(100% + 4px);
   transform: translateX(-50%);
 }
-.mix-eq-db {
-  right: calc(100% + 6px);
+.mix-tick-y {
+  right: calc(100% + 16px);
   transform: translateY(-50%);
 }
 .mix-eq-handle {
   position: absolute;
   display: grid;
   place-items: center;
-  width: 22px;
+  min-width: 22px;
   height: 22px;
-  padding: 0;
+  padding: 0 3px;
   transform: translate(-50%, -50%);
   border: 1px solid var(--accent);
-  border-radius: 50%;
+  border-radius: 11px;
   color: var(--accent);
   background: var(--surface-low);
   font: inherit;
   touch-action: none;
   cursor: grab;
+}
+.mix-eq-handle.off {
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .mix-eq-handle:active {
   z-index: 1;
@@ -1536,108 +1674,10 @@
 .mix-eq-handle:is(:hover, :focus-visible, .locked) {
   z-index: 1;
   color: var(--surface-low);
+  border-color: var(--accent);
   background: var(--accent);
 }
-.studio-viewport .mix-modules.serial-fx .effect-module {
-  overflow: visible;
-  scrollbar-gutter: auto;
-}
-.mix-filters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 1px solid var(--panel-line);
-}
-.mix-filter-controls {
-  display: grid;
-  grid-template-columns: minmax(56px, 1fr) minmax(0, 2fr);
-  align-items: center;
-  gap: 8px;
-}
-.mix-eq-bands {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-.mix-eq-bands > div + div {
-  border-left: 1px solid var(--panel-line);
-  padding-left: 8px;
-}
-.mix-eq-bands .fx-options {
-  margin-top: 4px;
-}
-.studio-viewport .instrument .mix-filters .knob-grid > .knob-control {
-  grid-column: 1 / -1;
-}
-.studio-viewport .instrument .mix-eq-bands .knob-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.studio-viewport .instrument .mix-eq-bands .knob-grid > .knob-control:nth-child(n) {
-  grid-column: auto;
-}
-.mix-dynamics {
-  --studio-knob-size: clamp(43px, 5.8vh, 55px);
-  min-width: 0;
-}
-.mix-dynamics-lower {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(190px, 1fr);
-  border-top: 1px solid var(--panel-line);
-}
-.studio-viewport .mix-modules.serial-fx .mix-dynamics-lower .effect-module {
-  padding-inline: 8px;
-}
-.mix-dynamics-lower .module-title h3 > svg {
-  display: none;
-}
-.studio-viewport .instrument .mix-dynamics .knob-grid {
-  grid-template-columns: repeat(var(--mix-dynamics-knobs), minmax(0, 1fr));
-  row-gap: 6px;
-}
-.mix-compressor-controls {
-  --mix-dynamics-knobs: 8;
-}
-.mix-gate-controls {
-  --mix-dynamics-knobs: 5;
-}
-.mix-transient-controls {
-  --mix-dynamics-knobs: 2;
-}
-.studio-viewport .instrument .mix-dynamics .knob-grid.fx-controls > .knob-control[data-parameter-id]:nth-child(n) {
-  grid-column: auto;
-  margin-bottom: 0;
-  min-width: 0;
-}
-.studio-viewport .mix-dynamics .knob-control > .knob-label,
-.studio-viewport .mix-dynamics .knob-value {
-  min-height: 16px;
-}
-.mix-compressor-displays {
-  display: grid;
-  gap: 8px;
-}
-.mix-compressor-displays .master-scope {
-  min-height: 0;
-}
-.mix-compressor-displays .master-scope-canvas {
-  flex: none;
-  height: 28px;
-  min-height: 0;
-}
-.mix-compressor-curve {
-  flex: none;
-  height: clamp(80px, calc(100vh - 680px), 174px);
-}
-.mix-compressor-curve path {
-  fill: none;
-}
-.mix-compressor-curve .mix-curve-line {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-.mix-compressor-curve .mix-unity-line {
+.mix-unity {
   stroke: var(--muted);
   stroke-dasharray: 4 3;
-}
-.mix-compressor-curve text {
-  fill: var(--muted);
 }

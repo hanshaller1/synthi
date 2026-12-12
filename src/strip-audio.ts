@@ -4,7 +4,7 @@ import { IdleWatch } from "./fx-share";
 import { STRIP_MODULES, isStripDynamicsSwitch } from "./strip-spec";
 import type { StripDynamicsSwitch, StripParam, StripSettings, StripSwitch } from "./strip-spec";
 import { STRIP_DYNAMICS_PROCESSOR, stripDynamicsParameters } from "./strip-worklet";
-import { SHELF_SHAPE } from "./strip-eq";
+import { SHELF_SHAPE, STRIP_FILTER_Q } from "./strip-eq";
 
 type Context = AudioContext | OfflineAudioContext;
 type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
@@ -27,6 +27,10 @@ function hold(param: AudioParam, at: number) {
   }
 }
 
+/** Whether the patch needs a module's nodes: switched on, or switched by a route. */
+const usesStage = (patch: Patch, on: StripSwitch) =>
+  getParameter(patch, on) >= .5 || patch.mods.some((route) => route.target === on && route.amount !== 0);
+
 function automate(param: AudioParam, value: number, at: number, smooth: number) {
   if (smooth) param.setTargetAtTime(value, at, smooth);
   else param.setValueAtTime(value, at);
@@ -39,7 +43,10 @@ class StripStage {
   readonly watch: IdleWatch;
   private nodes: AudioNode[] = [];
   private controls: ConstantSourceNode[] = [];
+  /** Values last planned, and those last set by a live edit. */
   private base = new Map<StripParam, number>();
+  private live = new Map<StripParam, number>();
+  private liveUse?: boolean;
   private dynamics?: AudioWorkletNode;
   private reporting = false;
   reduction = 0;
@@ -123,7 +130,7 @@ class StripStage {
     const type = kind === "hp" ? "highpass" : "lowpass";
     const first = this.biquad(type), second = this.biquad(type);
     // Two cascaded Butterworth sections give the steeper Linkwitz-Riley slope.
-    first.Q.value = second.Q.value = -10 * Math.log10(2);
+    first.Q.value = second.Q.value = STRIP_FILTER_Q;
     input.connect(first).connect(second);
     this.bind(`strip.${kind}.freq`, first.frequency, second.frequency);
     const output = this.keep(this.context.createGain());
@@ -179,11 +186,21 @@ class StripStage {
     return output;
   }
 
-  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean, active: boolean) {
+  /** Sequencer steps (`scheduled`) queue their values. A live edit replaces
+   * what was queued for later, but only for the values it changes: locks
+   * planned ahead survive e.g. a fader move (as in WorkletFxStage.update).
+   * `live`: the patch of the last live edit, the reference for a stage that
+   * a step has created. */
+  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean, live: Patch) {
+    if (scheduled && !this.live.size) {
+      for (const id of this.targets.keys()) this.live.set(id, getParameter(live, id));
+      this.liveUse = usesStage(live, this.on);
+    }
     for (const [id, params] of this.targets) {
       const value = getParameter(patch, id);
       const previous = this.base.get(id);
-      if (scheduled && value === previous) continue;
+      if (value === (scheduled ? previous : this.live.get(id))) continue;
+      if (!scheduled) this.live.set(id, value);
       this.base.set(id, value);
       const smooth = immediate || previous === undefined && id !== this.on ? 0 : scheduled ? .003 : FADE;
       for (const param of params) {
@@ -191,14 +208,17 @@ class StripStage {
         automate(param, value, at, smooth);
       }
     }
-    if (!scheduled || this.watch.activity.last?.active !== active) {
-      this.watch.activity.record(at, active, !scheduled);
-      this.watch.plan();
-    }
+    const used = usesStage(patch, this.on);
+    if (used === (scheduled ? this.watch.activity.last?.active : this.liveUse)) return;
+    if (!scheduled) this.liveUse = used;
+    this.watch.activity.record(at, used, !scheduled);
+    this.watch.plan();
   }
 
   hold(at: number) {
     this.base.clear();
+    this.live.clear();
+    this.liveUse = undefined;
     for (const params of this.targets.values()) for (const param of params) hold(param, at);
     this.watch.cancel();
   }
@@ -222,6 +242,8 @@ class StripStage {
 class StripPath {
   private stages = new Map<StripSwitch, StripStage>();
   private branch?: { input: GainNode; dry: GainNode; wet: GainNode };
+  /** From when the signal runs through the stages, undefined while it passes by. */
+  private wetAt?: number;
   private watch: IdleWatch;
   private orderWatch: IdleWatch;
   private order: StripSettings["order"] = "eqFirst";
@@ -242,7 +264,7 @@ class StripPath {
       if (!order || !this.branch) return;
       this.order = order;
       this.wire();
-      this.fade(this.context.currentTime, true, false, false);
+      this.fade(this.context.currentTime, true, FADE);
     });
   }
 
@@ -259,20 +281,19 @@ class StripPath {
     if (order === this.pendingOrder || order === this.order && !this.pendingOrder) return;
     this.cancelOrderSwitch();
     const audibleSwap = this.context instanceof AudioContext && this.context.state === "running" &&
-      this.stages.has("strip.eq.on") && this.stages.has("strip.comp.on");
+      this.wetAt !== undefined && this.stages.has("strip.eq.on") && this.stages.has("strip.comp.on");
     if (order === this.order) {
-      this.fade(at, true, false, false);
+      this.fade(at, true, FADE);
     } else if (audibleSwap) {
       // Fade to the dry route before reconnecting the two processors. A
       // second edit can cancel or replace the pending swap without a jump.
       this.pendingOrder = order;
-      this.fade(at, false, false, false);
+      this.fade(at, false, FADE);
       this.orderWatch.activity.record(at, false, true);
       this.orderWatch.plan();
     } else {
       this.order = order;
       if (this.branch) this.wire();
-      this.fade(at, true, false, false);
     }
   }
 
@@ -337,41 +358,55 @@ class StripPath {
     wet.connect(this.output);
   }
 
-  private fade(at: number, wet: boolean, immediate: boolean, scheduled: boolean) {
+  /** Changes between the stages and the way past them, from `at`. */
+  private fade(at: number, wet: boolean, smooth: number) {
     const branch = this.branch;
     if (!branch) return;
     for (const [param, value] of [[branch.dry.gain, Number(!wet)], [branch.wet.gain, Number(wet)]] as const) {
-      if (!scheduled) hold(param, at);
-      automate(param, value, at, immediate ? 0 : FADE);
+      hold(param, at);
+      automate(param, value, at, smooth);
     }
   }
 
-  private select(at: number, wet: boolean, immediate: boolean, scheduled: boolean) {
-    if (!this.branch || scheduled && this.watch.activity.last?.active === wet) return;
-    this.fade(at, wet, immediate, scheduled);
-    this.watch.activity.record(at, wet, !scheduled);
-    this.watch.plan();
+  /** The first step after Stop: the fade ends where that step begins, so its
+   * attack is processed in full. */
+  private fadeUntil(at: number) {
+    const branch = this.branch!, now = this.context.currentTime;
+    if (at - now < .001) { this.fade(at, true, 0); return; }
+    for (const [param, value] of [[branch.dry.gain, 0], [branch.wet.gain, 1]] as const) {
+      const current = param.value;
+      param.cancelScheduledValues(0);
+      param.setValueAtTime(current, now);
+      param.linearRampToValueAtTime(value, at);
+    }
   }
 
-  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean) {
+  /** `live`: the patch of the last live edit. `resumed`: the first step after
+   * Stop. Nothing sounds before it, so the stages settle ahead of it. */
+  update(patch: Patch, at: number, scheduled: boolean, immediate: boolean, live: Patch, resumed = false) {
     this.context.removeEventListener("statechange", this.onContextSuspend);
+    const opened = !this.branch;
     for (const { on } of STRIP_MODULES) {
-      if (isStripDynamicsSwitch(on) && !this.dynamicsReady) continue;
-      const keep = getParameter(patch, on) >= .5 || patch.mods.some((route) => route.target === on && route.amount !== 0);
-      if (keep && !this.stages.has(on)) {
-        if (!this.branch) this.open();
-        const stage = new StripStage(this.context, on, this.targetChange, () => this.remove(on));
-        stage.setReporting(this.reporting);
-        this.stages.set(on, stage);
-        this.wire();
-      }
-      this.stages.get(on)?.update(patch, at, scheduled, immediate, keep);
+      if (this.stages.has(on) || !usesStage(patch, on) || isStripDynamicsSwitch(on) && !this.dynamicsReady) continue;
+      if (!this.branch) this.open();
+      const stage = new StripStage(this.context, on, this.targetChange, () => this.remove(on));
+      stage.setReporting(this.reporting);
+      this.stages.set(on, stage);
+      this.wire();
     }
-    if (!this.pendingOrder) this.select(at, true, immediate, scheduled);
-    else if (!scheduled || !this.watch.activity.last?.active) {
-      this.watch.activity.record(at, true, !scheduled);
-      this.watch.plan();
+    const from = resumed ? this.context.currentTime : at;
+    for (const stage of this.stages.values()) stage.update(patch, from, scheduled, immediate || resumed, live);
+    if (!this.branch || this.wetAt !== undefined && this.wetAt <= at) return;
+    if (![...this.stages.keys()].some((on) => usesStage(patch, on))) return;
+    this.wetAt = at;
+    if (!this.pendingOrder) {
+      if (resumed) this.fadeUntil(at);
+      // The stages of a path opened by a step start switched off and pass
+      // the signal unchanged: only their own fade is heard, not a second one.
+      else this.fade(at, true, immediate || scheduled && opened ? 0 : FADE);
     }
+    this.watch.activity.record(at, true, !scheduled);
+    this.watch.plan();
   }
 
   suspend(at: number) {
@@ -383,7 +418,10 @@ class StripPath {
     }
     this.cancelOrderSwitch();
     for (const stage of this.stages.values()) stage.hold(at);
-    this.select(at, false, false, false);
+    this.wetAt = undefined;
+    this.fade(at, false, FADE);
+    this.watch.activity.record(at, false, true);
+    this.watch.plan();
   }
 
   private clear() {
@@ -395,6 +433,7 @@ class StripPath {
     if (!branch) return;
     const stages = [...this.stages.values()];
     this.branch = undefined;
+    this.wetAt = undefined;
     this.stages.clear();
     this.onRewire();
     this.input.disconnect(branch.input);
@@ -419,6 +458,8 @@ export class ChannelStrip {
   private order: StripSettings["order"] = "eqFirst";
   private enabled = true;
   private suspended = false;
+  /** The patch of the last live edit, without step locks. */
+  private live?: Patch;
   private reductionUsers = 0;
   private spectrumUsers = 0;
   private spectrum?: { source: AudioNode; analyser: AnalyserNode };
@@ -470,7 +511,7 @@ export class ChannelStrip {
 
   prepareDynamics(patch: Patch, at: number) {
     this.paths.pre.dynamicsReady = this.paths.post.dynamicsReady = true;
-    this.update(patch, at, at === 0);
+    this.update(patch, at, true);
   }
 
   get dynamicsReady() {
@@ -498,6 +539,7 @@ export class ChannelStrip {
 
   update(patch: Patch, at: number, immediate: boolean) {
     const { enabled, position, order } = patch.strip;
+    this.live = patch;
     if (position !== this.position || this.enabled && !enabled) this.paths[this.position].suspend(at);
     this.enabled = enabled;
     this.position = position;
@@ -506,7 +548,7 @@ export class ChannelStrip {
     // Restoring the patch after Stop must leave the strip idle until the next note.
     if (enabled && !this.suspended) {
       this.paths[position].setOrder(order, at);
-      this.paths[position].update(patch, at, false, immediate);
+      this.paths[position].update(patch, at, false, immediate, patch);
     }
     this.updateSpectrum();
   }
@@ -515,13 +557,14 @@ export class ChannelStrip {
     if (!this.enabled) return;
     // Look-ahead patches carry the preset they were planned with. Only a
     // live edit may move the strip, never a step queued before that edit.
-    if (this.suspended) {
+    const resumed = this.suspended;
+    if (resumed) {
       this.suspended = false;
       this.updateReporting();
       this.paths[this.position].setOrder(this.order, at);
       this.updateSpectrum();
     }
-    this.paths[this.position].update(patch, at, true, at === 0);
+    this.paths[this.position].update(patch, at, true, at === 0, this.live ?? patch, resumed);
   }
 
   resume(patch: Patch, at: number) {

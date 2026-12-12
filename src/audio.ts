@@ -164,7 +164,7 @@ const NO_SHARING: Partial<Record<FxSlot, boolean>> = Object.freeze({});
  * the switching of any effect, (matrix v1) the bus panning or a send level
  * into Master FX · Sends (the shared instance's output bypasses the bus). */
 function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
-  const version = track.patch.modVersion, post = track.patch.strip.position === "post";
+  const { strip, modVersion: version } = track.patch, post = strip.enabled && strip.position === "post";
   const cacheKey = version + (post ? 2 : 0), byVersion = sendPolicies.get(track.patterns) ?? new Map();
   sendPolicies.set(track.patterns, byVersion);
   const cached = byVersion.get(cacheKey);
@@ -853,7 +853,7 @@ export class SynthEngine {
   private sharingPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
     const project = this.project, p = track.patch;
     if (track.id === this.sampledTrack || p.send1 > 0 || p.send2 > 0) return NO_SHARING;
-    if (p.strip.position === "post" && (STRIP_MODULES.some(({ on }) => getParameter(p, on) >= .5) ||
+    if (p.strip.enabled && p.strip.position === "post" && (STRIP_MODULES.some(({ on }) => getParameter(p, on) >= .5) ||
       p.mods.some((route) => route.amount !== 0 && isStripSwitch(route.target)))) return NO_SHARING;
     if (project && (project.masterFx.sidechainSource === track.id || relationSources(project.tracks, track.id, "duck").length)) return NO_SHARING;
     return sendPolicy(track);
@@ -917,7 +917,7 @@ export class SynthEngine {
         else gain.setTargetAtTime(p[id], t, 0.02);
       }
     if (tempoChanged) b.effectExpression("tempo",this.tempo,t);
-    b.strip.update(p, t, t === 0);
+    b.strip.update(p, t, t === 0 || previous === undefined);
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
       b.paraFilter.update(p, previous, t);
@@ -1304,11 +1304,11 @@ export class SynthEngine {
       throw new Error("Diese Synthese benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
     if (!this.combAvailable && project.tracks.some((t) => requiresModulationWorklet(t.patch)))
       throw new Error("Laufende Spektral- und Drive-Modulation benötigt AudioWorklet. Bitte einen aktuellen Browser über HTTPS oder localhost verwenden.", { cause: workletError });
-    if (!this.combAvailable && project.tracks.some(({ patch, patterns }) =>
+    if (!this.combAvailable && project.tracks.some(({ patch, patterns }) => patch.strip.enabled && (
       STRIP_DYNAMICS.some(({ on }) => getParameter(patch, on) >= .5) ||
       patch.mods.some(({ target, amount }) => isStripDynamicsSwitch(target) && amount !== 0) ||
       patterns.some((pattern) => [...pattern.steps, ...pattern.notes].some(({ locks }) =>
-        STRIP_DYNAMICS.some(({ on }) => (locks?.[on] ?? 0) >= .5))),
+        STRIP_DYNAMICS.some(({ on }) => (locks?.[on] ?? 0) >= .5)))),
     )) throw new Error("Die Dynamik-Module im Mix-Register benötigen AudioWorklet über HTTPS oder localhost.", { cause: workletError });
     if(!this.combAvailable&&project.tracks.some(t=>usesAdvancedEffects(t.patch)))throw new Error("Erweiterte Effects benötigen AudioWorklet über HTTPS oder localhost.");
     if(this.combAvailable){

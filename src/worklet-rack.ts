@@ -186,7 +186,9 @@ export class WorkletRack {
    * allow it (see EffectRack.setSendPolicy). Equivalent to the insert. */
   private updateSends(p:Patch,at:number,tempo:number){
     const sharing=this.sharing;if(!sharing)return;
-    const routed=this.ids(p).length>0,centred=p.modVersion===2||p.pan===0;
+    // The channel strip is no part of the rack. Placed after it, it rules the
+    // sharing out itself (see SynthEngine.sharingPolicy).
+    const routed=this.ids(p).some(id=>!id.startsWith("strip.")),centred=p.modVersion===2||p.pan===0;
     const last=[...this.order].reverse().find(slot=>p.fxEnabled[slot]);
     for(const slot of SHAREABLE_SLOTS){
       const mode=p[slot],v=fxValues(p,mode),mix=p.fxEnabled[slot]?v.mix:0;
