@@ -578,7 +578,7 @@ function FxModule({
           }}
         >
           <Power size={13} />
-          <span>{enabled ? "BASE ON" : "BASE BYPASS"}</span>
+          <span>{enabled ? "ON" : "BYPASS"}</span>
         </button>
         <button
           disabled={!index}

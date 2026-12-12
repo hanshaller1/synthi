@@ -296,12 +296,14 @@ export default function MasterFX({
         context={<span className="tag">STEREO BUS</span>}
         actions={
         <button
+          type="button"
           className={`master-toggle ${p.enabled ? "on" : ""}`}
+          aria-label="Master FX"
           aria-pressed={p.enabled}
           onClick={() => change({ enabled: !p.enabled })}
         >
-          <Power size={15} />
-          {p.enabled ? "MASTER FX ON" : "BYPASS ALL"}
+          <Power size={15} aria-hidden="true" />
+          {p.enabled ? "ON" : "BYPASS"}
         </button>
         }
       />
@@ -596,7 +598,7 @@ export default function MasterFX({
                 {toggle("limiterEnabled", "Limiter")}
               </div>
               <p className="master-description">
-                True-Peak-Limiter; BYPASS ALL lässt ihn aktiv.
+                Der Master-FX-Bypass lässt den True-Peak-Limiter aktiv.
               </p>
               <div className="master-knobs">
                 {knob("limiterGain", "Gain", 0, 12, db)}

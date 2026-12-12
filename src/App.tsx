@@ -467,12 +467,12 @@ export default function App() {
           : t,
       ),
     }));
-  const setParam = (key: Param, value: number) => {
+  const setParams = (values: Partial<Record<Param, number>>) => {
     // From the newest state, not the rendered one: a plugin window may set
     // several values in one gesture, and each must keep the locks before it.
     const project = projectRef.current;
     if (lockMode && project.tracks[track].mode === "step") {
-      if (!LOCK_PARAMS.includes(key)) {
+      if (Object.keys(values).some((key) => !LOCK_PARAMS.includes(key as Param))) {
         notify(
           "Dieser Effekt verändert den Audiographen. Bitte außerhalb des P-Lock-Modus einstellen.",
         );
@@ -486,10 +486,11 @@ export default function App() {
       const s = playedPattern(pat).steps[selectedStep];
       changeStep(track, selectedStep, {
         on: true,
-        locks: { ...s.locks, [key]: value },
+        locks: { ...s.locks, ...values },
       });
-    } else changePatch({ [key]: value });
+    } else changePatch(values);
   };
+  const setParam = (key: Param, value: number) => setParams({ [key]: value });
   const finishRecording = useCallback((key: string) => {
     const take = recordedNotes.current.get(key);
     if (!take) return;
@@ -2186,6 +2187,7 @@ export default function App() {
               onCheckpoint={checkpoint}
               onOpenPlugin={(slot) => setPluginWindow({ trackId: current.id, slot })}
               onParam={setParam}
+              onParams={setParams}
               locks={lockMode && current.mode === "step" ? currentStep.locks : {}}
               onLearn={(param) => {
                 setMidiLearn({ track, param });

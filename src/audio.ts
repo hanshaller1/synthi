@@ -771,7 +771,12 @@ export class SynthEngine {
   }
   /** Running effect graphs: per-track insert stages and shared send instances. */
   get effectStats() {
-    return { insertStages: this.buses.reduce((sum, bus) => sum + bus.builtStages, 0), sharedInstances: this.sharedFx.size };
+    return {
+      insertStages: this.buses.reduce((sum, bus) => sum + bus.builtStages, 0),
+      sharedInstances: this.sharedFx.size,
+      stripNodes: this.buses.reduce((sum, bus) => sum + bus.strip.nodeCount, 0),
+      stripAnalysers: this.buses.filter((bus) => bus.strip.spectrumAnalyser).length,
+    };
   }
   update(project: Project) {
     this.project = project;

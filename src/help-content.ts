@@ -829,6 +829,22 @@ export const AUDIO_RECORDING_HELP: readonly HelpItem[] = [
   { name: "Quelle", text: "Die Gesamtsumme umfasst Master FX und Limiter. Ein Einzeltrack wird hinter seiner Effektkette und seinem Pegel abgegriffen. Gemeinsame Send-Effekte gehören zur Summe." },
 ];
 export type HelpSection = { title: string; intro?: string; items: readonly HelpItem[] };
+export const STRIP_HELP: readonly HelpSection[] = [
+  { title: "Signalweg", intro: "Hochpass und Tiefpass → Gate → Transient-Shaper → EQ und Kompressor. Die Reihenfolge der letzten beiden Module ist umschaltbar.", items: [
+    { name: "Mix · ON / BYPASS", text: "Schaltet den gesamten Kanalzug dieser Spur ein oder aus. Die Modulschalter und Reglerwerte bleiben gespeichert. Der Bypass gilt auch für P-Locks, Modulation und WAV-Export des Strips." },
+    { name: "Pre FX / Post FX", text: "Pre FX setzt den Kanalzug vor die vier Track-Effekte. Post FX bearbeitet auch deren Ausklang. Bei aktivem Strip in Post FX laufen Hall und Delay dafür in eigenen Instanzen der Spur." },
+    { name: "Master-Sidechain, Sends und Aufnahme", text: "Master-Sidechain, Send 1/2 und AUDIO REC einer Einzelspur greifen hinter Fader, Ducking und Pan ab. Sie hören den Strip in beiden Positionen. Ducking durch Relations wirkt nach dem Strip. Gemeinsame Send-Rückwege gehören zur Summe." },
+  ] },
+  { title: "EQ und Dynamik", items: [
+    { name: "EQ-Verlauf", text: "Ziehe einen der vier Punkte waagerecht für Frequenz und senkrecht für Gain. Mit fokussiertem Punkt gehen auch die Pfeiltasten. Shift stellt feiner ein. Q ändert die Breite beziehungsweise Shelf-Form in den Bandreglern. Das Live-Spektrum zeigt das Signal hinter dem EQ." },
+    { name: "Kompressor", text: "Der Detektor hört die eigene Spur. Detector HP blendet tiefe Frequenzen im Detektor aus. Mix mischt das komprimierte und das trockene Signal. Gain Reduction zeigt die Absenkung vor Makeup und Mix." },
+    { name: "Gate / Transient-Shaper", text: "Das Gate senkt Signale unter der Schwelle um bis zu Range ab. Hold hält es nach einem Signal noch kurz offen. Attack und Sustain des Transient-Shapers betonen oder dämpfen Anschlag und späteren Klangverlauf." },
+  ] },
+  { title: "P-Locks und Modulation", items: [
+    { name: "Regler und Schalter", text: "Regler und Modulschalter haben P-Locks und sind Ziele der Track-Matrix. Im P-Lock-Modus schreibt ein gezogener EQ-Punkt Frequenz und Gain gemeinsam in den gewählten Step. MIDI Learn findest du im Rechtsklick-Menü der Regler." },
+    { name: "Patch-Routing", text: "Position und Reihenfolge gelten für den ganzen Patch. Jedes Modul startet ausgeschaltet. Der Kanalzug wirkt auch im WAV-Export." },
+  ] },
+];
 export const FILTER_HELP: readonly HelpSection[] = [
   { title: "Filtertyp", intro: "Das Menü oben wählt den Main Filter. Das Display zeigt den Frequenzgang bei C4 und Velocity 127: Base (ohne Hüllkurve), Peak (maximal geöffnet) und Sustain.", items: [
     { name: "LP 12 dB", text: "Tiefpass: lässt Tiefen durch, dämpft Höhen oberhalb des Cutoffs mit 12 dB pro Oktave." },
@@ -1198,7 +1214,7 @@ export function describeFxControl(slot: FxSlot, mode: string, key: string): stri
 
 /** The slot's own controls, above the variant's knobs. */
 export const FX_SLOT_CONTROLS: readonly HelpItem[] = [
-  { name: "BASE ON / BYPASS", text: "Schaltet den Slot im Basis-Klang ein oder aus; ein- und ausschalten blendet über wenige Millisekunden, ein ausgeschalteter Slot rechnet nicht. Das Panel wird blass, wenn der Slot aus ist – mit Live-Daten nach dem, was der DSP meldet. Rechtsklick: MIDI Learn. Per Parameter-Lock lässt sich der Bypass auch pro Step schalten." },
+  { name: "ON / BYPASS", text: "Schaltet den Slot im Basis-Klang ein oder aus; ein- und ausschalten blendet über wenige Millisekunden, ein ausgeschalteter Slot rechnet nicht. Das Panel wird blass, wenn der Slot aus ist – mit Live-Daten nach dem, was der DSP meldet. Rechtsklick: MIDI Learn. Per Parameter-Lock lässt sich der Bypass auch pro Step schalten." },
   { name: "← →", text: "Verschieben den Slot in der Kette. Die vier Slots liegen seriell: Das Signal läuft von links nach rechts durch alle eingeschalteten Slots. Die Reihenfolge gehört zum Sound des Tracks und ist kein Modulationsziel." },
   { name: "Basis: Variante", text: "Wählt die Variante des Basis-Klangs; ein Wechsel blendet über 32 ms über. Werte, die für alle Varianten des Slots gelten (unten markiert), bleiben beim Wechsel erhalten, die übrigen merkt sich jede Variante. Rechtsklick: Parameter-Menü mit MIDI Learn; die Variante ist auch als Parameter-Lock verfügbar." },
   { name: "DSP-Status", text: "Zeigt, was der Audio-DSP gerade spielt: Variante, ON bzw. BYPASS und einen laufenden Übergang (alt → neu). Locks und Modulation können davon abweichen lassen, was die Basis-Bedienelemente zeigen. Ohne Live-Daten, etwa vor dem Audiostart, steht dort „Basisansicht · kein Live-DSP-Status“." },
@@ -1207,7 +1223,7 @@ export const FX_SLOT_CONTROLS: readonly HelpItem[] = [
 ];
 /** Effect plugins in a slot (PLUGINS.md). */
 export const FX_PLUGIN_HELP: readonly HelpItem[] = [
-  { name: "Effekt-Plugins", text: "Unter „Effekt-Plugins“ im Variantenmenü stehen eigene Effekte aus dem Plugin-Ordner (Studio-Einstellungen → Effekt-Plugins), die diesem Slot-Typ zugeordnet sind (ein Plugin kann mehreren Typen zugeordnet sein). Ein Plugin ersetzt die Basis-Variante des Slots; es spielt in höchstens einem Slot des Tracks: Sitzt es schon in einem anderen, steht dort „verschiebt aus …“, und die Wahl holt es hierher; der Wechsel blendet über, die Fahne des vorigen Effekts klingt aus. BASE ON / BYPASS, Reihenfolge und Undo wirken wie bei den eingebauten Varianten. Die Wahl des Plugins selbst ist kein Parameter-Lock und kein Modulationsziel." },
+  { name: "Effekt-Plugins", text: "Unter „Effekt-Plugins“ im Variantenmenü stehen eigene Effekte aus dem Plugin-Ordner (Studio-Einstellungen → Effekt-Plugins), die diesem Slot-Typ zugeordnet sind (ein Plugin kann mehreren Typen zugeordnet sein). Ein Plugin ersetzt die Basis-Variante des Slots; es spielt in höchstens einem Slot des Tracks: Sitzt es schon in einem anderen, steht dort „verschiebt aus …“, und die Wahl holt es hierher; der Wechsel blendet über, die Fahne des vorigen Effekts klingt aus. ON / BYPASS, Reihenfolge und Undo wirken wie bei den eingebauten Varianten. Die Wahl des Plugins selbst ist kein Parameter-Lock und kein Modulationsziel." },
   { name: "Plugin-Regler", text: "Die Regler kommen aus dem Plugin und heißen intern plugin.<id>.<parameter>. Das Panel zeigt die Grundregler, die das Plugin auswählt (sonst alle). Alle Regler, auch die nur im Fenster, lassen sich wie eingebaute Regler locken, modulieren, per MIDI Learn steuern und im Rechtsklick-Menü zurücksetzen." },
   { name: "Öffnen", text: "Bringt das Plugin eine eigene Oberfläche mit, zeigt Öffnen sie mit allen Parametern in einem verschiebbaren Fenster, das beim Wechsel der Ansicht offen bleibt. Es zeigt dieselben Werte wie das Panel und schreibt wie ein Panel-Regler: Im P-Lock-Modus setzt es Locks auf den gewählten Step. Jede Bewegung ist ein Undo-Schritt. Wählt man einen anderen Track oder spielt der Slot ein anderes Plugin, schließt das Fenster." },
   { name: "Plugin fehlt", text: "Ist ein gespeichertes Plugin nicht geladen (Ordner nicht freigegeben oder Datei entfernt), spielt der Slot trocken und nennt Plugin und Version. Werte, Locks und Routen bleiben erhalten und greifen wieder, sobald das Plugin geladen ist. Werte, die eine andere Plugin-Version nicht kennt, werden ignoriert; neue Regler beginnen mit ihrem Standardwert." },
@@ -1222,7 +1238,7 @@ export const FX_DELAY_LIMIT_HELP: HelpItem = {
 export type MasterPanel = "masterHeat" | "masterEq" | "masterDynamics" | "masterSpace" | "masterOutput";
 const METER = "Pegel in dBFS von −48 bis +6: Der kräftige Balken ist der RMS-Pegel (grün bis −9 dB, gelb bis 0 dB, rot darüber), der blasse Balken die Spitze, der Strich das Peak-Hold, das 1,5 s stehen bleibt und rechts als Zahl steht (rot über 0 dB).";
 const LIVE = "Die Live-Anzeigen laufen, sobald Audio läuft; vorher steht dort „Audio starten für Live-Anzeige“. Sie starten den Ton nie selbst und pausieren in einem verborgenen Browser-Tab. Wird das Fenster zu niedrig, blenden sie sich aus, statt die Spalte scrollen zu lassen.";
-const BYPASS = "Schaltet nur diese Stufe. MASTER FX ON / BYPASS ALL im Kopf schaltet alle Stufen außer dem Limiter, der seinen eigenen Schalter hat.";
+const BYPASS = "Schaltet nur diese Stufe. ON / BYPASS im Kopf von Master FX schaltet alle Stufen außer dem Limiter, der seinen eigenen Schalter hat.";
 
 export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sections: readonly HelpSection[] }> = {
   masterHeat: { title: "Heat / Drive", lead: "Die erste Stufe des Master-Busses sättigt die Summe aller Tracks, angelehnt an das Bedienkonzept des Analog Heat MK II, ohne die Hardware zu emulieren. Signalweg: Low cut → Kennlinie → Tone, dann mit dem trockenen Signal gemischt (Dry / Wet) und mit Output angepasst.", sections: [
@@ -1310,7 +1326,7 @@ export const MASTER_HELP: Record<MasterPanel, { title: string; lead: string; sec
       { name: "Regler", text: "Resonance, Spread, Analog, Input Gain, Dry/Wet und Output des Resonators für den schnellen Zugriff; dieselben Werte wie im Fenster. Dry/Wet steht anfangs auf 100 %: Die ganze Summe läuft dann durch die Filterbank." },
       { name: "Banddynamik", text: "Die Banddynamik (DYN EQ) im Resonator regelt die einzelnen Bänder, ist aber kein Limiter für die Summe: Resonanz und Feedback können schmale, laute Spitzen bis zur Selbstoszillation erzeugen. Der Limiter danach fängt sie ab." },
     ] },
-    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus; BYPASS ALL lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
+    { title: "Limiter", intro: "True-Peak-Limiter mit 1,5 ms Lookahead, vierfach überabgetasteter Spitzenerkennung und gekoppelten Kanälen. Sein eigener ON/BYPASS-Schalter nimmt ihn samt Gain heraus; Der Master-FX-Bypass lässt ihn aktiv, damit der Ausgang geschützt bleibt. Ohne AudioWorklet arbeitet ein einfacher Kompressor-Limiter mit festen Werten.", items: [
       { name: "ON / BYPASS", text: "Nimmt den Limiter samt Gain heraus. Ohne ihn können Spitzen über 0 dBFS clippen; die LIM-Anzeige bleibt dann leer." },
       { name: "Gain", text: "Hebt den Pegel vor dem Limiter an. Mehr Gain macht lauter, aber auch dichter.", detail: "0–12 dB" },
       { name: "Ceiling", text: "Höchster Ausgangspegel, auch zwischen den Samples (dBTP).", detail: "−12 … 0 dBTP" },

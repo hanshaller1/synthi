@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, Power } from "lucide-react";
+import { PanelHelp } from "./HelpDialog";
+import { StripEq } from "./StripEq";
+import { STRIP_EQ_BANDS } from "./strip-eq";
 import { Knob, Select, SettingsSegments, formatHz, formatTime, percent } from "./components";
 import { MasterScope, ReductionMeter } from "./MasterScopes";
 import type { ChannelStrip as StripAudio } from "./strip-audio";
@@ -17,22 +20,24 @@ type Props = {
   locks: Partial<Record<Param, number>>;
   onPatch: (partial: Partial<Patch>) => void;
   onParam: (id: Param, value: number) => void;
+  onParams: (values: Partial<Record<Param, number>>) => void;
+  sampleRate: number;
   onLearn: (id: MidiTarget) => void;
   onCheckpoint: () => void;
 };
 
 const POSITIONS = [{ id: "pre", label: "Pre FX" }, { id: "post", label: "Post FX" }] as const;
 const ORDERS = [{ id: "eqFirst", label: "EQ → Comp" }, { id: "compFirst", label: "Comp → EQ" }] as const;
-const BANDS = ["Low", "Low Mid", "High Mid", "High"];
 const formatDb = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)} dB`;
 const formatQ = (value: number) => value.toFixed(2);
 const signedPercent = (value: number) => `${value > 0 ? "+" : ""}${percent(value)}`;
 const shortLabel = (label: string) => label.replace(/^Band \d+ /, "").replace(/^./, (letter) => letter.toUpperCase());
 
-function StripModule({ name, id, on, locked, disabled, onLearn, onToggle, children }: {
+function StripModule({ name, id, on, mixEnabled, locked, disabled, onLearn, onToggle, children }: {
   name: string;
   id: StripSwitch;
   on: boolean;
+  mixEnabled: boolean;
   locked: boolean;
   disabled?: boolean;
   onLearn: () => void;
@@ -42,7 +47,7 @@ function StripModule({ name, id, on, locked, disabled, onLearn, onToggle, childr
   const label = `Mix · ${name}`;
   const menu = useParameterMenu({ label, target: id, learn: onLearn });
   return (
-    <section className={`module effect-module${on ? "" : " fx-bypassed"}`}>
+    <section className={`module effect-module${on && mixEnabled ? "" : " fx-bypassed"}`}>
       <div className="module-title fx-slot-header">
         <h3><AudioLines size={12} aria-hidden="true" />{name}</h3>
         <button
@@ -52,12 +57,12 @@ function StripModule({ name, id, on, locked, disabled, onLearn, onToggle, childr
           aria-pressed={on}
           disabled={disabled}
           data-parameter-id={id}
-          title={`${on ? "On" : "Off"}${locked ? " · Parameter-Lock" : ""}${menu.hint ?? ""}`}
+          title={`${on ? "ON" : "BYPASS"}${locked ? " · Parameter-Lock" : ""}${menu.hint ?? ""}`}
           onClick={onToggle}
           onContextMenu={menu.onContextMenu}
         >
           <Power size={13} aria-hidden="true" />
-          <span>{on ? "ON" : "OFF"}</span>
+          <span>{on ? "ON" : "BYPASS"}</span>
         </button>
       </div>
       {children}
@@ -96,7 +101,7 @@ function CompressorCurve({ threshold, ratio, knee, makeup, mix }: {
   </MasterScope>;
 }
 
-export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, onLearn, onCheckpoint }: Props) {
+export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, onParams, sampleRate, onLearn, onCheckpoint }: Props) {
   useEffect(() => {
     if (!strip) return;
     let release: (() => void) | undefined;
@@ -105,7 +110,10 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
         release?.();
         release = undefined;
       } else {
-        release ??= strip.acquireReduction();
+        if (!release) {
+          const releaseReduction = strip.acquireReduction(), releaseSpectrum = strip.acquireSpectrum();
+          release = () => { releaseReduction(); releaseSpectrum?.(); };
+        }
       }
     };
     visibility();
@@ -121,7 +129,8 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
     onParam(id, next);
   };
 
-  const route = (partial: Partial<Pick<Patch["strip"], "position" | "order">>) => {
+  const mixEnabled = patch.strip.enabled;
+  const changeStrip = (partial: Partial<Omit<Patch["strip"], "values">>) => {
     onCheckpoint();
     onPatch({ strip: { ...patch.strip, ...partial } });
   };
@@ -129,7 +138,7 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
   function module(spec: (typeof STRIP_MODULES)[number], children: ReactNode, disabled?: boolean) {
     const on = value(spec.on) >= .5;
     return (
-      <StripModule key={spec.on} name={spec.title} id={spec.on} on={on} locked={spec.on in locks} disabled={disabled}
+      <StripModule key={spec.on} name={spec.title} id={spec.on} on={on} mixEnabled={mixEnabled} locked={spec.on in locks} disabled={disabled}
         onLearn={() => onLearn(spec.on)} onToggle={() => edit(spec.on, Number(!on))}>
         {children}
       </StripModule>
@@ -176,12 +185,20 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
         <div>
           <strong>Position</strong>
           <SettingsSegments label="Channel Strip Position" options={POSITIONS} value={patch.strip.position}
-            onChange={(position) => { if (position !== patch.strip.position) route({ position }); }} />
+            onChange={(position) => { if (position !== patch.strip.position) changeStrip({ position }); }} />
         </div>
         <div>
           <strong>Reihenfolge</strong>
           <SettingsSegments label="Channel Strip Reihenfolge" options={ORDERS} value={patch.strip.order}
-            onChange={(order) => { if (order !== patch.strip.order) route({ order }); }} />
+            onChange={(order) => { if (order !== patch.strip.order) changeStrip({ order }); }} />
+        </div>
+        <div className="mix-routing-actions">
+          <button type="button" className={`master-toggle${mixEnabled ? " on" : ""}`} aria-label="Channel Strip" aria-pressed={mixEnabled}
+            onClick={() => changeStrip({ enabled: !mixEnabled })}>
+            <Power size={15} aria-hidden="true" />
+            {mixEnabled ? "ON" : "BYPASS"}
+          </button>
+          <PanelHelp panel="mix" patch={patch} />
         </div>
       </div>
       <div className="mix-modules serial-fx">
@@ -192,18 +209,21 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
               <div className="fx-options">{stripControls(spec).filter(([, meta]) => meta.options && !meta.trigger).map(control)}</div>
             </div>))}
           </div>
-          {module(eq, <div className="mix-eq-bands">
-            {BANDS.map((name, i) => {
+          {module(eq, <>
+            <StripEq value={value} mixEnabled={mixEnabled} sampleRate={sampleRate} strip={strip} locks={locks} onEdit={onParams} onCheckpoint={onCheckpoint} />
+            <div className="mix-eq-bands">
+            {STRIP_EQ_BANDS.map(({ title }, i) => {
               const controls = stripControls(eq).filter(([id]) => id.startsWith(`strip.eq.b${i + 1}.`));
               return (
-                <div key={name}>
-                  <span className="eyebrow">{name}</span>
+                <div key={title}>
+                  <span className="eyebrow">{title}</span>
                   <div className="knob-grid fx-controls">{controls.filter(([, meta]) => !meta.options).map(control)}</div>
                   <div className="fx-options">{controls.filter(([, meta]) => meta.options).map(control)}</div>
                 </div>
               );
             })}
-          </div>)}
+            </div>
+          </>)}
         </div>
         <div className="mix-dynamics">
           {module(STRIP_COMPRESSOR, <>

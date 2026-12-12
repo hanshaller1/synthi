@@ -4,6 +4,7 @@ import { IdleWatch } from "./fx-share";
 import { STRIP_MODULES, isStripDynamicsSwitch } from "./strip-spec";
 import type { StripDynamicsSwitch, StripParam, StripSettings, StripSwitch } from "./strip-spec";
 import { STRIP_DYNAMICS_PROCESSOR, stripDynamicsParameters } from "./strip-worklet";
+import { SHELF_SHAPE } from "./strip-eq";
 
 type Context = AudioContext | OfflineAudioContext;
 type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
@@ -16,10 +17,6 @@ const STRIP_ORDER = {
   compFirst: [...STRIP_INPUT_STAGES, "strip.comp.on", "strip.eq.on"],
 } as const satisfies Record<StripSettings["order"], readonly StripSwitch[]>;
 const UNIT_INTERVAL = new Float32Array([0, 0, 1]);
-const SHELF_SHAPE = Float32Array.from({ length: 1025 }, (_, i) => {
-  const q = Math.max(.3, 10 * (2 * i / 1024 - 1));
-  return Math.min(.5, .16 * Math.log2(q / .7));
-});
 
 function hold(param: AudioParam, at: number) {
   if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(at);
@@ -58,6 +55,8 @@ class StripStage {
     }
     this.watch = new IdleWatch(context, () => RETIRE, onIdle);
   }
+
+  get nodeCount() { return this.nodes.length; }
 
   private keep<T extends AudioNode>(node: T): T {
     this.nodes.push(node);
@@ -234,7 +233,7 @@ class StripPath {
   dynamicsReady = false;
   private connections: [AudioNode, AudioNode][] = [];
 
-  constructor(private context: Context, private input: AudioNode, private output: AudioNode, private targetChange: TargetChange) {
+  constructor(private context: Context, private input: AudioNode, private output: AudioNode, private targetChange: TargetChange, private onRewire: () => void) {
     input.connect(output);
     this.watch = new IdleWatch(context, () => RETIRE, () => this.clear());
     this.orderWatch = new IdleWatch(context, () => FADE * 8, () => {
@@ -287,6 +286,21 @@ class StripPath {
     return [...this.stages.values()].flatMap((stage) => stage.targets.get(id) ?? []);
   }
 
+  get nodeCount() {
+    let count = this.branch ? 3 : 0;
+    for (const stage of this.stages.values()) count += stage.nodeCount;
+    return count;
+  }
+
+  get eqOutput() {
+    let source: AudioNode = this.branch?.input ?? this.input;
+    for (const id of STRIP_ORDER[this.order]) {
+      source = this.stages.get(id)?.output ?? source;
+      if (id === "strip.eq.on") break;
+    }
+    return source;
+  }
+
   private wire() {
     const branch = this.branch!;
     for (const [from, to] of this.connections) from.disconnect(to);
@@ -300,6 +314,7 @@ class StripPath {
     }
     this.connections.push([from, branch.wet]);
     for (const [head, tail] of this.connections) head.connect(tail);
+    this.onRewire();
   }
 
   private remove(on: StripSwitch) {
@@ -378,15 +393,17 @@ class StripPath {
     this.watch.activity.clear();
     const branch = this.branch;
     if (!branch) return;
+    const stages = [...this.stages.values()];
+    this.branch = undefined;
+    this.stages.clear();
+    this.onRewire();
     this.input.disconnect(branch.input);
     this.input.disconnect(branch.dry);
     branch.input.disconnect();
     branch.dry.disconnect();
     branch.wet.disconnect();
-    for (const stage of this.stages.values()) stage.dispose();
-    this.stages.clear();
+    for (const stage of stages) stage.dispose();
     this.connections = [];
-    this.branch = undefined;
     this.input.connect(this.output);
   }
 
@@ -400,14 +417,51 @@ export class ChannelStrip {
   private paths: Record<StripSettings["position"], StripPath>;
   private position: StripSettings["position"] = "pre";
   private order: StripSettings["order"] = "eqFirst";
+  private enabled = true;
   private suspended = false;
   private reductionUsers = 0;
+  private spectrumUsers = 0;
+  private spectrum?: { source: AudioNode; analyser: AnalyserNode };
+  private disposed = false;
 
-  constructor(context: Context, input: AudioNode, rackInput: AudioNode, rackOutput: AudioNode, output: AudioNode, targetChange: TargetChange) {
+  constructor(private context: Context, input: AudioNode, rackInput: AudioNode, rackOutput: AudioNode, output: AudioNode, targetChange: TargetChange) {
+    const rewire = () => this.updateSpectrum();
     this.paths = {
-      pre: new StripPath(context, input, rackInput, targetChange),
-      post: new StripPath(context, rackOutput, output, targetChange),
+      pre: new StripPath(context, input, rackInput, targetChange, rewire),
+      post: new StripPath(context, rackOutput, output, targetChange, rewire),
     };
+  }
+
+  get nodeCount() { return this.paths.pre.nodeCount + this.paths.post.nodeCount; }
+
+  get spectrumAnalyser() {
+    return this.spectrum?.analyser;
+  }
+
+  acquireSpectrum() {
+    if ("startRendering" in this.context || this.disposed) return;
+    this.spectrumUsers++;
+    this.updateSpectrum();
+    return () => {
+      this.spectrumUsers--;
+      this.updateSpectrum();
+    };
+  }
+
+  private updateSpectrum() {
+    const source = this.spectrumUsers && this.enabled && !this.suspended && !this.disposed ? this.paths[this.position].eqOutput : undefined;
+    if (source === this.spectrum?.source) return;
+    const previous = this.spectrum;
+    if (previous) previous.source.disconnect(previous.analyser);
+    if (!source) {
+      this.spectrum = undefined;
+      return;
+    }
+    const analyser = previous?.analyser ?? this.context.createAnalyser();
+    analyser.fftSize = 8192;
+    analyser.smoothingTimeConstant = .75;
+    source.connect(analyser);
+    this.spectrum = { source, analyser };
   }
 
   targets(id: string) {
@@ -437,29 +491,35 @@ export class ChannelStrip {
   }
 
   private updateReporting() {
-    const report = !this.suspended && this.reductionUsers > 0;
+    const report = this.enabled && !this.suspended && this.reductionUsers > 0;
     this.paths.pre.setReporting(report && this.position === "pre");
     this.paths.post.setReporting(report && this.position === "post");
   }
 
   update(patch: Patch, at: number, immediate: boolean) {
-    this.suspended = false;
-    const { position, order } = patch.strip;
-    if (position !== this.position) this.paths[this.position].suspend(at);
+    const { enabled, position, order } = patch.strip;
+    if (position !== this.position || this.enabled && !enabled) this.paths[this.position].suspend(at);
+    this.enabled = enabled;
     this.position = position;
     this.order = order;
     this.updateReporting();
-    this.paths[position].setOrder(order, at);
-    this.paths[position].update(patch, at, false, immediate);
+    // Restoring the patch after Stop must leave the strip idle until the next note.
+    if (enabled && !this.suspended) {
+      this.paths[position].setOrder(order, at);
+      this.paths[position].update(patch, at, false, immediate);
+    }
+    this.updateSpectrum();
   }
 
   schedule(patch: Patch, at: number) {
+    if (!this.enabled) return;
     // Look-ahead patches carry the preset they were planned with. Only a
     // live edit may move the strip, never a step queued before that edit.
     if (this.suspended) {
       this.suspended = false;
       this.updateReporting();
       this.paths[this.position].setOrder(this.order, at);
+      this.updateSpectrum();
     }
     this.paths[this.position].update(patch, at, true, at === 0);
   }
@@ -471,11 +531,14 @@ export class ChannelStrip {
   stop(at: number) {
     this.suspended = true;
     this.updateReporting();
+    this.updateSpectrum();
     this.paths.pre.suspend(at);
     this.paths.post.suspend(at);
   }
 
   dispose() {
+    this.disposed = true;
+    this.updateSpectrum();
     this.paths.pre.dispose();
     this.paths.post.dispose();
   }

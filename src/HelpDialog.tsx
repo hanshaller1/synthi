@@ -20,11 +20,11 @@ import { loadedPlugin } from "./plugin-host";
 import {
   AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, FX_DELAY_LIMIT_HELP, FX_MODE_HELP, FX_PLUGIN_HELP, FX_SLOT_CONTROLS,
   FX_SLOT_HELP, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL, MACHINE_TERMS, MASTER_CONTROL_HELP, MASTER_HELP, MODULATION_HELP,
-  RELATION_HELP, VOICE_TERMS, describeFxControl, machineTermKey,
+  RELATION_HELP, STRIP_HELP, VOICE_TERMS, describeFxControl, machineTermKey,
 } from "./help-content";
 import type { HelpItem, HelpSection, MasterPanel } from "./help-content";
 
-type Panel = "source" | "character" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation" | FxSlot;
+type Panel = "source" | "character" | "filter" | "amp" | "layer" | "choke" | "duck" | "modulation" | "mix" | FxSlot;
 type Item = HelpItem & { full?: string; detail?: string };
 type Section = { title: string; intro?: string; items: readonly Item[] };
 
@@ -114,7 +114,7 @@ function HelpList({ sections }: { sections: readonly (Section | HelpSection)[] }
 }
 
 const TITLES: Record<Panel, string> = {
-  source: "Machine", character: "Character", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation",
+  source: "Machine", character: "Character", filter: "Filter", amp: "Amplifier", layer: "Layering", choke: "Choke", duck: "Ducking", modulation: "Modulation", mix: "Mix · Channel Strip",
   saturationMode: "FX · Saturation", modulationMode: "FX · Modulation", delayMode: "FX · Delay", reverbMode: "FX · Reverb",
 };
 const isFxSlot = (panel: Panel): panel is FxSlot => panel in FX_SLOT_MODES;
@@ -177,6 +177,10 @@ function HelpContent({ panel, patch }: { panel: Panel; patch: Patch }) {
   if (panel === "layer" || panel === "choke" || panel === "duck") return <>
     <p className="help-lead">{RELATION_HELP[panel].lead}</p>
     <HelpList sections={RELATION_HELP[panel].sections} />
+  </>;
+  if (panel === "mix") return <>
+    <p className="help-lead">Das Mix-Register mischt die ausgewählte Spur. Seine Einstellungen werden mit dem Patch gespeichert.</p>
+    <HelpList sections={STRIP_HELP} />
   </>;
   if (panel === "modulation") return <>
     <p className="help-lead">Modulation bewegt Parameter über die Zeit oder mit dem Spiel: LFOs, Hüllkurven, Macros, Zufall und Spielhilfen wirken über Routen auf die Regler des Tracks.</p>

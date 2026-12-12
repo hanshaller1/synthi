@@ -62,6 +62,7 @@ type Props = {
   /** Opens the own interface of a Track FX slot's plugin (PLG-02). */
   onOpenPlugin?: (slot: FxSlot) => void;
   onParam: (key: Param, value: number) => void;
+  onParams: (values: Partial<Record<Param, number>>) => void;
   locks: Partial<Record<Param, number>>;
   onLearn: (key: MidiTarget) => void;
   onLibrary: () => void;
@@ -160,7 +161,7 @@ export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
   /** Track effect slots switched on, shown on the Effects tab. */
   const activeEffects = Object.values(p.fxEnabled).filter(Boolean).length;
-  const activeStripModules = STRIP_MODULES.filter(({ on }) => (props.locks[on] ?? getParameter(p, on)) >= .5).length;
+  const activeStripModules = p.strip.enabled ? STRIP_MODULES.filter(({ on }) => (props.locks[on] ?? getParameter(p, on)) >= .5).length : 0;
   const knob = (
     key: Param,
     label: string,
@@ -396,7 +397,7 @@ export default function Instrument(props: Props) {
       )}
       {tab === "modulation" && <ModulationEditor patch={p} locks={props.locks} tempo={props.tempo} onPatch={onPatch} onParam={onParam} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} random={random} />}
       {tab === "mix" && <ChannelStrip patch={p} strip={props.strip} locks={props.locks} onPatch={onPatch} onParam={onParam}
-        onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
+        onParams={props.onParams} sampleRate={props.sampleRate} onLearn={props.onLearn} onCheckpoint={props.onCheckpoint} />}
       {tab === "relations" && props.relations}
       {tab === "effects" && (
         <FxRack

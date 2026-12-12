@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { SynthEngine } from "./audio";
 import type { GainReduction, MasterTaps, StereoTap } from "./master-taps";
+import type { ChannelStrip } from "./strip-audio";
 
 /* Live displays of the Master FX panel. One shared clock draws every canvas
  * at 30 frames per second while the panel is mounted; requestAnimationFrame
@@ -340,6 +341,49 @@ export function Spectrum({ taps }: { taps?: MasterTaps }) {
     g.stroke();
   });
   return <canvas ref={ref} className="master-scope-canvas" role="img" aria-label="Spektrum vor und nach dem EQ, 20 Hz bis 20 kHz" />;
+}
+
+/** The track EQ's post-filter spectrum, on the same log axis as its curve. */
+export function StripSpectrum({ source }: { source?: ChannelStrip }) {
+  const bins = useRef(new Float32Array(4096));
+  const drawn = useRef(false);
+  const ref = useCanvas(({ g, w, h, dpr, resized }) => {
+    const analyser = source?.spectrumAnalyser;
+    if (!analyser) {
+      if (drawn.current || resized) g.clearRect(0, 0, w, h);
+      drawn.current = false;
+      return;
+    }
+    drawn.current = true;
+    const data = bins.current;
+    analyser.getFloatFrequencyData(data);
+    const binHz = analyser.context.sampleRate / analyser.fftSize;
+    const step = Math.max(1, 2 * dpr);
+    g.clearRect(0, 0, w, h);
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x < w + step; x += step) {
+      const px = Math.min(x, w);
+      const from = MIN_HZ * (MAX_HZ / MIN_HZ) ** (px / w) / binHz;
+      const through = MIN_HZ * (MAX_HZ / MIN_HZ) ** (Math.min(w, x + step) / w) / binHz;
+      let db = DB_BOTTOM;
+      if (from < data.length - 1) {
+        const first = Math.floor(from);
+        if (through - from < 1) {
+          const low = Math.max(DB_BOTTOM, data[first]), high = Math.max(DB_BOTTOM, data[first + 1]);
+          db = low + (high - low) * (from - first);
+        } else {
+          for (let i = first; i <= Math.min(data.length - 1, Math.ceil(through)); i++) db = Math.max(db, data[i]);
+        }
+      }
+      g.lineTo(px, h * (1 - (Math.min(DB_TOP, db) - DB_BOTTOM) / (DB_TOP - DB_BOTTOM)));
+    }
+    g.lineTo(w, h);
+    g.closePath();
+    g.fillStyle = COLORS.goldFill;
+    g.fill();
+  });
+  return <canvas ref={ref} aria-hidden="true" />;
 }
 
 /** Goniometer and correlation after the stereo width, and the compressor's

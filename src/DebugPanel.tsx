@@ -92,6 +92,7 @@ export default function DebugPanel({ onClose }: { onClose: () => void }) {
           <Row name="Abgeschnitten" value={String(t.cuts)} title="Voice-Limit, Choke und Retrigger" />
           <Row name="Samples" value={e ? `${e.samples} · ${num(e.sampleMB)} MB` : "–"} />
           <Row name="FX-Stufen · geteilt" value={e ? `${e.effects.insertStages} · ${e.effects.sharedInstances}` : "–"} />
+          <Row name="Mix-Knoten · Analyzer" value={e ? `${e.effects.stripNodes} · ${e.effects.stripAnalysers}` : "–"} />
           <Row name="Limiter / Kompressor" value={e ? `${num(e.limiterReduction)} / ${num(e.compressorReduction)} dB` : "–"} alert={(e?.limiterReduction ?? 0) < -6} />
           <Row name="Timer · LFO-Uhren" value={e ? `${e.cleanupTimers} · ${e.lfoClocks}` : "–"} />
         </section>

@@ -91,17 +91,19 @@ export const stripControls = (module: StripModule) => Object.entries(module.cont
 export const isStripSwitch = (id: string): id is StripSwitch => STRIP_MODULES.some((module) => module.on === id);
 
 export type StripSettings = {
+  enabled: boolean;
   position: "pre" | "post";
   order: "eqFirst" | "compFirst";
   values: Partial<Record<StripParam, number>>;
 };
 
-export const makeStrip = (): StripSettings => ({ position: "pre", order: "eqFirst", values: {} });
+export const makeStrip = (): StripSettings => ({ enabled: true, position: "pre", order: "eqFirst", values: {} });
 
 export function sanitizeStrip(value: unknown): StripSettings {
   const result = makeStrip();
   if (!value || typeof value !== "object") return result;
-  const { position, order, values } = value as Partial<StripSettings>;
+  const { enabled, position, order, values } = value as Partial<StripSettings>;
+  if (enabled === false) result.enabled = false;
   if (position === "post") result.position = position;
   if (order === "compFirst") result.order = order;
   if (!values || typeof values !== "object") return result;
