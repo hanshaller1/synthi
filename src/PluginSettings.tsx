@@ -1,6 +1,6 @@
 import { FolderOpen, RefreshCw, ShieldCheck } from "lucide-react";
 import { MASTER_RESONATOR_ID, PHASE_PLUGIN_API_VERSION } from "./plugin-api";
-import { choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, usePluginHost } from "./plugin-host";
+import { canAssignPlugin, choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, usePluginHost } from "./plugin-host";
 import type { PluginAssignment, PluginFileStatus } from "./plugin-host";
 
 /** The places a plugin can be offered; any number of them. */
@@ -10,6 +10,7 @@ const PLACES: { value: PluginAssignment; label: string; title: string }[] = [
   { value: "delayMode", label: "Delay", title: "Track FX · Delay" },
   { value: "reverbMode", label: "Reverb", title: "Track FX · Reverb" },
   { value: "send", label: "Send 1 / 2", title: "Master FX · Send 1 und Send 2" },
+  { value: "sample", label: "Sample", title: "Sample bearbeiten" },
 ];
 const STATES: Record<PluginFileStatus["state"], string> = {
   loaded: "geladen",
@@ -95,6 +96,7 @@ export function PluginSettings() {
                   ) : file.state === "loaded" && file.id ? (
                     <div className="plugin-places" role="group" aria-label={`${file.name} anbieten in`}>
                       {PLACES.map((place) => {
+                        if (!canAssignPlugin(host.plugins[file.id!].manifest, place.value)) return null;
                         const on = host.assignments[file.id!]?.includes(place.value) ?? false;
                         return (
                           <button key={place.value} type="button" className={`small-button ${on ? "on" : ""}`} aria-pressed={on}

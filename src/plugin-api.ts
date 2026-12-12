@@ -13,10 +13,10 @@
 export const PHASE_PLUGIN_API_VERSION = 1;
 
 /** Where a plugin may be offered: a Track FX type, `send` (Send 1/2 of the
- * mix) or `master` (the fixed resonator slot, da-resonator only). */
-export const PLUGIN_USES = ["saturationMode", "modulationMode", "delayMode", "reverbMode", "send", "master"] as const;
+ * mix), `master` (the fixed resonator slot) or `sample` (sample editor). */
+export const PLUGIN_USES = ["saturationMode", "modulationMode", "delayMode", "reverbMode", "send", "master", "sample"] as const;
 export type PluginUse = (typeof PLUGIN_USES)[number];
-export type PluginTrackUse = Exclude<PluginUse, "send" | "master">;
+export type PluginTrackUse = Exclude<PluginUse, "send" | "master" | "sample">;
 
 /** One control, in the schema of PHASE's own effect controls (FxControl).
  * `sync`, `time`, `rate`, `division` follow PHASE's convention: with Sync on
@@ -73,7 +73,7 @@ export type PluginInstance = {
   input: AudioNode;
   output: AudioNode;
   parameters: ReadonlyMap<string, AudioParam>;
-  /** Project tempo in BPM from `at` (context time). */
+  /** Effective tempo in BPM from `at` (context time). */
   setTempo(bpm: number, at: number): void;
   /** Root note (0 = C) and scale intervals of the playing pattern, or null
    * without a scale. Optional. */
@@ -82,11 +82,12 @@ export type PluginInstance = {
   align(at: number): void;
   /** Stop processing and disconnect; the instance is not used again. */
   dispose(): void;
-  /** Extension 1.1: the plugin's whole state (JSON data) as PHASE stores it
-   * with the project; called whenever it changes. Apply only what changed. */
+  /** Extension 1.1: apply only changes to the stored JSON state. Sample
+   * tools keep it in the browser, outside the project. */
   setState?(state: unknown): void;
   /** Extension 1.1: a passing action of the plugin's interface (e.g. panic),
-   * forwarded by PHASE. */
+   * forwarded by PHASE. Sample tools accept "play", "stop" and "source"
+   * (data has the same shape as PluginCreateOptions.source). */
   command?(name: string, data?: unknown): void;
   /** Extension 1.1: read-only data for the plugin's interface (meters,
    * readouts, analysers). Only a live context offers it. */
@@ -107,6 +108,11 @@ export type PluginCreateOptions = {
    * export renders them from its first sample. */
   state?: unknown;
   tempo?: number;
+  /** Extension 1.3: copies of the trimmed recording, without editor loops.
+   * Pass source, state, tempo and playing via processorOptions before block 0. */
+  source?: { channels: Float32Array[]; sampleRate: number };
+  /** Start the source at the first sample. Omitted or false waits for play. */
+  playing?: boolean;
 };
 
 /**
@@ -122,8 +128,9 @@ export type PluginUi = { html: string; width: number; height: number };
 
 /** Where the instance a window belongs to plays (extension 1.2): a Track FX
  * slot (`insert`), Send 1/2 of the mix (`send`, played with `wet`, so a
- * `role: "mix"` control has no effect) or the fixed master slot (`master`). */
-export type PluginPlacement = "insert" | "send" | "master";
+ * `role: "mix"` control has no effect), the fixed master slot (`master`)
+ * or the sample editor (`sample`, extension 1.3). */
+export type PluginPlacement = "insert" | "send" | "master" | "sample";
 
 /** What the interface of a plugin gets from PHASE (`window.phasefxHost`). */
 export type PhasePluginHost = {
@@ -145,10 +152,10 @@ export type PhasePluginHost = {
   getState(): unknown;
   setState(state: unknown): void;
   subscribeState(listener: (state: unknown) => void): () => void;
-  /** An edit gesture starts (one undo step) and ends. */
+  /** One undo step per gesture, except in the sample editor (no undo). */
   beginEdit(): void;
   endEdit(): void;
-  /** Project tempo in BPM. */
+  /** Effective tempo in BPM (sample tools can follow the source length). */
   tempo(): number;
   subscribeTempo(listener: (bpm: number) => void): () => void;
   /** The instance's monitor while audio runs; changes on audio start/stop. */
@@ -221,6 +228,7 @@ export function validatePluginModule(value: unknown): PluginValidation {
   if (typeof create !== "function") return fail("create() fehlt.", m);
   const { ui, stateControls } = module as Partial<PhasePluginModule>;
   if (ui !== undefined && (typeof ui?.html !== "string" || !finite(ui.width) || !finite(ui.height) || ui.width < 100 || ui.height < 100)) return fail("ui braucht html, width und height.", m);
+  if (m.uses.includes("sample") && !ui?.html.trim()) return fail("Ein Sample-Werkzeug braucht eine eigene Oberfläche (ui).", m);
   if (stateControls !== undefined && (!Array.isArray(stateControls?.parameters) || stateControls.parameters.length > 16 || typeof stateControls.read !== "function" || typeof stateControls.write !== "function"))
     return fail("stateControls braucht parameters (bis 16), read und write.", m);
   if (m.parameters.length === 0 && !stateControls && !ui) return fail("Ein Plugin ohne Parameter braucht stateControls oder ui.", m);

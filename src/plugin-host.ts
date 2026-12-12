@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { compareVersions, MASTER_RESONATOR_ID, PLUGIN_USES, validatePluginModule } from "./plugin-api";
-import type { PhasePluginModule, PluginManifest, PluginTrackUse, PluginUse } from "./plugin-api";
+import type { PhasePluginModule, PluginManifest, PluginUse } from "./plugin-api";
 import { registerPluginParameters } from "./plugin-parameters";
 import { readStored, writeStored } from "./storage";
 
 /**
  * Effect plugins (PLUGINS.md): the folder the user picked, the plugins loaded
- * from it and where each is offered (Track FX types, the sends). The folder
+ * from it and where each is offered (Track FX, sends, sample editor). The folder
  * may hold the plugin files itself or be a folder of projects (such as
  * C:\Projekte): then every project's `phasefx` folder is read. Plugins stay
  * in the browser: the folder handle and the assignments are kept in
@@ -33,8 +33,8 @@ export type LoadedPlugin = {
   processor: string;
   file: string;
 };
-/** Where a plugin can be offered: a Track FX type or the master's sends. */
-export type PluginAssignment = PluginTrackUse | "send";
+/** The master resonator has a fixed slot. */
+export type PluginAssignment = Exclude<PluginUse, "master">;
 /** A `phasefx` folder found in the chosen folder and how many plugin files
  * it holds. */
 export type PluginFolder = { path: string; project?: string; files: number };
@@ -64,7 +64,7 @@ type DirectoryHandle = FileSystemDirectoryHandle & {
 type PickerWindow = Window & { showDirectoryPicker?: (options?: { id?: string; mode?: "read" }) => Promise<DirectoryHandle> };
 
 const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments";
-const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginTrackUse | "send" => use !== "master");
+const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginAssignment => use !== "master");
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
 
 let state: PluginHostState = { supported, permission: "none", loading: false, files: [], folders: [], plugins: {}, assignments: {} };
@@ -83,8 +83,12 @@ export function subscribePlugins(listener: () => void) {
 }
 export const usePluginHost = () => useSyncExternalStore(subscribePlugins, pluginHostState);
 export const loadedPlugin = (id: string): LoadedPlugin | undefined => state.plugins[id];
-/** Loaded plugins offered in the mode menu of a Track FX type, or for the
- * master's sends. */
+/** Only declared sample tools know how to play a source. Ordinary effects
+ * remain freely assignable across Track FX and sends. */
+export function canAssignPlugin(manifest: PluginManifest, place: PluginAssignment) {
+  if (place === "sample") return manifest.uses.includes("sample");
+  return !manifest.uses.includes("sample") || manifest.uses.some(use => use !== "sample" && use !== "master");
+}
 export const pluginsFor = (slot: PluginAssignment) =>
   Object.values(state.plugins).filter((plugin) => state.assignments[plugin.manifest.id]?.includes(slot));
 const offeredUse = (use: unknown): use is PluginAssignment => (OFFERED_USES as readonly unknown[]).includes(use);
@@ -244,8 +248,10 @@ function publishPlugins({ files, folders, plugins }: Awaited<ReturnType<typeof s
     registerPluginParameters(manifest);
     // The resonator has its fixed slot in the master, not in Track FX.
     if (manifest.id === MASTER_RESONATOR_ID) continue;
-    // At first every place the plugin suggests.
-    if (!(manifest.id in assignments)) assignments[manifest.id] = manifest.uses.filter((use: PluginUse): use is PluginAssignment => offeredUse(use));
+    // Keep user choices across reloads, even an empty list. A different
+    // version of the same plugin may no longer support a placement.
+    const places = assignments[manifest.id] ?? manifest.uses.filter(offeredUse);
+    assignments[manifest.id] = places.filter(place => canAssignPlugin(manifest, place));
   }
   update({ loading: false, files, folders, plugins, assignments });
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
@@ -262,6 +268,8 @@ export function subscribePluginInstances(listener: () => void) {
 
 /** Offers a plugin in a place, or no longer. */
 export function setPluginAssignment(id: string, use: PluginAssignment, offered: boolean) {
+  const plugin = loadedPlugin(id);
+  if (!plugin || !canAssignPlugin(plugin.manifest, use)) return;
   const current = state.assignments[id] ?? [];
   const uses = OFFERED_USES.filter((u) => u === use ? offered : current.includes(u));
   const assignments = { ...state.assignments, [id]: uses };

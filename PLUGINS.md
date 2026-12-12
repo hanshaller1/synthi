@@ -1,4 +1,4 @@
-# Effekt-Plugins für PHASE (API v1, Erweiterungen 1.1 und 1.2)
+# Effekt-Plugins für PHASE (API v1, Erweiterungen 1.1 bis 1.3)
 
 PHASE lädt eigene Effekte als **Plugins** nach, ohne deren Code in PHASE aufzunehmen. Ein Plugin ist eine einzelne Datei `<id>.phasefx.js` in einem Ordner, den der Nutzer in den Studio-Einstellungen wählt. Die zugehörige Effekt-App bleibt eine eigenständige Webapp; ihr Build erzeugt das Plugin zusätzlich (Beispiel: Locate Echo, `npm run build:plugin`).
 
@@ -31,7 +31,7 @@ export default {
 | `channels` | `{ inputs: 1 \| 2, outputs: 2 }` |
 | `latency` | Latenz in Samples (in v1 nur informativ, ohne Ausgleich) |
 | `tail` | Sekunden, die der Ausgang nach dem Eingang noch klingen kann (WAV-Export, Freigabe der Instanz) |
-| `uses` | vorgeschlagene Verwendung: `saturationMode`, `modulationMode`, `delayMode`, `reverbMode`, `send`, `master`. Die Zuordnung legt der Nutzer fest. |
+| `uses` | vorgeschlagene Verwendung: `saturationMode`, `modulationMode`, `delayMode`, `reverbMode`, `send`, `master`, `sample`. Für `sample` sind der Eintrag in `uses` und eine eigene Oberfläche Pflicht. |
 | `parameters` | Regler als AudioParams, siehe unten (0–64; 0 nur mit `ui` oder `stateControls`) |
 | `panel` | optional (Erweiterung 1.2): Schlüssel der Grundregler, die PHASEs Panels zeigen, in dieser Reihenfolge; ohne `panel` alle Parameter. Siehe unten. |
 
@@ -91,15 +91,24 @@ Abwärtskompatibel, weiter `apiVersion: 1`. Vorlage ist Locate Echo (`C:\Projekt
 - **Fenster überall:** Ein Plugin mit `ui` bekommt den Knopf **Öffnen** in Track FX, in Send 1 / 2 und im Resonator-Slot. Das Host-Objekt sagt, wo es läuft:
   - `host.placement`: `"insert"` (Track-FX-Slot), `"send"` (Send 1 / 2, Instanz mit `wet: true`) oder `"master"` (Resonator-Slot).
   - `host.location`: Ortsangabe für eine Statuszeile, z. B. „T3 · Delay“ oder „Master · Send 1“.
-- **Track FX:** `get` liefert, was das Panel zeigt, im P-Lock-Modus also den Lock des gewählten Steps, sonst den Grundwert. `set` schreibt wie ein Panel-Regler: im P-Lock-Modus einen Lock auf den gewählten Step, sonst den Grundwert; Auswahlwerte rastet PHASE auf die nächste Option ein. Kann PHASE nicht schreiben (z. B. ein Euklid-Step, der sich nicht locken lässt), meldet `subscribe` den unveränderten Wert zurück. Das Fenster gehört zu Track und Slot und schließt, wenn ein anderer Track gewählt wird oder der Slot ein anderes Plugin spielt. Einen eigenen Zustand (`getState`/`setState`) speichert PHASE in Track FX nicht; Plugins mit Zustand gehören in die Sends oder den Master.
+- **Track FX:** `get` liefert, was das Panel zeigt, im P-Lock-Modus also den Lock des gewählten Steps, sonst den Grundwert. `set` schreibt wie ein Panel-Regler: im P-Lock-Modus einen Lock auf den gewählten Step, sonst den Grundwert; Auswahlwerte rastet PHASE auf die nächste Option ein. Kann PHASE nicht schreiben (z. B. ein Euklid-Step, der sich nicht locken lässt), meldet `subscribe` den unveränderten Wert zurück. Das Fenster gehört zu Track und Slot und schließt, wenn ein anderer Track gewählt wird oder der Slot ein anderes Plugin spielt. Einen eigenen Zustand (`getState`/`setState`) speichert PHASE in Track FX nicht. Ein Plugin mit komplexem Zustand nutzt die Sends, den Master oder den Sample-Editor (1.3).
 - **Nur Gesten schreiben:** Die Oberfläche liest beim Start und beim Zeichnen nur (`get`, `subscribe`). Sie schreibt ausschließlich nach einer Bedienung und klammert jede Geste mit `beginEdit()`/`endEdit()` (ein Undo-Schritt, auch wenn ein Preset viele Werte setzt). Öffnen und Schließen des Fensters ändern das Projekt nicht.
 - **Anzeigen:** `instance.monitor()` liefert, solange Audio läuft, `analysers()` (Locate Echo: `inL`, `inR`, `outL`, `outR`) und optional Nachrichten über `subscribe`. Das Fenster bekommt Wechsel über `host.subscribeMonitor`, auch wenn die Instanz erst nach dem Öffnen entsteht (Slot eingeschaltet, Audio gestartet). Ohne Monitor (Audio aus, WAV-Export) bleiben die Anzeigen leer.
 - **Größe:** `ui.width`/`ui.height` ist die volle Größe des Dokuments. Passt sie nicht auf den Bildschirm, verkleinert PHASE das Fenster, ohne den Inhalt zu skalieren: Das Dokument muss dann scrollen können (kein `overflow: hidden` am `body`).
 
+## Erweiterung 1.3: Sample-Werkzeug
+
+Ein Werkzeug für „Sample bearbeiten“ deklariert `uses: ["sample"]` und liefert `ui` mit. Es bleibt bei `apiVersion: 1`. Das Fenster erkennt den Editor an `host.placement === "sample"`. Liegen alle Regler im Zustand, genügt `parameters: []`.
+
+- **Quelle und Start.** PHASE ruft synchron `create(context, { wet: false, processor, state, source, tempo, playing })` auf. `source` enthält `{ channels: Float32Array[], sampleRate: number }`. Jeder Kanal ist eine Kopie des getrimmten Bereichs ohne Loop-Punkte. Das Werkzeug kopiert die Daten vor einer Bearbeitung oder Übertragung. Die Quelle gehört nicht in den Zustand.
+- **Vorhören und Rendern.** Fehlt `playing` oder ist es `false`, wartet das Werkzeug auf `command("play")`. Bei `playing: true` beginnt es mit dem ersten Sample des ersten Blocks. Quelle, Zustand, Tempo und Wiedergabestatus müssen beim Bau des Worklets in `processorOptions` stehen. Port-Nachrichten können offline zu spät eintreffen.
+- **Steuerung.** `command("play")` startet die Wiedergabe, `command("stop")` hält sie an und `command("source", source)` ersetzt die Quelle im selben Format wie bei `create`. Die vorhandenen Methoden reichen aus. Das Tempo kommt von PHASE, standardmäßig aus dem Projekt, wahlweise aus Sample-Länge und Taktzahl.
+- **Speicher.** PHASE merkt sich den letzten Zustand pro Werkzeug im Browser. Er gehört weder zum Projekt noch zum Projekt-Undo. `beginEdit()` und `endEdit()` erzeugen hier keinen Undo-Schritt.
+
 ## In PHASE
 
 1. **Studio-Einstellungen → Effekt-Plugins → Ordner wählen**, z. B. den Projektordner `C:\Projekte`. PHASE liest die `*.phasefx.js` direkt im gewählten Ordner, in seinem Unterordner `phasefx` und im Ordner `phasefx` an der Wurzel jedes Unterordners (jedes Projekts); tiefer sucht es nicht, versteckte Ordner und `node_modules` übergeht es. Ein Plugin-Repository legt sein Artefakt also nach `<Projekt>/phasefx/`. (File System Access API; nur Chrome oder Edge am Desktop, über HTTPS, localhost oder als lokale Datei). PHASE merkt sich den Ordner in IndexedDB. Hat der Browser die Freigabe beim nächsten Start vergessen, fragt der Knopf **Freigabe erteilen** erneut. PHASE fragt das nie ohne Klick.
-2. Die Liste zeigt jede `*.phasefx.js` mit Name, Version und Status (geladen, Fehler, inkompatible API-Version, doppelt). Für jedes geladene Plugin wählt der Nutzer, wo es angeboten wird, beliebig viele Stellen: Track-FX-Typen (deren Modus-Menü) und **Master · Send 1 / 2**. Voreingestellt sind alle Einträge aus `uses` außer `master`. In Track FX spielt ein Plugin weiterhin in höchstens einem Slot eines Patches; die Wahl in einem anderen Slot verschiebt es.
+2. Die Liste zeigt jede `*.phasefx.js` mit Name, Version und Status (geladen, Fehler, inkompatible API-Version, doppelt). Für jedes geladene Plugin wählt der Nutzer, wo es angeboten wird. Zur Wahl stehen Track-FX-Typen, **Master · Send 1 / 2** und bei deklarierten Werkzeugen **Sample**. Reine Sample-Werkzeuge haben nur den Schalter **Sample**. Voreingestellt sind alle Einträge aus `uses` außer `master`. In Track FX spielt ein Plugin weiterhin in höchstens einem Slot eines Patches; die Wahl in einem anderen Slot verschiebt es.
 3. **Track FX:** Im Modus-Menü des Typs steht das Plugin unter „Effekt-Plugins“. Der Wechsel zwischen eingebautem Modus und Plugin wird überblendet: Die Eingänge wechseln, die Fahne des vorigen Effekts klingt aus. Das Panel zeigt die Grundregler (`panel`, sonst alle), **Öffnen** das Fenster (`ui`). Bypass des Slots, Reihenfolge und Undo wirken wie bei den eingebauten Effekten.
 4. **Send 1 / 2:** Je ein Register in Master FX → Sends. Im Effektmenü jedes Sends steht das Plugin unter „Plugins“. Es läuft mit `wet: true`; das Send-Panel zeigt die Grundregler ohne Dry/Wet, die Regler aus `stateControls` und **Return**, **Öffnen** das Fenster (`ui`). Zustand und Werte speichert das Projekt (`masterFx.sends[i].plugin`). Die Send-Regler sind nicht über die Track-Matrix modulierbar und nicht lockbar; der Rückweg kommt nach dem EQ zur Summe, vor Kompressor und Stereobreite.
 

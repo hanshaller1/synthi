@@ -2,7 +2,7 @@
 
 Du arbeitest für den Nutzer an einer seiner Effekt-Webapps. Ziel: Die App bleibt eine eigenständige Webapp und erzeugt **zusätzlich** ein Effekt-Plugin für PHASE, eine Groovebox im Browser (React/TypeScript, Web Audio, AudioWorklets). PHASE lädt das Plugin zur Laufzeit aus einem Ordner, den der Nutzer wählt. Der Code der App wird nicht in PHASE übernommen.
 
-Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den verbindlichen Vertrag (Plugin-API v1 mit den Erweiterungen 1.1 und 1.2), die nötigen Arbeitsschritte und die Prüfungen. Zwei Apps sind bereits umgebaut und dienen dir als Vorlage, falls du Zugriff auf die Repositories hast:
+Lies diese Anweisung vollständig, bevor du etwas änderst. Sie enthält den verbindlichen Vertrag (Plugin-API v1 mit den Erweiterungen 1.1 bis 1.3), die nötigen Arbeitsschritte und die Prüfungen. Zwei Apps sind bereits umgebaut und dienen dir als Vorlage, falls du Zugriff auf die Repositories hast:
 
 - **Locate Echo** (`C:\Projekte\locate-echo`): **die Vorlage für Effekte mit echten AudioParams und eigener App-Oberfläche.** PHASEs Panels zeigen eine kleine Auswahl Grundregler (`manifest.panel`), **Öffnen** zeigt das Rack der App mit allen Parametern im Fenster, in Track FX wie in Send 1/2 (Erweiterung 1.2, Abschnitt 7.1). Reines JavaScript ohne Build-Werkzeug, mit einem Node-Skript `tools/build-plugin.mjs`; die Fenster-Oberfläche steht in `dist/phasefx-ui.html` und `dist/phasefx-ui.mjs`.
 - **da_resonator** (`C:\Projekte\da_resonator`): Effekt mit eigenem Zustand und kompletter Oberfläche im Fenster. TypeScript und Vite, Build mit esbuild in `scripts/build-plugin.mjs`; Plugin-Teile liegen in `src/plugin/`.
@@ -69,7 +69,7 @@ const manifest = {
   channels: { inputs: 2, outputs: 2 },  // inputs 1 oder 2, outputs immer 2
   latency: 0,                    // Samples, >= 0 (informativ, wird nicht ausgeglichen)
   tail: 8,                       // Sekunden Ausklang nach Eingangsende, 0..120; bei Selbstoszillation großzügig
-  uses: ['reverbMode'],          // Vorschlag: 'saturationMode' | 'modulationMode' | 'delayMode' | 'reverbMode' | 'send' | 'master'
+  uses: ['reverbMode'],          // Vorschlag: 'saturationMode' | 'modulationMode' | 'delayMode' | 'reverbMode' | 'send' | 'master' | 'sample'
   parameters: [ /* 0..64, Abschnitt 4.1 */ ],
   panel: ['decay', 'size', 'mix', 'freeze'],  // optional (1.2): Grundregler der PHASE-Panels, Abschnitt 4.2
 };
@@ -78,6 +78,7 @@ const manifest = {
 **Wahl von `uses`:**
 - Track-FX-Typen: Verzerrung `saturationMode`, Chorus/Phaser/Tremolo usw. `modulationMode`, Echo `delayMode`, Hall `reverbMode`. Der Nutzer kann die Zuordnung in PHASE ändern.
 - `send` bietet das Plugin in Send 1/2 der Master-Summe an. Nimm es als ersten Eintrag, wenn der Effekt dorthin gehört (z. B. da_console, da_orbit), und unterstütze dafür die Option `wet`. PHASE bietet ein Plugin anfangs an allen Stellen aus `uses` an (außer `master`); der Nutzer kann es beliebig vielen Stellen zuordnen. Nenne in `uses` deshalb nur die Stellen, für die der Effekt wirklich taugt.
+- `sample` ist für Werkzeuge mit eigener Oberfläche und Quellensteuerung reserviert (Abschnitt 7.2).
 - `master` gilt nur für da_resonator: Der feste Master-Slot erwartet genau die ID `da-resonator`.
 
 ### 4.1 Parameter (Schema der PHASE-Regler)
@@ -187,7 +188,7 @@ Fehlt das Plugin beim Laden eines Projekts, spielt der Slot trocken; Werte, Lock
 
 Nur nötig, wenn der Effekt mehr hat als bis zu 64 einfache Regler, etwa Routen, Module, Sequenzen oder Presets im eigenen Format.
 
-> **Stand von PHASE:** `ui`, `monitor` und `command` nutzt PHASE überall: in Track FX, in Send 1/2 (dort mit `wet: true`) und im festen Master-Slot (da_resonator). **Zustand** und `stateControls` dagegen nur in Send 1/2 und im Master-Slot: In Track FX übergibt PHASE nur `{ wet, processor }`, setzt das Tempo danach mit `setTempo` und speichert ausschließlich die Werte der Manifest-Parameter. Für Effekte, die (auch) in Track FX gehören, gehört deshalb alles, was den Klang bestimmt, in AudioParams; ihre Oberfläche arbeitet mit `get`/`set` (Vorbild Locate Echo, Abschnitt 7.1). Send-Plugins mit eigener Oberfläche und komplexem Zustand (da_console, da_orbit) halten ihre Einstellungen im Zustand; ihre Manifest-Parameter erscheinen zusätzlich als Regler im Send-Panel.
+> **Stand von PHASE:** `ui`, `monitor` und `command` stehen in Track FX, in Send 1/2 (dort mit `wet: true`), im festen Master-Slot (da_resonator) und für Sample-Werkzeuge (Abschnitt 7.2) zur Verfügung. PHASE speichert den **Zustand** nur für Send 1/2 und den Master-Slot im Projekt. In Track FX übergibt PHASE nur `{ wet, processor }`, setzt das Tempo danach mit `setTempo` und speichert ausschließlich die Werte der Manifest-Parameter. Für Effekte, die (auch) in Track FX gehören, gehört deshalb alles, was den Klang bestimmt, in AudioParams; ihre Oberfläche arbeitet mit `get`/`set` (Vorbild Locate Echo, Abschnitt 7.1). Send-Plugins mit eigener Oberfläche und komplexem Zustand (da_console, da_orbit) halten ihre Einstellungen im Zustand; ihre Manifest-Parameter erscheinen zusätzlich als Regler im Send-Panel.
 
 - **Zustand:** Beliebige JSON-Daten, am besten das Preset-/Snapshot-Format der App mit `format`, `version` und eigener Migration. PHASE speichert ihn mit dem Projekt und übergibt ihn:
   - beim Anlegen als `create(context, { state, tempo, … })`. Diese Werte müssen ab dem ersten Sample gelten; im Worklet also über `processorOptions`.
@@ -229,12 +230,12 @@ ui: { html: '<!doctype html>…', width: 1200, height: 700 }
 
   | Host-Methode | Zweck |
   |---|---|
-  | `placement`, `location` | (1.2) wo die Instanz spielt: `'insert'` (Track FX), `'send'` (Send 1/2, nur nass) oder `'master'`; dazu eine Ortsangabe wie „T3 · Delay“ für eine Statuszeile |
+  | `placement`, `location` | (1.2) wo die Instanz spielt: `'insert'` (Track FX), `'send'` (Send 1/2, nur nass), `'master'` oder `'sample'` (1.3); dazu eine Ortsangabe wie „T3 · Delay“ für eine Statuszeile |
   | `get(key)`, `set(key, value)`, `subscribe(fn)` | Standard-Regler: die Manifest-Parameter (Track FX, Send) und `stateControls`. In Track FX liefert `get` den Wert, den das Panel zeigt (im P-Lock-Modus den Lock des gewählten Steps), und `set` schreibt wie ein Panel-Regler (im P-Lock-Modus einen Lock). `subscribe` meldet nur Änderungen von außen und Korrekturen (eingerastete oder abgelehnte Werte). |
   | `getState()`, `setState(state)` | Zustand lesen/schreiben (PHASE kopiert ihn) |
   | `subscribeState(fn)` | **nur Änderungen von außen**: Undo, Panel-Regler, geladenes Projekt. Die eigenen `setState`-Aufrufe kommen nicht zurück. |
   | `beginEdit()`, `endEdit()` | eine Geste (Fader ziehen) = ein Undo-Schritt; bei Gestenbeginn aufrufen, nicht bei jeder Änderung |
-  | `tempo()`, `subscribeTempo(fn)` | Projekttempo |
+  | `tempo()`, `subscribeTempo(fn)` | Projekttempo oder das im Sample-Editor gewählte Tempo |
   | `monitor()`, `subscribeMonitor(fn)` | Pegel/Readouts/Analyser; `undefined`, solange Audio aus ist; wechselt bei Audio-Start und Neustart |
   | `command(name, data)` | flüchtige Aktion an die Instanz |
   | `close()` | Fenster schließen |
@@ -258,6 +259,13 @@ So wird aus einer Webapp mit eigenem Rack ein Plugin mit Grundreglern im Panel u
 8. **Build:** Das Build-Skript fügt Stylesheet, Skript und dessen Imports in das Dokument ein (Imports und Re-Exporte entfernen; doppelte Namen auf oberster Ebene vermeiden oder das Fenster-Skript in eine Funktion fassen), ersetzt `</script` und `</style`, und hängt `ui: { html, width, height }` an den Default-Export. Prüfe das eingefügte Skript mit `node --check`.
 
 ---
+
+### 7.2 Erweiterung 1.3: Sample-Werkzeug
+
+- **Manifest.** Behalte `apiVersion: 1`. Nenne `sample` in `uses` und liefere ein vollständiges `ui`. Ohne Oberfläche lehnt PHASE das Werkzeug ab. Für ein reines Werkzeug wie `fiasco-lab` genügen `uses: ['sample']` und `parameters: []`, wenn der gesamte Klang im Zustand steckt. Nenne weitere Einsatzorte nur, wenn der Effekt auch mit einem normalen Audioeingang arbeitet.
+- **Start.** Übernimm in `create(context, { wet, processor, state, source, tempo, playing })` die getrimmte Quelle ohne Editor-Loop-Punkte. Die optionalen Felder sind `source?: { channels: Float32Array[]; sampleRate: number }` und `playing?: boolean`. Kopiere die Kanäle vor Änderungen oder einem Transfer. Übergebe Quelle, Zustand, Tempo und Startflag live und offline über `processorOptions`. Bei `playing: true` muss der Prozessor ab Sample 0 spielen, sonst wartet er auf den Startbefehl. Verlasse dich für den ersten Block nie auf Port-Nachrichten.
+- **Steuerung.** Nutze die bestehende Methode `command` der Instanz. `"play"` startet, `"stop"` stoppt und `"source"` ersetzt die Quelle mit Daten im Format von `create`. PLAY und STOP im Fenster rufen `host.command("play")` bzw. `host.command("stop")` auf. PHASE bestimmt Quelle und Tempo und übernimmt das Offline-Rendern. Zeige das Tempo nur an und übernimm Änderungen mit `setTempo`.
+- **Fenster und Speicher.** Bei `host.placement === "sample"` nutzt das Fenster `getState`, `setState` und `subscribeState`. PHASE speichert den Zustand je Werkzeug im Browser außerhalb des Projekts. Gesten haben hier kein Projekt-Undo. Speichere keine Audiodaten im Zustand. Eigene User-Presets dürfen hier unter einem separaten, eindeutigen Browser-Schlüssel liegen.
 
 ## 8. Prüfen und Nachweise
 
