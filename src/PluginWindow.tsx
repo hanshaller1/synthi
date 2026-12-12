@@ -21,20 +21,60 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     const scale = Math.min(1, (window.innerWidth * 0.94) / ui.width, (window.innerHeight * 0.88 - 32) / ui.height);
     return { width: Math.round(ui.width * scale), height: Math.round(ui.height * scale) };
   };
-  const [size, setSize] = useState(fit);
-  const [position, setPosition] = useState(() => ({ x: Math.max(8, (window.innerWidth - size.width) / 2), y: Math.max(8, (window.innerHeight - size.height - 32) / 2) }));
+  const sample = host.placement === "sample";
+  // A sample window lives inside the modal's stacking and focus context.
+  // Leave the left half to the editor on wide screens (see styles.css).
+  const beside = () => sample && window.matchMedia("(min-width: 1240px)").matches;
+  const initialSize = () => {
+    const size = fit();
+    if (beside()) size.width = Math.min(size.width, Math.floor(window.innerWidth / 2) - 32);
+    return size;
+  };
+  const initialPosition = (size: { width: number; height: number }) => ({
+    x: beside() ? Math.min(window.innerWidth / 2 + 8, window.innerWidth - size.width - 16)
+      : Math.max(8, (window.innerWidth - size.width) / 2),
+    y: Math.max(8, (window.innerHeight - size.height - 32) / 2),
+  });
+  const [size, setSize] = useState(initialSize);
+  const [position, setPosition] = useState(() => initialPosition(size));
+  useEffect(() => {
+    if (!sample) return;
+    const resize = () => {
+      const next = initialSize();
+      setSize(next);
+      setPosition(initialPosition(next));
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [sample]);
   // The document is set once; the host object stays the same for its life.
   useLayoutEffect(() => {
     const element = frame.current as (HTMLIFrameElement & { __phasefxHost?: PhasePluginHost }) | null;
     if (!element) return;
     element.__phasefxHost = host;
+    // Key events in the plugin document never bubble to the parent.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) host.close();
+    };
+    const loaded = () => {
+      element.contentWindow?.addEventListener("keydown", escape);
+      element.focus({ preventScroll: true });
+    };
+    if (sample) element.addEventListener("load", loaded);
     const bootstrap = "<script>window.phasefxHost = Promise.resolve(window.frameElement && window.frameElement.__phasefxHost);</script>";
     element.srcdoc = ui.html.includes("<head>") ? ui.html.replace("<head>", `<head>${bootstrap}`) : bootstrap + ui.html;
+    return () => {
+      if (sample) {
+        element.removeEventListener("load", loaded);
+        element.contentWindow?.removeEventListener("keydown", escape);
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
+    if (sample) e.currentTarget.focus({ preventScroll: true });
     drag.current = { x: e.clientX - position.x, y: e.clientY - position.y };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -46,12 +86,23 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     });
   };
   const end = () => { drag.current = null; };
-  const larger = () => setSize(size.width < fit().width ? fit() : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) });
+  const larger = () => {
+    const full = fit(), initial = initialSize();
+    const smaller = initial.width < full.width ? initial
+      : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) };
+    const next = size.width < full.width ? full : smaller;
+    setSize(next);
+    if (sample) setPosition(initialPosition(next));
+  };
   return (
-    <div className="plugin-window" role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
+    <div className={sample ? "plugin-window sample-tool-window" : "plugin-window"}
+      onKeyDown={sample ? (event) => {
+        if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+      } : undefined}
+      role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
       {/* The gesture also ends when the browser cancels it or the capture is
           lost: else the next move without a pressed button would drag on. */}
-      <div className="plugin-window-title" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={larger}
+      <div className="plugin-window-title" tabIndex={sample ? -1 : undefined} onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={larger}
         title="Ziehen: verschieben · Doppelklick: Größe wechseln">
         <span title={title}>{title}</span>
         <button type="button" className="small-button" aria-label="Fenster schließen" onClick={onClose}><X size={12} /></button>
@@ -123,7 +174,7 @@ export function createPluginHost(binding: PluginHostBinding) {
     apiVersion: binding.plugin.manifest.apiVersion,
     manifest: binding.plugin.manifest,
     placement: binding.placement,
-    location: binding.location,
+    get location() { return binding.location; },
     get: (key) => values(binding.state())[key] ?? NaN,
     set: (key, value) => {
       if (closed || !Number.isFinite(value)) return;
@@ -208,12 +259,12 @@ export function HostedPluginWindow({ plugin, placement, location, state, values,
   slot: () => { monitor(): PluginMonitor | undefined; command(name: string, data?: unknown): void } | undefined;
   onClose: () => void;
 }) {
-  const latest = useRef({ readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo });
-  latest.current = { readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo };
+  const latest = useRef({ readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo, location });
+  latest.current = { readState, store, readValues, storeValues, write, checkpoint, slot, onClose, tempo, location };
   const [bridge] = useState(() => createPluginHost({
     plugin,
     placement,
-    location,
+    get location() { return placement === "sample" ? latest.current.location : location; },
     state: () => latest.current.readState(),
     store: (s) => latest.current.store(s),
     values: () => latest.current.readValues?.(),

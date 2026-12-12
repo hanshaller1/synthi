@@ -609,6 +609,14 @@ select {
   font: 9px var(--mono);
   color: #9ba493;
 }
+/* The tool is fixed inside the editor overlay, above the editor contents.
+   Its window can still be dragged or enlarged over the whole viewport. */
+@media (min-width: 1240px) {
+  .modal.wide:has(.sample-tool-window) {
+    width: calc(50vw - 32px);
+    margin-right: auto;
+  }
+}
 .sample-editor-save,
 .sample-editor-assign {
   display: flex;

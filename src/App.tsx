@@ -3171,6 +3171,13 @@ export default function App() {
                 Speichern legt das Sample in der Custom-Bibliothek ab; erst danach lässt es sich einem Track zuweisen. Im Sampler steht es unter <b>Custom</b>.
               </p>
               <p>
+                <b>Sample-Werkzeuge</b> aktivierst du in den Studio-Einstellungen unter Effekt-Plugins → Sample. Öffne das Werkzeug neben VORHÖREN.
+                Es spielt den Bereich von Start bis Ende ohne die Loop-Punkte. PLAY und STOP im Fenster steuern das Vorhören unabhängig vom Sequencer.
+                Wähle 1, 2, 4, 8 oder 16 Takte im Projekttempo. Bei „Sample-Länge“ entspricht der ganze Bereich dieser Taktzahl und bestimmt das Tempo.
+                ÜBERNEHMEN erzeugt eine neue Aufnahme (max. 48 s). Das Fenster bleibt für die weitere Bearbeitung offen. ZURÜCK ZUR VORLAGE stellt die vorige Aufnahme samt Schnitt wieder her.
+                Die letzten Einstellungen je Werkzeug bleiben im Browser. Das Projekt-Undo gilt hier nicht.
+              </p>
+              <p>
                 Modulation: 24 Routen mit eigener Linear-/Exp-/Log-Kurve. Drei LFOs bieten Free Run, Note Retrigger, One Shot, Half Cycle und Sample &amp; Hold, Sync von 1/64 bis acht Takten einschließlich Triolen und punktierter Werte, Phase, Delay/Fade, Skew, Slew, Polarität und Pulsbreite. Amp-/Filter-Envelope, zwei Mod-ADSRs, Random, Aftertouch, Pitch Bend und vier Macros ergänzen die Quellen.
               </p>
               <p>

@@ -1,5 +1,5 @@
 import { MASTER_RESONATOR_ID } from "./plugin-api";
-import type { PluginInstance, PluginMonitor } from "./plugin-api";
+import type { PluginCreateOptions, PluginInstance, PluginMonitor } from "./plugin-api";
 import { notifyPluginInstances, readyPlugin } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
 import type { MasterFx } from "./model";
@@ -22,9 +22,13 @@ export class PluginRunner implements PluginTarget {
   private releaseTimer?: number;
   constructor(private c: Context, private input: AudioNode, private output: AudioNode, private wet: boolean) {}
   /** Returns whether the plugin plays. */
-  update(o: { plugin?: LoadedPlugin; active: boolean; state?: unknown; values?: Record<string, number>; tempo: number; immediate: boolean }) {
+  update(o: {
+    plugin?: LoadedPlugin; active: boolean; state?: unknown; values?: Record<string, number>; tempo: number; immediate: boolean;
+    /** Initial source only. Subsequent trim changes use command("source"). */
+    source?: PluginCreateOptions["source"];
+  }) {
     if (this.running && o.plugin && this.running.plugin !== o.plugin) this.release();
-    if (o.plugin && o.active && !this.running) this.create(o.plugin, o.state, o.tempo);
+    if (o.plugin && o.active && !this.running) this.create(o.plugin, o.state, o.tempo, o.source);
     const running = this.running, active = o.active && !!o.plugin && !!running;
     const time = this.c.currentTime;
     if (running) {
@@ -56,19 +60,26 @@ export class PluginRunner implements PluginTarget {
     if (running && !active && this.c instanceof AudioContext) this.releaseTimer = window.setTimeout(() => this.release(), 500);
     return active;
   }
-  private create(plugin: LoadedPlugin, state: unknown, tempo: number) {
+  private create(plugin: LoadedPlugin, state: unknown, tempo: number, source?: PluginCreateOptions["source"]) {
     let instance: PluginInstance;
     try {
-      instance = plugin.module.create(this.c, { wet: this.wet, processor: plugin.processor, state, tempo });
+      instance = plugin.module.create(this.c, {
+        wet: this.wet, processor: plugin.processor, state, tempo, ...(source && { source, playing: false }),
+      });
     } catch (error) {
       console.error(`Plugin ${plugin.manifest.id}: create() fehlgeschlagen`, error);
       return;
     }
     const feed = this.c.createGain(), back = this.c.createGain();
     feed.gain.value = back.gain.value = 0;
-    this.input.connect(feed).connect(instance.input);
-    instance.output.connect(back).connect(this.output);
     this.running = { plugin, instance, state, values: {}, feed, back };
+    try {
+      this.input.connect(feed).connect(instance.input);
+      instance.output.connect(back).connect(this.output);
+    } catch (error) {
+      this.release();
+      throw error;
+    }
     notifyPluginInstances();
   }
   private release() {

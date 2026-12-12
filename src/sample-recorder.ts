@@ -177,7 +177,7 @@ export function normalizeEdit(edit: SampleEdit, duration: number): SampleEdit {
   const loopEnd = clamp(edit.loopEnd, Math.max(.05, loopStart + .01), 1);
   return { ...edit, start, end, loopStart: Math.min(loopStart, loopEnd - .01), loopEnd, crossfade: clamp(edit.crossfade, 0, .25) };
 }
-const trimFrames = (take: Recording, edit: SampleEdit) => {
+export const trimFrames = (take: Recording, edit: SampleEdit) => {
   const length = take.channels[0].length;
   const from = clamp(Math.round(edit.start * take.sampleRate), 0, length - 1);
   return { from, to: clamp(Math.round(edit.end * take.sampleRate), from + 1, length) };

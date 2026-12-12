@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Disc, Headphones, Library, SlidersHorizontal, Square, Trash2 } from "lucide-react";
 import { IconButton, Knob, Modal, Select, Slider, formatTime } from "./components";
+import { useSampleTools } from "./SampleTools";
 import type { SynthEngine } from "./audio";
 import type { Track } from "./model";
 import { noteName } from "./model";
@@ -54,9 +55,10 @@ export default function Sampling(props: Props) {
   /** The library entry of this take (a new save replaces it) and the edit
    * and name it was saved with: only that state may be assigned. */
   const [entry, setEntry] = useState<{ id: string; created: number; edit: SampleEdit; name: string } | null>(null);
+  const [template, setTemplate] = useState<{ take: Recording; edit: SampleEdit; name: string; entry: typeof entry } | null>(null);
   const [assignTrack, setAssignTrack] = useState(selectedTrack);
   const [root, setRoot] = useState(60);
-  const [busy, setBusy] = useState(false);
+  const [libraryBusy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -88,7 +90,9 @@ export default function Sampling(props: Props) {
     void writeStored(SETTINGS_KEY, next).catch(() => undefined);
   };
 
+  const previewRequest = useRef(0);
   const stopPreview = useCallback((immediate = false) => {
+    previewRequest.current++;
     const current = preview.current;
     if (!current) return;
     preview.current = null;
@@ -134,11 +138,39 @@ export default function Sampling(props: Props) {
     preview.current = playing;
     setPreviewing(true);
   }, [stopPreview]);
+  const tools = useSampleTools({
+    take, edit, name, open: editorOpen, audioReady, ensureAudio, tempo, busy: libraryBusy, stopPreview, notify,
+    apply(result, tool) {
+      if (!take || !edit) return;
+      setTemplate({ take, edit, name, entry });
+      setTake(result);
+      setEdit(defaultEdit(result));
+      const suffix = " · " + tool.slice(0, 40);
+      const base = name.trim() || "Aufnahme";
+      setName(base.endsWith(suffix) ? base : base.slice(0, 60 - suffix.length) + suffix);
+      setEntry(null);
+      notify(`Neue Aufnahme · ${formatTime(recordingSeconds(result))}`);
+    },
+  });
+  const busy = libraryBusy || tools.rendering;
+  const restore = () => {
+    if (!template || busy) return;
+    tools.stopTool();
+    stopPreview();
+    setTake(template.take);
+    setEdit(template.edit);
+    setName(template.name);
+    setEntry(template.entry && library.some(item => item.id === template.entry?.id) ? template.entry : null);
+    setTemplate(null);
+  };
   const togglePreview = async () => {
     if (preview.current) { stopPreview(); return; }
     if (!take || !edit) return;
+    const token = ++previewRequest.current;
     try {
       const engine = await ensureAudio();
+      if (token !== previewRequest.current) return;
+      tools.stopTool();
       engineRef.current = engine;
       playPreview(engine, take, edit);
     } catch { /* ensureAudio reports */ }
@@ -148,7 +180,10 @@ export default function Sampling(props: Props) {
     if (!preview.current || !take || !edit) return;
     const engine = engineRef.current;
     if (!engine || engine.context.state !== "running") return;
-    const timer = window.setTimeout(() => playPreview(engine, take, edit), 120);
+    const playing = preview.current;
+    const timer = window.setTimeout(() => {
+      if (preview.current === playing) playPreview(engine, take, edit);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [edit, take, playPreview]);
 
@@ -168,7 +203,11 @@ export default function Sampling(props: Props) {
   useEffect(() => () => { startId.current++; recorder.current?.close(); recorder.current = null; stopPreview(true); }, [stopPreview]);
 
   const receive = (recording: Recording) => {
+    // ARM can finish while the editor is open. An in-flight render of
+    // the previous take must never replace this new recording.
+    tools.close();
     stopPreview(true);
+    setTemplate(null);
     setTake(recording);
     setEdit(defaultEdit(recording));
     const now = new Date();
@@ -320,7 +359,7 @@ export default function Sampling(props: Props) {
 
   const closeEditor = useCallback(() => { stopPreview(); setEditorOpen(false); }, [stopPreview]);
   const changeEdit = (partial: Partial<SampleEdit>) => {
-    if (!take || !edit) return;
+    if (!take || !edit || tools.rendering) return;
     setEdit(normalizeEdit({ ...edit, ...partial }, recordingSeconds(take)));
   };
   const saved = !!entry && !!edit && JSON.stringify(entry.edit) === JSON.stringify(edit) && entry.name === name.trim();
@@ -478,14 +517,17 @@ export default function Sampling(props: Props) {
                 <button type="button" className={`small-button ${previewing ? "on" : ""}`} onClick={() => void togglePreview()}>
                   <Headphones size={11} /> {previewing ? "VORHÖREN STOPPEN" : "VORHÖREN"}
                 </button>
+                {tools.controls}
+                {template && <button type="button" className="small-button" disabled={busy} onClick={restore}>ZURÜCK ZUR VORLAGE</button>}
                 <span>Länge {formatTime(edit.end - edit.start)} von {formatTime(recordingSeconds(take))}
                   {edit.loop && ` · Loop ${formatTime((edit.loopEnd - edit.loopStart) * (edit.end - edit.start))}` +
                     ` · Crossfade wirksam ${formatTime(effectiveCrossfade(take, edit))}`}</span>
               </div>
+              {tools.panel}
               <div className="sample-editor-save">
                 <label>
                   <span>Name</span>
-                  <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} aria-label="Name des Samples" />
+                  <input value={name} disabled={tools.rendering} maxLength={60} onChange={(event) => setName(event.target.value)} aria-label="Name des Samples" />
                 </label>
                 <button type="button" className="primary-button" disabled={busy || saved} onClick={() => void save()}>
                   {saved ? "Gespeichert" : entry ? "Änderungen speichern" : "Unter Custom speichern"}
