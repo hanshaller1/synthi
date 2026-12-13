@@ -236,20 +236,46 @@ export function previewAudio(take: Recording, edit: SampleEdit): { channels: Flo
   });
   return { channels, loop: [loopEnd / rate, (loopEnd + period) / rate] };
 }
-/** Minimum and maximum of the mixed take per column, for the waveform. */
-export function wavePeaks(take: Recording, columns: number) {
-  const [left, right] = take.channels, length = left.length, peaks: [number, number][] = [];
+/** Minimum and maximum of the mixed channels per column, for the waveform of
+ * the part `from`–`to` (fractions of the length). Closer than one sample per
+ * column it follows the line between the samples. */
+export function wavePeaks(channels: readonly Float32Array[], columns: number, from = 0, to = 1) {
+  const data = channels[0] === channels[1] ? channels.slice(0, 1) : channels;
+  const length = data[0].length, start = from * length, step = (to - from) * length / columns, peaks: [number, number][] = [];
   for (let c = 0; c < columns; c++) {
-    const from = Math.floor(c * length / columns), to = Math.max(from + 1, Math.floor((c + 1) * length / columns));
+    const at = start + c * step, first = Math.floor(at), last = step < 1 ? first + 1 : Math.max(first + 1, Math.floor(at + step));
     let min = 0, max = 0;
-    for (let i = from; i < to && i < length; i++) {
-      const v = (left[i] + right[i]) / 2;
+    for (let i = first; i < last && i < length; i++) {
+      let v = 0;
+      for (const channel of data) v += step < 1 ? sampleAt(channel, Math.min(length - 1, at)) : channel[i];
+      v /= data.length;
       if (v < min) min = v;
       if (v > max) max = v;
     }
     peaks.push([min, max]);
   }
   return peaks;
+}
+const decoded = new Map<string, Promise<Recording>>();
+/** Decodes the audio of a stored, imported or assigned sample (a data URL)
+ * for editing and display. It needs no running audio engine, and a WAV keeps
+ * its own sample rate. The last few stay decoded. */
+export function decodeTake(data: string): Promise<Recording> {
+  const cached = decoded.get(data);
+  if (cached) return cached;
+  const load = (async (): Promise<Recording> => {
+    const raw = atob(data.slice(data.indexOf(",") + 1)), bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    // The rate of a plain WAV header; other formats are decoded at 48 kHz.
+    const rate = raw.startsWith("RIFF") && raw.slice(12, 16) === "fmt " ? new DataView(bytes.buffer).getUint32(24, true) : 0;
+    const buffer = await new OfflineAudioContext(1, 1, rate >= 8000 && rate <= 96000 ? rate : 48000).decodeAudioData(bytes.buffer);
+    const left = buffer.getChannelData(0);
+    return { channels: [left, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left], sampleRate: buffer.sampleRate };
+  })();
+  decoded.set(data, load);
+  load.catch(() => decoded.delete(data));
+  if (decoded.size > 3) decoded.delete(decoded.keys().next().value!);
+  return load;
 }
 /** The trimmed take as a WAV data URL (16 bit, the take's sample rate). */
 export async function trimmedWav(take: Recording, edit: SampleEdit) {

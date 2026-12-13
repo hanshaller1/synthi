@@ -8,15 +8,17 @@ import type { KnobFn } from "./machine-ui";
 import type { VoiceBankWriter } from "./voice-model";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
 import type { SampleSlot } from "./elektron-config";
-import type { CustomSample } from "./sample-recorder";
-import { isDrumEngine, isSampleLoop, maxUnison } from "./engine-config";
+import { decodeTake, recordingSeconds, wavePeaks } from "./sample-recorder";
+import type { CustomSample, Recording } from "./sample-recorder";
+import { WaveZoom, useWaveView } from "./wave-view";
+import { isDrumEngine, isSampleLoop, maxUnison, sampleSliceSelection } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Upload } from "lucide-react";
 import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
-import { noteName } from "./model";
+import { PARAMS, clamp, noteName } from "./model";
 import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
@@ -44,6 +46,8 @@ type Props = {
   /** Saved recordings; the sampler lists them under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
+  /** Opens the track's sample in the sample editor. */
+  onEditSample: () => void;
   onVoicePreview: (audio?: string, start?: number, end?: number) => void;
   /** DA_VOICE: binds the track and bank a render or import starts from. */
   bindVoiceBank: () => VoiceBankWriter;
@@ -63,14 +67,16 @@ const ADDITIVE_KEYS = [
   "harmonics", "shape", "brightness", "spectralTilt", "spectralPeak", "spectralResonance", "inharmonicity",
 ] as const;
 
-function SourceSlot({ label, children, selector }: {
+function SourceSlot({ label, children, selector, interactive = false }: {
   label: string;
+  /** The display has controls of its own, such as zoom and markers. */
+  interactive?: boolean;
   children: ReactNode;
   selector: ReactNode;
 }) {
   return (
     <div className="source-slot">
-      <div className="source-display" role="img" aria-label={label}>
+      <div className="source-display" role={interactive ? "group" : "img"} aria-label={label}>
         <span className="source-caption">{label}</span>
         {children}
       </div>
@@ -78,66 +84,80 @@ function SourceSlot({ label, children, selector }: {
     </div>
   );
 }
-type SampleMarks = { start: number; end: number; loop?: readonly [number, number]; grain?: { position: number; width: number; jitter: number } };
-function SamplePreview({ id, marks }: { id: string; marks?: SampleMarks }) {
-  const duration = SAMPLE_LIBRARY.find((s) => s.id === id)?.duration ?? 1;
+/** Rate the factory sounds are drawn at: coarse as a whole, close up as the
+ * engine plays them. */
+const COARSE_RATE = 12000, FULL_RATE = 48000;
+type SampleMarker = "sampleStart" | "sampleEnd" | "sampleLoopStart" | "sampleLoopEnd";
+/** The sample of a sampler or granular sound, from the library or the
+ * patch's own audio, with its playback range, loop and grain window. The
+ * sampler's markers can be dragged, zoomed in to the single sample. */
+function SampleDisplay({ patch: p, onParam, onCheckpoint }: Pick<Props, "patch" | "onParam" | "onCheckpoint">) {
+  const granular = p.engine === "granular", id = granular ? p.grainSampleId : p.sampleId, own = p.sample;
+  const descriptor = own ? undefined : SAMPLE_LIBRARY.find((s) => s.id === id);
+  const [loaded, setLoaded] = useState<{ data: string; take?: Recording }>();
+  useEffect(() => {
+    if (!own) return;
+    let current = true;
+    void decodeTake(own).then((take) => { if (current) setLoaded({ data: own, take }); }, () => { if (current) setLoaded({ data: own }); });
+    return () => { current = false; };
+  }, [own]);
+  const take = own && loaded?.data === own ? loaded.take : undefined;
+  const seconds = descriptor?.duration ?? (take ? recordingSeconds(take) : 1);
+  const lo = Math.min(p.sampleStart, p.sampleEnd - .01), hi = Math.max(p.sampleEnd, p.sampleStart + .01);
+  // The loop lies inside the played slice, as in the sampler voice.
+  const { sampleSlices, sampleSlice } = sampleSliceSelection(p.sampleSlices, p.sampleSlice);
+  const part = (hi - lo) / sampleSlices, first = lo + sampleSlice * part;
+  const loop = !granular && isSampleLoop(p) ? [first + p.sampleLoopStart * part, first + p.sampleLoopEnd * part] as const : undefined;
+  const wave = useWaveView<SampleMarker>({
+    sample: own ?? id,
+    frames: seconds * (take?.sampleRate ?? FULL_RATE),
+    handles: granular ? [] : [
+      { id: "sampleStart", at: p.sampleStart }, { id: "sampleEnd", at: p.sampleEnd },
+      ...(loop ? [{ id: "sampleLoopStart", at: loop[0], loop: true }, { id: "sampleLoopEnd", at: loop[1], loop: true }] as const : []),
+    ],
+    onGrab: onCheckpoint,
+    onMove: (key, at) => {
+      const [min, max] = PARAMS[key], value = key === "sampleStart" || key === "sampleEnd" ? at : (at - first) / part;
+      onParam(key, clamp(value, key === "sampleEnd" ? Math.max(min, p.sampleStart + .01) : key === "sampleLoopEnd" ? Math.max(min, p.sampleLoopStart + .01) : min,
+        key === "sampleStart" ? Math.min(max, p.sampleEnd - .01) : key === "sampleLoopStart" ? Math.min(max, p.sampleLoopEnd - .01) : max));
+    },
+  });
+  const { from, to } = wave.view, span = to - from, close = span < .25;
+  const channels = useMemo(() => take?.channels ?? (descriptor && [sampleData(descriptor, close ? FULL_RATE : COARSE_RATE)]), [take, descriptor, close]);
   const points = useMemo(() => {
-    const descriptor = SAMPLE_LIBRARY.find((s) => s.id === id);
-    if (!descriptor) return "";
-    const data = sampleData(descriptor, 12000),
-      stride = Math.floor(data.length / 200);
-    const peaks = Array.from({ length: 200 }, (_, i) => {
-      let peak = 0;
-      for (let j = 0; j < stride; j++)
-        peak = Math.max(peak, Math.abs(data[i * stride + j]));
-      return peak;
-    });
-    return (
-      peaks.map((p, i) => `${i},${35 - p * 30}`).join(" ") +
-      " " +
-      peaks.map((_, i) => `${199 - i},${35 + peaks[199 - i] * 30}`).join(" ")
-    );
-  }, [id]);
-  return (
-    <svg
-      className="waveform sample-preview"
-      viewBox="0 0 200 70"
-      preserveAspectRatio="none"
-      aria-label="Sample-Wellenform"
-      role="img"
-    >
-      <polygon points={points} fill="currentColor" opacity=".65" />
-      {marks && <SampleOverlay marks={marks} duration={duration} />}
-    </svg>
+    if (!channels) return "";
+    const peaks = wavePeaks(channels, 400, from, to);
+    return [...peaks.map(([, max], i) => `${i / 2},${35 - max * 30}`), ...peaks.map(([min], i) => `${i / 2},${35 - min * 30}`).reverse()].join(" ");
+  }, [channels, from, to]);
+  if (!channels) return (
+    <div className="imported-sample">
+      <Upload size={22} />
+      <span>{p.sampleName}{own && loaded?.data !== own ? " …" : ""}</span>
+    </div>
   );
-}
-/** Playback region, loop and grain window drawn over the sample (200 × 70 units). */
-function SampleOverlay({ marks, duration }: { marks: SampleMarks; duration: number }) {
-  const x = (v: number) => Math.min(1, Math.max(0, v)) * 200;
-  const lo = Math.min(marks.start, marks.end), hi = Math.max(marks.start, marks.end);
-  const grain = marks.grain && (() => {
-    const width = Math.max(1.5, marks.grain.width / duration * 200), center = x(marks.grain.position);
-    const jitter = marks.grain.jitter * 200;
-    return <>
-      <rect className="grain-jitter" x={center - jitter / 2} y="0" width={jitter} height="70" />
-      <rect className="grain-window" x={center - width / 2} y="0" width={width} height="70" />
-      <line className="sample-marker" x1={center} x2={center} y1="0" y2="70" />
-    </>;
-  })();
-  return <g aria-hidden="true">
-    {marks.loop && <>
-      <rect className="sample-loop" x={x(marks.loop[0])} y="0" width={Math.max(0, x(marks.loop[1]) - x(marks.loop[0]))} height="70" />
-      <line className="sample-loop-edge" x1={x(marks.loop[0])} x2={x(marks.loop[0])} y1="0" y2="70" />
-      <line className="sample-loop-edge" x1={x(marks.loop[1])} x2={x(marks.loop[1])} y1="0" y2="70" />
-    </>}
-    {!marks.grain && <>
-      <rect className="sample-mask" x="0" y="0" width={x(lo)} height="70" />
-      <rect className="sample-mask" x={x(hi)} y="0" width={200 - x(hi)} height="70" />
-      <line className="sample-marker" x1={x(lo)} x2={x(lo)} y1="0" y2="70" />
-      <line className="sample-marker" x1={x(hi)} x2={x(hi)} y1="0" y2="70" />
-    </>}
-    {grain}
-  </g>;
+  const x = (at: number) => (at - from) / span * 200;
+  const area = (className: string, a: number, b: number) => <rect className={className} x={x(a)} y="0" width={Math.max(0, x(b) - x(a))} height="70" />;
+  const line = (className: string, at: number) => <line className={className} x1={x(at)} x2={x(at)} y1="0" y2="70" />;
+  const grain = Math.max(1.5 / 200 * span, p.grainSize / seconds) / 2;
+  return <>
+    <WaveZoom wave={wave} />
+    <svg className="waveform sample-preview" viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Sample-Wellenform" {...wave.bind}>
+      {!granular && <title>Start und Ende oben, Loop unten ziehen · Strg + Mausrad: Zoom · daneben ziehen: verschieben · Doppelklick: alles</title>}
+      <polygon points={points} fill="currentColor" opacity=".65" />
+      <g aria-hidden="true">
+        {loop && <>{area("sample-loop", ...loop)}{line("sample-loop-edge", loop[0])}{line("sample-loop-edge", loop[1])}</>}
+        {granular ? <>
+          {area("grain-jitter", p.position - p.spread / 2, p.position + p.spread / 2)}
+          {area("grain-window", p.position - grain, p.position + grain)}
+          {line("sample-marker", p.position)}
+        </> : <>
+          {area("sample-mask", 0, lo)}{area("sample-mask", hi, 1)}
+          {line("sample-marker", lo)}{line("sample-marker", hi)}
+        </>}
+        {wave.zoomed && <rect x={from * 200} y="68" width={Math.max(1, span * 200)} height="2" fill="currentColor" />}
+      </g>
+    </svg>
+  </>;
 }
 const characterGroupTitles: Partial<Record<Patch["engine"], string>> = {
   subtractive: "Oscillator Character",
@@ -156,6 +176,7 @@ export default function SourceEditor({
   onSample,
   customSamples,
   onCustomSample,
+  onEditSample,
   onVoicePreview,
   bindVoiceBank,
   knob,
@@ -172,6 +193,8 @@ export default function SourceEditor({
   const [shownSlice, setShownSlice] = useState(0);
   const [fmEnv, setFmEnv] = useState<FmOperator>(2);
   const cents = (v: number) => `${v.toFixed(1)} ct`,
+    // The zoomed display sets the sampler's markers finer than whole percent.
+    range = (v: number) => `${+(v * 100).toFixed(2)}%`,
     semitone = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)} st`,
     number = (v: number) => v.toFixed(2);
   const isSample = p.engine === "sampler" || p.engine === "granular",
@@ -242,8 +265,8 @@ export default function SourceEditor({
     ),
     sampler: (
       <>
-        {knob("sampleStart", "Start")}
-        {knob("sampleEnd", "End")}
+        {knob("sampleStart", "Start", range)}
+        {knob("sampleEnd", "End", range)}
         {knob("sampleFine", "Fine tune", cents)}
       </>
     ),
@@ -313,8 +336,8 @@ export default function SourceEditor({
     ),
     sampler: (
       <>
-        {knob("sampleLoopStart", "Loop start")}
-        {knob("sampleLoopEnd", "Loop end")}
+        {knob("sampleLoopStart", "Loop start", range)}
+        {knob("sampleLoopEnd", "Loop end", range)}
         {knob("sampleFade", "Edge fade", formatTime)}
         {knob(
           "sampleRoot",
@@ -498,17 +521,11 @@ export default function SourceEditor({
             <SourceSlot
               label={p.engine === "voice" ? (voiceShown && bank ? `SLICE · ${sliceLabel(bank, voiceShown.id)}` : "DA_VOICE") : isSample ? "SAMPLE" : p.engine === "physical" ? "EXCITATION" : p.engine === "additive" ? "SPECTRUM" : "WAVETABLE"}
               selector={singleSelector}
+              interactive={isSample}
             >
               {p.engine === "voice" ? voiceRegion ? <VoiceWave take={voiceRegion.take} from={voiceRegion.start} to={voiceRegion.end} />
                 : <div className="imported-sample"><span>{bank?.phrases.length ? "Noch nicht gerendert" : "TEXT & STIMMEN öffnen"}</span></div>
-              : isSample ? p.sample ? (
-                <div className="imported-sample">
-                  <Upload size={22} />
-                  <span>{p.sampleName}</span>
-                </div>
-              ) : <SamplePreview id={selectedId} marks={p.engine === "granular"
-                ? { start: 0, end: 1, grain: { position: p.position, width: p.grainSize, jitter: p.spread } }
-                : { start: p.sampleStart, end: p.sampleEnd, loop: isSampleLoop(p) ? [p.sampleLoopStart, p.sampleLoopEnd] : undefined }} /> : <Waveform patch={p} />}
+              : isSample ? <SampleDisplay patch={p} onParam={onParam} onCheckpoint={onCheckpoint} /> : <Waveform patch={p} />}
             </SourceSlot>
           )}
         </div>
@@ -573,6 +590,8 @@ export default function SourceEditor({
               </label>
               {p.engine === "sampler" && (
                 <>
+                  <button type="button" className="small-button" title="Das Sample im Editor öffnen: trimmen, Loop, mit einem Werkzeug bearbeiten, unter Custom speichern"
+                    onClick={onEditSample}>EDIT</button>
                   <button
                     className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
                     onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}

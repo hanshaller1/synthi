@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Disc, Headphones, Library, SlidersHorizontal, Square, Trash2 } from "lucide-react";
+import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { IconButton, Knob, Modal, Select, Slider, formatTime } from "./components";
+import { isSampleLoop } from "./engine-config";
 import { useSampleTools } from "./SampleTools";
+import { WaveZoom, useWaveView } from "./wave-view";
 import type { SynthEngine } from "./audio";
 import type { Track } from "./model";
 import { noteName } from "./model";
 import { readStored, writeStored } from "./storage";
 import {
   DEFAULT_SAMPLING, MAX_SAMPLE_SECONDS, MIN_SAMPLE_SECONDS, SAMPLING_LENGTHS, SampleRecorder,
-  customSampleId, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
-  recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
+  customSampleId, decodeTake, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
+  readCustomSample, recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
 } from "./sample-recorder";
 import type { CustomSample, Recording, SampleEdit, SamplingSettings } from "./sample-recorder";
 
@@ -23,6 +25,9 @@ type Props = {
   selectedTrack: number;
   library: CustomSample[];
   onLibrary: (library: CustomSample[]) => void;
+  /** Opens the sample of a track's sampler in the editor (a new object for
+   * every request). */
+  request: { track: number } | null;
   /** Loads a saved sample into `track`'s sampler; false when it failed. */
   onAssign: (sample: CustomSample, track: number, root: number) => Promise<boolean>;
   notify: (text: string) => void;
@@ -35,6 +40,22 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 const trackLabel = (track: Track, index: number) => `T${String(index + 1).padStart(2, "0")} · ${track.name}`;
 const lengthLabel = (steps: number, tempo: number) => steps === 0 ? `Max · ${MAX_SAMPLE_SECONDS} s`
   : `${steps} ${steps === 1 ? "Step" : "Steps"} · ${formatTime(Math.min(MAX_SAMPLE_SECONDS, steps * 15 / tempo))}`;
+/** Times in the editor to 10 µs, half a sample at 48 kHz. */
+const formatExact = (seconds: number) => seconds < 1 ? `${(seconds * 1000).toFixed(2)} ms` : `${seconds.toFixed(5)} s`;
+const FACTORY_RATE = 48000;
+const FACTORY_GROUPS = [false, true].flatMap((granular) => {
+  const samples = SAMPLE_LIBRARY.filter((sample) => sample.granular === granular);
+  return [...new Set(samples.map((sample) => sample.category))].map((category) => ({
+    label: granular ? `Granular · ${category}` : category, samples: samples.filter((sample) => sample.category === category),
+  }));
+});
+/** A factory sound as a take: it is computed, so the original always stays. */
+function factoryTake(id: string): { take: Recording; name: string } | undefined {
+  const descriptor = SAMPLE_LIBRARY.find((sample) => sample.id === id);
+  if (!descriptor) return undefined;
+  const data = sampleData(descriptor, FACTORY_RATE);
+  return { take: { channels: [data, data], sampleRate: FACTORY_RATE }, name: descriptor.name };
+}
 const peakDb = (peak: number) => peak > 0 ? 20 * Math.log10(peak) : -Infinity;
 /** Whether the take is silent (below -90 dBFS everywhere). */
 const silent = (take: Recording) => take.channels.every((data) => data.every((v) => Math.abs(v) < 3e-5));
@@ -42,7 +63,7 @@ const silent = (take: Recording) => take.channels.every((data) => data.every((v)
 /** Sampling in the title bar: settings, ARM (threshold), REC (sample now),
  * preview and stop, which opens the editor for trim, loop and saving. */
 export default function Sampling(props: Props) {
-  const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify } = props;
+  const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify, request } = props;
   // The session's callbacks outlive renders; they call the latest handler.
   const onTake = useRef(props.onTake);
   onTake.current = props.onTake;
@@ -62,6 +83,9 @@ export default function Sampling(props: Props) {
   /** The take shown is the open tool's own result. The tool goes on with the
    * template, so turning on and applying again never stacks the effects. */
   const [derived, setDerived] = useState(false);
+  /** What an existing sample was opened with: unchanged, it may be closed
+   * without asking. */
+  const [opened, setOpened] = useState<{ take: Recording; edit: SampleEdit; name: string } | null>(null);
   const [assignTrack, setAssignTrack] = useState(selectedTrack);
   const [root, setRoot] = useState(60);
   const [libraryBusy, setBusy] = useState(false);
@@ -76,6 +100,7 @@ export default function Sampling(props: Props) {
   const preview = useRef<{ source: AudioBufferSourceNode; gain: GainNode; context: BaseAudioContext } | null>(null);
   const engineRef = useRef<SynthEngine | null>(null);
   const cluster = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLElement>(null);
   const settingsRef = useRef(settings), tempoRef = useRef(tempo);
   settingsRef.current = settings;
   tempoRef.current = tempo;
@@ -216,21 +241,29 @@ export default function Sampling(props: Props) {
   }, [audioReady, closeSession, stopPreview]);
   useEffect(() => () => { startId.current++; recorder.current?.close(); recorder.current = null; stopPreview(true); }, [stopPreview]);
 
-  const receive = (recording: Recording) => {
+  /** Puts a take into the editor, in place of the one there. */
+  const show = (next: Recording, nextEdit: SampleEdit, nextName: string, nextEntry: typeof entry = null) => {
     // ARM can finish while the editor is open. An in-flight render of
-    // the previous take must never replace this new recording.
+    // the previous take must never replace the new one.
     tools.close();
     stopPreview(true);
     setTemplates([]);
     setDerived(false);
-    setTake(recording);
-    setEdit(defaultEdit(recording));
-    const now = new Date();
-    setName(`Aufnahme ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
-    setEntry(null);
-    setAssignTrack(settingsRef.current.source === "track" ? settingsRef.current.track : selectedTrack);
+    setTake(next);
+    setEdit(nextEdit);
+    setName(nextName);
+    setEntry(nextEntry);
+    setOpened({ take: next, edit: nextEdit, name: nextName });
     setSettingsOpen(false);
     setEditorOpen(true);
+    editor.current?.scrollIntoView({ block: "nearest" });
+  };
+  const receive = (recording: Recording) => {
+    const now = new Date();
+    show(recording, defaultEdit(recording),
+      `Aufnahme ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
+    setOpened(null);
+    setAssignTrack(settingsRef.current.source === "track" ? settingsRef.current.track : selectedTrack);
     notify(silent(recording)
       ? "Die Aufnahme ist still: nichts gespielt, Track stumm oder Eingang ohne Signal?"
       : `Aufnahme fertig: ${recordingSeconds(recording).toFixed(2)} s`);
@@ -378,13 +411,16 @@ export default function Sampling(props: Props) {
     setEdit(normalizeEdit({ ...edit, ...partial }, recordingSeconds(take)));
   };
   const saved = !!entry && !!edit && JSON.stringify(entry.edit) === JSON.stringify(edit) && entry.name === name.trim();
-  const save = async () => {
+  const save = async (asNew = false) => {
     if (!take || !edit || busy) return;
     const label = name.trim() || "Aufnahme";
     setBusy(true);
     try {
+      // An imported file can be longer than a recording.
+      if (edit.end - edit.start > MAX_SAMPLE_SECONDS) throw new Error(`Höchstens ${MAX_SAMPLE_SECONDS} s. Kürze den Bereich zwischen Start und Ende.`);
       const { data, seconds } = await trimmedWav(take, edit);
-      const id = entry?.id ?? customSampleId(), created = entry?.created ?? Date.now();
+      const replaced = asNew ? null : entry;
+      const id = replaced?.id ?? customSampleId(), created = replaced?.created ?? Date.now();
       const list = await saveCustomSample({ id, name: label, seconds, created, loop: edit.loop,
         loopStart: edit.loopStart, loopEnd: edit.loopEnd, crossfade: edit.crossfade }, data);
       onLibrary(list);
@@ -397,6 +433,58 @@ export default function Sampling(props: Props) {
       setBusy(false);
     }
   };
+  /** Whether the take may be replaced: it is saved or an unchanged existing
+   * sample, or its loss is confirmed. */
+  const mayReplace = () => {
+    const unchanged = !!opened && opened.take === take && opened.name === name && JSON.stringify(opened.edit) === JSON.stringify(edit);
+    // A saved result can still have an unsaved recording as its template.
+    const lost = !take ? undefined : saved || unchanged ? templates.find((item) => !item.entry && item.take !== opened?.take) : { name };
+    return !lost || window.confirm(`„${lost.name.trim() || "Aufnahme"}“ ist nicht gespeichert und geht verloren. Trotzdem ein anderes Sample öffnen?`);
+  };
+  const openFactory = (id: string) => {
+    if (busy || !mayReplace()) return;
+    const sample = factoryTake(id);
+    if (sample) show(sample.take, defaultEdit(sample.take), sample.name);
+  };
+  /** The library entry of a saved sample: its audio is the whole range. */
+  const entryOf = ({ id, created, name: label, loop, loopStart, loopEnd, crossfade }: CustomSample, recording: Recording) =>
+    ({ id, created, name: label, edit: normalizeEdit({ ...defaultEdit(recording), loop, loopStart, loopEnd, crossfade }, recordingSeconds(recording)) });
+  const openItem = async (item: CustomSample) => {
+    const data = await readCustomSample(item.id);
+    if (!data) throw new Error(`„${item.name}“ ist nicht mehr im Browser gespeichert.`);
+    const recording = await decodeTake(data), saved = entryOf(item, recording);
+    show(recording, saved.edit, item.name, saved);
+  };
+  /** Opens the sampler's sample of a track with its range and loop. Audio that
+   * is a saved sample opens as that one, so saving changes it. */
+  const openTrack = async (index: number) => {
+    const patch = tracks[index].patch, data = patch.sample;
+    const factory = data ? undefined : factoryTake(patch.sampleId);
+    const recording = data ? await decodeTake(data) : factory?.take;
+    if (!recording) throw new Error("Der Track hat kein Sample.");
+    let item: CustomSample | undefined;
+    if (data) for (const candidate of library)
+      if (!item && candidate.name === patch.sampleName && await readCustomSample(candidate.id) === data) item = candidate;
+    const seconds = recordingSeconds(recording);
+    show(recording, normalizeEdit({
+      start: patch.sampleStart * seconds, end: patch.sampleEnd * seconds, loop: isSampleLoop(patch),
+      loopStart: patch.sampleLoopStart, loopEnd: patch.sampleLoopEnd, crossfade: patch.sampleLoopCrossfade,
+    }, seconds), (factory?.name ?? (item ? item.name : patch.sampleName.replace(/\.[a-z0-9]{2,4}$/i, ""))).slice(0, 60),
+    item && entryOf(item, recording));
+  };
+  /** Opening reads and decodes: nothing else changes the editor meanwhile. */
+  const open = async (work: () => Promise<void>) => {
+    if (busy || !mayReplace()) return;
+    setBusy(true);
+    try { await work(); } catch (error) { notify(`Sample öffnen: ${message(error)}`); } finally { setBusy(false); }
+  };
+  const openRequest = useRef<(index: number) => void>(() => undefined);
+  openRequest.current = (index) => void open(async () => {
+    await openTrack(index);
+    setAssignTrack(index);
+    setRoot(Math.round(tracks[index].patch.sampleRoot));
+  });
+  useEffect(() => { if (request) openRequest.current(request.track); }, [request]);
   const assign = async (item: CustomSample) => {
     if (busy) return;
     setBusy(true);
@@ -510,14 +598,14 @@ export default function Sampling(props: Props) {
       {editorOpen && (
         <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Speichern legt es im Sampler unter Custom ab" onClose={closeEditor} wide closeOnBackdrop={!tools.active}>
           {take && edit ? (
-            <section className="sample-editor">
+            <section className="sample-editor" ref={editor}>
               <SampleWave take={take} edit={edit} onEdit={changeEdit} />
               <div className="sample-editor-controls">
                 {/* Editor controls, not track parameters: no modulation. */}
-                <Knob modulation={false} label="Start" value={edit.start} min={0} max={recordingSeconds(take)} step={.001}
-                  format={formatTime} defaultValue={0} onChange={(start) => changeEdit({ start })} />
-                <Knob modulation={false} label="Ende" value={edit.end} min={0} max={recordingSeconds(take)} step={.001}
-                  format={formatTime} defaultValue={recordingSeconds(take)} onChange={(end) => changeEdit({ end })} />
+                <Knob modulation={false} label="Start" value={edit.start} min={0} max={recordingSeconds(take)} step={.00001}
+                  format={formatExact} defaultValue={0} onChange={(start) => changeEdit({ start })} />
+                <Knob modulation={false} label="Ende" value={edit.end} min={0} max={recordingSeconds(take)} step={.00001}
+                  format={formatExact} defaultValue={recordingSeconds(take)} onChange={(end) => changeEdit({ end })} />
                 <button type="button" className={`small-button ${edit.loop ? "on" : ""}`} aria-pressed={edit.loop}
                   onClick={() => changeEdit({ loop: !edit.loop })}>LOOP {edit.loop ? "AN" : "AUS"}</button>
                 <Knob modulation={false} label="Loop-Start" value={edit.loopStart} min={0} max={.95} step={.001}
@@ -534,7 +622,7 @@ export default function Sampling(props: Props) {
                 </button>
                 {tools.controls}
                 {template && !tools.active && <button type="button" className="small-button" disabled={busy} onClick={restore}>ZURÜCK ZUR VORLAGE</button>}
-                <span>Länge {formatTime(edit.end - edit.start)} von {formatTime(recordingSeconds(take))}
+                <span>Länge {formatExact(edit.end - edit.start)} von {formatTime(recordingSeconds(take))}
                   {edit.loop && ` · Loop ${formatTime((edit.loopEnd - edit.loopStart) * (edit.end - edit.start))}` +
                     ` · Crossfade wirksam ${formatTime(effectiveCrossfade(take, edit))}`}</span>
               </div>
@@ -547,6 +635,8 @@ export default function Sampling(props: Props) {
                 <button type="button" className="primary-button" disabled={busy || saved} onClick={() => void save()}>
                   {saved ? "Gespeichert" : entry ? "Änderungen speichern" : "Unter Custom speichern"}
                 </button>
+                {entry && <button type="button" className="small-button" disabled={busy} onClick={() => void save(true)}
+                  title="Als weiteres Sample speichern; das bisherige bleibt, wie es ist">ALS NEUES SPEICHERN</button>}
               </div>
               <div className="sample-editor-assign">
                 <label>
@@ -558,7 +648,7 @@ export default function Sampling(props: Props) {
                 <label>
                   <span>Originaltonhöhe auf</span>
                   <Select label="Originaltonhöhe auf Note" value={root} onChange={(value) => setRoot(+value)}>
-                    {ROOTS.map((note) => <option key={note} value={note}>{noteName(note)}</option>)}
+                    {[...new Set([...ROOTS, root])].sort((a, b) => a - b).map((note) => <option key={note} value={note}>{noteName(note)}</option>)}
                   </Select>
                 </label>
                 <button type="button" className="small-button" disabled={busy || !savedEntry} onClick={() => savedEntry && void assign(savedEntry)}
@@ -569,7 +659,7 @@ export default function Sampling(props: Props) {
               </div>
             </section>
           ) : (
-            <p className="sample-editor-empty">Noch keine Aufnahme. ARM oder REC in der Titelleiste nimmt eine auf.</p>
+            <p className="sample-editor-empty">Noch keine Aufnahme. ARM oder REC in der Titelleiste nimmt eine auf. Oder öffne unten ein vorhandenes Sample.</p>
           )}
           <section className="custom-library">
             <span className="eyebrow">CUSTOM-BIBLIOTHEK · IM BROWSER GESPEICHERT</span>
@@ -579,6 +669,8 @@ export default function Sampling(props: Props) {
                   <li key={item.id} className={entry?.id === item.id ? "current" : ""}>
                     <span>{item.name}</span>
                     <small>{formatTime(item.seconds)}{item.loop ? " · Loop" : ""}</small>
+                    <button type="button" className="small-button" disabled={busy} onClick={() => void open(() => openItem(item))}
+                      title="Im Editor öffnen">BEARBEITEN</button>
                     <button type="button" className="small-button" disabled={busy} onClick={() => void assign(item)}
                       title={`In Track ${assignTrack + 1} laden`}>T{String(assignTrack + 1).padStart(2, "0")}</button>
                     <IconButton label={`„${item.name}“ löschen`} disabled={busy} onClick={() => void remove(item)}>
@@ -589,6 +681,17 @@ export default function Sampling(props: Props) {
               </ul>
             )}
           </section>
+          <section className="custom-library">
+            <span className="eyebrow">FACTORY-SAMPLES · DAS ORIGINAL BLEIBT IMMER ERHALTEN</span>
+            <p>
+              <Select label="Factory-Sample im Editor öffnen" value="" disabled={busy} onChange={openFactory}>
+                <option value="">Factory-Sample bearbeiten …</option>
+                {FACTORY_GROUPS.map((group) => <optgroup key={group.label} label={group.label}>
+                  {group.samples.map((sample) => <option key={sample.id} value={sample.id}>{sample.name}</option>)}
+                </optgroup>)}
+              </Select>
+            </p>
+          </section>
         </Modal>
       )}
     </div>
@@ -596,18 +699,37 @@ export default function Sampling(props: Props) {
 }
 
 const WAVE_WIDTH = 900, WAVE_HEIGHT = 150;
+/** Seconds shown around a marker by ZUM START and ZUM ENDE. */
+const CLOSE_UP = .04;
 type Handle = "start" | "end" | "loopStart" | "loopEnd";
-/** The take with trim (outside dimmed), loop and crossfade; the four
- * markers can be dragged. */
+/** The take with trim (outside dimmed), loop and crossfade; the four markers
+ * can be dragged, zoomed in to the single sample. */
 function SampleWave({ take, edit, onEdit }: { take: Recording; edit: SampleEdit; onEdit: (partial: Partial<SampleEdit>) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const drag = useRef<Handle | null>(null);
-  const [peaks, setPeaks] = useState<[number, number][]>([]);
-  const duration = recordingSeconds(take);
-  useEffect(() => setPeaks(wavePeaks(take, WAVE_WIDTH)), [take]);
-  const x = (seconds: number) => seconds / duration * WAVE_WIDTH;
-  const span = edit.end - edit.start;
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const duration = recordingSeconds(take), span = edit.end - edit.start;
   const loopAt = (fraction: number) => edit.start + fraction * span;
+  const wave = useWaveView<Handle>({
+    sample: take,
+    frames: take.channels[0].length,
+    handles: [
+      { id: "start", at: edit.start / duration }, { id: "end", at: edit.end / duration },
+      ...(edit.loop ? [{ id: "loopStart", at: loopAt(edit.loopStart) / duration, loop: true }, { id: "loopEnd", at: loopAt(edit.loopEnd) / duration, loop: true }] as const : []),
+    ],
+    onMove: (handle, fraction) => {
+      const at = fraction * duration;
+      if (handle === "start") onEdit({ start: Math.min(at, edit.end - MIN_SAMPLE_SECONDS) });
+      else if (handle === "end") onEdit({ end: Math.max(at, edit.start + MIN_SAMPLE_SECONDS) });
+      else {
+        const loop = span > 0 ? (at - edit.start) / span : 0;
+        onEdit(handle === "loopStart" ? { loopStart: Math.min(loop, edit.loopEnd - .01) } : { loopEnd: Math.max(loop, edit.loopStart + .01) });
+      }
+    },
+  });
+  const { from: left, to: right } = wave.view, shown = (right - left) * duration;
+  const peaks = useMemo(() => wavePeaks(take.channels, WAVE_WIDTH, left, right), [take, left, right]);
+  const { ref: attach, ...gestures } = wave.bind;
+  const mount = useCallback((element: HTMLCanvasElement | null) => { canvas.current = element; attach(element); }, [attach]);
+  const x = (seconds: number) => (seconds - left * duration) / shown * WAVE_WIDTH;
   useEffect(() => {
     const element = canvas.current, context = element?.getContext("2d");
     if (!element || !context) return;
@@ -619,7 +741,7 @@ function SampleWave({ take, edit, onEdit }: { take: Recording; edit: SampleEdit;
     const middle = WAVE_HEIGHT / 2, scale = WAVE_HEIGHT * .46;
     const from = x(edit.start), to = x(edit.end);
     if (edit.loop) {
-      const ls = x(loopAt(edit.loopStart)), le = x(loopAt(edit.loopEnd)), fade = effectiveCrossfade(take, edit) / duration * WAVE_WIDTH;
+      const ls = x(loopAt(edit.loopStart)), le = x(loopAt(edit.loopEnd)), fade = effectiveCrossfade(take, edit) / shown * WAVE_WIDTH;
       context.fillStyle = "#aab4a322";
       context.fillRect(ls, 0, le - ls, WAVE_HEIGHT);
       context.fillStyle = "#e5ac8630";
@@ -630,9 +752,10 @@ function SampleWave({ take, edit, onEdit }: { take: Recording; edit: SampleEdit;
       context.fillRect(column, middle - max * scale, 1, Math.max(1, (max - min) * scale));
     });
     context.fillStyle = "#0d0e0d8c";
-    context.fillRect(0, 0, from, WAVE_HEIGHT);
-    context.fillRect(to, 0, WAVE_WIDTH - to, WAVE_HEIGHT);
+    context.fillRect(0, 0, Math.max(0, from), WAVE_HEIGHT);
+    context.fillRect(to, 0, Math.max(0, WAVE_WIDTH - to), WAVE_HEIGHT);
     const marker = (at: number, color: string, label: string, top: boolean) => {
+      if (at < -1 || at > WAVE_WIDTH + 1) return;
       context.fillStyle = color;
       context.fillRect(Math.round(at) - 1, 0, 2, WAVE_HEIGHT);
       context.font = "9px Consolas, monospace";
@@ -644,47 +767,29 @@ function SampleWave({ take, edit, onEdit }: { take: Recording; edit: SampleEdit;
       marker(x(loopAt(edit.loopStart)), "#aab4a3", "LS", false);
       marker(x(loopAt(edit.loopEnd)), "#aab4a3", "LE", false);
     }
-  });
-  const seconds = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return Math.max(0, Math.min(duration, (event.clientX - rect.left) / rect.width * duration));
-  };
-  const place = (handle: Handle, at: number) => {
-    if (handle === "start") onEdit({ start: Math.min(at, edit.end - MIN_SAMPLE_SECONDS) });
-    else if (handle === "end") onEdit({ end: Math.max(at, edit.start + MIN_SAMPLE_SECONDS) });
-    else {
-      const fraction = span > 0 ? (at - edit.start) / span : 0;
-      onEdit(handle === "loopStart" ? { loopStart: Math.min(fraction, edit.loopEnd - .01) } : { loopEnd: Math.max(fraction, edit.loopStart + .01) });
+    // Where the view lies in the whole take.
+    if (wave.zoomed) {
+      context.fillStyle = "#c9cfc2";
+      context.fillRect(left * WAVE_WIDTH, WAVE_HEIGHT - 3, Math.max(2, (right - left) * WAVE_WIDTH), 3);
     }
-  };
+  });
   return (
-    <canvas
-      ref={canvas}
-      className="sample-wave"
-      style={{ aspectRatio: `${WAVE_WIDTH} / ${WAVE_HEIGHT}` }}
-      aria-label="Wellenform: oben Start und Ende, unten die Loop-Punkte ziehen"
-      title="Oben S/E (Start, Ende), unten LS/LE (Loop) ziehen"
-      onPointerDown={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect(), at = seconds(event);
-        const pixels = (value: number) => Math.abs(value - at) / duration * rect.width;
-        const nearest = (handles: [Handle, number][]) => handles
-          .map(([handle, value]) => [handle, pixels(value)] as const)
-          .filter(([, distance]) => distance <= 14)
-          .sort((a, b) => a[1] - b[1])[0]?.[0];
-        const trim: [Handle, number][] = [["start", edit.start], ["end", edit.end]];
-        const loop: [Handle, number][] = edit.loop ? [["loopStart", loopAt(edit.loopStart)], ["loopEnd", loopAt(edit.loopEnd)]] : [];
-        // S/E are labelled at the top, LS/LE at the bottom: where the markers
-        // coincide, the half that was clicked decides.
-        const lower = event.clientY - rect.top > rect.height / 2;
-        const handle = lower ? nearest(loop) ?? nearest(trim) : nearest(trim) ?? nearest(loop);
-        if (!handle) return;
-        drag.current = handle;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        place(handle, at);
-      }}
-      onPointerMove={(event) => { if (drag.current) place(drag.current, seconds(event)); }}
-      onPointerUp={() => { drag.current = null; }}
-      onPointerCancel={() => { drag.current = null; }}
-    />
+    <>
+      <canvas
+        ref={mount}
+        className="sample-wave"
+        style={{ aspectRatio: `${WAVE_WIDTH} / ${WAVE_HEIGHT}` }}
+        aria-label="Wellenform: oben Start und Ende, unten die Loop-Punkte ziehen"
+        title="Oben S/E (Start, Ende), unten LS/LE (Loop) ziehen · Strg + Mausrad: Zoom · daneben ziehen: verschieben · Doppelklick: alles"
+        {...gestures}
+      />
+      <div className="sample-editor-info">
+        <WaveZoom wave={wave}>
+          <button type="button" className="small-button" title="Die Startmarke aus der Nähe zeigen" onClick={() => wave.focus("start", CLOSE_UP / duration)}>ZUM START</button>
+          <button type="button" className="small-button" title="Die Endmarke aus der Nähe zeigen" onClick={() => wave.focus("end", CLOSE_UP / duration)}>ZUM ENDE</button>
+        </WaveZoom>
+        <span>Ansicht {formatExact(left * duration)} bis {formatExact(right * duration)}</span>
+      </div>
+    </>
   );
 }

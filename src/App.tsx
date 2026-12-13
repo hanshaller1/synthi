@@ -205,6 +205,8 @@ export default function App() {
   const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget | { trackId: number; slot: FxSlot }>();
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
+  /** Asks the sample editor for a track's sample; a new object each time. */
+  const [sampleRequest, setSampleRequest] = useState<{ track: number } | null>(null);
   useEffect(() => {
     let current = true;
     void listCustomSamples().then((list) => { if (current) setCustomSamples(list); }).catch(() => undefined);
@@ -1891,7 +1893,7 @@ export default function App() {
           </div>
         </div>
         <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
-          selectedTrack={track} library={customSamples} onLibrary={setCustomSamples}
+          selectedTrack={track} library={customSamples} onLibrary={setCustomSamples} request={sampleRequest}
           onAssign={assignCustomSample} notify={notify} onTake={stopAfterSampling} />
         <AudioRecordButton recording={audioRecording} ensureAudio={ensureAudio} />
         <div className="topbar-actions">
@@ -2213,6 +2215,7 @@ export default function App() {
                 void ensureAudio().then((engine) => { if (request === voicePreview.current) return engine.previewRegion(audio, start, end); })
                   .catch((e) => notify(errorMessage(e)));
               }}
+              onEditSample={() => setSampleRequest({ track })}
               onCustomSample={(id) => {
                 const sample = customSamples.find((item) => item.id === id), which = track;
                 if (sample) void assignCustomSample(sample, which).then((done) => { if (done) notify(`Custom-Sample geladen: ${sample.name}`); });
@@ -3168,7 +3171,9 @@ export default function App() {
               </p>
               <p>
                 <b>Sampling</b> (Titelleiste): Quelle, Schwelle und Länge im Regler-Button. ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop öffnet den Editor für Trim (S/E), Loop (LS/LE) und Crossfade.
+                − und + oder Strg + Mausrad zoomen die Wellenform, ZUM START und ZUM ENDE zeigen die Marken aus der Nähe, Ziehen neben den Marken verschiebt die Ansicht.
                 Speichern legt das Sample in der Custom-Bibliothek ab; erst danach lässt es sich einem Track zuweisen. Im Sampler steht es unter <b>Custom</b>.
+                Vorhandene Samples öffnen den Editor über BEARBEITEN in der Custom-Bibliothek, über die Factory-Liste darunter oder über <b>EDIT</b> im Sampler. Bei gespeicherten Samples ersetzt „Änderungen speichern“ das bisherige, ALS NEUES SPEICHERN behält es; Factory-Samples bleiben immer erhalten.
               </p>
               <p>
                 <b>Sample-Werkzeuge</b> aktivierst du in den Studio-Einstellungen unter Effekt-Plugins → Sample. Öffne das Werkzeug neben VORHÖREN.

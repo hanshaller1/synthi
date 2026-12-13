@@ -592,8 +592,13 @@ select {
   background: #1f211f;
   border: 1px solid #484c45;
   border-radius: 4px;
-  cursor: ew-resize;
   touch-action: none;
+}
+/* Zoom buttons of a waveform, in the piano roll's manner. */
+.wave-zoom {
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 .sample-editor-controls {
   display: flex;

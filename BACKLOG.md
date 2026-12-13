@@ -99,8 +99,12 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
     - Dokumentation in `PLUGINS.md` und `PLUGIN-AGENT.md`
   - **In da_fiasco:** ganze Engine und komplette Oberfläche im Artefakt, die Oberfläche über einen Host-Adapter nach dem Vorbild da_resonator. Im eingebetteten Betrieb ohne Quellenwahl, LIVE IN und MIDI, denn das Sample kommt von PHASE. Der Prozessor registriert sich unter `PHASEFX_PROCESSOR`, nicht als `debacle`.
   - **Bedienung:** Neue Knöpfe im Dialog übernehmen die vorhandenen Stile, Vorbild ist der Knopf VORHÖREN (`small-button`).
-  - **Später:** „Bearbeiten“ in der Custom-Bibliothek (heute nur Zuweisen und Löschen); „Sample bearbeiten …“ im Sampler-Panel eines Tracks, auch für die Werks-Samples; die verwendeten Einstellungen mit dem Ergebnis speichern, damit „Erneut bearbeiten“ möglich ist.
+  - **Später:** die verwendeten Einstellungen mit dem Ergebnis speichern, damit „Erneut bearbeiten“ möglich ist.
   - **Bewusst nicht:** da_fiasco als fester Live-Slot im Master oder in den Tracks. Sequencer und Modulation wären doppelt, und PHASE gleicht die Latenz nicht aus.
+- [x] **SMP-02 – Vorhandene Samples bearbeiten, Zoom und eigene Wellenformen** (Vom Nutzer am 13. Dezember 2026 beauftragt):
+  - **Wellenform:** Das Sampler-Display zeigt auch importierte und eigene Samples; Start, Ende und Loop lassen sich darin ziehen.
+  - **Zoom:** im Editor und im Sampler-Display mit − und +, Fit und Strg + Mausrad wie in der Piano Roll, bis auf einzelne Samples. Im Editor zusätzlich ZUM START und ZUM ENDE.
+  - **Bearbeiten:** Custom-Samples aus der Bibliothek, Factory-Samples aus einer Liste im Editor, das Sample eines Tracks über EDIT im Sampler. Factory-Samples bleiben erhalten, gespeicherte lassen sich ersetzen oder als neue ablegen.
 
 ## Weiter geltende Projektvorgaben
 

@@ -77,6 +77,8 @@ type Props = {
   /** Saved recordings, offered in the sampler's sample list under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
+  /** Opens the track's sample in the sample editor. */
+  onEditSample: () => void;
   /** DA_VOICE: plays seconds start–end of a take (undefined: stops). */
   onVoicePreview: (audio?: string, start?: number, end?: number) => void;
   /** DA_VOICE: binds the track and bank a render or import starts from. */
@@ -310,6 +312,7 @@ export default function Instrument(props: Props) {
               onSample={props.onSample}
               customSamples={props.customSamples}
               onCustomSample={props.onCustomSample}
+              onEditSample={props.onEditSample}
               onVoicePreview={props.onVoicePreview}
               bindVoiceBank={props.bindVoiceBank}
               knob={knob}

@@ -402,6 +402,12 @@
 .studio-viewport .voice-range input { width: 100%; }
 .studio-viewport .synth-grid .source-basic.source-expanded { flex: 0 0 auto; }
 .engine-tabs { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--panel-line); }
+/* The sampler's display: the zoom buttons share the caption's row. */
+.source-display:has(> .wave-zoom) { position: relative; }
+.source-display > .wave-zoom { position: absolute; top: 2px; right: 4px; }
+.source-display > .wave-zoom .icon-button { width: 18px; height: 16px; }
+.studio-viewport .source-display > .wave-zoom .small-button { padding: 2px 5px; font-size: 8px; }
+.sample-preview { touch-action: none; }
 .sample-preview .sample-mask { fill: #1d201c; opacity: .62; }
 .sample-preview .sample-marker { stroke: #e5ac86; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .sample-preview .sample-loop { fill: #8fb4bf; opacity: .16; }
