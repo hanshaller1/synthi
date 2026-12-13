@@ -281,11 +281,15 @@ export function setPluginAssignment(id: string, use: PluginAssignment, offered: 
 // OfflineAudioContext. The host-chosen name avoids clashes after a reload.
 const worklets = new WeakMap<Context, Map<string, Promise<void>>>();
 const ready = new WeakMap<Context, Set<string>>();
-function addWorklet(context: Context, plugin: LoadedPlugin) {
+/** Worklets whose module failed to load. The failure stays cached: every
+ * update of a slot asks again (readyPlugin), and trying each time would loop.
+ * Only `retry`, an action of the user, loads such a module once more. */
+const failures = new WeakMap<Context, Set<string>>();
+function addWorklet(context: Context, plugin: LoadedPlugin, retry = false) {
   let modules = worklets.get(context);
   if (!modules) worklets.set(context, (modules = new Map()));
   const cached = modules.get(plugin.processor);
-  if (cached) return cached;
+  if (cached && !(retry && failures.get(context)?.delete(plugin.processor))) return cached;
   const url = URL.createObjectURL(new Blob([`const PHASEFX_PROCESSOR = ${JSON.stringify(plugin.processor)};\n`, plugin.module.worklet], { type: "text/javascript" }));
   const pending = context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)).then(() => {
     let names = ready.get(context);
@@ -294,18 +298,22 @@ function addWorklet(context: Context, plugin: LoadedPlugin) {
   });
   modules.set(plugin.processor, pending);
   void pending.then(() => { for (const listener of listeners) listener(); }, (error) => {
+    let failed = failures.get(context);
+    if (!failed) failures.set(context, (failed = new Set()));
+    failed.add(plugin.processor);
     console.error(`Plugin ${plugin.manifest.id}: Worklet konnte nicht geladen werden`, error);
     update({ message: `${plugin.manifest.name}: Worklet konnte nicht geladen werden (${(error as Error).message}).` });
   });
   return pending;
 }
 /** Registers the worklets of the given (or all loaded) plugins in a context;
- * returns the ids whose worklet failed to load there (they stay on bypass). */
-export async function preparePluginWorklets(context: Context, ids?: Iterable<string>): Promise<string[]> {
+ * returns the ids whose worklet failed to load there (they stay on bypass).
+ * `retry` tries modules again that failed earlier in this context. */
+export async function preparePluginWorklets(context: Context, ids?: Iterable<string>, retry = false): Promise<string[]> {
   const wanted = ids ? [...ids].map(loadedPlugin).filter((p): p is LoadedPlugin => !!p) : Object.values(state.plugins);
   if (!context.audioWorklet) return [];
   const failed: string[] = [];
-  await Promise.all(wanted.map((plugin) => addWorklet(context, plugin).catch(() => { failed.push(plugin.manifest.id); })));
+  await Promise.all(wanted.map((plugin) => addWorklet(context, plugin, retry).catch(() => { failed.push(plugin.manifest.id); })));
   return failed;
 }
 /** The loaded plugin, if its worklet is ready in this context; otherwise

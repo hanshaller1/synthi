@@ -83,14 +83,14 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
   - Die Registerleiste wurde bei 1280 × 768 geprüft.
 
-## Sample-Werkzeuge (offen)
+## Sample-Werkzeuge (weitgehend umgesetzt)
 
 Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
 
-- [ ] **SMP-01 – Samples mit einem Plugin bearbeiten, zuerst da_fiasco:** Ein Plugin kann als Sample-Werkzeug dienen. Als erstes die komplette da_fiasco-App als eigenes großes Artefakt (z. B. `fiasco-lab.phasefx.js`), getrennt von den Effekt-Plugins aus `FIASCO-PLUGIN-AGENT.md`. Dort spielen Latenz und doppelte Sequencer keine Rolle, und die eigenen Sequencer, Macros und Modulatoren der App sind ein Vorteil.
-  - **Ort:** Im Dialog „Sample bearbeiten“ (Sampling) ein Knopf „MIT FIASCO BEARBEITEN“ neben VORHÖREN; bei mehreren Werkzeugen eine Auswahl. Er öffnet das Plugin-Fenster mit allen Seiten der App (TIME, FX, ANIMATE, PERFORM). Das getrimmte Sample ist der Loop, den das Werkzeug bearbeitet.
+- [x] **SMP-01 – Samples mit einem Plugin bearbeiten, zuerst da_fiasco** (umgesetzt mit Fiasco LAB; die Punkte unter „Später“ sind offen): Ein Plugin kann als Sample-Werkzeug dienen. Als erstes die komplette da_fiasco-App als eigenes großes Artefakt (z. B. `fiasco-lab.phasefx.js`), getrennt von den Effekt-Plugins aus `FIASCO-PLUGIN-AGENT.md`. Dort spielen Latenz und doppelte Sequencer keine Rolle, und die eigenen Sequencer, Macros und Modulatoren der App sind ein Vorteil.
+  - **Ort:** Im Dialog „Sample bearbeiten“ (Sampling) ein Knopf „MIT FIASCO BEARBEITEN“ neben VORHÖREN; bei mehreren Werkzeugen eine Auswahl. Er öffnet das Plugin-Fenster mit den Seiten TIME, FX und ANIMATE. PERFORM entfällt auf Wunsch des Nutzers, weil das Ergebnis nur Reglerstellungen enthält und keine gespielten Bewegungen; die vier Makros und PAD X/Y stehen als Regler neben MAIN. Das Fenster öffnet groß und lässt sich neben den Editor stellen. Das getrimmte Sample ist der Loop, den das Werkzeug bearbeitet.
   - **Vorhören:** Das Werkzeug spielt den Loop im Projekttempo über die Vorhör-Ausgabe des Sampling-Dialogs, unabhängig vom Sequencer. Abspielen und Stoppen im Fenster.
-  - **Übernehmen:** mit einer Länge in Takten. PHASE rendert offline (`OfflineAudioContext`) und legt das Ergebnis als **neue Aufnahme** in den Editor; das Original bleibt erhalten. Danach Trim, Loop, Crossfade, Speichern und Zuweisen wie bisher. Höchstens 48 s, die Grenze der Aufnahmen.
+  - **Übernehmen:** mit einer Länge in Takten. PHASE rendert offline (`OfflineAudioContext`) und legt das Ergebnis als **neue Aufnahme** in den Editor; das Original bleibt erhalten, auch nach mehrmaligem Übernehmen. Danach Trim, Loop, Crossfade, Speichern und Zuweisen wie bisher. Höchstens 48 s, die Grenze der Aufnahmen.
   - **Vertrag (Erweiterung 1.3):** Ein neuer Einsatzort `sample` in `uses` statt einer festen ID wie beim Resonator-Slot, damit später auch andere Apps (z. B. da_orbit) Sample-Werkzeug sein können. Dazu:
     - eine Erzeugungsoption für das Sample, damit es auch im Offline-Render ab dem ersten Sample anliegt
     - Abspielen und Stoppen des Werkzeugs

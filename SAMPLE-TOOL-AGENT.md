@@ -1,5 +1,11 @@
 # Auftrag: Samples mit einem Plugin bearbeiten, zuerst da_fiasco (SMP-01)
 
+> **Umgesetzt, Stand 13. Dezember 2026.** Nach dem Review weicht die Umsetzung in diesen Punkten vom Auftrag ab; maßgeblich sind `PLUGINS.md` und `BACKLOG.md`:
+>
+> - **A3, Übernehmen:** Der Vorlauf ist ein ganzer Durchlauf des Ergebnisses. Danach startet `align()` Quelle und Uhren neu. Die Vorlage bleibt auch nach mehrmaligem Übernehmen erhalten, und das offene Werkzeug bearbeitet weiter die Vorlage.
+> - **A4/A5, Fenster:** Takte, Tempo-Quelle, ÜBERNEHMEN und ZURÜCK ZUR VORLAGE stehen im Werkzeug-Fenster. Es öffnet groß und lässt sich neben den Editor stellen.
+> - **B1/B3, Oberfläche:** PERFORM entfällt. Makros und PAD X/Y stehen neben MAIN, ihre Ziele auf ANIMATE. STOP und SCRATCH rasten ein.
+
 Dieser Auftrag setzt **SMP-01** aus `C:\Projekte\synthi\BACKLOG.md` um. Ein Effekt-Plugin kann künftig als **Sample-Werkzeug** dienen: Im Dialog „Sample bearbeiten“ öffnet es das aufgenommene Sample, man hört es durch das Werkzeug vor, und PHASE rendert das Ergebnis offline als neue Aufnahme.
 
 Das erste Werkzeug ist die komplette da_fiasco-App (App-Name DEBACLE) als eigenes großes Artefakt.

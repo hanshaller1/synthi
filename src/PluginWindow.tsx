@@ -1,9 +1,27 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
-import { X } from "lucide-react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { Columns2, Maximize2, X } from "lucide-react";
 import type { PhasePluginHost, PluginMonitor, PluginPlacement } from "./plugin-api";
 import { subscribePluginInstances } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
+
+type Point = { x: number; y: number };
+/** The window of a sample tool: large over the editor, or beside it, so both
+ * can be used at once (the right half on wide screens, else the lower one;
+ * the editor makes room, see styles.css). The content scrolls instead of
+ * being scaled, so width and height fit the screen independently. The height
+ * includes the title bar and the toolbar. */
+function sampleBounds(ui: { width: number; height: number }, beside: boolean) {
+  const gap = 8, vw = window.innerWidth, vh = window.innerHeight;
+  const width = Math.min(ui.width, vw - 2 * gap), height = Math.min(ui.height + 80, vh - 2 * gap);
+  if (!beside) return { width, height, x: (vw - width) / 2, y: (vh - height) / 2 };
+  if (window.matchMedia("(min-width: 1240px)").matches) {
+    const half = Math.min(ui.width, Math.floor(vw / 2) - 32);
+    return { width: half, height, x: Math.min(vw / 2 + gap, vw - half - 16), y: (vh - height) / 2 };
+  }
+  const lower = Math.round(vh * .55);
+  return { width, height: lower, x: (vw - width) / 2, y: vh - lower - gap };
+}
 
 /**
  * The window of a plugin's own interface (PLG-02): non-modal, movable, with
@@ -12,7 +30,7 @@ import type { LoadedPlugin } from "./plugin-host";
  * while it has the focus). The interface reaches PHASE only through `host`
  * (`window.phasefxHost` in the frame).
  */
-export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; onClose: () => void }) {
+export function PluginWindow({ plugin, host, toolbar, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; toolbar?: ReactNode; onClose: () => void }) {
   const title = `${plugin.manifest.name} ${plugin.manifest.version} · ${host.location}`;
   const ui = plugin.module.ui!;
   const frame = useRef<HTMLIFrameElement>(null);
@@ -22,30 +40,23 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     return { width: Math.round(ui.width * scale), height: Math.round(ui.height * scale) };
   };
   const sample = host.placement === "sample";
-  // A sample window lives inside the modal's stacking and focus context.
-  // Leave the left half to the editor on wide screens (see styles.css).
-  const beside = () => sample && window.matchMedia("(min-width: 1240px)").matches;
-  const initialSize = () => {
-    const size = fit();
-    if (beside()) size.width = Math.min(size.width, Math.floor(window.innerWidth / 2) - 32);
-    return size;
-  };
-  const initialPosition = (size: { width: number; height: number }) => ({
-    x: beside() ? Math.min(window.innerWidth / 2 + 8, window.innerWidth - size.width - 16)
-      : Math.max(8, (window.innerWidth - size.width) / 2),
-    y: Math.max(8, (window.innerHeight - size.height - 32) / 2),
+  const [size, setSize] = useState(fit);
+  // A sample tool's window stays where its mode puts it until it is moved.
+  const [beside, setBeside] = useState(false);
+  const [position, setPosition] = useState<Point | null>(() => sample ? null
+    : { x: Math.max(8, (window.innerWidth - size.width) / 2), y: Math.max(8, (window.innerHeight - size.height - 32) / 2) });
+  const visible = ({ x, y }: Point, width: number) => ({
+    x: Math.min(window.innerWidth - 80, Math.max(-width + 80, x)),
+    y: Math.min(window.innerHeight - 32, Math.max(0, y)),
   });
-  const [size, setSize] = useState(initialSize);
-  const [position, setPosition] = useState(() => initialPosition(size));
+  const bounds = sample ? sampleBounds(ui, beside) : undefined;
+  const width = bounds?.width ?? size.width;
+  const at = bounds ? (position ? visible(position, width) : bounds) : position!;
+  const [, resized] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!sample) return;
-    const resize = () => {
-      const next = initialSize();
-      setSize(next);
-      setPosition(initialPosition(next));
-    };
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
   }, [sample]);
   // The document is set once; the host object stays the same for its life.
   useLayoutEffect(() => {
@@ -71,43 +82,41 @@ export function PluginWindow({ plugin, host, onClose }: { plugin: LoadedPlugin; 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  const drag = useRef<Point | null>(null);
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
     if (sample) e.currentTarget.focus({ preventScroll: true });
-    drag.current = { x: e.clientX - position.x, y: e.clientY - position.y };
+    drag.current = { x: e.clientX - at.x, y: e.clientY - at.y };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    setPosition({
-      x: Math.min(window.innerWidth - 80, Math.max(-size.width + 80, e.clientX - drag.current.x)),
-      y: Math.min(window.innerHeight - 32, Math.max(0, e.clientY - drag.current.y)),
-    });
+    setPosition(visible({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y }, width));
   };
   const end = () => { drag.current = null; };
   const larger = () => {
-    const full = fit(), initial = initialSize();
-    const smaller = initial.width < full.width ? initial
-      : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) };
-    const next = size.width < full.width ? full : smaller;
-    setSize(next);
-    if (sample) setPosition(initialPosition(next));
+    if (sample) { setBeside(!beside); setPosition(null); }
+    else setSize(size.width < fit().width ? fit() : { width: Math.round(size.width * 0.75), height: Math.round(size.height * 0.75) });
   };
   return (
-    <div className={sample ? "plugin-window sample-tool-window" : "plugin-window"}
+    <div className={sample ? `plugin-window sample-tool-window ${beside ? "beside" : ""}` : "plugin-window"}
       onKeyDown={sample ? (event) => {
         if (event.key === "Escape") { event.stopPropagation(); onClose(); }
       } : undefined}
-      role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: position.x, top: position.y, width: size.width }}>
+      role="dialog" aria-label={`${plugin.manifest.name} – eigene Oberfläche`} style={{ left: at.x, top: at.y, width, height: bounds?.height }}>
       {/* The gesture also ends when the browser cancels it or the capture is
           lost: else the next move without a pressed button would drag on. */}
-      <div className="plugin-window-title" tabIndex={sample ? -1 : undefined} onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={larger}
+      <div className="plugin-window-title" tabIndex={sample ? -1 : undefined} onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+        onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) larger(); }}
         title="Ziehen: verschieben · Doppelklick: Größe wechseln">
         <span title={title}>{title}</span>
+        {sample && <button type="button" className="small-button" onClick={larger}
+          aria-label={beside ? "Fenster groß anzeigen" : "Fenster neben dem Editor anzeigen"} title={beside ? "Groß anzeigen" : "Neben dem Editor anzeigen"}>
+          {beside ? <Maximize2 size={12} /> : <Columns2 size={12} />}</button>}
         <button type="button" className="small-button" aria-label="Fenster schließen" onClick={onClose}><X size={12} /></button>
       </div>
-      <iframe ref={frame} title={`${plugin.manifest.name} – Oberfläche`} style={{ width: size.width, height: size.height }} />
+      {toolbar}
+      <iframe ref={frame} title={`${plugin.manifest.name} – Oberfläche`} style={sample ? undefined : size} />
     </div>
   );
 }
@@ -240,10 +249,12 @@ export function createPluginHost(binding: PluginHostBinding) {
 /** The window of a plugin's own interface with its host: a Track FX slot,
  * Send 1/2 or the resonator slot. Kept by the App, so it stays open across
  * the workspaces. */
-export function HostedPluginWindow({ plugin, placement, location, state, values, tempo, readState, store, readValues, storeValues, write, checkpoint, slot, onClose }: {
+export function HostedPluginWindow({ plugin, placement, location, toolbar, state, values, tempo, readState, store, readValues, storeValues, write, checkpoint, slot, onClose }: {
   plugin: LoadedPlugin;
   placement: PluginPlacement;
   location: string;
+  /** PHASE's own controls below the title bar (sample tools). */
+  toolbar?: ReactNode;
   /** The stored state and manifest values as rendered now (for external
    * changes). */
   state: unknown;
@@ -284,5 +295,5 @@ export function HostedPluginWindow({ plugin, placement, location, state, values,
     const stop = subscribePluginInstances(() => bridge.monitorChanged());
     return () => { stop(); bridge.dispose(); };
   }, [bridge]);
-  return <PluginWindow plugin={plugin} host={bridge.host} onClose={onClose} />;
+  return <PluginWindow plugin={plugin} host={bridge.host} toolbar={toolbar} onClose={onClose} />;
 }

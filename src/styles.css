@@ -609,12 +609,30 @@ select {
   font: 9px var(--mono);
   color: #9ba493;
 }
-/* The tool is fixed inside the editor overlay, above the editor contents.
-   Its window can still be dragged or enlarged over the whole viewport. */
+/* A sample tool's window is fixed inside the editor overlay, whose
+   backdrop-filter makes it the window's frame of reference: without clip a
+   window moved over the edge would make the whole editor scroll. */
+.modal-overlay:has(.sample-tool-window) { overflow: clip; }
+.sample-tool-window iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+.sample-tool-window .sample-editor-info {
+  padding: 8px 10px;
+  border-bottom: 1px solid #484c45;
+}
+/* The window beside the editor: the editor takes the other half. */
 @media (min-width: 1240px) {
-  .modal.wide:has(.sample-tool-window) {
+  .modal.wide:has(.sample-tool-window.beside) {
     width: calc(50vw - 32px);
     margin-right: auto;
+  }
+}
+@media (max-width: 1239px) {
+  .modal.wide:has(.sample-tool-window.beside) {
+    align-self: flex-start;
+    max-height: calc(45dvh - 40px);
   }
 }
 .sample-editor-save,
@@ -4322,6 +4340,7 @@ kbd {
   touch-action: none;
 }
 .plugin-window-title > span {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

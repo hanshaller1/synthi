@@ -55,7 +55,13 @@ export default function Sampling(props: Props) {
   /** The library entry of this take (a new save replaces it) and the edit
    * and name it was saved with: only that state may be assigned. */
   const [entry, setEntry] = useState<{ id: string; created: number; edit: SampleEdit; name: string } | null>(null);
-  const [template, setTemplate] = useState<{ take: Recording; edit: SampleEdit; name: string; entry: typeof entry } | null>(null);
+  /** The takes the sample tool's results came from, the first recording at
+   * the bottom: ÜBERNEHMEN never drops one, ZURÜCK ZUR VORLAGE goes back. */
+  const [templates, setTemplates] = useState<{ take: Recording; edit: SampleEdit; name: string; entry: typeof entry }[]>([]);
+  const template = templates.at(-1);
+  /** The take shown is the open tool's own result. The tool goes on with the
+   * template, so turning on and applying again never stacks the effects. */
+  const [derived, setDerived] = useState(false);
   const [assignTrack, setAssignTrack] = useState(selectedTrack);
   const [root, setRoot] = useState(60);
   const [libraryBusy, setBusy] = useState(false);
@@ -138,21 +144,6 @@ export default function Sampling(props: Props) {
     preview.current = playing;
     setPreviewing(true);
   }, [stopPreview]);
-  const tools = useSampleTools({
-    take, edit, name, open: editorOpen, audioReady, ensureAudio, tempo, busy: libraryBusy, stopPreview, notify,
-    apply(result, tool) {
-      if (!take || !edit) return;
-      setTemplate({ take, edit, name, entry });
-      setTake(result);
-      setEdit(defaultEdit(result));
-      const suffix = " · " + tool.slice(0, 40);
-      const base = name.trim() || "Aufnahme";
-      setName(base.endsWith(suffix) ? base : base.slice(0, 60 - suffix.length) + suffix);
-      setEntry(null);
-      notify(`Neue Aufnahme · ${formatTime(recordingSeconds(result))}`);
-    },
-  });
-  const busy = libraryBusy || tools.rendering;
   const restore = () => {
     if (!template || busy) return;
     tools.stopTool();
@@ -161,8 +152,31 @@ export default function Sampling(props: Props) {
     setEdit(template.edit);
     setName(template.name);
     setEntry(template.entry && library.some(item => item.id === template.entry?.id) ? template.entry : null);
-    setTemplate(null);
+    setTemplates(templates.slice(0, -1));
+    setDerived(false);
   };
+  const tools = useSampleTools({
+    ...(derived && template ? template : { take, edit, name }), derived, restore,
+    open: editorOpen, audioReady, ensureAudio, tempo, busy: libraryBusy, stopPreview, notify,
+    apply(result, tool) {
+      if (!take || !edit) return;
+      if (!derived) {
+        setTemplates([...templates, { take, edit, name, entry }]);
+        setDerived(true);
+        const suffix = " · " + tool.slice(0, 40);
+        const base = name.trim() || "Aufnahme";
+        setName(base.endsWith(suffix) ? base : base.slice(0, 60 - suffix.length) + suffix);
+      }
+      setTake(result);
+      // Applied again at the same length: the loop set for it still fits.
+      setEdit(derived && take.channels[0].length === result.channels[0].length ? edit : defaultEdit(result));
+      setEntry(null);
+      notify(`Neue Aufnahme · ${formatTime(recordingSeconds(result))}`);
+    },
+  });
+  const busy = libraryBusy || tools.rendering;
+  // Closed: opened again, the tool works on the take shown.
+  useEffect(() => { if (!tools.active) setDerived(false); }, [tools.active]);
   const togglePreview = async () => {
     if (preview.current) { stopPreview(); return; }
     if (!take || !edit) return;
@@ -207,7 +221,8 @@ export default function Sampling(props: Props) {
     // the previous take must never replace this new recording.
     tools.close();
     stopPreview(true);
-    setTemplate(null);
+    setTemplates([]);
+    setDerived(false);
     setTake(recording);
     setEdit(defaultEdit(recording));
     const now = new Date();
@@ -493,7 +508,7 @@ export default function Sampling(props: Props) {
         </div>
       )}
       {editorOpen && (
-        <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Speichern legt es im Sampler unter Custom ab" onClose={closeEditor} wide>
+        <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Speichern legt es im Sampler unter Custom ab" onClose={closeEditor} wide closeOnBackdrop={!tools.active}>
           {take && edit ? (
             <section className="sample-editor">
               <SampleWave take={take} edit={edit} onEdit={changeEdit} />
@@ -518,7 +533,7 @@ export default function Sampling(props: Props) {
                   <Headphones size={11} /> {previewing ? "VORHÖREN STOPPEN" : "VORHÖREN"}
                 </button>
                 {tools.controls}
-                {template && <button type="button" className="small-button" disabled={busy} onClick={restore}>ZURÜCK ZUR VORLAGE</button>}
+                {template && !tools.active && <button type="button" className="small-button" disabled={busy} onClick={restore}>ZURÜCK ZUR VORLAGE</button>}
                 <span>Länge {formatTime(edit.end - edit.start)} von {formatTime(recordingSeconds(take))}
                   {edit.loop && ` · Loop ${formatTime((edit.loopEnd - edit.loopStart) * (edit.end - edit.start))}` +
                     ` · Crossfade wirksam ${formatTime(effectiveCrossfade(take, edit))}`}</span>

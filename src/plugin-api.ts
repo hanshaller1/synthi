@@ -78,8 +78,14 @@ export type PluginInstance = {
   /** Root note (0 = C) and scale intervals of the playing pattern, or null
    * without a scale. Optional. */
   setKey?(key: { root: number; intervals: readonly number[] } | null, at: number): void;
-  /** Transport start at `at`: tempo-related clocks restart on the beat. */
+  /** Transport start at `at`: tempo-related clocks restart on the beat. A
+   * playing sample tool also restarts its source from the first sample; the
+   * render calls it on a block boundary, where the result begins. */
   align(at: number): void;
+  /** Extension 1.3, sample tools: frames the output lags behind the source in
+   * the current state. The render cuts them off, so the result starts with
+   * the source. */
+  latency?(): number;
   /** Stop processing and disconnect; the instance is not used again. */
   dispose(): void;
   /** Extension 1.1: apply only changes to the stored JSON state. Sample
@@ -155,7 +161,8 @@ export type PhasePluginHost = {
   /** One undo step per gesture, except in the sample editor (no undo). */
   beginEdit(): void;
   endEdit(): void;
-  /** Effective tempo in BPM (sample tools can follow the source length). */
+  /** Effective tempo in BPM (sample tools can follow the source length:
+   * 20 to 1000 BPM). */
   tempo(): number;
   subscribeTempo(listener: (bpm: number) => void): () => void;
   /** The instance's monitor while audio runs; changes on audio start/stop. */

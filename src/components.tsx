@@ -888,12 +888,16 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  closeOnBackdrop = true,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** Off while a click beside the dialog is likely a slip, such as between
+   * the dialog and a window it has opened. */
+  closeOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -929,7 +933,7 @@ export function Modal({
     <div
       className="modal-overlay"
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (closeOnBackdrop && e.target === e.currentTarget) onClose();
       }}
     >
       <div

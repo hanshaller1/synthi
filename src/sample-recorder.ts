@@ -196,7 +196,8 @@ export function effectiveCrossfade(take: Recording, edit: SampleEdit) {
   const { from, to } = trimFrames(take, edit);
   return loopFrames(to - from, edit, take.sampleRate).fade / take.sampleRate;
 }
-const point = (data: Float32Array, position: number) => {
+/** The value between two samples, linearly interpolated. */
+export const sampleAt = (data: Float32Array, position: number) => {
   const i = Math.floor(position), f = position - i;
   const a = data[i] ?? 0, b = data[i + 1] ?? 0;
   return a + (b - a) * f;
@@ -224,10 +225,10 @@ export function previewAudio(take: Recording, edit: SampleEdit): { channels: Flo
     for (let raw = 0; raw < total; raw++) {
       const q = raw < loopEnd ? raw - loopStart : fade + ((raw - loopEnd) % period);
       const position = loopStart + q;
-      let value = point(data, position);
+      let value = sampleAt(data, position);
       if (fade > 0 && position >= loopEnd - fade) {
         const t = (position - (loopEnd - fade)) / fade, w = .5 - .5 * Math.cos(Math.PI * t);
-        value = value * (1 - w) + point(data, loopStart + t * fade) * w;
+        value = value * (1 - w) + sampleAt(data, loopStart + t * fade) * w;
       }
       out[raw] = value * Math.min(1, raw / edge);
     }

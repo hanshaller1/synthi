@@ -66,6 +66,22 @@ class PhaseMasterLimiter extends AudioWorkletProcessor {
 registerProcessor('phase-master-limiter',PhaseMasterLimiter);
 `;
 
+/** Frames the limiter delays the audio: its window plus the interpolator's
+ * 3 samples. */
+const limiterDelay = (rate: number) => Math.max(16, Math.round(rate * .0015)) + 3;
+
+/** The limiter as a single node with its ceiling at 0 dBFS: it only acts on
+ * what would clip. For sample tools, live and offline; the worklet module must
+ * be loaded (prepareFilterWorklet). */
+export function createPeakLimiter(c: BaseAudioContext) {
+  const node = new AudioWorkletNode(c, "phase-master-limiter", {
+    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+    channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
+    parameterData: { ceiling: 0 },
+  });
+  return { node, latency: limiterDelay(c.sampleRate), dispose() { node.port.postMessage("dispose"); node.disconnect(); } };
+}
+
 /** The output limiter after the master gain. Once the worklet module is
  * loaded the true-peak limiter replaces the former DynamicsCompressor, which
  * stays, with its fixed settings, where AudioWorklet is missing. Its bypass
@@ -127,8 +143,8 @@ export class MasterLimiter {
     this.gain.connect(node).connect(this.wet);
     // The bypass crossfade must not mix the signal with a copy 1.5 ms later
     // (a comb filter while it fades): the dry path waits as long as the
-    // worklet, whose audio is the window plus the interpolator's 3 samples.
-    this.dryDelay.delayTime.setValueAtTime((Math.max(16, Math.round(this.c.sampleRate * .0015)) + 3) / this.c.sampleRate, this.c.currentTime);
+    // worklet.
+    this.dryDelay.delayTime.setValueAtTime(limiterDelay(this.c.sampleRate) / this.c.sampleRate, this.c.currentTime);
     this.worklet = node;
     if (this.settings) this.apply(this.settings, true);
   }

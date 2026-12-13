@@ -3173,8 +3173,9 @@ export default function App() {
               <p>
                 <b>Sample-Werkzeuge</b> aktivierst du in den Studio-Einstellungen unter Effekt-Plugins → Sample. Öffne das Werkzeug neben VORHÖREN.
                 Es spielt den Bereich von Start bis Ende ohne die Loop-Punkte. PLAY und STOP im Fenster steuern das Vorhören unabhängig vom Sequencer.
-                Wähle 1, 2, 4, 8 oder 16 Takte im Projekttempo. Bei „Sample-Länge“ entspricht der ganze Bereich dieser Taktzahl und bestimmt das Tempo.
-                ÜBERNEHMEN erzeugt eine neue Aufnahme (max. 48 s). Das Fenster bleibt für die weitere Bearbeitung offen. ZURÜCK ZUR VORLAGE stellt die vorige Aufnahme samt Schnitt wieder her.
+                Takte, Tempo und ÜBERNEHMEN stehen oben im Fenster. Wähle 1, 2, 4, 8 oder 16 Takte im Projekttempo. Bei „Sample-Länge“ entspricht der ganze Bereich dieser Taktzahl und bestimmt das Tempo (20 bis 1000 BPM).
+                ÜBERNEHMEN erzeugt eine neue Aufnahme (max. 48 s) mit den Reglerstellungen in diesem Moment; sie beginnt mit dem Anfang des Samples. Das Fenster bleibt offen und bearbeitet weiter die Vorlage: erneutes Übernehmen ersetzt das Ergebnis.
+                ZURÜCK ZUR VORLAGE stellt die Vorlage samt Schnitt wieder her. Der Knopf neben dem Schließen des Fensters oder ein Doppelklick auf die Titelleiste stellt es neben den Editor. Über 0 dBFS greift beim Vorhören und im Ergebnis ein Limiter.
                 Die letzten Einstellungen je Werkzeug bleiben im Browser. Das Projekt-Undo gilt hier nicht.
               </p>
               <p>

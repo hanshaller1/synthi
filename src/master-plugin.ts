@@ -20,6 +20,8 @@ export type PluginTarget = { monitor(): PluginMonitor | undefined; command(name:
 export class PluginRunner implements PluginTarget {
   private running?: { plugin: LoadedPlugin; instance: PluginInstance; state: unknown; values: Record<string, number>; feed: GainNode; back: GainNode };
   private releaseTimer?: number;
+  /** Why the last create() failed. */
+  failure?: unknown;
   constructor(private c: Context, private input: AudioNode, private output: AudioNode, private wet: boolean) {}
   /** Returns whether the plugin plays. */
   update(o: {
@@ -68,6 +70,7 @@ export class PluginRunner implements PluginTarget {
       });
     } catch (error) {
       console.error(`Plugin ${plugin.manifest.id}: create() fehlgeschlagen`, error);
+      this.failure = error;
       return;
     }
     const feed = this.c.createGain(), back = this.c.createGain();
