@@ -11,6 +11,8 @@ import { factoryKeys, folderIndex, nextSlice, rememberFile, sampleItem, sessionF
 import type { FolderIndex, SampleRows, SampleSource } from "./sample-browser";
 import { SAMPLE_LENGTHS, useSampleRows, useSampleWindow, useVisibleLengths } from "./sample-dialog-list";
 import { releaseSampleLengths } from "./sample-files";
+import { grantPhaseFolder, isPhaseSample, librarySampleId, librarySampleKey, refreshPhaseFolder, usePhaseFolder } from "./phase-folder";
+import { libraryAudioRef } from "./sample-library";
 import { addSampleFolder, grantSampleFolders, loadSampleIndex, releaseSampleIndexes, sampleFoldersState, startSampleFolders, useSampleFolders } from "./sample-folders";
 import type { SampleIndex } from "./sample-folders";
 import { loadItem, SampleStorageError, SampleTooLongError } from "./sample-loading";
@@ -46,7 +48,9 @@ const germanList = new Intl.ListFormat("de", { type: "conjunction" });
 const number = new Intl.NumberFormat("de-DE");
 /** Whether a loaded sample still is the library's recording: saving changes
  * under the same entry makes it one that can be loaded again. */
-const sameRecording = (sample: ProjectSample, item: CustomSample) => (!item.audio || item.audio === sample.audio) && item.name === sample.name &&
+const sameRecording = (sample: ProjectSample, item: CustomSample, phaseAudio?: string) =>
+  (isPhaseSample(item.id) ? phaseAudio === sample.audio : !item.audio || item.audio === sample.audio) &&
+  item.name === sample.name && (item.root ?? 60) === (sample.root ?? 60) &&
   item.loop === !!sample.loop && (!sample.loop || item.loopStart === sample.loop.start && item.loopEnd === sample.loop.end && item.crossfade === sample.loop.crossfade);
 /** Where the dialog was left, for the next time it opens in this tab. */
 let lastSource = "loaded", lastExpanded: ReadonlySet<string> = new Set(["loaded"]);
@@ -54,12 +58,15 @@ const startSource = () => !lastSource.startsWith("folder/") || sampleFoldersStat
 
 export default function SamplesDialog({ request, samples, tracks, library, ensureAudio, onApply, onEdit, onClose, notify }: Props) {
   const folders = useSampleFolders();
+  const phaseFolder = usePhaseFolder();
+  const needsPhaseAccess = !!phaseFolder.folder && phaseFolder.permission !== "granted";
   const [indexes, setIndexes] = useState<Map<string, FolderIndex>>(new Map());
   const parsedIndexes = useRef(new WeakMap<SampleIndex, FolderIndex>());
   const indexVersions = JSON.stringify(folders.folders.filter(folder => !folder.inside && folder.scanned !== undefined)
     .map(({ id, scanned }) => [id, scanned]));
   useEffect(() => {
     void startSampleFolders();
+    void refreshPhaseFolder();
     return () => { releaseSampleIndexes(); releaseSampleLengths(); };
   }, []);
   useEffect(() => {
@@ -75,7 +82,7 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
       if (!controller.signal.aborted) setIndexes(new Map(entries.flatMap(([id, index]) => index ? [[id, index]] : [])));
     });
     return () => controller.abort();
-  }, [indexVersions]);
+  }, [indexVersions, phaseFolder.folder]);
 
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [auto, setAuto] = useState(true);
@@ -100,7 +107,10 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     void updateStored(FAVORITES, value => [...update(new Set<string>(Array.isArray(value) ? value : []))]).catch(() => notify("Favoriten konnten nicht gespeichert werden."));
   };
 
-  const [source, setSource] = useState(() => request.keys?.[0]?.startsWith("custom/") ? "custom" : startSource());
+  const [source, setSource] = useState(() => {
+    const id = librarySampleId(request.keys?.[0] ?? "");
+    return id ? isPhaseSample(id) ? "phase" : "custom" : startSource();
+  });
   const [expanded, setExpanded] = useState(lastExpanded);
   useEffect(() => { lastSource = source; lastExpanded = expanded; }, [source, expanded]);
   const [files, setFiles] = useState(() => [...sessionFiles.keys()]);
@@ -129,17 +139,38 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
   }, []);
 
   const custom = useMemo(() => new Map(library.map(item => [item.id, item])), [library]);
+  const browserLibrary = useMemo(() => library.filter(item => !isPhaseSample(item.id)), [library]);
+  const [phaseRefs, setPhaseRefs] = useState(new Map<CustomSample, string>());
+  useEffect(() => {
+    const items = new Set<CustomSample>();
+    for (const sample of samples) for (const key of sample.sources ?? []) {
+      if (!key.startsWith("phase/")) continue;
+      const item = custom.get(librarySampleId(key)!);
+      if (item) items.add(item);
+    }
+    let active = true;
+    void (async () => {
+      const refs = new Map<CustomSample, string>();
+      for (const item of items) {
+        const ref = await libraryAudioRef(item).catch(() => undefined);
+        if (!active) return;
+        if (ref) refs.set(item, ref);
+      }
+      if (active) setPhaseRefs(refs);
+    })();
+    return () => { active = false; };
+  }, [samples, custom]);
   const loaded = useMemo(() => {
     const byKey = new Map<string, ProjectSample>();
     for (const sample of samples) {
       byKey.set(`audio/${sample.audio}`, sample);
       for (const key of sample.sources ?? []) {
-        const item = key.startsWith("custom/") ? custom.get(key.slice(7)) : undefined;
-        if (!item || sameRecording(sample, item)) byKey.set(key, sample);
+        const id = librarySampleId(key), item = id && custom.get(id);
+        if (!item || sameRecording(sample, item, phaseRefs.get(item))) byKey.set(key, sample);
       }
     }
     return byKey;
-  }, [samples, custom]);
+  }, [samples, custom, phaseRefs]);
   const resolve = (key: string) => {
     const item = sampleItem(key, loaded, custom);
     const saved = loaded.get(key);
@@ -151,7 +182,7 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
   const currentName = folders.folders.find(folder => folder.id === currentSource)?.name;
   const loadedSource = source === "loaded" || source.startsWith("engine/") ? samples : undefined;
   const favoriteSource = source === "favorites" ? favorites : undefined;
-  const customSource = source === "custom" ? library : undefined;
+  const customSource = source === "custom" ? browserLibrary : source === "phase" ? phaseFolder.samples : undefined;
   const fileSource = source === "files" ? files : undefined;
   const favoriteAudio = favoriteSource ? loaded : undefined, favoriteCustom = favoriteSource ? custom : undefined;
   const collection = useMemo<SampleSource>(() => {
@@ -162,7 +193,7 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     const engine = source.split("/")[1];
     const files = loadedSource ? loadedSource.filter(sample => !engine || sample.engines.some(id => id === engine)).map(sample => `audio/${sample.audio}`)
       : favoriteSource && favoriteAudio && favoriteCustom ? [...favoriteSource].filter(key => sampleItem(key, favoriteAudio, favoriteCustom))
-      : customSource ? customSource.map(item => `custom/${item.id}`)
+      : customSource ? customSource.map(item => librarySampleKey(item.id))
       : fileSource ?? (source === "factory" ? FACTORY_KEYS : factoryKeys[Number(engine)] ?? []);
     return { dirs: [{ path: "", files }], start: 0, end: 1 };
   }, [source, currentSource, currentIndex, sourcePath, currentName, loadedSource, favoriteSource, favoriteAudio, favoriteCustom, customSource, fileSource]);
@@ -186,7 +217,9 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     }));
     result.push({ id: "favorites", name: "Favoriten", detail: favorites.size, level: 1 });
     if (files.length) result.push({ id: "files", name: "Dateien", detail: files.length, level: 1 });
-    result.push({ id: "custom", name: "Custom-Bibliothek", detail: library.length, level: 1 },
+    if (phaseFolder.folder) result.push({ id: "phase", name: "PHASE-Ablage",
+      detail: needsPhaseAccess ? "Freigabe nötig" : phaseFolder.samples.length, level: 1 });
+    result.push({ id: "custom", name: "Custom-Bibliothek", detail: browserLibrary.length, level: 1 },
       { id: "factory", name: "Factory-Samples", detail: FACTORY_KEYS.length, level: 1, branch: true });
     if (expanded.has("factory")) FACTORY_GROUPS.forEach((group, i) => result.push({
       id: `factory/${i}`, name: group.label, detail: group.samples.length, level: 2, parent: "factory",
@@ -207,7 +240,8 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
       append(0, 2, id);
     }
     return result;
-  }, [samples.length, counts, expanded, favorites.size, files.length, library.length, folders.folders, indexes]);
+  }, [samples.length, counts, expanded, favorites.size, files.length, browserLibrary.length, folders.folders, indexes,
+    phaseFolder.folder, phaseFolder.samples.length, needsPhaseAccess]);
   const tree = useSampleWindow(treeRows.length, null);
   const treeIndex = useMemo(() => Math.max(0, treeRows.findIndex(row => row.id === source)), [treeRows, source]);
 
@@ -314,7 +348,8 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     const job = ++editRequest.current, current = () => job === editRequest.current;
     try {
       const id = item.key.slice(item.key.indexOf("/") + 1);
-      const next: SampleEditRequest = item.key.startsWith("custom/") ? { source: "custom", id }
+      const libraryId = librarySampleId(item.key);
+      const next: SampleEditRequest = libraryId ? { source: "custom", id: libraryId }
         : item.key.startsWith("factory/") ? { source: "factory", id }
         : { source: "file", audio: item.audio ?? await item.read(), name: item.name, root: item.root, loop: item.loop };
       if (current()) onEdit(next, current);
@@ -430,7 +465,7 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     list.ref.current?.focus({ preventScroll: true });
     selectRow(index, event);
   };
-  const needsAccess = folders.folders.some(folder => !folder.inside && folder.permission !== "granted");
+  const needsAccess = needsPhaseAccess || folders.folders.some(folder => !folder.inside && folder.permission !== "granted");
 
   return <Modal title="Samples" onClose={close} onDragOver={event => event.preventDefault()} onDrop={drop} wide>
     <div className="samples-dialog">
@@ -459,9 +494,11 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
           </div>
           {folders.supported ? <div className="samples-buttons">
             <button type="button" className="small-button" disabled={!!progress} onClick={() => void addSampleFolder()}>Ordner hinzufügen</button>
-            {needsAccess && <button type="button" className="small-button" disabled={!!progress} onClick={() => void grantSampleFolders()}>Freigabe erteilen</button>}
+            {needsAccess && <button type="button" className="small-button" disabled={!!progress}
+              onClick={() => void (needsPhaseAccess ? grantPhaseFolder() : grantSampleFolders())}>Freigabe erteilen</button>}
           </div> : <small>Dieser Browser bietet keinen Ordnerzugriff.</small>}
           {folders.message && <small className="plugin-message">{folders.message}</small>}
+          {phaseFolder.message && <small className="plugin-message">{phaseFolder.message}</small>}
         </div>
         <div className="samples-pane">
           <div className="samples-buttons">

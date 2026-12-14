@@ -744,7 +744,7 @@ export const ID_TERMS: Record<string, string> = {
   grainStereoMotion: "Stärke einer langsamen Stereobewegung der Wolke.",
   grainMotionRate: "Geschwindigkeit der Stereobewegung.",
   grainDrift: "Zufälliges Driften der Stereoposition.",
-  sampleId: "Sample aus der Bibliothek. Die Pfeile blättern durch Eigene, Factory-Samples und Custom-Aufnahmen. Eigene Samples lädst du im Dialog Samples.",
+  sampleId: "Die Pfeile blättern durch Eigene, Factory-Samples und Custom. Custom enthält die PHASE-Ablage und die Browser-Bibliothek. Im Dialog Samples lädst du Dateien unter Eigene.",
   sampleStart: "Startpunkt der Wiedergabe; das Display verdunkelt den Bereich davor.",
   sampleEnd: "Endpunkt der Wiedergabe.",
   sampleFine: "Feinstimmung in Cent.",
@@ -825,7 +825,7 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
 /* ------------------------------------------------------------ filter */
 export type HelpItem = { name: string; text: string; detail?: string };
 export const AUDIO_RECORDING_HELP: readonly HelpItem[] = [
-  { name: "AUDIO REC", text: "Frei per Klick starten und stoppen. Für die Kopplung zuerst AUDIO REC und dann Play drücken. Stop und Pause schließen die WAV ab. Die Leuchttaste zeigt Zeit und Größe; Live Rec erfasst Noten und Sampling legt kurze Takes für den Sampler an." },
+  { name: "AUDIO REC", text: "Frei per Klick starten und stoppen. Für die Kopplung zuerst AUDIO REC und dann Play drücken. Stop und Pause schließen die WAV ab. Die Leuchttaste zeigt Zeit und Größe; Live Rec erfasst Noten. Sampling speichert kurze Takes für den Sampler in der PHASE-Ablage oder im Browser." },
   { name: "Echtzeit", text: "Die WAV verwendet die Abtastrate der Audio-Engine. Aussetzer durch Überlast können mit aufgenommen werden. Bei 4 GiB endet die Aufnahme automatisch." },
   { name: "Datei und Wiederherstellung", text: "In Chrome und Edge am Desktop zuerst das Ziel wählen. Beim Stoppen wird die WAV dorthin kopiert. Nach einem Tab-Abbruch lassen sich geschriebene Blöcke in den Studio-Einstellungen unter Audio-Aufnahme sichern. Beim Download aus dem Arbeitsspeicher muss der Tab bis zum Speichern offen bleiben." },
   { name: "Quelle", text: "Die Gesamtsumme umfasst Master FX und Limiter. Ein Einzeltrack wird hinter seiner Effektkette und seinem Pegel abgegriffen. Gemeinsame Send-Effekte gehören zur Summe." },

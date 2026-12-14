@@ -10,12 +10,14 @@ import type { Track } from "./model";
 import { noteName } from "./model";
 import { audioRef } from "./sample-store";
 import { readSampleFile, sampleFileSeconds } from "./sample-files";
+import { grantPhaseFolder, isPhaseSample, librarySampleKey, phaseFolderState, refreshPhaseFolder, savePhaseSample, usePhaseFolder } from "./phase-folder";
+import { libraryAudioRef, readLibraryAudio } from "./sample-library";
 import type { ProjectSample } from "./project-samples";
-import { readStored, writeStored } from "./storage";
+import { fileData, readStored, writeStored } from "./storage";
 import {
   DEFAULT_SAMPLING, MAX_SAMPLE_SECONDS, MIN_SAMPLE_SECONDS, SAMPLING_LENGTHS, SampleRecorder,
   customSampleId, decodeTake, decodeTakeBytes, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
-  readCustomSample, recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
+  recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
 } from "./sample-recorder";
 import type { CustomSample, Recording, SampleEdit, SamplingSettings } from "./sample-recorder";
 
@@ -71,6 +73,10 @@ const silent = (take: Recording) => take.channels.every((data) => data.every((v)
  * preview and stop, which opens the editor for trim, loop and saving. */
 export default function Sampling(props: Props) {
   const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify, request, onAcceptRequest, onSamples } = props;
+  const phaseFolder = usePhaseFolder();
+  const takeVersion = useRef(0);
+  const saving = useRef(false);
+  const [fallback, setFallback] = useState<{ take: Recording; asNew: boolean }>();
   // The session's callbacks outlive renders; they call the latest handler.
   const onTake = useRef(props.onTake);
   onTake.current = props.onTake;
@@ -82,7 +88,7 @@ export default function Sampling(props: Props) {
   const [name, setName] = useState("");
   /** The library entry of this take (a new save replaces it) and the edit
    * and name it was saved with: only that state may be assigned. */
-  const [entry, setEntry] = useState<{ id: string; created: number; edit: SampleEdit; name: string } | null>(null);
+  const [entry, setEntry] = useState<{ item: CustomSample; edit: SampleEdit } | null>(null);
   /** The takes the sample tool's results came from, the first recording at
    * the bottom: ÜBERNEHMEN never drops one, ZURÜCK ZUR VORLAGE goes back. */
   const [templates, setTemplates] = useState<{ take: Recording; edit: SampleEdit; name: string; entry: typeof entry }[]>([]);
@@ -98,6 +104,7 @@ export default function Sampling(props: Props) {
   const [libraryBusy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  useEffect(() => { if (editorOpen) void refreshPhaseFolder(); }, [editorOpen]);
   const [previewing, setPreviewing] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const recorder = useRef<SampleRecorder | null>(null);
@@ -183,7 +190,9 @@ export default function Sampling(props: Props) {
     setTake(template.take);
     setEdit(template.edit);
     setName(template.name);
-    setEntry(template.entry && library.some(item => item.id === template.entry?.id) ? template.entry : null);
+    setEntry(template.entry && library.some(item => item.id === template.entry?.item.id) ? template.entry : null);
+    setRoot(template.entry?.item.root ?? root);
+    setFallback(undefined);
     setTemplates(templates.slice(0, -1));
     setDerived(false);
   };
@@ -252,6 +261,8 @@ export default function Sampling(props: Props) {
   const show = (next: Recording, nextEdit: SampleEdit, nextName: string, nextEntry: typeof entry = null) => {
     // ARM can finish while the editor is open. An in-flight render of
     // the previous take must never replace the new one.
+    takeVersion.current++;
+    setFallback(undefined);
     tools.close();
     stopPreview(true);
     setTemplates([]);
@@ -270,6 +281,7 @@ export default function Sampling(props: Props) {
     show(recording, defaultEdit(recording),
       `Aufnahme ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
     setOpened(null);
+    setRoot(60);
     setAssignTrack(settingsRef.current.source === "track" ? settingsRef.current.track : selectedTrack);
     notify(silent(recording)
       ? "Die Aufnahme ist still: nichts gespielt, Track stumm oder Eingang ohne Signal?"
@@ -412,38 +424,68 @@ export default function Sampling(props: Props) {
     };
   }, [settingsOpen]);
 
-  const closeEditor = useCallback(() => { stopPreview(); setEditorOpen(false); }, [stopPreview]);
+  const closeEditor = useCallback(() => {
+    if (saving.current) return;
+    takeVersion.current++;
+    stopPreview();
+    setEditorOpen(false);
+  }, [stopPreview]);
   const changeEdit = (partial: Partial<SampleEdit>) => {
-    if (!take || !edit || tools.rendering) return;
+    if (!take || !edit || busy || saving.current) return;
     setEdit(normalizeEdit({ ...edit, ...partial }, recordingSeconds(take)));
   };
-  const saved = !!entry && !!edit && JSON.stringify(entry.edit) === JSON.stringify(edit) && entry.name === name.trim();
-  const save = async (asNew = false) => {
-    if (!take || !edit || busy) return;
+  const saved = !!entry && !!edit && fallback?.take !== take && JSON.stringify(entry.edit) === JSON.stringify(edit) &&
+    entry.item.name === name.trim() && (!isPhaseSample(entry.item.id) || root === (entry.item.root ?? 60));
+  const goesToPhase = entry ? isPhaseSample(entry.item.id) : !!phaseFolder.folder;
+  const save = async (asNew = false, browser = false) => {
+    if (!take || !edit || busy || saving.current) return;
     const label = name.trim() || "Aufnahme";
+    const original = asNew ? undefined : entry?.item;
+    const replacePhase = original && isPhaseSample(original.id);
+    const disk = !browser && (original ? replacePhase : !!phaseFolderState().folder);
+    const version = takeVersion.current;
+    saving.current = true;
     setBusy(true);
     try {
       // An imported file can be longer than a recording.
       if (edit.end - edit.start > MAX_SAMPLE_SECONDS) throw new Error(`Höchstens ${MAX_SAMPLE_SECONDS} s. Kürze den Bereich zwischen Start und Ende.`);
-      const { data, seconds } = await trimmedWav(take, edit);
-      const replaced = asNew ? null : entry;
-      const id = replaced?.id ?? customSampleId(), created = replaced?.created ?? Date.now();
-      const list = await saveCustomSample({ id, name: label, seconds, created, loop: edit.loop,
-        loopStart: edit.loopStart, loopEnd: edit.loopEnd, crossfade: edit.crossfade }, data);
-      onLibrary(list);
-      setName(label);
-      setEntry({ id, created, edit, name: label });
-      notify(`„${label}“ unter Custom gespeichert.`);
+      if (disk && phaseFolderState().busy) throw new Error("Die PHASE-Ablage ist gerade beschäftigt.");
+      const target = phaseFolderState().folder;
+      if (disk && !await grantPhaseFolder()) throw new Error(phaseFolderState().message ?? "Die PHASE-Ablage braucht eine Freigabe.");
+      if (disk && target !== phaseFolderState().folder) throw new Error("Die PHASE-Ablage wurde gewechselt.");
+      if (version !== takeVersion.current) return;
+      const { wav, seconds } = trimmedWav(take, edit);
+      const replaced = disk || !replacePhase ? original : undefined;
+      const sample: CustomSample = { id: replaced?.id ?? customSampleId(), name: label, seconds, created: replaced?.created ?? Date.now(),
+        loop: edit.loop, loopStart: edit.loopStart, loopEnd: edit.loopEnd, crossfade: edit.crossfade, root };
+      let item: CustomSample;
+      if (disk) {
+        const written = await savePhaseSample(sample, wav, original?.id, original);
+        item = phaseFolderState().samples.find(({ id }) => id === written.id) ?? written;
+      } else {
+        const list = await saveCustomSample(sample, await fileData(wav));
+        item = list.find(({ id }) => id === sample.id)!;
+        onLibrary(list);
+      }
+      if (version === takeVersion.current) {
+        setName(label);
+        setEntry({ item, edit });
+        setFallback(undefined);
+      }
+      notify(`„${label}“ ${disk ? "in der PHASE-Ablage" : "unter Custom"} gespeichert.`);
     } catch (error) {
+      if (disk && version === takeVersion.current) setFallback({ take, asNew });
       notify(`Speichern fehlgeschlagen: ${message(error)}`);
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
   /** Whether the take may be replaced: it is saved or an unchanged existing
    * sample, or its loss is confirmed. */
   const mayReplace = () => {
-    const unchanged = !!opened && opened.take === take && opened.name === name && JSON.stringify(opened.edit) === JSON.stringify(edit);
+    const unchanged = fallback?.take !== take && !!opened && opened.take === take && opened.name === name &&
+      JSON.stringify(opened.edit) === JSON.stringify(edit) && (!entry || !isPhaseSample(entry.item.id) || root === (entry.item.root ?? 60));
     // A saved result can still have an unsaved recording as its template.
     const lost = !take ? undefined : saved || unchanged ? templates.find((item) => !item.entry && item.take !== opened?.take) : { name };
     return !lost || window.confirm(`„${lost.name.trim() || "Aufnahme"}“ ist nicht gespeichert und geht verloren. Trotzdem ein anderes Sample öffnen?`);
@@ -454,70 +496,84 @@ export default function Sampling(props: Props) {
     if (sample) show(sample.take, defaultEdit(sample.take), sample.name);
   };
   /** The library entry of a saved sample: its audio is the whole range. */
-  const entryOf = ({ id, created, name: label, loop, loopStart, loopEnd, crossfade }: CustomSample, recording: Recording) =>
-    ({ id, created, name: label, edit: normalizeEdit({ ...defaultEdit(recording), loop, loopStart, loopEnd, crossfade }, recordingSeconds(recording)) });
+  const entryOf = (item: CustomSample, recording: Recording) => {
+    const { loop, loopStart, loopEnd, crossfade } = item;
+    return { item, edit: normalizeEdit({ ...defaultEdit(recording), loop, loopStart, loopEnd, crossfade }, recordingSeconds(recording)) };
+  };
+  const decodeFile = async (file: Blob) => {
+    const limit = () => new Error("Im Editor sind höchstens 30 Minuten und 500 MB möglich.");
+    if (file.size > 500 * 1024 * 1024 || (await sampleFileSeconds(file) ?? 0) > 1800) throw limit();
+    const converted = await readSampleFile(file);
+    if (converted.size > 500 * 1024 * 1024) throw limit();
+    const recording = await decodeTakeBytes(await converted.arrayBuffer());
+    if (recordingSeconds(recording) > 1800) throw limit();
+    return recording;
+  };
   const openItem = async (item: CustomSample) => {
-    const data = await readCustomSample(item.id);
-    if (!data) throw new Error(`„${item.name}“ ist nicht mehr im Browser gespeichert.`);
-    const recording = await decodeTake(data), saved = entryOf(item, recording);
+    const version = takeVersion.current;
+    const recording = await decodeFile(await readLibraryAudio(item)), saved = entryOf(item, recording);
+    if (version !== takeVersion.current) return false;
     show(recording, saved.edit, item.name, saved);
+    setRoot(item.root ?? 60);
+    return true;
   };
   /** Opens the sampler's sample of a track with its range and loop. Audio that
    * is a saved sample opens as that one, so saving changes it. */
   const openTrack = async (index: number) => {
+    const version = takeVersion.current;
     const patch = tracks[index].patch, data = patch.sample;
     const factory = data ? undefined : factoryTake(patch.sampleId);
     const recording = data ? await decodeTake(data) : factory?.take;
     if (!recording) throw new Error("Der Track hat kein Sample.");
     let item: CustomSample | undefined;
-    if (data) for (const candidate of library) {
-      if (item || candidate.name !== patch.sampleName) continue;
-      const own = await readCustomSample(candidate.id);
-      if (own && await audioRef(own) === await audioRef(data)) item = candidate;
+    if (data) {
+      await refreshPhaseFolder();
+      const ref = await audioRef(data);
+      for (const candidate of [...phaseFolderState().samples, ...library.filter(item => !isPhaseSample(item.id))]) {
+        if (candidate.name !== patch.sampleName) continue;
+        if (await libraryAudioRef(candidate).catch(() => undefined) === ref) { item = candidate; break; }
+      }
     }
+    if (version !== takeVersion.current) return;
     const seconds = recordingSeconds(recording);
     show(recording, normalizeEdit({
       start: patch.sampleStart * seconds, end: patch.sampleEnd * seconds, loop: isSampleLoop(patch),
       loopStart: patch.sampleLoopStart, loopEnd: patch.sampleLoopEnd, crossfade: patch.sampleLoopCrossfade,
-    }, seconds), (factory?.name ?? (item ? item.name : patch.sampleName.replace(/\.[a-z0-9]{2,4}$/i, ""))).slice(0, 60),
+    }, seconds), item?.name ?? (factory?.name ?? patch.sampleName.replace(/\.[a-z0-9]{2,4}$/i, "")).slice(0, 60),
     item && entryOf(item, recording));
+    setAssignTrack(index);
+    setRoot(Math.round(patch.sampleRoot));
   };
   /** Opening reads and decodes: nothing else changes the editor meanwhile. */
-  const open = async (work: () => Promise<void>, accept?: (allowed: boolean) => boolean) => {
-    const allowed = !busy && mayReplace();
+  const open = async (work: () => Promise<unknown>, accept?: (allowed: boolean) => boolean) => {
+    const allowed = !busy && !saving.current && mayReplace();
     if ((accept && !accept(allowed)) || !allowed) return;
     setBusy(true);
     try { await work(); } catch (error) { notify(`Sample öffnen: ${message(error)}`); } finally { setBusy(false); }
   };
   const openRequest = useRef<(request: SampleEditRequest) => void>(() => undefined);
   openRequest.current = (request) => void open(async () => {
+    const version = takeVersion.current;
     if ("track" in request) {
       await openTrack(request.track);
-      setAssignTrack(request.track);
-      setRoot(Math.round(tracks[request.track].patch.sampleRoot));
       return;
     }
     if (request.source === "custom") {
       const item = library.find(({ id }) => id === request.id);
-      if (!item) throw new Error("Das Sample ist nicht mehr in der Custom-Bibliothek.");
-      await openItem(item);
+      if (!item) throw new Error("Das Sample ist nicht mehr in der Bibliothek.");
+      if (await openItem(item)) setAssignTrack(selectedTrack);
+      return;
     } else if (request.source === "factory") {
       const factory = factoryTake(request.id);
       if (factory) show(factory.take, defaultEdit(factory.take), factory.name);
     } else {
       const { audio, loop, name } = request;
       const limit = () => new Error("Im Editor sind höchstens 30 Minuten und 500 MB möglich.");
-      let recording: Recording;
-      if (typeof audio === "string") recording = await decodeTake(audio);
-      else {
-        if (audio.size > 500 * 1024 * 1024 || (await sampleFileSeconds(audio) ?? 0) > 1800) throw limit();
-        const converted = await readSampleFile(audio);
-        if (converted.size > 500 * 1024 * 1024) throw limit();
-        recording = await decodeTakeBytes(await converted.arrayBuffer());
-      }
+      const recording = typeof audio === "string" ? await decodeTake(audio) : await decodeFile(audio);
       const seconds = recordingSeconds(recording);
       if (seconds > 1800) throw limit();
       const edit = defaultEdit(recording);
+      if (version !== takeVersion.current) return;
       show(recording, normalizeEdit({ ...edit, end: Math.min(edit.end, MAX_SAMPLE_SECONDS),
         ...(loop ? { loop: true, loopStart: loop.start, loopEnd: loop.end, crossfade: loop.crossfade } : {}),
       }, seconds), name.slice(0, 60));
@@ -527,22 +583,22 @@ export default function Sampling(props: Props) {
       : request.source === "factory" ? SAMPLE_LIBRARY.find(({ id }) => id === request.id)?.root ?? 60 : 60);
   }, allowed => onAcceptRequest(request, allowed));
   useEffect(() => { if (request) openRequest.current(request); }, [request]);
-  const assign = async (item: CustomSample) => {
+  const assign = async (item: CustomSample, note = root) => {
     if (busy) return;
     setBusy(true);
     try {
-      if (await onAssign(item, assignTrack, root))
+      if (await onAssign(item, assignTrack, note))
         notify(`„${item.name}“ ist jetzt das Sample von Track ${assignTrack + 1}.`);
     } finally {
       setBusy(false);
     }
   };
   const remove = async (item: CustomSample) => {
-    if (busy || !window.confirm(`„${item.name}“ endgültig aus der Custom-Bibliothek löschen? Das lässt sich nicht rückgängig machen. Tracks, denen es zugewiesen ist, behalten ihre Kopie.`)) return;
+    if (busy || isPhaseSample(item.id) || !window.confirm(`„${item.name}“ endgültig aus der Custom-Bibliothek löschen? Das lässt sich nicht rückgängig machen. Tracks, denen es zugewiesen ist, behalten ihre Kopie.`)) return;
     setBusy(true);
     try {
       onLibrary(await deleteCustomSample(item.id));
-      if (entry?.id === item.id) setEntry(null);
+      setEntry(current => current?.item.id === item.id ? null : current);
       notify(`„${item.name}“ gelöscht.`);
     } catch (error) {
       notify(`Löschen fehlgeschlagen: ${message(error)}`);
@@ -551,7 +607,7 @@ export default function Sampling(props: Props) {
     }
   };
 
-  const savedEntry = saved ? library.find((item) => item.id === entry!.id) : undefined;
+  const savedEntry = saved ? library.find((item) => item.id === entry!.item.id) : undefined;
   const sourceLabel = settings.source === "master" ? "MASTER" : settings.source === "input" ? "INPUT" : `T${String(settings.track + 1).padStart(2, "0")}`;
   const status = phase === "armed" ? `ARMED ${settings.threshold} dB` : phase === "recording" ? `REC ${level.seconds.toFixed(1)} s`
     : phase === "starting" ? "…" : take ? `${recordingSeconds(take).toFixed(1)} s` : "READY";
@@ -641,7 +697,7 @@ export default function Sampling(props: Props) {
         </div>
       )}
       {editorOpen && (
-        <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Speichern legt es im Sampler unter Custom ab" onClose={closeEditor} wide closeOnBackdrop={!tools.active}>
+        <Modal title="Sample bearbeiten" subtitle="Trimmen, Loop und Crossfade · Gespeicherte Samples stehen im Sampler unter Custom" onClose={closeEditor} wide closeOnBackdrop={!tools.active}>
           {take && edit ? (
             <section className="sample-editor" ref={editor}>
               <SampleWave take={take} edit={edit} onEdit={changeEdit} />
@@ -675,13 +731,15 @@ export default function Sampling(props: Props) {
               <div className="sample-editor-save">
                 <label>
                   <span>Name</span>
-                  <input value={name} disabled={tools.rendering} maxLength={60} onChange={(event) => setName(event.target.value)} aria-label="Name des Samples" />
+                  <input value={name} disabled={busy} maxLength={60} onChange={(event) => setName(event.target.value)} aria-label="Name des Samples" />
                 </label>
                 <button type="button" className="primary-button" disabled={busy || saved} onClick={() => void save()}>
-                  {saved ? "Gespeichert" : entry ? "Änderungen speichern" : "Unter Custom speichern"}
+                  {saved ? "Gespeichert" : goesToPhase ? "In PHASE-Ablage speichern" : entry ? "Änderungen speichern" : "Unter Custom speichern"}
                 </button>
                 {entry && <button type="button" className="small-button" disabled={busy} onClick={() => void save(true)}
                   title="Als weiteres Sample speichern; das bisherige bleibt, wie es ist">ALS NEUES SPEICHERN</button>}
+                {fallback?.take === take && <button type="button" className="small-button" disabled={busy}
+                  onClick={() => void save(fallback.asNew, true)}>Im Browser speichern</button>}
               </div>
               <div className="sample-editor-assign">
                 <label>
@@ -692,7 +750,7 @@ export default function Sampling(props: Props) {
                 </label>
                 <label>
                   <span>Originaltonhöhe auf</span>
-                  <Select label="Originaltonhöhe auf Note" value={root} onChange={(value) => setRoot(+value)}>
+                  <Select label="Originaltonhöhe auf Note" value={root} disabled={busy} onChange={(value) => setRoot(+value)}>
                     {[...new Set([...ROOTS, root])].sort((a, b) => a - b).map((note) => <option key={note} value={note}>{noteName(note)}</option>)}
                   </Select>
                 </label>
@@ -701,7 +759,7 @@ export default function Sampling(props: Props) {
                   ZUWEISEN
                 </button>
                 <button type="button" className="small-button" disabled={busy || !savedEntry}
-                  onClick={() => { if (savedEntry) { closeEditor(); onSamples([`custom/${savedEntry.id}`]); } }}>
+                  onClick={() => { if (savedEntry) { closeEditor(); onSamples([librarySampleKey(savedEntry.id)]); } }}>
                   IN ENGINES LADEN …
                 </button>
                 {!savedEntry && <em>Erst speichern, dann zuweisen.</em>}
@@ -710,26 +768,32 @@ export default function Sampling(props: Props) {
           ) : (
             <p className="sample-editor-empty">Noch keine Aufnahme. ARM oder REC in der Titelleiste nimmt eine auf. Oder öffne unten ein vorhandenes Sample.</p>
           )}
-          <section className="custom-library">
-            <span className="eyebrow">CUSTOM-BIBLIOTHEK · IM BROWSER GESPEICHERT</span>
-            {library.length === 0 ? <p>Noch keine gespeicherten Samples.</p> : (
-              <ul>
-                {library.map((item) => (
-                  <li key={item.id} className={entry?.id === item.id ? "current" : ""}>
-                    <span>{item.name}</span>
-                    <small>{formatTime(item.seconds)}{item.loop ? " · Loop" : ""}</small>
-                    <button type="button" className="small-button" disabled={busy} onClick={() => void open(() => openItem(item))}
-                      title="Im Editor öffnen">BEARBEITEN</button>
-                    <button type="button" className="small-button" disabled={busy} onClick={() => void assign(item)}
-                      title={`In Track ${assignTrack + 1} laden`}>T{String(assignTrack + 1).padStart(2, "0")}</button>
-                    <IconButton label={`„${item.name}“ löschen`} disabled={busy} onClick={() => void remove(item)}>
-                      <Trash2 size={12} />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          {(phaseFolder.folder ? [true, false] : [false]).map(disk => {
+            const items = library.filter(item => isPhaseSample(item.id) === disk);
+            return <section className="custom-library" key={String(disk)}>
+              <span className="eyebrow">{disk ? `PHASE-ABLAGE · ${phaseFolder.folder!.name}/PHASE` : "CUSTOM-BIBLIOTHEK · IM BROWSER GESPEICHERT"}</span>
+              {disk && phaseFolder.permission !== "granted" ? <button type="button" className="small-button" disabled={busy}
+                onClick={() => void grantPhaseFolder()}>Freigabe erteilen</button>
+                : items.length === 0 ? <p>Noch keine gespeicherten Samples.</p> : (
+                <ul>
+                  {items.map(item => (
+                    <li key={item.id} className={entry?.item.id === item.id ? "current" : ""}>
+                      <span>{item.name}</span>
+                      <small>{item.seconds ? formatTime(item.seconds) : ""}{item.loop ? " · Loop" : ""}</small>
+                      <button type="button" className="small-button" disabled={busy} onClick={() => void open(() => openItem(item))}
+                        title="Im Editor öffnen">BEARBEITEN</button>
+                      <button type="button" className="small-button" disabled={busy} onClick={() => void assign(item, item.root ?? 60)}
+                        title={`In Track ${assignTrack + 1} laden`}>T{String(assignTrack + 1).padStart(2, "0")}</button>
+                      {!disk && <IconButton label={`„${item.name}“ löschen`} disabled={busy} onClick={() => void remove(item)}>
+                        <Trash2 size={12} />
+                      </IconButton>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {disk && phaseFolder.message && <p className="plugin-message" role="status">{phaseFolder.message}</p>}
+            </section>;
+          })}
           <section className="custom-library">
             <span className="eyebrow">FACTORY-SAMPLES · DAS ORIGINAL BLEIBT IMMER ERHALTEN</span>
             <p>

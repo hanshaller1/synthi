@@ -83,7 +83,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
   - Die Registerleiste wurde bei 1280 × 768 geprüft.
 
-## Samples und Sample-Werkzeuge (SMP-03 offen)
+## Samples und Sample-Werkzeuge
 
 Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
 
@@ -105,7 +105,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Wellenform:** Das Sampler-Display zeigt auch importierte und eigene Samples; Start, Ende und Loop lassen sich darin ziehen.
   - **Zoom:** im Editor und im Sampler-Display mit − und +, Fit und Strg + Mausrad wie in der Piano Roll, bis auf einzelne Samples. Im Editor zusätzlich ZUM START und ZUM ENDE.
   - **Bearbeiten:** Custom-Samples aus der Bibliothek, Factory-Samples aus einer Liste im Editor, das Sample eines Tracks über EDIT im Sampler. Factory-Samples bleiben erhalten, gespeicherte lassen sich ersetzen oder als neue ablegen.
-- [ ] **SMP-03 – Sample-Ordner auf der Platte und Dialog „Samples“** (am 13. Dezember 2026 mit dem Nutzer besprochen, am 14. Dezember 2026 freigegeben; Etappen 1 bis 3 umgesetzt, offen ist Etappe 4):
+- [x] **SMP-03 – Sample-Ordner auf der Platte und Dialog „Samples“** (am 13. Dezember 2026 mit dem Nutzer besprochen, am 14. Dezember 2026 freigegeben und umgesetzt; die Prüfung mit echter Sammlung am PC steht aus):
   - **Vom Nutzer entschieden:** Die Samples kommen vor allem aus vorhandenen Dateien auf der Platte. PHASE darf in einen Unterordner des gewählten Ordners schreiben. Die geladene Auswahl gilt je Projekt; ein neues Projekt beginnt ohne geladene Samples.
   - **Ordner:** beliebig viele, auch auf verschiedenen Laufwerken (File System Access API, nur Chrome und Edge am Desktop). Verwaltet werden sie in den Studio-Einstellungen unter „Samples“, nach dem Vorbild von „Effekt-Plugins“: hinzufügen, entfernen, neu einlesen, mit Status und Dateizahl je Ordner. Entfernen löst nur die Verknüpfung, Dateien bleiben unberührt. Der Dialog „Samples“ bekommt ebenfalls einen Knopf zum Hinzufügen. Liegt ein Ordner in einem schon gewählten, erscheinen seine Dateien nicht doppelt.
   - **Ablage:** Genau ein Ordner ist als Ablage markiert; nur dort legt PHASE den Unterordner `PHASE` an. Alle anderen Ordner werden nur gelesen.
@@ -137,7 +137,8 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
     2. Ordner in den Einstellungen, Einlesen, Dialog „Samples“, mehrfach laden und entfernen für Sampler und Granular.
     3. Twinshot und Tech Kick.
     4. Schreiben in `PHASE` und Übernahme der Custom-Bibliothek.
-  - **Vor der Umsetzung klären:** ob sich auch Factory-Samples aus den Menüs ausblenden lassen sollen; wie lange das Einlesen bei der echten Sammlung dauert; wie der Browser nach einem Neustart die Freigabe für mehrere Ordner erfragt; ob der Browser das Schreibrecht nur für den Unterordner oder für den ganzen gewählten Ordner verlangt; ob AIFF nötig ist (Chrome kann es voraussichtlich nicht dekodieren).
+  - **Bei der Umsetzung entschieden:** Factory-Samples lassen sich nicht ausblenden. AIFF wandelt PHASE beim Laden selbst in WAV um. Das Schreibrecht erfragt PHASE beim Markieren der Ablage für den gewählten Ordner, danach nur noch für den Unterordner `PHASE`. Twinshot und Tech Kick führen eigene Samples als Liste im Menü; der modulierbare Wertebereich bleibt unverändert. Laden und Entfernen gelten erst mit dem Knopf unten rechts, damit mehrere Engines ein einziger Undo-Schritt sind.
+  - **Am PC zu prüfen:** wie lange das Einlesen bei der echten Sammlung dauert und wie der Browser nach einem Neustart die Freigabe für mehrere Ordner erfragt.
 - [x] **SMP-04 – Twinshot: Reverse gehört zum Loop-Modus** (Vorgabe des Nutzers vom 13. Dezember 2026, am 14. Dezember 2026 umgesetzt):
   - **Heute:** Das Sample-Menü jedes Slots führt jeden Klang doppelt, einmal normal und einmal als „· Reverse“ (65 Einträge werden zu 130). Der Loop-Modus kennt One shot, Loop und Ping-pong.
   - **Neu:** Jeder Klang steht einmal im Menü. Der Loop-Modus bietet One shot, One shot reverse, Loop und Loop reverse.

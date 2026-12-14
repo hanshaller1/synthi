@@ -6,7 +6,7 @@
  * browser. */
 import { clamp, encodeWav } from "./model";
 import { audioRef, readAudio } from "./sample-store";
-import { fileData, readStored, updateStored } from "./storage";
+import { readStored, transactStored, updateStored } from "./storage";
 
 /** Hard cap of one recording: 128 steps at the slowest tempo (40 BPM). A
  * 48 s stereo take is about 12 M characters as a WAV data URL at 48 kHz
@@ -279,11 +279,11 @@ export async function decodeTakeBytes(bytes: ArrayBuffer): Promise<Recording> {
   return { channels: [left, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left], sampleRate: buffer.sampleRate };
 }
 /** The trimmed take as a WAV data URL (16 bit, the take's sample rate). */
-export async function trimmedWav(take: Recording, edit: SampleEdit) {
+export function trimmedWav(take: Recording, edit: SampleEdit) {
   const { from, to } = trimFrames(take, edit);
   const buffer = new AudioBuffer({ length: to - from, numberOfChannels: 2, sampleRate: take.sampleRate });
   take.channels.forEach((data, channel) => buffer.copyToChannel(data.slice(from, to), channel));
-  return { data: await fileData(encodeWav(buffer)), seconds: (to - from) / take.sampleRate };
+  return { wav: encodeWav(buffer), seconds: (to - from) / take.sampleRate };
 }
 
 /** A saved recording of the Custom library. Its audio is stored apart, under
@@ -297,6 +297,7 @@ export type CustomSample = {
   loopStart: number;
   loopEnd: number;
   crossfade: number;
+  root?: number;
   /** The audio's reference (see sample-store.ts): tells a replaced recording
    * from the one a project has loaded. Entries of older versions lack it. */
   audio?: string;
@@ -317,6 +318,12 @@ export async function readCustomSample(id: string): Promise<string | undefined> 
   const data = await readStored<unknown>(audioKey(id));
   return typeof data === "string" && data.startsWith("data:audio/") ? data : undefined;
 }
+export async function readBrowserSample(item: CustomSample): Promise<Blob> {
+  const data = await readCustomSample(item.id);
+  if (!data) throw new Error(`„${item.name}“ ist nicht mehr in der Custom-Bibliothek.`);
+  const { bytes, type } = await readAudio(data);
+  return new Blob([bytes], { type });
+}
 /** Saves (or, with the id of an entry, replaces) a library entry: audio and
  * list in one transaction, so the list never names audio that is missing or
  * the wrong one, and a save or delete running at the same time keeps its
@@ -332,3 +339,36 @@ export function deleteCustomSample(id: string): Promise<CustomSample[]> {
 }
 export const customSampleId = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Restores audio and metadata together, rechecking duplicates at commit time. */
+export async function restoreCustomSample(sample: CustomSample, data: string): Promise<boolean> {
+  const entry = { ...sample, audio: await audioRef(data) };
+  const bytes = data.slice(data.indexOf(",") + 1);
+  return transactStored<boolean>((store, done) => {
+    const request = store.get(LIBRARY_KEY);
+    request.onsuccess = () => {
+      const list = libraryOf(request.result);
+      if (list.some(item => item.audio === entry.audio)) { done(false); return; }
+      const legacy = list.filter(item => !item.audio);
+      const insert = (id: string) => {
+        const key = store.getKey(audioKey(id));
+        key.onsuccess = () => {
+          if (key.result !== undefined || list.some(item => item.id === id)) { insert(customSampleId()); return; }
+          store.add(data, audioKey(id));
+          store.put([...list, { ...entry, id }].sort((a, b) => a.created - b.created), LIBRARY_KEY);
+          done(true);
+        };
+      };
+      const compare = (index: number) => {
+        if (index >= legacy.length) { insert(entry.id); return; }
+        const own = store.get(audioKey(legacy[index].id));
+        own.onsuccess = () => {
+          const value = own.result;
+          if (typeof value === "string" && value.slice(value.indexOf(",") + 1) === bytes) done(false);
+          else compare(index + 1);
+        };
+      };
+      compare(0);
+    };
+  });
+}

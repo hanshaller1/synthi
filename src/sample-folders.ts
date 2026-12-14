@@ -20,21 +20,22 @@ export type SampleDir = { path: string; files: string[] };
 export type SampleIndex = { dirs: SampleDir[] };
 
 type ReadMode = { mode: "read" };
-type DirectoryHandle = FileSystemDirectoryHandle & {
-  queryPermission?(options: ReadMode): Promise<PermissionState>;
-  requestPermission?(options: ReadMode): Promise<PermissionState>;
+type AccessMode = ReadMode | { mode: "readwrite" };
+export type DirectoryHandle = FileSystemDirectoryHandle & {
+  queryPermission?(options: AccessMode): Promise<PermissionState>;
+  requestPermission?(options: AccessMode): Promise<PermissionState>;
   values(): AsyncIterable<FileSystemHandle>;
 };
 type PickerWindow = Window & { showDirectoryPicker?: (options: ReadMode & { id: string }) => Promise<DirectoryHandle> };
 type StoredFolder = Pick<SampleFolder, "id" | "name" | "files" | "dirs" | "scanned" | "unreadable"> & { handle: DirectoryHandle };
-type Scan = { id: string };
+type Scan = { id: string; reindex: boolean };
 type ScanDir = SampleDir & { name: string; handle?: DirectoryHandle; children: ScanDir[] };
 
 const FOLDERS = "sampleFolders";
 const indexKey = (id: string) => `sample-index:${id}`;
 const secondsKey = (id: string) => `${indexKey(id)}:seconds`;
 const READ: ReadMode = { mode: "read" };
-const AUDIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3|ogg|oga|opus|m4a|aac)$/i;
+export const SAMPLE_AUDIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3|ogg|oga|opus|m4a|aac)$/i;
 const SKIP = new Set(["node_modules", "__macosx", "$recycle.bin", "system volume information"]);
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
@@ -57,6 +58,8 @@ let scanning = false;
 let granting = false;
 let indexGeneration = 0;
 let localWrite = Promise.resolve();
+let excludedDirectory: DirectoryHandle | undefined;
+const rescan = new Set<string>();
 
 function update(next: Partial<SampleFoldersState>) {
   state = { ...state, ...next };
@@ -72,6 +75,7 @@ function subscribe(listener: () => void) {
 export const sampleFoldersState = () => state;
 export const useSampleFolders = () => useSyncExternalStore(subscribe, sampleFoldersState);
 const folderState = (id: string) => state.folders.find(folder => folder.id === id);
+export const sampleFolderHandle = (id: string) => records.get(id)?.handle;
 const permission = (handle: DirectoryHandle) =>
   handle.queryPermission?.(READ).catch(() => "prompt" as const) ?? Promise.resolve("prompt" as const);
 
@@ -240,17 +244,15 @@ export async function grantSampleFolders() {
     for (const folder of state.folders) {
       const record = records.get(folder.id);
       if (folder.permission === "granted" || !record) continue;
-      let result = await permission(record.handle);
-      if (result !== "granted") {
-        try { result = await record.handle.requestPermission?.(READ) ?? result; }
-        catch { break; }
-      }
+      let result: PermissionState;
+      try { result = await (record.handle.requestPermission?.(READ) ?? permission(record.handle)); }
+      catch { break; }
       setFolder(folder.id, { permission: result });
       if (result === "granted") granted.push(folder.id);
     }
     if (granted.length) await withSampleStorage(async () => {
       await applyFolders(storage ? await storedFolders() : [], true, true);
-      for (const id of granted) if (folderState(id)?.scanned === undefined) scanSampleFolder(id);
+      for (const id of granted) if (folderState(id)?.scanned === undefined || rescan.has(id)) scanSampleFolder(id);
     });
   } catch {
     /* A later click can retry the remaining folders. */
@@ -262,11 +264,28 @@ export async function grantSampleFolders() {
 export function scanSampleFolder(id: string) {
   const folder = folderState(id);
   if (!folder || folder.inside || folder.permission !== "granted" || scans.has(id) || removing.has(id)) return;
-  const job = { id };
+  const job = { id, reindex: rescan.delete(id) };
   scans.set(id, job);
   queue.push(job);
   setFolder(id, { progress: { files: 0, dirs: 0 }, error: undefined });
   void runScans();
+}
+
+export async function excludePhaseDirectory(handle: DirectoryHandle | undefined, previous?: { id: string; handle: DirectoryHandle }, id?: string, reindex = true) {
+  excludedDirectory = handle;
+  if (!reindex) return;
+  await startSampleFolders();
+  for (const folder of state.folders) {
+    if (folder.inside || (folder.scanned === undefined && !scans.has(folder.id))) continue;
+    const root = records.get(folder.id)?.handle;
+    if (!root) continue;
+    if (folder.id === id || folder.id === previous?.id ||
+      (handle && await root.resolve(handle).catch(() => null)) || (previous && await root.resolve(previous.handle).catch(() => null))) {
+      rescan.add(folder.id);
+      cancelSampleScan(folder.id);
+      scanSampleFolder(folder.id);
+    }
+  }
 }
 
 export function cancelSampleScan(id: string) {
@@ -328,8 +347,9 @@ async function scan(job: Scan, record: StoredFolder) {
       for await (const entry of dir.handle!.values()) {
         if (cancelled()) return;
         if (!entry.name.startsWith(".")) {
-          if (entry.kind === "file" && AUDIO.test(entry.name)) { dir.files.push(entry.name); files++; }
+          if (entry.kind === "file" && SAMPLE_AUDIO.test(entry.name)) { dir.files.push(entry.name); files++; }
           if (entry.kind === "directory" && !SKIP.has(entry.name.toLowerCase())) {
+            if (entry.name === "PHASE" && excludedDirectory && await entry.isSameEntry(excludedDirectory)) continue;
             const path = dir.path ? `${dir.path}/${entry.name}` : entry.name;
             children.push({ name: entry.name, path, files: [], children: [], handle: entry as DirectoryHandle });
           }
@@ -427,7 +447,7 @@ async function scan(job: Scan, record: StoredFolder) {
     const stored = storage ? await storedFolders() : [];
     await applyFolders(stored, true);
     const current = records.get(id);
-    if (cancelled() || !current || folderState(id)?.inside || current.scanned !== record.scanned) return;
+    if (cancelled() || !current || folderState(id)?.inside || (!job.reindex && current.scanned !== record.scanned)) return;
     const next = { ...current, files, dirs: read - 1, unreadable, scanned: Math.max(Date.now(), (current.scanned ?? 0) + 1) };
     if (sessionFolders.has(id)) {
       sessionFolders.set(id, next);
@@ -446,13 +466,17 @@ export async function loadSampleIndex(id: string): Promise<SampleIndex | undefin
   const generation = indexGeneration;
   await startSampleFolders();
   if (!records.has(id)) return;
-  if (sessionFolders.has(id)) return sessionIndexes.get(id);
-  let index = indexes.get(id);
+  let index = sessionFolders.has(id) ? Promise.resolve(sessionIndexes.get(id)) : indexes.get(id);
   if (!index) {
     index = readStored<SampleIndex>(indexKey(id)).catch(() => undefined);
     if (generation === indexGeneration) indexes.set(id, index);
   }
-  return index;
+  const result = await index, root = records.get(id)?.handle, excluded = excludedDirectory;
+  if (!result || !root || !excluded) return result;
+  const path = await root.resolve(excluded).catch(() => null);
+  if (!path) return result;
+  const prefix = path.join("/");
+  return { dirs: prefix ? result.dirs.filter(dir => dir.path !== prefix && !dir.path.startsWith(prefix + "/")) : [] };
 }
 
 export function releaseSampleIndexes() {

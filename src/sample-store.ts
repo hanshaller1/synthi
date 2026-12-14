@@ -79,7 +79,8 @@ async function refOf(bytes: ArrayBuffer) {
   return REF_PREFIX + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 /** The reference a payload has or would have, without storing anything. */
-export const audioRef = async (payload: string) => isAudioRef(payload) ? payload : refOf(parseDataUrl(payload).bytes);
+export const audioRef = async (payload: string | Blob) =>
+  typeof payload === "string" ? isAudioRef(payload) ? payload : refOf(parseDataUrl(payload).bytes) : refOf(await payload.arrayBuffer());
 
 /** Keys whose values never refer to audio: the audio itself, the library's
  * recordings and the folder index, which can be large. */

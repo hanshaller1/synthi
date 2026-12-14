@@ -3,7 +3,8 @@ import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { encodeWav } from "./model";
 import { openSampleFile } from "./sample-folders";
 import type { SampleDir, SampleIndex } from "./sample-folders";
-import { readCustomSample } from "./sample-recorder";
+import { librarySampleId } from "./phase-folder";
+import { readLibraryAudio } from "./sample-library";
 import type { CustomSample } from "./sample-recorder";
 import { readAudio } from "./sample-store";
 import type { SampleItem } from "./sample-loading";
@@ -32,15 +33,11 @@ export function sampleItem(key: string, samples: Map<string, ProjectSample>, lib
   if (source === "audio") {
     const sample = samples.get(key);
     if (sample) return { ...sample, key, read: () => audioBlob(sample.audio) };
-  } else if (source === "custom") {
-    const item = library.get(id);
-    if (item) return { key, name: item.name, root: 60, seconds: item.seconds,
+  } else if (source === "custom" || source === "phase") {
+    const item = library.get(librarySampleId(key)!);
+    if (item) return { key, name: item.name, root: item.root ?? 60, seconds: item.seconds || undefined,
       loop: item.loop ? { start: item.loopStart, end: item.loopEnd, crossfade: item.crossfade } : undefined,
-      read: async () => {
-        const audio = await readCustomSample(id);
-        if (!audio) throw new Error(`„${item.name}“ ist nicht mehr in der Custom-Bibliothek.`);
-        return audioBlob(audio);
-      } };
+      read: () => readLibraryAudio(item) };
   } else if (source === "factory") {
     const descriptor = factory.get(id);
     if (descriptor) return { key, name: descriptor.name, path: descriptor.granular ? `Granular · ${descriptor.category}` : descriptor.category,

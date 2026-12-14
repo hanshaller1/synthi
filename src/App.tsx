@@ -16,7 +16,7 @@ import { isElektronEngine, patchSamplePayloads, randomizeElektronPatch } from ".
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import DebugPanel from "./DebugPanel";
 import { debugMonitor } from "./debug-monitor";
 import { playheads, usePlayhead } from "./playheads";
@@ -113,7 +113,7 @@ import {
   sanitizeProject,
 } from "./model";
 import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
-import { download, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
+import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
 import SamplesDialog from "./SamplesDialog";
@@ -136,7 +136,10 @@ import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from ".
 import { adoptAudio, audioDataUrl, backupBeforeAdoption, isAudioRef, MissingAudioError, openAudioStore, storeAudio } from "./sample-store";
 import { addProjectSamples, missingNames, OWN_PREFIX, patchAudio, projectAudio, removeProjectSamples, replacePatchAudio, replaceProjectAudio } from "./project-samples";
 import type { ProjectSample, SampleEngine } from "./project-samples";
-import { listCustomSamples, readCustomSample } from "./sample-recorder";
+import { listCustomSamples } from "./sample-recorder";
+import { isPhaseSample, startPhaseFolder, usePhaseFolder } from "./phase-folder";
+import { readSampleFile } from "./sample-files";
+import { readLibraryAudio } from "./sample-library";
 import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
 
@@ -215,6 +218,9 @@ export default function App() {
   const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget | { trackId: number; slot: FxSlot }>();
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
+  const phaseFolder = usePhaseFolder();
+  const librarySamples = useMemo(() => phaseFolder.permission === "granted" ? [...phaseFolder.samples, ...customSamples] : customSamples,
+    [phaseFolder.permission, phaseFolder.samples, customSamples]);
   const [sampleRequest, setSampleRequest] = useState<SampleEditRequest | null>(null);
   const dialogEdit = useRef<{ request: SampleEditRequest; session: number; current: () => boolean } | undefined>(undefined);
   const [samplesDialog, setSamplesDialog] = useState<{ request: SamplesRequest; session: number; trackId?: number }>();
@@ -229,6 +235,7 @@ export default function App() {
   const samplePicks = useRef(new Map<string, { value: string; session: number }>());
   useEffect(() => {
     let current = true;
+    void startPhaseFolder();
     void listCustomSamples().then((list) => { if (current) setCustomSamples(list); }).catch(() => undefined);
     return () => { current = false; };
   }, []);
@@ -1548,16 +1555,18 @@ export default function App() {
    * to the sampler): the whole sample, its loop and crossfade, original
    * pitch on `root`. The audio goes into the sample store, as an import does,
    * so projects and their export keep working without the library. */
-  const assignCustomSample = async (sample: CustomSample, which: number, root = 60, current = () => true) => {
+  const assignCustomSample = async (sample: CustomSample, which: number, root = sample.root ?? 60, current = () => true) => {
     const session = projectSession.current;
     try {
-      const stored = await readCustomSample(sample.id);
-      if (!stored) {
-        notify(`„${sample.name}“ ist nicht mehr im Browser gespeichert.`);
-        return false;
-      }
+      const file = await readLibraryAudio(sample);
+      const tooLong = () => new Error("Dieses Sample ist zu lang oder zu groß. Wähle im Editor einen Ausschnitt.");
+      const phase = isPhaseSample(sample.id), maxBytes = 15 * 1024 * 1024;
+      if (phase && (file.size > maxBytes || sample.seconds > 60)) throw tooLong();
+      const stored = phase ? await readSampleFile(file) : file;
+      if (phase && stored.size > maxBytes) throw tooLong();
       // With the browser's storage full, the project carries the audio itself.
-      const data = await storeAudio(stored).catch(() => stored);
+      const data = await storeAudio(stored).catch(() => fileData(stored.slice(0, stored.size,
+        stored.type.startsWith("audio/") ? stored.type : "audio/octet-stream")));
       if (!current()) return false;
       const engine = await ensureAudio();
       if (!engine.combAvailable) {
@@ -2028,7 +2037,7 @@ export default function App() {
           </div>
         </div>
         <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
-          selectedTrack={track} library={customSamples} onLibrary={setCustomSamples} request={sampleRequest}
+          selectedTrack={track} library={librarySamples} onLibrary={setCustomSamples} request={sampleRequest}
           onAcceptRequest={(request, allowed) => {
             setSampleRequest(current => current === request ? null : current);
             const edit = dialogEdit.current;
@@ -2354,7 +2363,7 @@ export default function App() {
               onRemoveOwnSample={removeOwnSample}
               pendingSample={(slot) => samplePicks.current.get(pickKey(track, slot))?.value}
               cancelSample={(slot) => samplePicks.current.delete(pickKey(track, slot))}
-              customSamples={customSamples}
+              customSamples={librarySamples}
               bindVoiceBank={bindVoiceBank}
               onVoicePreview={(audio, start = 0, end = 0) => {
                 // Only the newest request plays: a stop (the editor closing)
@@ -2366,11 +2375,11 @@ export default function App() {
               }}
               onEditSample={() => { dialogEdit.current = undefined; setSampleRequest({ track }); }}
               onCustomSample={(id) => {
-                const sample = customSamples.find((item) => item.id === id), which = track;
+                const sample = librarySamples.find((item) => item.id === id), which = track;
                 if (!sample) return;
                 const idBefore = projectRef.current.tracks[which].id;
                 const pick = beginSamplePick(which, `custom:${id}`);
-                void assignCustomSample(sample, which, 60, () => {
+                void assignCustomSample(sample, which, sample.root ?? 60, () => {
                   const target = projectRef.current.tracks[which];
                   return pick.current() && target?.id === idBefore && target.patch.engine === "sampler";
                 })
@@ -2575,7 +2584,7 @@ export default function App() {
       )}
 
       {samplesDialog && <SamplesDialog request={samplesDialog.request} samples={project.samples} tracks={project.tracks}
-        library={customSamples} ensureAudio={ensureAudio} onApply={applySamples}
+        library={librarySamples} ensureAudio={ensureAudio} onApply={applySamples}
         onEdit={(request, current) => {
           if (!current() || !sameProject(samplesDialog.session, "Sample öffnen")) return;
           dialogEdit.current = { request, current, session: samplesDialog.session };
@@ -3084,7 +3093,7 @@ export default function App() {
           </div>
           <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
           <AudioRecordingSettings recording={audioRecording} tracks={project.tracks} />
-          <SampleSettings />
+          <SampleSettings library={customSamples} onLibrary={setCustomSamples} />
           <PluginSettings />
           <label className="toggle-row">
             <span>
@@ -3323,8 +3332,8 @@ export default function App() {
               <p>
                 <b>Sampling</b> (Titelleiste): Quelle, Schwelle und Länge im Regler-Button. ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop öffnet den Editor für Trim (S/E), Loop (LS/LE) und Crossfade.
                 − und + oder Strg + Mausrad zoomen die Wellenform, ZUM START und ZUM ENDE zeigen die Marken aus der Nähe, Ziehen neben den Marken verschiebt die Ansicht.
-                Speichern legt das Sample in der Custom-Bibliothek ab. Danach kannst du es einem Track zuweisen oder über IN ENGINES LADEN … im Dialog vorauswählen.
-                Vorhandene Samples öffnest du über BEARBEITEN im Dialog Samples und in der Custom-Bibliothek, über die Factory-Liste im Editor oder über <b>EDIT</b> im Sampler.
+                Speichern legt neue Samples in der markierten PHASE-Ablage oder in der Custom-Bibliothek des Browsers ab. Danach kannst du sie einem Track zuweisen oder über IN ENGINES LADEN … vorauswählen.
+                Vorhandene Samples öffnest du über BEARBEITEN im Dialog Samples oder in den Bibliothekslisten, über die Factory-Liste im Editor oder über <b>EDIT</b> im Sampler.
               </p>
               <p>
                 <b>Sample-Werkzeuge</b> aktivierst du in den Studio-Einstellungen unter Effekt-Plugins → Sample. Öffne das Werkzeug neben VORHÖREN.
