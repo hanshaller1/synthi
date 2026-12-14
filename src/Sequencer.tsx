@@ -367,9 +367,9 @@ export default function Sequencer(p: Props) {
         if (pat.steps[drag.index].velocity !== velocity) onStep(drag.track, drag.index, { velocity }, drag.pattern);
         return;
       }
-      // Euclidean mode: the generator places the trigs. With P-LOCK on, steps
-      // are only selected.
-      if (raw.euclid?.enabled || latest.current.lockMode) return;
+      // Euclidean mode: the generator places the trigs. With P-LOCK on, trigs
+      // are set but not removed.
+      if (raw.euclid?.enabled || (latest.current.lockMode && !drag.on)) return;
       const x = event.clientX;
       if (!drag.active) {
         const box = drag.start.getBoundingClientRect();
@@ -643,8 +643,8 @@ export default function Sequencer(p: Props) {
     const dragging = velocityStep?.track === ti && velocityStep.index === index;
     // Microtiming moves note trigs only; lock trigs act on the grid point.
     const micro = s.on && !s.trigless && !continuation && Math.abs(microTicks(s.micro, span)) >= .5;
-    const instructions = p.lockMode
-      ? `P-LOCK aktiv: Klick wählt den Step, ohne ihn umzuschalten${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren · Shift/Rechtsklick: Step bearbeiten oder entfernen`
+    const instructions = p.lockMode && (s.on || !euclid)
+      ? `P-LOCK aktiv: ${s.on ? "Klick wählt den Step, ohne ihn zu entfernen" : "Klick setzt den Step"}${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren · Shift/Rechtsklick: Step bearbeiten oder entfernen`
       : euclid
       ? `Euklid-Modus: Die Trigs setzt der Generator (EUCLID).${note ? " Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören ·" : ""} Shift/Rechtsklick: Note & P-Locks des generierten Trigs · Strg + Klick: markieren`
       : `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
@@ -710,8 +710,8 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           selectStep();
           if (marked.size) setMarked(new Set());
           if (e.shiftKey) setEditorOpen(true);
-          // P-LOCK: choosing the step to lock must not clear it and its locks.
-          else if (p.lockMode) return;
+          // P-LOCK: choosing the trig to lock must not clear it and its locks.
+          else if (p.lockMode && s.on) return;
           else if (euclid) setMarkStatus(`Track ${ti + 1} ist im Euklid-Modus: Trigs setzt der Generator (EUCLID). Generierte Trigs lassen sich bearbeiten und locken.`);
           else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
         }}
