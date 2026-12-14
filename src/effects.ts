@@ -1,5 +1,6 @@
 import type { Modulator } from "./modulation-worklet";
-import { WorkletRack } from "./worklet-rack";
+import { retimeTransport, WorkletRack } from "./worklet-rack";
+import type { TransportBeat } from "./fx-worklet";
 import { KeyTimeline } from "./plugin-slot";
 import type { ScaleKey } from "./plugin-slot";
 import { fxValues } from "./fx-spec";
@@ -757,8 +758,12 @@ export class EffectRack {
   setModulationReporting(enabled:boolean){this.reporting=enabled;this.worklet?.setReporting(enabled);}
   private lfoClock?:Modulator;
   setLfoClock(clock:Modulator){this.lfoClock=clock;}
+  private pendingBeat?:TransportBeat;
   /** Transport start: BPM-synced modulation effects restart on the beat. */
-  alignModulation(at:number){this.worklet?.alignModulation(at);}
+  alignModulation(at:number){
+    if(this.worklet)this.worklet.alignModulation(at);
+    else this.pendingBeat={at,beats:0,tempo:this.tempo};
+  }
   /** The scale over time: a rack or plugin made later (an export creates
    * them at the first lock that needs them) starts with the key of its
    * moment, not the last one planned. */
@@ -782,7 +787,10 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets,this.keys);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setSwitchedSlots(this.switchedSlots);this.worklet.setAudible(this.audible,at);}
+    // Warm up plugins that locks will enable even while the native path
+    // carries the track. Offline steps can create them during planning.
+    const warm=this.ready&&this.context instanceof AudioContext&&p.fxVersion===2&&this.switchedSlots.some(slot=>p.fxPlugins?.[slot]);
+    if((advanced||warm)&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets,this.keys,this.pendingBeat);this.pendingBeat=undefined;this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setSwitchedSlots(this.switchedSlots);this.worklet.setAudible(this.audible,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
       for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){
@@ -799,9 +807,17 @@ export class EffectRack {
     return advanced;
   }
   updateEffects(p:Patch,previous:Patch|undefined,at:number,removedRoutes?:readonly string[]){
+    const base=this.patch;
     this.patch=p;
-    const advanced = this.select(p,at);
-    if (advanced || (this.worklet && removedRoutes?.length)) this.worklet!.update(p,at,this.tempo,false,removedRoutes);
+    // A scheduled lock can already have selected the rack while both live
+    // patches keep the slot off. Leave that step's switch in place on edits.
+    const lockedRack=this.advanced&&base?.fxVersion===2&&p.fxVersion===2&&
+      !usesAdvancedEffects(base)&&!usesAdvancedEffects(p)&&this.switchedSlots.some(slot=>{
+        const choice=p.fxPlugins?.[slot];
+        return choice&&choice.id===base.fxPlugins?.[slot]?.id;
+      });
+    const advanced = lockedRack || this.select(p,at);
+    this.worklet?.update(p,at,this.tempo,false,removedRoutes,advanced);
     if (!advanced) this.legacy.updateEffects(this.legacyPatch(p),previous,at);
   }
   scheduleEffects(p:Patch,time:number){
@@ -813,7 +829,10 @@ export class EffectRack {
   effectRetune(id:number,note:number,at:number){this.worklet?.retune(id,note,at);}
   effectLfoTrigger(at:number,seed?:number){this.worklet?.triggerLfo(at,seed);}
   effectPressure(value:number,at:number,note?:number){this.worklet?.pressure(value,at,note);}
-  effectExpression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key==="tempo")this.tempo=value;this.worklet?.expression(key,value,at);}
+  effectExpression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){
+    if(key==="tempo"){this.tempo=value;this.pendingBeat=retimeTransport(this.pendingBeat,at,value);}
+    this.worklet?.expression(key,value,at);
+  }
   effectPanic(at:number){
     this.worklet?.panic(at,this.patch);
     for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain])gain.cancelScheduledValues(at);

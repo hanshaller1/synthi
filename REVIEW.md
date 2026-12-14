@@ -38,6 +38,17 @@ Mit Hall, Delay und Plugin auf sechs Tracks zählte der Browser in drei Läufen 
 
 Seit wann: Sechs eingebaute Worklet-Effekte lasteten schon den Stand vor den Plugins (`750336f`, 07.12.2026) zu 74 % aus, sechs Plugin-Tracks den ersten Stand mit Plugins (09.12.) zu 63 %. Das Rack war also schon vorher teuer; erst die Plugin-Wahl legte gewöhnliche Tracks darauf. Rechenzeit je Effekt und Block: Hall (Plate) 544 → 54 µs, Delay (Digital) 176 → 15 µs, Chorus 241 → 72 µs, Hard Clip 123 → 15 µs.
 
+### Nachtrag vom Abend: ausgeschaltete Plugins
+
+Eine Plugin-Instanz rechnete weiter, wenn ihr Slot aus war (am Projekt des Nutzers: DA HALL auf Track 6). Umgesetzt von Codex, geprüft von Claude:
+
+- `PluginSlot` baut eine Instanz nur auf, wenn der Slot an ist oder ein Lock ihn einschaltet, und gibt sie zehn Sekunden nach dem Ausschalten frei, auch wenn das Rack auf den nativen Weg zurückfällt. Gehaltene Inhalte wie Freeze gehen dabei verloren.
+- Eine neue Instanz bekommt ihr Signal erst, wenn ihr Prozessor läuft, und richtet sich am nächsten Taktanfang des Transports aus.
+
+Geprüft in einem laufenden `AudioContext` mit Mess-Plugins: keine Instanz bei ausgeschaltetem Slot, kein Aussetzen des Signals beim Einschalten, Locks exakt auf ihrem Step bei 120, 70, 40 und 20 ms Vorlauf, nächster Takt in 24 von 24 Versuchen getroffen, auch nach Tempowechsel und Neustart. 17 Offline-Abläufe klingen wie `b9709fe`.
+
+Last am Projekt des Nutzers (drei Läufe im Wechsel): 77 bis 80 % vorher, 72 bis 73 % nachher, Blöcke über der Zeitgrenze 548 → 375 von rund 3.440. **Offen:** In dieser Messreihe am Abend zählte der Browser je 25 Sekunden noch einzelne Aussetzer, vorher 0 bis 6 und nachher 1 bis 5; am Nachmittag waren es mit `b9709fe` in drei Läufen 0. Dieselbe Datei brauchte abends rund ein Zehntel mehr Zeit. Die größten verbleibenden Posten sind der Tech Kick auf Track 1 (5 bis 8 % der Audiozeit) und rund elf gleichzeitig klingende Sampler-Stimmen auf Track 3 durch 4 Sekunden Release (7 %).
+
 ## Klanggleichheit
 
 - Alle 21 eingebauten Effekte geben in Node bitgleiche Samples aus, auch mit Reglerbewegungen, Moduswechsel und Bypass.

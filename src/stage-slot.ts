@@ -17,7 +17,11 @@ const LEAD = .03;
 const FADE = .004;
 /** A stage goes this long after it was switched off. A pattern that switches
  * it every few beats keeps it, instead of building it again each time. */
-const KEEP = 10;
+export const FX_SLOT_KEEP = 10;
+
+export function fxSlotLead(context: Context) {
+  return context instanceof AudioContext ? Math.max(LEAD, context.baseLatency * 2) : 0;
+}
 
 /**
  * The built-in effect of one Track FX slot, built when it is first needed and
@@ -51,7 +55,7 @@ export class StageSlot {
     this.thru = context.createGain();
     this.exit = context.createGain();
     this.entry.connect(this.thru).connect(this.exit);
-    this.watch = new IdleWatch(context, () => KEEP, () => this.retire());
+    this.watch = new IdleWatch(context, () => FX_SLOT_KEEP, () => this.retire());
   }
 
   get stage() { return this.built?.stage; }
@@ -97,7 +101,7 @@ export class StageSlot {
     // On bypass the stage passes the signal on unchanged. If it runs before its
     // first step, the signal changes over unheard, two blocks ahead of that step
     // (the bypass counts from the start of a block). Otherwise it fades over.
-    const ready = silent ? now : now + this.lead, before = at - 256 / context.sampleRate;
+    const ready = silent ? now : now + fxSlotLead(context), before = at - 256 / context.sampleRate;
     const unheard = silent || step && before >= ready || !(context instanceof AudioContext);
     const from = silent ? now : unheard ? Math.max(now, before) : ready;
     this.thru.gain.cancelScheduledValues(from);
@@ -110,16 +114,12 @@ export class StageSlot {
     }
   }
 
-  private get lead() {
-    return this.context instanceof AudioContext ? Math.max(LEAD, this.context.baseLatency * 2) : 0;
-  }
-
   /** Off for long enough: the signal passes by again, then the stage goes. */
   private retire() {
     const built = this.built;
     if (!built) return;
     this.built = undefined;
-    const at = this.context.currentTime + this.lead;
+    const at = this.context.currentTime + fxSlotLead(this.context);
     this.thru.gain.setValueAtTime(1, at);
     built.out.gain.setValueAtTime(0, at);
     const check = () => {
@@ -162,6 +162,8 @@ export class StageSlot {
    * base patch again. */
   cancel(at: number) {
     this.stage?.cancel(at);
+    this.liveUse = undefined;
+    this.watch.cancel();
     this.watch.activity.clear();
   }
 

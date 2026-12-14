@@ -14,6 +14,12 @@ import { subscribePlugins } from "./plugin-host";
 import { pluginParameterMeta } from "./plugin-parameters";
 type Context=AudioContext|OfflineAudioContext;
 type Values=Record<string,number>;
+/** Preserve the transport's beat position across a tempo change. */
+export function retimeTransport(beat:TransportBeat|undefined,at:number,tempo:number){
+  if(!beat||beat.tempo===tempo)return beat;
+  const start=Math.max(beat.at,at);
+  return {at:start,beats:beat.beats+(start-beat.at)*beat.tempo/60,tempo};
+}
 const SHAREABLE_SLOTS=["delayMode","reverbMode"] as const;
 type ShareableSlot=(typeof SHAREABLE_SLOTS)[number];
 /** Worklet reverbs and delays whose output is linear in their input, so one
@@ -119,8 +125,7 @@ class SlotSend {
 export class WorkletRack {
   /** The built-in effects, each built when first needed (see StageSlot). */
   private stages:Record<FxSlot,StageSlot>;private order:FxSlot[]=[];
-  /** The transport's position, for stages built while it runs. */
-  private beat?:TransportBeat;
+  private active=false;
   private reporting=false;
   private mod?:Modulator;private sink:GainNode;private previous?:Patch;private tempo=118;private retry?:number;
   // Reverb and delay have explicit input/output nodes around their stage, so
@@ -146,7 +151,7 @@ export class WorkletRack {
   /** `targets`: AudioParams outside the stages that FX routes drive, the
    * track's send gains (see EffectRack). */
   /** `keys`: the track's scale over time, for plugin instances made later. */
-  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[],private keys=new KeyTimeline()){
+  constructor(private context:Context,private input:AudioNode,private output:AudioNode,private clock?:Modulator,private sharing?:FxSharing,private targets?:(id:string)=>AudioParam[],private keys=new KeyTimeline(),private beat?:TransportBeat){
     this.stages=Object.fromEntries(Object.keys(FX_SLOT_MODES).map(slot=>[slot,new StageSlot(context,slot as FxSlot,{created:stage=>this.connectStage(stage),released:stage=>this.disconnectStage(stage)})])) as Record<FxSlot,StageSlot>;
     this.sink=context.createGain();this.sink.gain.value=0;this.sink.connect(output);
     if(sharing)for(const slot of SHAREABLE_SLOTS){
@@ -157,7 +162,7 @@ export class WorkletRack {
     // A plugin that becomes available (folder loaded, worklet ready) joins
     // the live rack without waiting for the next edit.
     // The base patch of the last live update, not a step's locked one.
-    if(context instanceof AudioContext)this.unsubscribe=subscribePlugins(()=>{const base=this.livePatch;if(base&&Object.keys(base.fxPlugins??{}).length)this.update(base,this.context.currentTime);});
+    if(context instanceof AudioContext)this.unsubscribe=subscribePlugins(()=>{const base=this.livePatch;if(base&&Object.keys(base.fxPlugins??{}).length)this.update(base,this.context.currentTime,this.tempo,false,undefined,this.active);});
   }
   /** The plugin slot of a Track FX slot, if it has one (its window reads it). */
   pluginTarget(slot:FxSlot){return this.plugins[slot];}
@@ -172,11 +177,11 @@ export class WorkletRack {
     change();
     if(this.order.length){this.input.connect(this.head(this.order[0]));this.order.forEach((slot,i)=>this.tail(slot).connect(i===3?this.output:this.head(this.order[i+1])));}
   }
-  private pluginSlot(slot:FxSlot){
+  private pluginSlot(slot:FxSlot,silent:boolean){
     let path=this.plugins[slot];
     if(!path)this.rewire(()=>{
       const head=this.pre[slot]??this.stages[slot].entry,tail=this.post[slot]??this.stages[slot].exit;
-      path=this.plugins[slot]=new PluginSlot(this.context,slot,head,tail,{created:running=>this.connectPlugin(running),released:running=>this.disconnectPlugin(running)},this.keys);
+      path=this.plugins[slot]=new PluginSlot(this.context,slot,head,tail,{created:running=>this.connectPlugin(running),released:running=>this.disconnectPlugin(running)},this.keys,silent);
     });
     return path!;
   }
@@ -235,9 +240,10 @@ export class WorkletRack {
    * audible (its output is faded out by EffectRack, as before). update()
    * restores everything. */
   suspend(at:number){
+    this.active=false;
     // Steps planned before switching off must not switch a stage on again.
     for(const stage of Object.values(this.stages))stage.suspend(at,this.switched.includes(stage.slot));
-    for(const slot of Object.values(this.plugins))slot.suspend(at);
+    for(const slot of Object.values(this.plugins))slot.suspend(at,this.switched.includes(slot.slot));
     for(const slot of SHAREABLE_SLOTS){
       if(!this.sends[slot])continue;
       this.sends[slot]!.update(undefined,0,at,true);
@@ -262,20 +268,35 @@ export class WorkletRack {
     const plugged=Object.entries(p.fxPlugins??{}).filter(([,choice])=>choice);
     return plugged.length?{...p,fxEnabled:{...p.fxEnabled,...Object.fromEntries(plugged.map(([slot])=>[slot,false]))}}:p;
   }
-  update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[]){
-    if(this.beat&&this.beat.tempo!==tempo){const from=this.beat,start=Math.max(from.at,at);this.beat={at:start,beats:from.beats+(start-from.at)*from.tempo/60,tempo};}
+  private updatePlugins(p:Patch,at:number,tempo:number,step:boolean,active:boolean,silent:boolean){
+    for(const [slot,choice] of Object.entries(p.fxPlugins??{}))if(choice)this.pluginSlot(slot as FxSlot,silent);
+    for(const slot of Object.values(this.plugins)){
+      // The slot's bypass value opens the plugin's gains, including in steps
+      // with locks. Matrix bypass routes target the built-in stage.
+      const keep=this.context instanceof AudioContext&&p.fxVersion===2&&this.switched.includes(slot.slot);
+      slot.update(p,at,tempo,{live:!step,enabled:active&&p.fxEnabled[slot.slot],keep,beat:this.beat,livePatch:this.livePatch,previous:this.previous});
+    }
+  }
+  update(p:Patch,at:number,tempo=this.tempo,step=false,removedRoutes?:readonly string[],active=true,triggerModulation=step){
+    this.active=active;
+    this.beat=retimeTransport(this.beat,at,tempo);
     this.tempo=tempo;if(!step)this.livePatch=p;
-    const silent=!this.order.length,ids=this.ids(p);
+    const silent=!this.order.length;
     if(this.order.join()!==p.fxOrder.join()){
       if(this.order.length)this.input.disconnect(this.head(this.order[0]));
       for(const slot of Object.keys(this.stages) as FxSlot[])this.tail(slot).disconnect();this.order=[...p.fxOrder];
       this.input.connect(this.head(this.order[0]));this.order.forEach((slot,i)=>this.tail(slot).connect(i===3?this.output:this.head(this.order[i+1])));
     }
+    if(!active&&!removedRoutes?.length){
+      this.updatePlugins(p,at,tempo,step,active,silent);
+      if(triggerModulation)this.mod?.update(p,at,true);
+      return;
+    }
+    const ids=this.ids(p);
     const staged=this.staged(p),state=()=>({live:this.livePatch&&this.staged(this.livePatch),previous:this.previous&&this.staged(this.previous),beat:this.beat,silent});
     const needed=(slot:FxSlot)=>staged.fxEnabled[slot]||ids.includes(`fx.${slot}.bypass`)||this.switched.includes(slot)&&!p.fxPlugins?.[slot];
     for(const stage of Object.values(this.stages))stage.update(staged,at,tempo,step,needed(stage.slot),state);
-    for(const [slot,choice] of Object.entries(p.fxPlugins??{}))if(choice)this.pluginSlot(slot as FxSlot);
-    for(const slot of Object.values(this.plugins))slot.update(p,at,tempo,!step);
+    this.updatePlugins(p,at,tempo,step,active,silent);
     this.updateSends(p,at,tempo);
     if(!this.mod){
       // Without FX routes there is nothing to modulate: no control worklet and
@@ -295,8 +316,8 @@ export class WorkletRack {
     }else{
       const added=this.mod.extend(ids);
       if(added)for(const id of added)for(const destination of this.destinations(id))this.mod.connect(id,destination);
-      else if(this.context instanceof AudioContext&&this.retry===undefined)this.retry=window.setTimeout(()=>{this.retry=undefined;if(this.previous)this.update(this.previous,this.context.currentTime);},60);
-      this.mod.update(p,at,step,removedRoutes);
+      else if(this.context instanceof AudioContext&&this.retry===undefined)this.retry=window.setTimeout(()=>{this.retry=undefined;if(this.livePatch)this.update(this.livePatch,this.context.currentTime,this.tempo,false,undefined,this.active);},60);
+      this.mod.update(p,at,triggerModulation,removedRoutes);
     }
     this.mod?.expression("tempo",tempo,at);this.previous=p;
   }
@@ -312,8 +333,16 @@ export class WorkletRack {
   triggerLfo(at:number,seed?:number){this.mod?.triggerLfo(at,seed);}
   pressure(value:number,at:number,note?:number){this.mod?.pressure(value,at,note);}
   private expressions:Partial<Record<"wheel"|"pressure"|"bend",number>>={};
-  expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key!=="tempo")this.expressions[key]=value;if(key==="tempo"&&this.previous)this.update(this.previous,at,value);this.mod?.expression(key,value,at);}
-  panic(at:number,base?:Patch){for(const n of this.notes.values())if(n.release===undefined||n.release>at)n.release=at;this.mod?.panic(at);for(const stage of Object.values(this.stages))stage.cancel(at);for(const slot of Object.values(this.plugins))slot.cancel(at);if(base)this.update(base,at,this.tempo,true);}
+  expression(key:"tempo"|"wheel"|"pressure"|"bend",value:number,at:number){if(key!=="tempo")this.expressions[key]=value;if(key==="tempo"&&this.livePatch)this.update(this.livePatch,at,value,false,undefined,this.active);this.mod?.expression(key,value,at);}
+  panic(at:number,base?:Patch){
+    for(const n of this.notes.values())if(n.release===undefined||n.release>at)n.release=at;
+    this.mod?.panic(at);
+    for(const stage of Object.values(this.stages))stage.cancel(at);
+    for(const slot of Object.values(this.plugins))slot.cancel(at);
+    // Refresh step-sampled modulation while restoring the effect values as a live edit.
+    if(base)this.update(base,at,this.tempo,false,undefined,this.active,true);
+    else this.suspend(at);
+  }
   get reading(){
     const reading=this.mod?.reading??{values:{},sources:{},time:0};
     const values={...reading.values},variants={...reading.variants},confirmed:string[]=[];let time=reading.time;
