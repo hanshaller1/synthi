@@ -200,6 +200,8 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     const [left, right] = outputs[0];
     if (!left) return true;
     this.left = left;
+    // Read once per block for the machines: an accessor, as sampleRate.
+    this.block = currentFrame;
     const active = parameters.active;
     const gate = parameters.gate;
     if (active.length === 1 && active[0] === 0) {

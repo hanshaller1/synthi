@@ -411,8 +411,8 @@ class PhaseModulation extends AudioWorkletProcessor {
     if(to<=from)return;
     for(let c=0;c<outputs.length;c++){
       const out=outputs[c][0],a=this.from[c]??0,b=this.to[c]??0;
-      if(a===b||currentFrame+from-this.rampStart+1>=this.rampLength){out.fill(a===b?a:b,from,to);continue;}
-      for(let i=from;i<to;i++)out[i]=this.value(c,currentFrame+i);
+      if(a===b||this.block+from-this.rampStart+1>=this.rampLength){out.fill(a===b?a:b,from,to);continue;}
+      for(let i=from;i<to;i++)out[i]=this.value(c,this.block+i);
     }
   }
   // The next block sample at which a voice kernel can change: an event, the
@@ -421,17 +421,19 @@ class PhaseModulation extends AudioWorkletProcessor {
   nextSample(i,count){
     const k=this.k;if(k.clockOnly)return i+1;
     let next=count;
-    if(this.events.length){const event=this.events[0].frame-currentFrame;if(event<next)next=event;}
-    if(!k.canSkip()){const grid=(Math.floor((currentFrame+i)/PHASE_MODULATION_HOP)+1)*PHASE_MODULATION_HOP-currentFrame;if(grid<next)next=grid;}
+    if(this.events.length){const event=this.events[0].frame-this.block;if(event<next)next=event;}
+    if(!k.canSkip()){const grid=(Math.floor((this.block+i)/PHASE_MODULATION_HOP)+1)*PHASE_MODULATION_HOP-this.block;if(grid<next)next=grid;}
     if(this.reporting&&i<count-1&&count-1<next)next=count-1;
     return Math.max(i+1,next);
   }
   process(inputs,outputs){
     if(this.disposed)return false;
-    const count=outputs[0][0].length,k=this.k,shared=inputs[0];
+    // Read once per block: an accessor of the scope, as sampleRate (see
+    // filter-worklet.ts), and the clock asks for it on every sample.
+    const block=this.block=currentFrame,count=outputs[0][0].length,k=this.k,shared=inputs[0];
     let written=0;
     for(let i=0;i<count;i=this.nextSample(i,count)){
-      const frame=currentFrame+i;
+      const frame=block+i;
       let refresh=i===0||(this.reporting&&i===count-1);
       while(this.events.length&&this.events[0].frame<=frame){
         k.apply(this.events.shift(),frame/sampleRate);
@@ -463,7 +465,7 @@ class PhaseModulation extends AudioWorkletProcessor {
     if((this.reporting||this.internalReporting)&&this.samples>=sampleRate/15){this.samples%=sampleRate/15;
       if(!this.reporting){this.port.postMessage({type:'deltas',deltas:k.last});return true;}
       const ids=[...new Set([...k.c.ids,...k.c.routes.map(r=>r.target)])];
-      this.port.postMessage({values:Object.fromEntries(ids.map(id=>[id,k.c.ids.includes(id)?(k.c.values[id]??0)+(k.last[id]??0):k.c.ranges[id]?.event?k.eventValue(id):k.value(id)])),bases:Object.fromEntries([...new Set([...ids,...modulationRangeIds])].map(id=>[id,k.c.values[id]??0])),sources:k.sources,variants:k.modeValues,deltas:k.last,time:(currentFrame+count-1)/sampleRate,phases:k.freePhase});
+      this.port.postMessage({values:Object.fromEntries(ids.map(id=>[id,k.c.ids.includes(id)?(k.c.values[id]??0)+(k.last[id]??0):k.c.ranges[id]?.event?k.eventValue(id):k.value(id)])),bases:Object.fromEntries([...new Set([...ids,...modulationRangeIds])].map(id=>[id,k.c.values[id]??0])),sources:k.sources,variants:k.modeValues,deltas:k.last,time:(block+count-1)/sampleRate,phases:k.freePhase});
     }
     return true;
   }
@@ -4669,8 +4671,8 @@ const elKeys = {
 
   sample(t) {
     const p = this.p, ky = this.ky;
-    if (ky.blockFrame !== currentFrame) {
-      ky.blockFrame = currentFrame;
+    if (ky.blockFrame !== this.block) {
+      ky.blockFrame = this.block;
       ky.n = 0;
       elKyAdvance(ky.shared, p);
     }
@@ -5347,6 +5349,8 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     const [left, right] = outputs[0];
     if (!left) return true;
     this.left = left;
+    // Read once per block for the machines: an accessor, as sampleRate.
+    this.block = currentFrame;
     const active = parameters.active;
     const gate = parameters.gate;
     if (active.length === 1 && active[0] === 0) {

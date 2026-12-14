@@ -500,8 +500,8 @@ const elKeys = {
 
   sample(t) {
     const p = this.p, ky = this.ky;
-    if (ky.blockFrame !== currentFrame) {
-      ky.blockFrame = currentFrame;
+    if (ky.blockFrame !== this.block) {
+      ky.blockFrame = this.block;
       ky.n = 0;
       elKyAdvance(ky.shared, p);
     }

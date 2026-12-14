@@ -14,7 +14,7 @@ Keine Ursachen: Die Garbage Collection kostet den Audio-Thread rund 1 ms pro Sek
 
 - `src/stage-slot.ts` baut die eingebaute Stufe eines Slots erst auf, wenn der Effekt, ein Lock oder eine Route auf seinen Bypass sie braucht, und gibt sie zehn Sekunden nach dem Ausschalten frei. Das Signal wechselt ungehört, weil die Stufe im Bypass den Eingang unverändert ausgibt. Ein Export baut nichts ab.
 - Effekte, die ein Lock irgendwo im Track einschaltet, bleiben aufgebaut. Ein Step kann so knapp geplant sein (Transportstart, Pattern-Sprung, ausgelasteter Main-Thread), dass die Stufe sonst erst 20 bis 40 ms nach ihm bereit wäre.
-- Das Worklet-Modul liest `sampleRate` einmal.
+- Das Worklet-Modul liest `sampleRate` einmal. Die LFO-Uhren und die Keys-Engine lesen `currentFrame`, denselben Zugriff, einmal pro Block statt pro Sample (LFO-Uhr 33 → 21 µs je Block).
 - Die Effekte lesen ihre Regler innerhalb eines Blocks nur weiter, solange ein Wert gleitet oder sich im Block ändert.
 
 ## Messung
@@ -29,8 +29,12 @@ Chrome 158 headless auf dem Zielrechner (Ryzen 7 5700X), fertige `release/PHASE.
 | Zehn Plugins auf sechs Tracks, zwei Spektral-Plugins in den Sends | 76 % | 42 % |
 | Sechs Tracks mit je einem eingebauten Worklet-Effekt | 80 % | 41 % |
 | Sechs Tracks mit Hall, Delay und Plugin | 99 % | 55 % |
+| Acht spielende Tracks ohne Effekte | 44 % | 42 % |
+| Acht spielende Tracks, zwei davon mit RADIO, Flanger, TIME und DA SKY | 83 % | 58 % |
+| Dieselben, vier davon mit dieser Kette | 99 % | 73 % |
+| Dieselben, alle acht mit dieser Kette | überlastet | überlastet |
 
-Im letzten Projekt zählte der Browser in drei Läufen von je 30 Sekunden 66, 62 und 84 Aussetzer, nachher jedes Mal 0. Unverändert bleiben 3 bis 5 kurze Aussetzer (40 bis 60 ms) in den ersten Sekunden nach dem Audiostart.
+Mit Hall, Delay und Plugin auf sechs Tracks zählte der Browser in drei Läufen von je 30 Sekunden 66, 62 und 84 Aussetzer, nachher jedes Mal 0. Acht Tracks mit vier Ketten (je 25 Sekunden): 203, 614 und 389, nachher 0, 0 und 6. Mit acht Ketten bleibt der Audio-Thread überlastet (680 → 209 Aussetzer in 10 Sekunden). Je Kette rechnet dort DA SKY 2,7 % der Audiozeit, der Flanger 1 %, RADIO 0,5 % und TIME 0,4 %. Unverändert bleiben 3 bis 5 kurze Aussetzer (40 bis 60 ms) in den ersten Sekunden nach dem Audiostart.
 
 Seit wann: Sechs eingebaute Worklet-Effekte lasteten schon den Stand vor den Plugins (`750336f`, 07.12.2026) zu 74 % aus, sechs Plugin-Tracks den ersten Stand mit Plugins (09.12.) zu 63 %. Das Rack war also schon vorher teuer; erst die Plugin-Wahl legte gewöhnliche Tracks darauf. Rechenzeit je Effekt und Block: Hall (Plate) 544 → 54 µs, Delay (Digital) 176 → 15 µs, Chorus 241 → 72 µs, Hard Clip 123 → 15 µs.
 
