@@ -331,7 +331,6 @@ body, #root { overflow: hidden; }
   .studio-viewport .master-grid .master-output > .master-scope > .master-scope-canvas {
     --master-scope-compact: 1;
     display: block;
-    margin-top: 6px;
   }
 }
 /* The drive meter stacks four rows under a difference readout: below about
