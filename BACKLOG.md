@@ -83,7 +83,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
   - Die Registerleiste wurde bei 1280 × 768 geprüft.
 
-## Sample-Werkzeuge (weitgehend umgesetzt)
+## Samples und Sample-Werkzeuge (SMP-03 und SMP-04 offen)
 
 Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
 
@@ -105,6 +105,45 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Wellenform:** Das Sampler-Display zeigt auch importierte und eigene Samples; Start, Ende und Loop lassen sich darin ziehen.
   - **Zoom:** im Editor und im Sampler-Display mit − und +, Fit und Strg + Mausrad wie in der Piano Roll, bis auf einzelne Samples. Im Editor zusätzlich ZUM START und ZUM ENDE.
   - **Bearbeiten:** Custom-Samples aus der Bibliothek, Factory-Samples aus einer Liste im Editor, das Sample eines Tracks über EDIT im Sampler. Factory-Samples bleiben erhalten, gespeicherte lassen sich ersetzen oder als neue ablegen.
+- [ ] **SMP-03 – Sample-Ordner auf der Platte und Dialog „Samples“** (am 13. Dezember 2026 mit dem Nutzer besprochen, noch nicht freigegeben):
+  - **Vom Nutzer entschieden:** Die Samples kommen vor allem aus vorhandenen Dateien auf der Platte. PHASE darf in einen Unterordner des gewählten Ordners schreiben. Die geladene Auswahl gilt je Projekt; ein neues Projekt beginnt ohne geladene Samples.
+  - **Ordner:** beliebig viele, auch auf verschiedenen Laufwerken (File System Access API, nur Chrome und Edge am Desktop). Verwaltet werden sie in den Studio-Einstellungen unter „Samples“, nach dem Vorbild von „Effekt-Plugins“: hinzufügen, entfernen, neu einlesen, mit Status und Dateizahl je Ordner. Entfernen löst nur die Verknüpfung, Dateien bleiben unberührt. Der Dialog „Samples“ bekommt ebenfalls einen Knopf zum Hinzufügen. Liegt ein Ordner in einem schon gewählten, erscheinen seine Dateien nicht doppelt.
+  - **Ablage:** Genau ein Ordner ist als Ablage markiert; nur dort legt PHASE den Unterordner `PHASE` an. Alle anderen Ordner werden nur gelesen.
+  - **Kategorien:** Unterordner sind die Kategorien; eine feste Zuordnung zu einer Engine gibt es nicht.
+  - **Sehr große Sammlungen** (Vorgabe des Nutzers: „abartig viele“ Ordner): Einlesen im Hintergrund mit Fortschritt und Abbrechen, PHASE bleibt dabei bedienbar. Gelesen werden nur Namen, Audio erst beim Vorhören oder Laden. Das Verzeichnis wird im Browser gemerkt und beim Start nicht neu eingelesen. Der Ordnerbaum klappt schrittweise auf, die Liste zeichnet nur sichtbare Zeilen.
+  - **Dialog „Samples“:** Ordner links, Liste rechts, darunter Wellenform und Ziel. Suche über Datei- und Ordnernamen, Filter nach Länge, Favoriten, Vorhören, Bearbeiten und Laden. Factory-Samples stehen als eigener Eintrag bei den Ordnern.
+  - **Ziele:** Sampler, Granular, Twinshot (Slot 1 und 2) und der Sample-Layer von Tech Kick. Heute erreicht die Custom-Bibliothek nur den Sampler. DA_VOICE bleibt beim eigenen Import.
+  - **Öffnen des Dialogs** (vom Nutzer bestätigt): Es ist überall derselbe Dialog, nur mit anderer Vorauswahl.
+    - Die Engines behalten ihren Laden-Knopf (Sampler und Granular „Import sample“, Twinshot je Slot, Tech Kick am Sample-Layer). Er öffnet den Dialog, dort sind diese Engine, dieser Track und bei Twinshot der Slot schon gewählt. Ein einzelnes geladenes Sample spielt der Track sofort, mehrere kommen nur ins Menü.
+    - Zusätzlich öffnet ein Knopf in der SAMPLING-Gruppe den Dialog ohne Track, zum Vorbereiten und Aufräumen. Von dort kommt alles nur in die Menüs.
+    - Der bisherige Weg bleibt im Dialog: „Datei …“ öffnet die Dateiauswahl des Systems, Dateien lassen sich auch hineinziehen. In Browsern ohne Ordnerzugriff ist das neben der Custom-Bibliothek der einzige Weg.
+    - Der Aufnahme-Import von DA_VOICE bleibt wie er ist.
+  - **Mehrfachauswahl** (Vorgabe des Nutzers): In einem Schritt mehrere Samples und mehrere Engines bzw. Machines wählen. Samples mit Klick, Strg + Klick, Shift + Klick und „Alle im Ordner“; die Ziele als Schalter nebeneinander, mehrere zugleich. Die Auswahl bleibt beim Wechsel des Ordners und beim Suchen erhalten und zeigt ihre Anzahl.
+  - **Bedeutung des Ladens** (vom Nutzer bestätigt): Die gewählten Samples erscheinen im Auswahlmenü jeder gewählten Engine unter „Eigene“ und lassen sich dort mit ◀/▶ durchblättern, auf allen Tracks mit dieser Engine. Ein Laden ändert damit noch keinen Klang. Nur wenn genau ein Sample und ein Track gewählt sind, spielt der Track es sofort.
+  - **Entfernen aus Engines** (Vorgabe des Nutzers): Geladene Samples lassen sich wieder entfernen, auch mehrere zugleich und je Engine einzeln.
+    - Im Dialog zeigen die Engine-Schalter für die Auswahl, wo sie geladen ist (an, teilweise, aus); Umschalten lädt oder entfernt. Links steht zusätzlich „Geladen“ mit einem Eintrag je Engine und Anzahl.
+    - Im Menü der Engine entfernt ein Knopf das gerade gewählte eigene Sample aus dieser Engine.
+    - Spielt ein Track das Sample, behält er seinen Klang, bis dort ein anderes gewählt wird; der Dialog nennt die betroffenen Tracks vorher.
+    - Dateien auf der Platte werden dabei nie gelöscht. Die Kopie in PHASE verschwindet erst, wenn keine Engine, kein Track und kein Undo-Schritt sie mehr braucht.
+    - Laden und Entfernen sind je ein Undo-Schritt.
+  - **Speicherung dafür:** Heute steckt jedes Sample als Kopie im Patch, und das automatische Speichern schreibt immer das ganze Projekt. Für viele geladene Samples muss das Audio getrennt und nur einmal je Sample liegen; das Projekt verweist darauf. Der Projekt-Export bettet die geladene Auswahl und alles Benutzte ein, alte Projekte laden unverändert.
+  - **Projekt:** Beim Laden entsteht wie bisher eine Kopie im Track. Projekte bleiben vollständig, auch wenn Dateien verschoben oder gelöscht werden. Wo die Kopie liegt, siehe „Speicherung dafür“.
+  - **Schreiben:** Aufnahmen und bearbeitete Samples landen als WAV im Unterordner `PHASE`. Außerhalb davon legt PHASE nichts an und ändert oder löscht nichts. Loop, Crossfade und Grundton stehen in einer Datei im selben Unterordner, damit sie mitgesichert werden und für jede Adresse gelten.
+  - **Bestehende Custom-Bibliothek:** einmalig auf Knopfdruck in den Unterordner kopieren. Die Fassung im Browser bleibt, bis der Nutzer sie löscht.
+  - **Ohne Ordner** (nicht gewählt oder anderer Browser): Die Custom-Bibliothek im Browser bleibt wie heute; dazu ein Export als Sicherung.
+  - **Lange Dateien:** Der Import endet heute bei 15 MB und 60 s. Längere Dateien öffnen im Editor, dort wählt der Nutzer einen Ausschnitt bis 48 s.
+  - **Etappen:**
+    1. Grundlage: Audio getrennt und einmal je Sample speichern, Auswahl je Projekt und Engine, Übernahme alter Projekte und Presets, vollständiger Export.
+    2. Ordner in den Einstellungen, Einlesen, Dialog „Samples“, mehrfach laden und entfernen für Sampler und Granular.
+    3. Twinshot und Tech Kick.
+    4. Schreiben in `PHASE` und Übernahme der Custom-Bibliothek.
+  - **Vor der Umsetzung klären:** ob sich auch Factory-Samples aus den Menüs ausblenden lassen sollen; wie lange das Einlesen bei der echten Sammlung dauert; wie der Browser nach einem Neustart die Freigabe für mehrere Ordner erfragt; ob der Browser das Schreibrecht nur für den Unterordner oder für den ganzen gewählten Ordner verlangt; ob AIFF nötig ist (Chrome kann es voraussichtlich nicht dekodieren).
+- [ ] **SMP-04 – Twinshot: Reverse gehört zum Loop-Modus** (Vorgabe des Nutzers vom 13. Dezember 2026, noch nicht freigegeben):
+  - **Heute:** Das Sample-Menü jedes Slots führt jeden Klang doppelt, einmal normal und einmal als „· Reverse“ (65 Einträge werden zu 130). Der Loop-Modus kennt One shot, Loop und Ping-pong.
+  - **Neu:** Jeder Klang steht einmal im Menü. Der Loop-Modus bietet One shot, One shot reverse, Loop und Loop reverse.
+  - **Ping-pong:** bleibt erhalten, ebenfalls vorwärts und rückwärts (Vorschlag), damit alte Sounds ihre Entsprechung haben.
+  - **Alte Projekte und Presets klingen unverändert:** Sample und Richtung werden beim Laden aufgeteilt, auch in Step- und Noten-Locks. Wer nur das Sample auf eine Reverse-Variante gelockt hat, bekommt den passenden Loop-Modus als Lock dazu. Modulationen und MIDI-Zuordnungen auf das Sample-Menü an den halben Wertebereich anpassen.
+  - **Reihenfolge:** vor Etappe 3 von SMP-03, damit eigene Samples gleich einfach im Menü stehen. Unabhängig davon umsetzbar.
 
 ## Weiter geltende Projektvorgaben
 
