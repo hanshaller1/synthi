@@ -3035,6 +3035,7 @@ export default function App() {
 
       {modal === "settings" && (
         <Modal
+          wide
           title="Fine-tune your studio."
           subtitle="Audio, Spielweise und Session-Werkzeuge."
           onClose={closeModal}

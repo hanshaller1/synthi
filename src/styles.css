@@ -4211,6 +4211,9 @@ kbd {
   max-width: 320px;
 }
 /* Studio settings: Effekt-Plugins. */
+.modal.wide:has(.plugin-settings) {
+  max-width: 1140px;
+}
 .plugin-settings {
   border-bottom: 1px solid #505e47;
   padding-bottom: 12px;
@@ -4247,6 +4250,23 @@ kbd {
   font-size: 9px;
   overflow-wrap: anywhere;
 }
+.plugin-table .plugin-name,
+.plugin-send-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.plugin-table .plugin-name {
+  overflow-wrap: anywhere;
+}
+.plugin-name > span,
+.plugin-send-legend svg {
+  flex-shrink: 0;
+}
+.plugin-name svg {
+  display: block;
+}
 .plugin-table .plugin-places {
   display: flex;
   flex-wrap: wrap;
@@ -4279,9 +4299,36 @@ kbd {
   color: #8f9d83;
   font-size: 9px;
 }
-.plugin-table .plugin-error td:nth-child(3),
-.plugin-table .plugin-incompatible td:nth-child(3),
-.plugin-table .plugin-duplicate td:nth-child(3),
+/* With room, every path and all places fit on one line; the status keeps a
+ * share of the width for its error texts. */
+@media (min-width: 1000px) {
+  .plugin-table :is(th, td) {
+    padding-right: 16px;
+  }
+  .plugin-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+  .plugin-table th:not(:first-child) {
+    width: 1%;
+    white-space: nowrap;
+  }
+  .plugin-table th:nth-child(4) {
+    width: 24%;
+  }
+  .plugin-table td:nth-child(n + 2):nth-child(-n + 4) {
+    white-space: nowrap;
+  }
+  .plugin-table td:nth-child(4) small {
+    white-space: normal;
+  }
+  .plugin-table .plugin-places {
+    width: max-content;
+    flex-wrap: nowrap;
+  }
+}
+.plugin-table .plugin-error td:nth-child(4),
+.plugin-table .plugin-incompatible td:nth-child(4),
+.plugin-table .plugin-duplicate td:nth-child(4),
 .plugin-message {
   color: #edc18e;
 }

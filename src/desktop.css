@@ -317,17 +317,22 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .space-send.off :is(.fx-preview, .fx-options, .master-knobs) { opacity: .5; }
 /* Up to eleven controls (Multi-tap): smaller knobs in tighter rows. */
 .studio-viewport .master-grid .space-send .master-knobs { --studio-knob-size: 40px; gap: 4px 5px; padding: 0; }
-/* Controls sit right under their graphs; the live displays take the rest. */
-/* The displays only take the room the controls leave; in a short window
- * they step aside instead of making the column scroll. */
-/* The column gap above a display moves into its title, so a hidden display
- * leaves no gap behind. */
+/* Live displays take only the room the controls leave. The negative margin
+ * cancels the column gap, so hidden displays leave no gap behind. */
 .studio-viewport .master-grid .master-scope { flex: 1 1 0; min-height: 0; max-height: 520px; margin-top: -12px; container-type: size; }
-/* A rule between the effect's controls and its display, as between echo and hall. */
+/* The full display restores the column gap and adds a divider above its title. */
 .studio-viewport .master-grid .master-scope > .master-scope-title { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--panel-line); }
 .studio-viewport .master-grid .master-scope-canvas { min-height: 0; }
 @container (max-height: 90px) {
   .studio-viewport .master-grid .master-scope > * { display: none; }
+}
+/* Keep the output meters visible without the title when only the canvas fits. */
+@container (min-height: 36px) and (max-height: 90px) {
+  .studio-viewport .master-grid .master-output > .master-scope > .master-scope-canvas {
+    --master-scope-compact: 1;
+    display: block;
+    margin-top: 6px;
+  }
 }
 /* The drive meter stacks four rows under a difference readout: below about
  * 110 px its rows would overlap. */

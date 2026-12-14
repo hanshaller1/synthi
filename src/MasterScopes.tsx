@@ -9,7 +9,7 @@ import type { ChannelStrip } from "./strip-audio";
  * pauses by itself in a hidden tab. Nothing here touches React state per
  * frame, and no display starts or resumes the AudioContext. */
 
-type Frame = { g: CanvasRenderingContext2D; w: number; h: number; dpr: number; now: number; resized: boolean };
+type Frame = { g: CanvasRenderingContext2D; w: number; h: number; dpr: number; now: number; resized: boolean; compact: boolean };
 const listeners = new Set<(now: number) => void>();
 let clock = 0, lastTick = 0;
 function tick(now: number) {
@@ -47,31 +47,36 @@ export function useMasterTaps(engine?: SynthEngine) {
   return taps;
 }
 
-function useCanvas(draw: (frame: Frame) => void) {
+function useCanvas(draw: (frame: Frame) => void, observeScope = false) {
   const ref = useRef<HTMLCanvasElement>(null);
   const latest = useRef(draw);
   latest.current = draw;
   useEffect(() => {
     const canvas = ref.current, g = canvas?.getContext("2d");
     if (!canvas || !g) return;
-    let w = 0, h = 0, dpr = 1, resized = true;
+    const scope = observeScope ? canvas.parentElement : null;
+    let w = 0, h = 0, dpr = 1, resized = true, compact = false;
     const measure = () => {
       dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       w = Math.round(rect.width * dpr);
       h = Math.round(rect.height * dpr);
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; resized = true; }
+      const nextCompact = !!scope && getComputedStyle(canvas).getPropertyValue("--master-scope-compact").trim() === "1";
+      if (nextCompact !== compact) { compact = nextCompact; resized = true; }
     };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(canvas);
+    // The title can disappear while the canvas ends up at the same size.
+    if (scope) observer?.observe(scope);
     measure();
     const stop = onFrame((now) => {
       if (!w || !h) return;
-      latest.current({ g, w, h, dpr, now, resized });
+      latest.current({ g, w, h, dpr, now, resized, compact });
       resized = false;
     });
     return () => { stop(); observer?.disconnect(); };
-  }, []);
+  }, [observeScope]);
   return ref;
 }
 
@@ -95,17 +100,18 @@ const toDb = (value: number) => (value > 1e-6 ? 20 * Math.log10(value) : -120);
 const dbText = (db: number) => (db <= -99 ? "−∞" : `${db > 0.05 ? "+" : ""}${db.toFixed(1)}`.replace("-", "−"));
 
 /** Draws the static state once per size while there is no live audio. */
-function idle(frame: Frame, state: { idle: boolean }, draw: () => void, hint: string) {
+function idle(frame: Frame, state: { idle: boolean }, draw: () => void, hint: string, hintBounds?: { start: number; end: number }) {
   if (state.idle && !frame.resized) return;
   state.idle = true;
   const { g, w, h, dpr } = frame;
   g.clearRect(0, 0, w, h);
   draw();
   font(g, 10, dpr);
+  if (hintBounds && g.measureText(hint).width > hintBounds.end - hintBounds.start) return;
   g.fillStyle = COLORS.text;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(hint, w / 2, h / 2);
+  g.fillText(hint, hintBounds ? (hintBounds.start + hintBounds.end) / 2 : w / 2, h / 2);
 }
 const IDLE_HINT = "Audio starten für Live-Anzeige";
 
@@ -191,11 +197,13 @@ export function LevelMeters({ taps, rows, reduction, difference, label }: {
   const state = useRef({ idle: false, peaks: rows.map(() => new Ballistics()), rms: rows.map(() => -120), gr: 0, buffer: new Float32Array(2048) });
   const range = [-48, 6] as const, ticks = [-48, -24, -12, -6, 0, 6];
   const ref = useCanvas((frame) => {
-    const { g, w, h, dpr, now } = frame, s = state.current;
-    const left = 40 * dpr, right = 46 * dpr, scaleH = 16 * dpr, headH = difference ? 16 * dpr : 0;
-    const count = rows.length + (reduction ? 1 : 0), gap = 6 * dpr, room = h - headH - scaleH - 4 * dpr;
+    const { g, w, h, dpr, now, compact } = frame, s = state.current;
+    const hideScale = compact && h < 50 * dpr;
+    const left = 40 * dpr, right = 46 * dpr, scaleH = hideScale ? 0 : 16 * dpr, headH = difference ? 16 * dpr : 0;
+    const count = rows.length + (reduction ? 1 : 0), gap = (compact ? 2 : 6) * dpr;
+    const padding = (hideScale ? 1 : 2) * dpr, room = h - headH - scaleH - 2 * padding;
     const rowH = Math.max(4 * dpr, Math.min(22 * dpr, (room - gap * (count - 1)) / count));
-    const top = headH + Math.max(2 * dpr, (room - (rowH * count + gap * (count - 1))) / 2);
+    const top = headH + Math.max(padding, (room - (rowH * count + gap * (count - 1))) / 2);
     const x = (db: number) => left + (w - left - right) * (Math.min(range[1], Math.max(range[0], db)) - range[0]) / (range[1] - range[0]);
     const scale = () => {
       font(g, 8, dpr);
@@ -203,18 +211,23 @@ export function LevelMeters({ taps, rows, reduction, difference, label }: {
       g.textAlign = "center";
       for (const tick of ticks) {
         g.fillStyle = COLORS.grid;
-        g.fillRect(Math.round(x(tick)), top - 2 * dpr, dpr, rowH * rows.length + gap * (rows.length - 1) + 4 * dpr);
-        g.fillStyle = COLORS.text;
-        g.fillText(String(tick), x(tick), h - scaleH + 3 * dpr);
+        g.fillRect(Math.round(x(tick)), top - padding, dpr, rowH * rows.length + gap * (rows.length - 1) + 2 * padding);
+        if (!hideScale) {
+          g.fillStyle = COLORS.text;
+          g.fillText(String(tick), x(tick), h - scaleH + 3 * dpr);
+        }
       }
-      font(g, 9, dpr);
+      font(g, hideScale ? 8 : 9, dpr);
       g.textAlign = "left";
       g.textBaseline = "middle";
       g.fillStyle = COLORS.label;
       rows.forEach((row, i) => g.fillText(row.label, 4 * dpr, top + i * (rowH + gap) + rowH / 2));
       if (reduction) g.fillText(reduction.label, 4 * dpr, top + rows.length * (rowH + gap) + rowH / 2);
     };
-    if (!live(taps)) { idle(frame, s, scale, IDLE_HINT); return; }
+    if (!live(taps)) {
+      idle(frame, s, scale, IDLE_HINT, compact ? { start: left, end: w - right } : undefined);
+      return;
+    }
     s.idle = false;
     g.clearRect(0, 0, w, h);
     scale();
@@ -264,7 +277,7 @@ export function LevelMeters({ taps, rows, reduction, difference, label }: {
       g.fillStyle = COLORS.gold;
       g.fillText(`Δ RMS ${before > -90 && after > -90 ? `${dbText(after - before)} dB` : "—"}`, 4 * dpr, headH / 2);
     }
-  });
+  }, !!reduction && !difference);
   return <canvas ref={ref} className="master-scope-canvas" role="img" aria-label={label} />;
 }
 

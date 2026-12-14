@@ -1,4 +1,4 @@
-import { FolderOpen, RefreshCw, ShieldCheck } from "lucide-react";
+import { CircleAlert, FolderOpen, RefreshCw, ShieldCheck } from "lucide-react";
 import { MASTER_RESONATOR_ID, PHASE_PLUGIN_API_VERSION } from "./plugin-api";
 import { canAssignPlugin, choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, usePluginHost } from "./plugin-host";
 import type { PluginAssignment, PluginFileStatus } from "./plugin-host";
@@ -18,6 +18,44 @@ const STATES: Record<PluginFileStatus["state"], string> = {
   incompatible: "inkompatible API-Version",
   duplicate: "doppelt, nicht geladen",
 };
+
+const SEND_HINTS = {
+  mild: {
+    color: "#8cc2f0",
+    label: "im Send eher unkritisch",
+    description: "Im Send eher unkritisch: erzeugt Fläche oder Raum.",
+  },
+  caution: {
+    color: "#d65a4a",
+    label: "auch im Send heikel, vor allem bei Drums",
+    description: "Auch im Send heikel: klingt wie eine Variante des Originals und kann sich mit dem trockenen Signal doppeln, vor allem bei Drums.",
+  },
+};
+
+const SEND_HINT_BY_ID: ReadonlyMap<string, keyof typeof SEND_HINTS> = new Map([
+  ["fiasco-smear", "mild"],
+  ["fiasco-specdelay", "mild"],
+  ["fiasco-snapshot", "mild"],
+  ["fiasco-sieve", "mild"],
+  ["fiasco-spectra", "mild"],
+  ["fiasco-fwarp", "mild"],
+  ["fiasco-formshift", "caution"],
+  ["fiasco-magnet", "caution"],
+  ["fiasco-codec", "caution"],
+  ["fiasco-contrast", "caution"],
+  ["fiasco-separate", "caution"],
+]);
+
+function PluginSendHint({ id }: { id?: string }) {
+  const kind = id && SEND_HINT_BY_ID.get(id);
+  if (!kind) return null;
+  const { color, description } = SEND_HINTS[kind];
+  return (
+    <span role="img" aria-label={description} title={description}>
+      <CircleAlert size={12} color={color} aria-hidden="true" />
+    </span>
+  );
+}
 
 /** Studio settings · Effekt-Plugins: the folder of `*.phasefx.js` files or
  * of projects with a `phasefx` folder each, the plugins found with status,
@@ -72,6 +110,16 @@ export function PluginSettings() {
           ))}
         </ul>
       )}
+      {host.files.some((file) => file.state === "loaded" && file.id && SEND_HINT_BY_ID.has(file.id)) && (
+        <ul className="plugin-folders plugin-send-legend">
+          {Object.values(SEND_HINTS).map(({ color, label }) => (
+            <li key={label}>
+              <CircleAlert size={12} color={color} aria-hidden="true" />
+              {label}
+            </li>
+          ))}
+        </ul>
+      )}
       {host.files.length > 0 && (
         <table className="plugin-table">
           <thead>
@@ -81,7 +129,10 @@ export function PluginSettings() {
             {host.files.map((file) => (
               <tr key={file.file} className={`plugin-${file.state}`}>
                 <td>
-                  <strong>{file.name ?? file.file}</strong>
+                  <strong className="plugin-name">
+                    {file.name ?? file.file}
+                    <PluginSendHint id={file.id} />
+                  </strong>
                   <small>{file.file}</small>
                 </td>
                 <td>{file.project ?? "–"}</td>
