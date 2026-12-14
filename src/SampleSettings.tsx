@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderPlus, ShieldCheck } from "lucide-react";
 import {
-  addSampleFolder, cancelSampleScan, grantSampleFolders, removeSampleFolder, scanSampleFolder, startSampleFolders, useSampleFolders,
+  addSampleFolder, cancelSampleScan, removeSampleFolder, scanSampleFolder, startSampleFolders, useSampleFolders,
 } from "./sample-folders";
 import type { SampleFolder } from "./sample-folders";
-import { copyLibrary, grantPhaseFolder, phaseFolderState, refreshPhaseFolder, setPhaseFolder, usePhaseFolder } from "./phase-folder";
+import { copyLibrary, grantAllFolders, phaseFolderState, refreshPhaseFolder, setPhaseFolder, usePhaseFolder } from "./phase-folder";
 import { exportSampleBackup, importSampleBackup } from "./sample-backup";
 import { listCustomSamples } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
@@ -95,7 +95,7 @@ export function SampleSettings({ library, onLibrary }: { library: CustomSample[]
         {supported && (
           <div className="output-options">
             {needsPermission && (
-              <button type="button" className="small-button" onClick={() => void (needsPhaseAccess ? grantPhaseFolder() : grantSampleFolders())}>
+              <button type="button" className="small-button" onClick={() => void grantAllFolders()}>
                 <ShieldCheck size={12} /> Freigabe erteilen
               </button>
             )}

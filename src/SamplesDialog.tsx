@@ -11,9 +11,9 @@ import { factoryKeys, folderIndex, nextSlice, rememberFile, sampleItem, sessionF
 import type { FolderIndex, SampleRows, SampleSource } from "./sample-browser";
 import { SAMPLE_LENGTHS, useSampleRows, useSampleWindow, useVisibleLengths } from "./sample-dialog-list";
 import { releaseSampleLengths } from "./sample-files";
-import { grantPhaseFolder, isPhaseSample, librarySampleId, librarySampleKey, refreshPhaseFolder, usePhaseFolder } from "./phase-folder";
+import { grantAllFolders, isPhaseSample, librarySampleId, librarySampleKey, refreshPhaseFolder, usePhaseFolder } from "./phase-folder";
 import { libraryAudioRef } from "./sample-library";
-import { addSampleFolder, grantSampleFolders, loadSampleIndex, releaseSampleIndexes, sampleFoldersState, startSampleFolders, useSampleFolders } from "./sample-folders";
+import { addSampleFolder, loadSampleIndex, releaseSampleIndexes, sampleFoldersState, startSampleFolders, useSampleFolders } from "./sample-folders";
 import type { SampleIndex } from "./sample-folders";
 import { loadItem, SampleStorageError, SampleTooLongError } from "./sample-loading";
 import type { SampleItem } from "./sample-loading";
@@ -495,7 +495,7 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
           {folders.supported ? <div className="samples-buttons">
             <button type="button" className="small-button" disabled={!!progress} onClick={() => void addSampleFolder()}>Ordner hinzufügen</button>
             {needsAccess && <button type="button" className="small-button" disabled={!!progress}
-              onClick={() => void (needsPhaseAccess ? grantPhaseFolder() : grantSampleFolders())}>Freigabe erteilen</button>}
+              onClick={() => void grantAllFolders()}>Freigabe erteilen</button>}
           </div> : <small>Dieser Browser bietet keinen Ordnerzugriff.</small>}
           {folders.message && <small className="plugin-message">{folders.message}</small>}
           {phaseFolder.message && <small className="plugin-message">{phaseFolder.message}</small>}

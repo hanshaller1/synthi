@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { readSampleFile, sampleFileSeconds } from "./sample-files";
-import { excludePhaseDirectory, SAMPLE_AUDIO, sampleFolderHandle } from "./sample-folders";
+import { excludePhaseDirectory, grantSampleFolders, SAMPLE_AUDIO, sampleFolderHandle } from "./sample-folders";
 import type { DirectoryHandle } from "./sample-folders";
 import { listCustomSamples, readBrowserSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
@@ -154,6 +154,13 @@ export function grantPhaseFolder(): Promise<boolean> {
       return false;
     }
   })();
+}
+
+/** One click for the storage and every other folder, as far as the browser
+ * lets one gesture reach. */
+export async function grantAllFolders() {
+  if (mark && state.permission !== "granted") await grantPhaseFolder();
+  await grantSampleFolders();
 }
 
 export function refreshPhaseFolder(reloadMark = false) {
