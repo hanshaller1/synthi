@@ -644,7 +644,7 @@ export default function Sequencer(p: Props) {
     // Microtiming moves note trigs only; lock trigs act on the grid point.
     const micro = s.on && !s.trigless && !continuation && Math.abs(microTicks(s.micro, span)) >= .5;
     const instructions = p.lockMode && (s.on || !euclid)
-      ? `P-LOCK aktiv: ${s.on ? "Klick wählt den Step, ohne ihn zu entfernen" : "Klick setzt den Step"}${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren · Shift/Rechtsklick: Step bearbeiten oder entfernen`
+      ? `P-LOCK aktiv: ${!s.on ? "Klick setzt den Step" : euclid ? "Klick wählt den Step" : index === selectedStep && ti === track ? "Klick entfernt den ausgewählten Step" : "Klick wählt den Step, ein weiterer entfernt ihn"}${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren · Shift/Rechtsklick: Step bearbeiten oder entfernen`
       : euclid
       ? `Euklid-Modus: Die Trigs setzt der Generator (EUCLID).${note ? " Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören ·" : ""} Shift/Rechtsklick: Note & P-Locks des generierten Trigs · Strg + Klick: markieren`
       : `Klick: Trig umschalten · Klicken und seitlich ziehen: mehrere Trigs setzen oder löschen${note ? " · Klicken und nach oben/unten ziehen: Velocity (Shift: fein) · Alt + Klick: vorhören" : ""} · Strg + Klick: markieren (Strg+Shift: Bereich) · Shift/Rechtsklick: Note & P-Locks`;
@@ -710,8 +710,9 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           selectStep();
           if (marked.size) setMarked(new Set());
           if (e.shiftKey) setEditorOpen(true);
-          // P-LOCK: choosing the trig to lock must not clear it and its locks.
-          else if (p.lockMode && s.on) return;
+          // P-LOCK: choosing the trig to lock must not clear it and its locks;
+          // only another click on the chosen one removes it.
+          else if (p.lockMode && s.on && !(index === selectedStep && ti === track)) return;
           else if (euclid) setMarkStatus(`Track ${ti + 1} ist im Euklid-Modus: Trigs setzt der Generator (EUCLID). Generierte Trigs lassen sich bearbeiten und locken.`);
           else if (index < pat.length) p.onStep(ti, index, { on: !s.on });
         }}

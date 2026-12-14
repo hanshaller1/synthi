@@ -3331,7 +3331,7 @@ export default function App() {
               </p>
               <p>
                 Die Pfeile daneben oder <kbd>,</kbd> / <kbd>.</kbd> springen zum vorherigen bzw. nächsten Trig des Tracks, mit <kbd>Shift</kbd> auch zu leeren Steps.
-                Solange P-LOCK aktiv ist, setzt ein Klick leere Steps und wählt gesetzte nur aus; entfernen lassen sie sich per Rechtsklick.
+                Solange P-LOCK aktiv ist, setzt ein Klick leere Steps und wählt gesetzte aus; ein weiterer Klick auf den ausgewählten Step entfernt ihn.
               </p>
               <p>
                 Wahrscheinlichkeit, Gate, Microtiming, Retrig und Bedingungen im
