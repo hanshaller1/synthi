@@ -5,7 +5,7 @@ import { PanelHelp } from "./HelpDialog";
 import { StripEq } from "./StripEq";
 import { STRIP_EQ_BANDS } from "./strip-eq";
 import { Knob, Select, SettingsSegments, formatHz, formatTime, percent } from "./components";
-import { MasterScope, ReductionMeter } from "./MasterScopes";
+import { CompressorPoint, MasterScope, ReductionMeter } from "./MasterScopes";
 import type { ChannelStrip as StripAudio } from "./strip-audio";
 import { compressorGainDb, gainDbToLinear } from "./strip-worklet";
 import type { MidiTarget, Param, Patch } from "./model";
@@ -88,8 +88,8 @@ function SignalPath({ strip, isOn }: { strip: StripSettings; isOn: (id: StripSwi
   </div>;
 }
 
-function CompressorCurve({ threshold, ratio, knee, makeup, mix }: {
-  threshold: number; ratio: number; knee: number; makeup: number; mix: number;
+function CompressorCurve({ threshold, ratio, knee, makeup, mix, source }: {
+  threshold: number; ratio: number; knee: number; makeup: number; mix: number; source?: StripAudio;
 }) {
   const x = (db: number) => (db + 60) / 60;
   const y = (db: number) => (24 - db) / 84;
@@ -112,6 +112,7 @@ function CompressorCurve({ threshold, ratio, knee, makeup, mix }: {
           <path className="mix-unity" d={`M0 140L600 ${y(0) * 140}`} />
           <path className="mix-curve" d={points} />
         </svg>
+        <CompressorPoint source={source} x={x} y={y} />
         <div className="mix-ticks eyebrow" aria-hidden="true">
           {inTicks.map((db) => <span className="mix-tick-x" key={db} style={{ left: `${x(db) * 100}%` }}>{db}</span>)}
           {outTicks.map((db) => <span className="mix-tick-y" key={db} style={{ top: `${y(db) * 100}%` }}>{db > 0 ? `+${db}` : db}</span>)}
@@ -249,7 +250,8 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
           {module(STRIP_COMPRESSOR, <>
             {dynamicsDisabled && <small className="module-note">Dynamik benötigt AudioWorklet über HTTPS oder localhost.</small>}
             <CompressorCurve threshold={value("strip.comp.threshold")} ratio={value("strip.comp.ratio")}
-              knee={value("strip.comp.knee")} makeup={value("strip.comp.makeup")} mix={value("strip.comp.mix")} />
+              knee={value("strip.comp.knee")} makeup={value("strip.comp.makeup")} mix={value("strip.comp.mix")}
+              source={strip} />
             <ReductionMeter source={strip} />
             <div className="knob-grid fx-controls mix-compressor-controls">{knobs(STRIP_COMPRESSOR)}</div>
           </>, dynamicsDisabled)}

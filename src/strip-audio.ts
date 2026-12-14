@@ -8,6 +8,8 @@ import { SHELF_SHAPE, STRIP_FILTER_Q } from "./strip-eq";
 
 type Context = AudioContext | OfflineAudioContext;
 type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
+type CompressorLevels = { input: number; output: number };
+type CompressorReport = { reduction: number; levels?: CompressorLevels };
 
 const FADE = .008;
 const RETIRE = .1;
@@ -50,6 +52,7 @@ class StripStage {
   private dynamics?: AudioWorkletNode;
   private reporting = false;
   reduction = 0;
+  compressorLevels?: CompressorLevels;
 
   constructor(private context: Context, readonly on: StripSwitch, private targetChange: TargetChange, onIdle: () => void) {
     this.input = this.keep(context.createGain());
@@ -107,8 +110,10 @@ class StripStage {
     }));
     this.dynamics = node;
     for (const id of stripDynamicsParameters(stage)) this.bind(id, node.parameters.get(id)!);
-    if (stage === "strip.comp.on") node.port.onmessage = ({ data }: MessageEvent<number>) => {
-      if (this.reporting) this.reduction = data;
+    if (stage === "strip.comp.on") node.port.onmessage = ({ data }: MessageEvent<CompressorReport>) => {
+      if (!this.reporting) return;
+      this.reduction = data.reduction;
+      this.compressorLevels = data.levels;
     };
     return node;
   }
@@ -117,6 +122,7 @@ class StripStage {
     if (this.on !== "strip.comp.on" || !this.dynamics || this.reporting === enabled) return;
     this.reporting = enabled;
     this.reduction = 0;
+    this.compressorLevels = undefined;
     this.dynamics.port.postMessage(enabled ? "report" : "quiet");
   }
 
@@ -275,6 +281,10 @@ class StripPath {
 
   get reduction() {
     return this.stages.get("strip.comp.on")?.reduction ?? 0;
+  }
+
+  get compressorLevels() {
+    return this.stages.get("strip.comp.on")?.compressorLevels;
   }
 
   setOrder(order: StripSettings["order"], at: number) {
@@ -520,6 +530,11 @@ export class ChannelStrip {
 
   get reduction() {
     return this.suspended ? 0 : this.paths[this.position].reduction;
+  }
+
+  get compressorLevels() {
+    if (!this.enabled || this.suspended || this.context.state !== "running") return undefined;
+    return this.paths[this.position].compressorLevels;
   }
 
   acquireReduction() {

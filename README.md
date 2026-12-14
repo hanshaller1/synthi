@@ -336,7 +336,7 @@ Das Register **Mix** ist ein Kanalzug für die gewählte Spur. Er wird mit dem P
 
 - **Signalweg:** Filter → Gate → Transient-Shaper → EQ → Kompressor. Die Zeile oben zeigt ihn; eingeschaltete Module sind hervorgehoben. **Reihenfolge** tauscht EQ und Kompressor, **Position** setzt den Strip vor (Pre FX) oder hinter (Post FX) die Track FX.
 - **Frequenzgang:** Die Kurve zeigt Hoch-, Tiefpass und die vier EQ-Bänder zusammen über dem Spektrum der Spur. Die Punkte 1–4 ziehst du für Frequenz und Gain, **HP** und **LP** für die Grenzfrequenz. Low und High sind zwischen Shelf und Bell umschaltbar, die Filter zwischen 12 und 24 dB/Oktave.
-- **Dynamik:** Der Kompressor hört nur auf die eigene Spur. Ducking durch andere Spuren liegt unter **Relations**, das Pumpen des ganzen Mixes im Master-Kompressor.
+- **Dynamik:** Der Kompressor hört nur auf die eigene Spur. Ducking durch andere Spuren liegt unter **Relations**, das Pumpen des ganzen Mixes im Master-Kompressor. Der Live-Punkt zeigt den erkannten Eingangspegel nach Det. HP und den gemessenen Ausgangspegel einschließlich Makeup und Mix. Während Attack und Release sowie bei P-Locks oder Modulation kann der Punkt neben der Kennlinie liegen, bei längerem Attack auch während gehaltener Töne darüber.
 - **Automation:** Regler und Modulschalter haben P-Locks, Matrix-Ziele und MIDI Learn. Routen auf einen Modulschalter werden bei jedem Anschlag ausgewertet. Gesamt-Bypass, Position und Reihenfolge gelten für den ganzen Patch.
 
 ## Sequencer

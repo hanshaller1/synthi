@@ -73,6 +73,8 @@ class PhaseStripDynamics extends AudioWorkletProcessor {
     this.reporting = false;
     this.frames = 0;
     this.deepest = 0;
+    this.inputPeak = 0;
+    this.outputPeak = 0;
     this.disposed = false;
     this.port.onmessage = ({ data }) => {
       if (data === "dispose") {
@@ -82,6 +84,8 @@ class PhaseStripDynamics extends AudioWorkletProcessor {
         this.reporting = data === "report";
         this.frames = 0;
         this.deepest = 0;
+        this.inputPeak = 0;
+        this.outputPeak = 0;
       }
     };
   }
@@ -221,7 +225,6 @@ class PhaseStripDynamics extends AudioWorkletProcessor {
       const target = stripGainDb(db, stripSample(threshold, i), stripSample(ratio, i), stripSample(knee, i));
       const coefficient = target < reduction ? this.attack : this.release;
       reduction = target + coefficient * (reduction - target);
-      if (this.reporting) deepest = Math.min(deepest, reduction * engaged);
 
       const makeupDb = stripSample(makeup, i);
       if (makeupDb !== this.makeup) {
@@ -230,6 +233,11 @@ class PhaseStripDynamics extends AudioWorkletProcessor {
       }
       const wet = stripSample(mix, i) * engaged;
       const gain = 1 - wet + wet * this.makeupGain * stripDbToLinear(reduction);
+      if (this.reporting) {
+        deepest = Math.min(deepest, reduction * engaged);
+        this.inputPeak = Math.max(this.inputPeak, peak);
+        this.outputPeak = Math.max(this.outputPeak, peak * gain);
+      }
       stripWrite(input, output, i, gain);
     }
     this.reduction = reduction;
@@ -238,8 +246,13 @@ class PhaseStripDynamics extends AudioWorkletProcessor {
       this.deepest = deepest;
       if (this.frames >= sampleRate / 30) {
         this.frames %= sampleRate / 30;
-        this.port.postMessage(deepest);
+        this.port.postMessage({
+          reduction: deepest,
+          levels: this.inputPeak > 0 ? { input: this.inputPeak, output: this.outputPeak } : undefined,
+        });
         this.deepest = 0;
+        this.inputPeak = 0;
+        this.outputPeak = 0;
       }
     }
   }

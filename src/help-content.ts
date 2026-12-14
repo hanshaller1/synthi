@@ -918,7 +918,7 @@ export const STRIP_HELP: readonly HelpSection[] = [
     { name: "Live-Spektrum", text: "Die Fläche zeigt das aktuelle Signal der ausgewählten Spur hinter dem EQ. Sie reagiert auf das gespielte Material, sobald Audio läuft und der Mix-Strip eingeschaltet ist." },
   ]),
   stripModuleHelp(STRIP_COMPRESSOR, "Der Kompressor reagiert auf das Signal seiner eigenen Spur. Ducking durch eine andere Spur stellst du unter Relations ein.", [
-    { name: "Kennlinie · IN → OUT", text: "Zeigt die statische Beziehung zwischen Ein- und Ausgangspegel. Threshold, Ratio, Knee, Makeup und Mix formen die Linie. Det. HP, Attack und Release wirken auf das erkannte Signal und den zeitlichen Verlauf der Regelung. Ihre Wirkung lässt sich in der Live-Anzeige Gain Reduction beobachten." },
+    { name: "Kennlinie · IN → OUT", text: "Threshold, Ratio, Knee, Makeup und Mix formen die statische Kennlinie. Der Live-Punkt zeigt waagerecht den erkannten Eingangspegel (Spitze nach Det. HP) und senkrecht den gemessenen Ausgangspegel einschließlich Makeup und Mix. Rechts vom Threshold greift die Kompression. Während Attack und Release sowie bei P-Locks oder Modulation kann der Punkt neben der Linie liegen. Je länger der Attack, desto weiter liegt er auch bei gehaltenen Tönen darüber, weil der Kompressor dann schwächer absenkt, als die Kennlinie angibt. Der Balken Gain Reduction zeigt die aktuelle Absenkung." },
     { name: "Gain Reduction", text: "Zeigt in dB, um wie viel der Kompressor den Pegel gerade absenkt. Die Anzeige misst die Absenkung vor Makeup und vor der Mischung mit dem trockenen Signal." },
   ]),
   stripModuleHelp(STRIP_GATE, "Das Gate dämpft leise Signalanteile. Mit einer kleinen Range bleiben sie leiser hörbar."),

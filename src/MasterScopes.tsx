@@ -386,6 +386,33 @@ export function StripSpectrum({ source }: { source?: ChannelStrip }) {
   return <canvas ref={ref} aria-hidden="true" />;
 }
 
+export function CompressorPoint({ source, x, y }: {
+  source?: ChannelStrip;
+  x: (db: number) => number;
+  y: (db: number) => number;
+}) {
+  const drawn = useRef(false);
+  const ref = useCanvas(({ g, w, h, dpr }) => {
+    const levels = source?.compressorLevels;
+    const input = levels ? x(toDb(levels.input)) : -1;
+    if (drawn.current) g.clearRect(0, 0, w, h);
+    if (!levels || input < 0) {
+      drawn.current = false;
+      return;
+    }
+
+    drawn.current = true;
+    const radius = Math.min(4 * dpr, w / 2, h / 2);
+    const cx = Math.max(radius, Math.min(w - radius, input * w));
+    const cy = Math.max(radius, Math.min(h - radius, y(toDb(levels.output)) * h));
+    g.fillStyle = COLORS.green;
+    g.beginPath();
+    g.arc(cx, cy, radius, 0, Math.PI * 2);
+    g.fill();
+  });
+  return <canvas ref={ref} aria-hidden="true" />;
+}
+
 /** Goniometer and correlation after the stereo width, and the compressor's
  * gain reduction over the last four seconds. */
 export function StereoDynamics({ taps }: { taps?: MasterTaps }) {
