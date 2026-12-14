@@ -37,8 +37,10 @@ function LockValue({ label, value, min, max, integral, onChange }: {
     }} />;
 }
 
-export function LockControls({ locks, patch, onSet, showHeading = true }: {
+export function LockControls({ locks, patch, onSet, showHeading = true, adding = true }: {
   locks: Partial<Numbers>; patch: Patch; onSet: (key: Param, value: number | null) => void; showHeading?: boolean;
+  /** Off where the parameters' own controls are at hand to set locks. */
+  adding?: boolean;
 }) {
   const [addLock, setAddLock] = useState<Param>("cutoff");
   const [choosing, setChoosing] = useState(false);
@@ -76,11 +78,11 @@ export function LockControls({ locks, patch, onSet, showHeading = true }: {
         <IconButton label={`${lockName(key)} Lock entfernen`} onClick={() => onSet(key, null)}><X size={12} /></IconButton>
       </div>;
     })}
-    <div className="lock-add">
+    {adding && <div className="lock-add">
       <TargetPicker catalog={lockable} value={selectedLock} categoryLabel="Parameter-Lock: Bereich" targetLabel="Parameter-Lock: Parameter"
         valid={(id) => !(id in locks)} onPending={setChoosing} onChange={(id) => { if (lockableTarget(id)) setAddLock(id); }} />
       <button className="small-button" disabled={choosing || !selectedLock || selectedLock in locks}
         onClick={() => { if (selectedLock) onSet(selectedLock, getParameter(patch, selectedLock)); }}>+ Lock</button>
-    </div>
+    </div>}
   </ModulationPatchScope>;
 }

@@ -8,7 +8,7 @@ import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, DragEventHandler, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
+import { ChevronDown, Dices, Layers3, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, KEYBOARD_OCTAVE_MAX, KEYBOARD_OCTAVE_MIN, KEYBOARD_VIEW_MAX, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
 
@@ -746,7 +746,18 @@ export function Keyboard({
   hold,
   onHold,
   chord,
+  steps,
+  pages,
+  onSteps,
+  stepsHint,
 }: {
+  /** The track's step sequencer, shown in place of the keys. */
+  steps?: ReactNode;
+  /** Its page buttons. */
+  pages?: ReactNode;
+  onSteps: () => void;
+  /** Why the keys cannot turn into steps right now. */
+  stepsHint?: string;
   hold: boolean;
   onHold: () => void;
   /** The chord mode controls (see ChordInput). */
@@ -801,10 +812,20 @@ export function Keyboard({
     }
   };
   return (
-    <div className={`keyboard-section ${compact ? "keyboard-compact" : ""}`}>
+    <div className={`keyboard-section ${steps ? "keyboard-steps" : compact ? "keyboard-compact" : ""}`}>
       <div className="keyboard-controls">
         <span className="eyebrow">{octaveCount} OCTAVES</span>
         <div className="octave-buttons">
+          <button
+            className={steps ? "on" : ""}
+            aria-label="Keyboard als Step-Sequencer"
+            aria-pressed={!!steps}
+            title={stepsHint ?? (steps ? "Wieder die Tasten zeigen" : "Keyboard als Step-Sequencer des aktiven Tracks zeigen")}
+            disabled={!!stepsHint}
+            onClick={onSteps}
+          >
+            <Layers3 size={11} />
+          </button>
           <button
             aria-label="Oktave tiefer"
             title={octave > KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave tiefer (Y)" : "Oktave tiefer (Y)"}
@@ -826,10 +847,11 @@ export function Keyboard({
         <div className="keyboard-options">
         {chord}
         <button className={`keyboard-hold small-button ${hold ? "on" : ""}`} aria-pressed={hold} title="Hold: gespielte Noten halten · Erneut drücken zum Loslassen" onClick={onHold}>HOLD</button>
-        <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={() => setCompact(!compact)}>{compact ? "100 %" : "50 %"}</button>
+        {!steps && <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={() => setCompact(!compact)}>{compact ? "100 %" : "50 %"}</button>}
         </div>
+        {steps && pages}
       </div>
-      <div
+      {steps || <div
         className="keyboard"
         onPointerLeave={() => {
           for (const n of held.current) onUp(n);
@@ -878,7 +900,7 @@ export function Keyboard({
               />
             );
           })}
-      </div>
+      </div>}
     </div>
   );
 }

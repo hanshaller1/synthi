@@ -27,6 +27,8 @@ import {
   Bug,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   CircleHelp,
   Download,
@@ -66,7 +68,7 @@ import {
   Waveform,
 } from "./components";
 import Instrument from "./Instrument";
-import Sequencer from "./Sequencer";
+import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
 import { activeChain, makeNote, migrateToSteps, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
@@ -90,6 +92,7 @@ import {
   editStep,
   makeEuclid,
   replaceSteps,
+  patternTimeline,
   playedPattern,
   setEuclid,
   stepEditable,
@@ -207,6 +210,9 @@ export default function App() {
     ),
     [selectedPosition, setSelectedStep] = useState(0),
     [page, setPage] = useState(0),
+    /** The keyboard panel shows the track's steps, and on which page. */
+    [keyboardSteps, setKeyboardSteps] = useState(false),
+    [keyboardPage, setKeyboardPage] = useState(0),
     [modal, setModal] = useState<ModalName>(null);
   // Effect plugins: the remembered folder loads at start if the browser still
   // grants it. The whole studio re-renders when plugins change (catalogs,
@@ -302,6 +308,8 @@ export default function App() {
   const migrationRef = useRef(migration);
   migrationRef.current = migration;
   const closeMigration = useCallback(() => setMigration(null), []);
+  /** Jumps to another step (, and . keys) while P-LOCK is on. */
+  const jumpStepRef = useRef<((direction: 1 | -1, every: boolean) => void) | null>(null);
   const redoRef = useRef<Project[]>([]);
   const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean }>());
   /** Step recording of a chord: notes played together go onto one step. The
@@ -1297,6 +1305,12 @@ export default function App() {
         return;
       const key = e.code;
       const noteIndex = KEYBOARD_KEYS.indexOf(key), octaveKey = key === OCTAVE_DOWN || key === OCTAVE_UP;
+      // Also from a focused slider: turn, next step, turn.
+      if ((key === "Comma" || key === "Period") && jumpStepRef.current) {
+        e.preventDefault();
+        jumpStepRef.current(key === "Comma" ? -1 : 1, e.shiftKey);
+        return;
+      }
       // The focused slider keeps its own keys while the computer piano (and
       // its octave keys) can play.
       if (noteIndex < 0 && !octaveKey && el.closest('input[type="range"],[role="slider"]')) return;
@@ -1371,6 +1385,28 @@ export default function App() {
     patch = current.patch,
     currentPattern = current.patterns[project.activePattern],
     currentStep = playedPattern(currentPattern).steps[selectedStep];
+  // The Sequencer view has the steps already, a piano track has none: the
+  // keyboard keeps its keys there.
+  const stepsHint = view === "sequencer" ? "Die Steps stehen hier schon im Sequencer. Der Umschalter gilt für Synthesizer und Master FX."
+    : current.mode === "piano" ? "Dieser Track spielt die Piano Roll und hat keine Steps." : undefined;
+  const stepsInKeyboard = keyboardSteps && !stepsHint;
+  const keyboardLastPage = lastStepPage(currentPattern), keyboardPageIndex = Math.min(keyboardPage, keyboardLastPage);
+  /** The next or previous trig of the track, around the ends of the pattern;
+   * `every`: empty steps as well (always in a pattern without trigs). The
+   * Euclidean sequencer's empty steps take no locks. */
+  const jumpStep = (direction: 1 | -1, every: boolean) => {
+    const shown = playedPattern(currentPattern), steps = patternTimeline(shown).map((entry) => entry.index);
+    const trigs = steps.filter((index) => shown.steps[index].on);
+    const stops = currentPattern.euclid?.enabled || (trigs.length && !every) ? trigs : steps;
+    if (!stops.length) return;
+    const index = direction > 0
+      ? stops.find((i) => i > selectedStep) ?? stops[0]
+      : [...stops].reverse().find((i) => i < selectedStep) ?? stops[stops.length - 1];
+    setSelectedStep(index);
+    setPage(Math.floor(index / currentPattern.division / stepZoom));
+    setKeyboardPage(Math.floor(index / currentPattern.division));
+  };
+  jumpStepRef.current = lockMode && current.mode === "step" ? jumpStep : null;
   const selectTrack = (i: number) => {
     setTrack(i);
     setLockMode(false);
@@ -1914,6 +1950,141 @@ export default function App() {
   const windowPlugin = windowId ? pluginHost.plugins[windowId] : undefined;
   const windowGone = pluginWindow !== undefined && !windowPlugin?.module.ui;
   useEffect(() => { if (windowGone) setPluginWindow(undefined); }, [windowGone]);
+  /** The step sequencer: the whole view or, with `dock`, the selected track's
+   * steps in the keyboard panel. Never both at once. */
+  const sequencer = (dock: boolean) => (
+    <Sequencer
+      dock={dock}
+      project={project}
+      onMode={changeMode}
+      onRestorePiano={restorePiano}
+      onNotes={(which, notes) => { checkpoint(); changePattern(which, { notes }); }}
+      onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
+      onUndo={undo} onRedo={redo}
+      noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
+      getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
+      preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()} onStopTrack={stop}
+      track={track}
+      selectTrack={selectTrack}
+      selectedStep={selectedStep}
+      setStep={setSelectedStep}
+      page={dock ? keyboardPage : page}
+      setPage={dock ? setKeyboardPage : setPage}
+      playing={playing || preview.state === "playing"}
+      recording={recording}
+      lockMode={lockMode}
+      setLockMode={setLockMode}
+      fill={fill}
+      setFill={setFill}
+      onStep={changeStep}
+      onTrack={changeTrack}
+      onPattern={changePattern}
+      onSelectPattern={(activePattern, immediate) => {
+        const transport = transportRef.current;
+        // While running, a pattern follows at the end of the playing one.
+        if (transport?.running && !immediate) {
+          const cued = activePattern === projectRef.current.activePattern ? null : activePattern;
+          transport.cue(cued);
+          setCuedPattern(cued);
+          return;
+        }
+        setLockMode(false);
+        setCuedPattern(null);
+        updateProject((p) => ({ ...p, activePattern }));
+      }}
+      cuedPattern={cuedPattern}
+      chainPosition={playing ? chainPosition : -1}
+      onChain={(patch) => {
+        checkpoint();
+        updateProject((p) => ({ ...p, ...patch }));
+      }}
+      onDuplicatePattern={duplicatePattern}
+      onCopy={() => {
+        setClipboard({
+          source: project.activePattern,
+          tracks: project.tracks.map((t) =>
+            ({ pattern: clone(t.patterns[project.activePattern]), mode: t.mode }),
+          ),
+        });
+        notify(`Pattern A0${project.activePattern + 1} aller zwölf Tracks kopiert.`);
+      }}
+      onPaste={(editor) => {
+        if (!clipboard) return;
+        const target = pasteTarget();
+        const adopted = projectRef.current.tracks.map((t, i) =>
+          t.mode === editor ? adoptPattern(t, clipboard.tracks[i]) : null);
+        if (!adopted.some(Boolean)) return;
+        const full = adopted.findIndex((a) => a?.tooMany);
+        if (full >= 0) {
+          notify(`Track ${full + 1}: das Pattern ergäbe ${adopted[full]!.tooMany} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Nichts eingefügt.`);
+          return;
+        }
+        checkpoint();
+        updateProject((p) => ({
+          ...p,
+          tracks: p.tracks.map((t, i) => {
+            const pasted = adopted[i];
+            return !pasted || t.mode !== editor ? t : {
+              ...t,
+              patterns: t.patterns.map((pat, j) => (j === target ? pasted.pattern : pat)),
+            };
+          }),
+        }));
+        const reports = adopted.flatMap((a) => (a?.report ? [a.report] : []));
+        notify(`Pattern A0${clipboard.source + 1} in A0${target + 1} eingefügt (${editor === "step" ? "Step" : "Piano-Roll"}-Tracks).` +
+          (target !== project.activePattern ? " Es spielt nach dem laufenden Pattern." : "") +
+          (reports.length ? ` ${migrationNote(reports)}` : ""));
+      }}
+      onClear={() => {
+        checkpoint();
+        changePattern(track, current.mode === "piano" ? { notes: [] } : (pat) => replaceSteps(pat, Array.from({ length: MAX_STEPS }, makeStep)));
+        notify(
+          `Pattern von Track ${track + 1} geleert. Undo ist verfügbar.`,
+        );
+      }}
+      onRandom={randomPattern}
+      hasClipboard={!!clipboard}
+      zoom={dock ? 1 : stepZoom}
+      setZoom={setStepZoom}
+      fold={!dock && stepFold}
+      setFold={setStepFold}
+      stepClipboard={stepClipboard}
+      onStepClipboard={setStepClipboard}
+      onPasteStep={(which, index, step) => {
+        checkpoint();
+        changeStep(which, index, step);
+      }}
+      onPreviewStep={(which, step, index, span) => void previewStep(which, step, index, span)}
+      onSoundLength={(which, decides) => {
+        const choice = lengthChoice(projectRef.current.tracks[which].patch);
+        if (!choice || choice.decides === decides) return;
+        checkpoint();
+        changePatch(decides ? choice.gate : choice.own, which);
+        notify(decides ? `${choice.what} Gate: die Step-Länge bestimmt, wie lange der Klang spielt.`
+          : `${choice.what} One-shot: der Klang spielt seine eigene Länge.`);
+      }}
+      onEuclid={(which, change) => {
+        // Switching is one undo step; settings change like other pattern settings.
+        if (!change.patch) checkpoint();
+        updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => i !== which ? t : { ...t,
+          patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : change.patch
+            ? { ...pat, euclid: { ...(pat.euclid ?? makeEuclid()), ...change.patch } }
+            : setEuclid(pat, !!change.on, change.convert)) }) }));
+        if (change.convert) notify(`Track ${which + 1}: Euklid-Folge als Trigs übernommen. Undo ist verfügbar.`);
+      }}
+      stepsClipboard={stepsClipboard}
+      onStepsClipboard={setStepsClipboard}
+      onSteps={(edits) => {
+        checkpoint();
+        updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => {
+          const mine = edits.filter((e) => e.track === i);
+          if (!mine.length) return t;
+          return { ...t, patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : { ...pat,
+            ...mine.reduce((edited, e) => editStep(edited, e.index, e.patch), pat) }) };
+        }) }));
+      }}
+    />
+  );
   return (
     <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
@@ -2267,6 +2438,17 @@ export default function App() {
               <Select label="Globale Swing-Auflösung" value={project.swingResolution} onChange={v=>{checkpoint();updateProject(p=>({...p,swingResolution:+v as 8|16}));}}><option value="8">1/8</option><option value="16">1/16</option></Select>
             </div>
             <div className="main-heading-actions">
+              {lockMode && current.mode === "step" && (
+                <button
+                  type="button"
+                  className="lock-context"
+                  title="Vorheriger Trig (Komma) · mit Shift: vorheriger Step, auch ein leerer"
+                  aria-label="P-LOCK: vorheriger Trig"
+                  onClick={(e) => jumpStep(-1, e.shiftKey)}
+                >
+                  <ChevronLeft size={11} aria-hidden="true" />
+                </button>
+              )}
               {lockMode && (
                 // Clicking ends P-LOCK: the controls show the track's own
                 // values again.
@@ -2277,8 +2459,21 @@ export default function App() {
                   aria-label={`P-LOCK auf Track ${track + 1}, Step ${selectedStep + 1} beenden`}
                   onClick={() => setLockMode(false)}
                 >
-                  P-LOCK · T{track + 1} / STEP {selectedStep + 1}
+                  {/* As many digits as the longest number: the arrows stay
+                      under the pointer. */}
+                  P-LOCK · T{track + 1} / STEP {String(selectedStep + 1).padStart(String(currentPattern.length).length, "0")}
                   <X size={11} aria-hidden="true" />
+                </button>
+              )}
+              {lockMode && current.mode === "step" && (
+                <button
+                  type="button"
+                  className="lock-context"
+                  title="Nächster Trig (Punkt) · mit Shift: nächster Step, auch ein leerer"
+                  aria-label="P-LOCK: nächster Trig"
+                  onClick={(e) => jumpStep(1, e.shiftKey)}
+                >
+                  <ChevronRight size={11} aria-hidden="true" />
                 </button>
               )}
               <button
@@ -2408,138 +2603,7 @@ export default function App() {
               onOpenPlugin={setPluginWindow}
             />
           )}
-          {view === "sequencer" && (
-            <Sequencer
-              project={project}
-              onMode={changeMode}
-              onRestorePiano={restorePiano}
-              onNotes={(which, notes) => { checkpoint(); changePattern(which, { notes }); }}
-              onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
-              onUndo={undo} onRedo={redo}
-              noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
-              getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
-              preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()} onStopTrack={stop}
-              track={track}
-              selectTrack={selectTrack}
-              selectedStep={selectedStep}
-              setStep={setSelectedStep}
-              page={page}
-              setPage={setPage}
-              playing={playing || preview.state === "playing"}
-              recording={recording}
-              lockMode={lockMode}
-              setLockMode={setLockMode}
-              fill={fill}
-              setFill={setFill}
-              onStep={changeStep}
-              onTrack={changeTrack}
-              onPattern={changePattern}
-              onSelectPattern={(activePattern, immediate) => {
-                const transport = transportRef.current;
-                // While running, a pattern follows at the end of the playing one.
-                if (transport?.running && !immediate) {
-                  const cued = activePattern === projectRef.current.activePattern ? null : activePattern;
-                  transport.cue(cued);
-                  setCuedPattern(cued);
-                  return;
-                }
-                setLockMode(false);
-                setCuedPattern(null);
-                updateProject((p) => ({ ...p, activePattern }));
-              }}
-              cuedPattern={cuedPattern}
-              chainPosition={playing ? chainPosition : -1}
-              onChain={(patch) => {
-                checkpoint();
-                updateProject((p) => ({ ...p, ...patch }));
-              }}
-              onDuplicatePattern={duplicatePattern}
-              onCopy={() => {
-                setClipboard({
-                  source: project.activePattern,
-                  tracks: project.tracks.map((t) =>
-                    ({ pattern: clone(t.patterns[project.activePattern]), mode: t.mode }),
-                  ),
-                });
-                notify(`Pattern A0${project.activePattern + 1} aller zwölf Tracks kopiert.`);
-              }}
-              onPaste={(editor) => {
-                if (!clipboard) return;
-                const target = pasteTarget();
-                const adopted = projectRef.current.tracks.map((t, i) =>
-                  t.mode === editor ? adoptPattern(t, clipboard.tracks[i]) : null);
-                if (!adopted.some(Boolean)) return;
-                const full = adopted.findIndex((a) => a?.tooMany);
-                if (full >= 0) {
-                  notify(`Track ${full + 1}: das Pattern ergäbe ${adopted[full]!.tooMany} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Nichts eingefügt.`);
-                  return;
-                }
-                checkpoint();
-                updateProject((p) => ({
-                  ...p,
-                  tracks: p.tracks.map((t, i) => {
-                    const pasted = adopted[i];
-                    return !pasted || t.mode !== editor ? t : {
-                      ...t,
-                      patterns: t.patterns.map((pat, j) => (j === target ? pasted.pattern : pat)),
-                    };
-                  }),
-                }));
-                const reports = adopted.flatMap((a) => (a?.report ? [a.report] : []));
-                notify(`Pattern A0${clipboard.source + 1} in A0${target + 1} eingefügt (${editor === "step" ? "Step" : "Piano-Roll"}-Tracks).` +
-                  (target !== project.activePattern ? " Es spielt nach dem laufenden Pattern." : "") +
-                  (reports.length ? ` ${migrationNote(reports)}` : ""));
-              }}
-              onClear={() => {
-                checkpoint();
-                changePattern(track, current.mode === "piano" ? { notes: [] } : (pat) => replaceSteps(pat, Array.from({ length: MAX_STEPS }, makeStep)));
-                notify(
-                  `Pattern von Track ${track + 1} geleert. Undo ist verfügbar.`,
-                );
-              }}
-              onRandom={randomPattern}
-              hasClipboard={!!clipboard}
-              zoom={stepZoom}
-              setZoom={setStepZoom}
-              fold={stepFold}
-              setFold={setStepFold}
-              stepClipboard={stepClipboard}
-              onStepClipboard={setStepClipboard}
-              onPasteStep={(which, index, step) => {
-                checkpoint();
-                changeStep(which, index, step);
-              }}
-              onPreviewStep={(which, step, index, span) => void previewStep(which, step, index, span)}
-              onSoundLength={(which, decides) => {
-                const choice = lengthChoice(projectRef.current.tracks[which].patch);
-                if (!choice || choice.decides === decides) return;
-                checkpoint();
-                changePatch(decides ? choice.gate : choice.own, which);
-                notify(decides ? `${choice.what} Gate: die Step-Länge bestimmt, wie lange der Klang spielt.`
-                  : `${choice.what} One-shot: der Klang spielt seine eigene Länge.`);
-              }}
-              onEuclid={(which, change) => {
-                // Switching is one undo step; settings change like other pattern settings.
-                if (!change.patch) checkpoint();
-                updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => i !== which ? t : { ...t,
-                  patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : change.patch
-                    ? { ...pat, euclid: { ...(pat.euclid ?? makeEuclid()), ...change.patch } }
-                    : setEuclid(pat, !!change.on, change.convert)) }) }));
-                if (change.convert) notify(`Track ${which + 1}: Euklid-Folge als Trigs übernommen. Undo ist verfügbar.`);
-              }}
-              stepsClipboard={stepsClipboard}
-              onStepsClipboard={setStepsClipboard}
-              onSteps={(edits) => {
-                checkpoint();
-                updateProject((q) => ({ ...q, tracks: q.tracks.map((t, i) => {
-                  const mine = edits.filter((e) => e.track === i);
-                  if (!mine.length) return t;
-                  return { ...t, patterns: t.patterns.map((pat, j) => j !== q.activePattern ? pat : { ...pat,
-                    ...mine.reduce((edited, e) => editStep(edited, e.index, e.patch), pat) }) };
-                }) }));
-              }}
-            />
-          )}
+          {view === "sequencer" && sequencer(false)}
           {keyboardVisible && (
             <Keyboard
               active={activeNotes}
@@ -2554,6 +2618,13 @@ export default function App() {
                 onMemory={(chordMemory) => { checkpoint(); changePattern(track, { chordMemory }); }} />}
               octave={octave}
               setOctave={setOctave}
+              onSteps={() => setKeyboardSteps((on) => !on)}
+              stepsHint={stepsHint}
+              steps={stepsInKeyboard && sequencer(true)}
+              pages={<StepPages page={keyboardPageIndex} last={keyboardLastPage} onPage={setKeyboardPage}
+                from={keyboardPageIndex * currentPattern.division + 1}
+                to={(keyboardPageIndex + 1) * currentPattern.division}
+                title={`Takt ${keyboardPageIndex + 1} · Steps des aktiven Tracks`} />}
             />
           )}
 
@@ -3240,6 +3311,7 @@ export default function App() {
               <p><b>Rechtsklick auf einen Track im Rack:</b> Sound oder Sequenz kopieren und in einen anderen Track einfügen, ohne etwas zu speichern. Die Sequenz landet im gewählten Pattern, bei laufendem Transport im vorgemerkten.</p>
               <p>BPM ziehen: Tempo ändern; Shift für feine Schritte. Den Wert anklicken, löschen und neu eingeben; Enter übernimmt, Esc verwirft.</p>
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
+              <p><b>Keyboard als Step-Sequencer:</b> Der Knopf links neben − zeigt in Synthesizer und Master FX statt der Tasten die Steps des aktiven Tracks, darunter alle Einstellungen des gewählten Steps, sein Retrig und seine Locks. Computertasten und MIDI spielen weiter.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>
               <p>Auswahlfelder geben nach einer Auswahl den Fokus frei, damit das Computer-Keyboard wieder spielt.</p>
               <p>Rechtsklick auf einen Track-Parameter öffnet Modulationszuweisung und MIDI Learn. Bei Drehreglern steht dort auch der Standardwert.</p>
@@ -3256,6 +3328,10 @@ export default function App() {
                 <b>P-LOCK aktivieren</b>, zu <b>Synthesizer</b> wechseln und
                 einen Regler bewegen: Der Wert gilt nur für diesen Step. Ein Klick auf die Anzeige
                 <b>P-LOCK · T / STEP</b> oben beendet P-LOCK.
+              </p>
+              <p>
+                Die Pfeile daneben oder <kbd>,</kbd> / <kbd>.</kbd> springen zum vorherigen bzw. nächsten Trig des Tracks, mit <kbd>Shift</kbd> auch zu leeren Steps.
+                Solange P-LOCK aktiv ist, wählt ein Klick einen Step nur aus; entfernen lässt er sich per Rechtsklick.
               </p>
               <p>
                 Wahrscheinlichkeit, Gate, Microtiming, Retrig und Bedingungen im
