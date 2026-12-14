@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { Disclosure, IconButton, Select, formatHz, formatTime, percent } from "./components";
 import type { KnobUnits } from "./components";
 import { KICK_CONTROLS, isKickParameter } from "./kick-config";
@@ -14,11 +14,13 @@ import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
 import { inactiveControls } from "./machine-layouts";
 import { clamp } from "./model";
 import type { MidiTarget, Param, Patch } from "./model";
+import { OWN_PREFIX } from "./project-samples";
+import type { SampleMenuProps } from "./sample-actions";
 
 /** Shared building blocks for the LKTRN and DN II machine editors. */
 export type KnobFn = (key: Param, label: string, format?: (v: number) => string, log?: boolean,
   step?: number, description?: string) => ReactNode;
-export type MachineEditor = {
+export type MachineEditor = Partial<SampleMenuProps> & {
   patch: Patch;
   onParam: (key: Param, value: number) => void;
   onCheckpoint: () => void;
@@ -109,18 +111,18 @@ export function controlFormat(id: Param): (v: number) => string {
 
 const cellParts = (cell: Cell) => typeof cell === "string" ? [cell, undefined, undefined] as const : [cell[0], cell[1], cell[2]] as const;
 
-function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
+function MachineSelectOptions({ id, patch, hideImport }: { id: Param; patch: Patch; hideImport?: boolean }) {
   const def = controlDef(id);
   // Tech Kick samples: grouped by kind; the menu values stay the stored choices.
   if (id === "tkSample") return <>
     {TECH_SAMPLE_GROUPS.map(([kind, choices]) => <optgroup key={kind} label={kind}>
       {choices.map((value) => <option key={value} value={value}>{def?.options?.[value]}</option>)}
     </optgroup>)}
-    <optgroup label="Import"><option value={TECH_IMPORTED_INDEX}>{patch.techSampleName || "Imported sample"}</option></optgroup>
+    {!hideImport && <optgroup label="Import"><option value={TECH_IMPORTED_INDEX}>{patch.techSampleName ? `Imported · ${patch.techSampleName}` : "Imported sample"}</option></optgroup>}
   </>;
   const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
-  return <>{def?.options?.map((name, value) => <option key={value} value={value}>
-    {imported && value === twinImportedIndex ? imported : name}
+  return <>{def?.options?.map((name, value) => hideImport && value === twinImportedIndex ? null : <option key={value} value={value}>
+    {imported && value === twinImportedIndex ? `Imported · ${imported}` : name}
   </option>)}</>;
 }
 
@@ -128,12 +130,41 @@ function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
 export function ChoiceCell({ id, label, editor, className = "" }: { id: Param; label?: string; editor: MachineEditor; className?: string }) {
   const def = controlDef(id);
   const full = def?.label ?? id;
+  const slot = id === "twSample1" ? 1 : id === "twSample2" ? 2 : undefined;
+  const engine = id === "tkSample" ? "techKick" : slot ? "twinshot" : undefined;
+  const imported = engine === "techKick" ? TECH_IMPORTED_INDEX : twinImportedIndex;
+  const p = editor.patch, value = Math.round(p[id] ?? 0);
+  const payload = engine === "techKick" ? p.techSample : slot === 1 ? p.twinSample1 : p.twinSample2;
+  const own = engine ? editor.ownSamples?.filter(sample => sample.engines.includes(engine)) ?? [] : [];
+  const ownPayload = own.find(sample => sample.audio === payload);
+  const playing = value === imported ? ownPayload : undefined;
+  const pick = (next: string) => {
+    if (next.startsWith(OWN_PREFIX)) {
+      const sample = own.find(sample => OWN_PREFIX + sample.audio === next);
+      if (sample) editor.onOwnSample?.(sample, slot);
+    } else {
+      if (engine) editor.cancelSample?.(slot);
+      editor.onCheckpoint();
+      editor.onParam(id, +next);
+    }
+  };
+  const select = <Select label={full} parameterId={id} showModulation value={value}
+    onLearn={() => editor.onLearn(id)} onChange={pick}>
+    {own.length > 0 && <optgroup label="Eigene">
+      {own.map(sample => <option key={sample.audio} value={sample === playing ? imported : OWN_PREFIX + sample.audio}>{sample.name}</option>)}
+    </optgroup>}
+    <MachineSelectOptions id={id} patch={p} hideImport={!!ownPayload} />
+  </Select>;
+  const order = engine === "techKick" ? TECH_SAMPLE_GROUPS.flatMap(([, choices]) => choices.map(String))
+    : slot ? def?.options?.slice(0, twinImportedIndex).map((_, index) => String(index)) ?? [] : [];
   return <div className={`choice-cell ${className}`}>
     <span>{label ?? full}</span>
-    <Select label={full} parameterId={id} showModulation value={Math.round(editor.patch[id] ?? 0)}
-      onLearn={() => editor.onLearn(id)} onChange={(value) => { editor.onCheckpoint(); editor.onParam(id, +value); }}>
-      <MachineSelectOptions id={id} patch={editor.patch} />
-    </Select>
+    {engine ? <ListStepper label={full} current={playing ? OWN_PREFIX + playing.audio : String(value)}
+      values={[...own.map(sample => OWN_PREFIX + sample.audio), ...order]} pending={() => editor.pendingSample?.(slot)} onPick={pick}>
+      {select}
+      {playing && <IconButton label={`„${playing.name}“ aus dem Menü dieser Engine entfernen`}
+        onClick={() => editor.onRemoveOwnSample?.(playing, engine)}><Trash2 size={12} /></IconButton>}
+    </ListStepper> : select}
   </div>;
 }
 
@@ -293,12 +324,13 @@ export function DesignStepper({ current, designs, onApply, children, label = "Kl
 /** A menu with previous / next buttons that step through `values` in menu
  * order, wrapping around; from a value outside the list (an imported sample)
  * they go to the first or the last one. `children` is the menu itself. */
-export function ListStepper({ label, values, current, onPick, children }: {
-  label: string; values: readonly string[]; current: string; onPick: (value: string) => void; children: ReactNode;
+export function ListStepper({ label, values, current, pending, onPick, children }: {
+  label: string; values: readonly string[]; current: string; pending?: () => string | undefined;
+  onPick: (value: string) => void; children: ReactNode;
 }) {
   const step = (delta: number) => {
     if (!values.length) return;
-    const at = values.indexOf(current);
+    const at = values.indexOf(pending?.() ?? current);
     onPick(values[at < 0 ? (delta > 0 ? 0 : values.length - 1) : (at + delta + values.length) % values.length]);
   };
   return <div className="machine-stepper">

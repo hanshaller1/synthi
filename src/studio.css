@@ -901,7 +901,7 @@
     font-size: 11px;
   }
 }
-@media (max-width: 1150px) {
+@media (max-width: 1480px) {
   .studio-viewport .topbar {
     gap: 10px;
     padding: 0 14px;
@@ -922,6 +922,8 @@
   .studio-viewport .topbar-utilities .icon-button {
     width: 24px;
   }
+}
+@media (max-width: 1150px) {
   .studio-viewport .studio-body {
     grid-template-columns: 165px minmax(0, 1fr);
   }
@@ -1369,6 +1371,10 @@
 @media (max-width: 1150px) {
   .studio-viewport {
     --rack-width: 165px;
+  }
+}
+@media (max-width: 1480px) {
+  .studio-viewport {
     --topbar-pad: 14px;
     --topbar-gap: 10px;
   }

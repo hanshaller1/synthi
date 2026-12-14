@@ -6,7 +6,8 @@ import { getParameter, setParameters } from "./parameters";
 import { sampleSliceSelection } from "./engine-config";
 import SourceEditor from "./SourceEditor";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
-import type { SampleSlot } from "./elektron-config";
+import type { SampleMenuProps } from "./sample-actions";
+import type { SampleEngine } from "./project-samples";
 import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
 import FxRack from "./FxRack";
@@ -49,7 +50,7 @@ import type {
   Patch,
 } from "./model";
 
-type Props = {
+type Props = SampleMenuProps & {
   patch: Patch;
   strip?: StripAudio;
   color: string;
@@ -73,7 +74,7 @@ type Props = {
   /** Every control of the panel back to its default value. */
   onResetPanel: (panel: RandomPanel) => void;
   onPreset: (offset: number) => void;
-  onSample: (file: File, slot?: SampleSlot) => void;
+  onSamples: (engine: SampleEngine, slot?: 1 | 2) => void;
   /** Saved recordings, offered in the sampler's sample list under Custom. */
   customSamples: CustomSample[];
   onCustomSample: (id: string) => void;
@@ -309,7 +310,8 @@ export default function Instrument(props: Props) {
               patch={setParameters(p,props.locks)}
               onPatch={onPatch}
               onParam={onParam}
-              onSample={props.onSample}
+              onSamples={props.onSamples} ownSamples={props.ownSamples} onOwnSample={props.onOwnSample}
+              onRemoveOwnSample={props.onRemoveOwnSample} pendingSample={props.pendingSample} cancelSample={props.cancelSample}
               customSamples={props.customSamples}
               onCustomSample={props.onCustomSample}
               onEditSample={props.onEditSample}

@@ -27,6 +27,7 @@ import { activeChain, earlyLocks, patternTicks, playbackSegments, sequenceFrame 
 import type { ChanceState } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
+import { MissingAudioError, readAudio } from "./sample-store";
 import { techFactorySample } from "./tech-kick";
 import { techSampleData } from "./tech-kick-samples";
 import { MasterProcessor } from "./master-audio";
@@ -60,13 +61,19 @@ import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
 
 type Context = AudioContext | OfflineAudioContext;
+/** Decodes a sample payload: a reference into the sample store or a data URL. */
 export async function decodeSample(context: Context, data: string): Promise<AudioBuffer> {
-  const raw=atob(data.slice(data.indexOf(",")+1)),bytes=new Uint8Array(raw.length);
-  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-  const buffer=await context.decodeAudioData(bytes.buffer);
+  const buffer=await context.decodeAudioData((await readAudio(data)).bytes);
   if(buffer.duration>60)throw new Error("Samples dürfen maximal 60 Sekunden lang sein.");
   return buffer;
 }
+/** A sample for playing. One whose audio is gone plays as a short silence: it
+ * must not keep the rest of the project from playing. */
+const playableSample = (context: Context, data: string) => decodeSample(context, data).catch((error: unknown) => {
+  if (!(error instanceof MissingAudioError)) throw error;
+  console.warn(error.message, data);
+  return context.createBuffer(1, Math.ceil(context.sampleRate * .01), context.sampleRate);
+});
 type Source = OscillatorNode | AudioBufferSourceNode | ConstantSourceNode | SpectralSource | FmSource | EngineSource;
 type Voice = {
   track: number;
@@ -1226,6 +1233,13 @@ export class SynthEngine {
     const request = ++this.regionRequest;
     const buffer = await this.loadSample(audio);
     if (request !== this.regionRequest || this.disposed) return;
+    this.playPreviewBuffer(buffer, start, end);
+  }
+  previewBuffer(buffer: AudioBuffer, onEnded?: () => void) {
+    this.regionRequest++;
+    if (!this.disposed) this.playPreviewBuffer(buffer, 0, buffer.duration, onEnded);
+  }
+  private playPreviewBuffer(buffer: AudioBuffer, start: number, end: number, onEnded?: () => void) {
     this.stopPlayingRegion();
     const c = this.context, source = c.createBufferSource(), gain = c.createGain();
     source.buffer = buffer;
@@ -1235,7 +1249,10 @@ export class SynthEngine {
     source.onended = () => {
       source.disconnect();
       gain.disconnect();
-      if (this.regionPreview === playing) this.regionPreview = undefined;
+      if (this.regionPreview === playing) {
+        this.regionPreview = undefined;
+        onEnded?.();
+      }
     };
     const from = Math.max(0, Math.min(buffer.duration, start));
     source.start(c.currentTime + .005, from, Math.max(.005, Math.min(buffer.duration, end) - from));
@@ -1256,7 +1273,7 @@ export class SynthEngine {
     if (cached) return cached;
     const pending = this.sampleLoads.get(data);
     if (pending) return pending;
-    const load = decodeSample(this.context,data).then((buffer)=>{this.sampleCache.set(data,buffer);return buffer;})
+    const load = playableSample(this.context,data).then((buffer)=>{this.sampleCache.set(data,buffer);return buffer;})
       .finally(() => this.sampleLoads.delete(data));
     this.sampleLoads.set(data, load);
     return load;
@@ -3645,7 +3662,7 @@ export async function renderProject(
   const imported = [...new Set(project.tracks.flatMap(({patch})=>patchSamplePayloads(patch)))];
   if(imported.length){
     const decoder=new OfflineAudioContext(1,1,44100);
-    await Promise.all(imported.map(async(data)=>samples.set(data,await decodeSample(decoder,data))));
+    await Promise.all(imported.map(async(data)=>samples.set(data,await playableSample(decoder,data))));
   }
   const events: PendingEvent[] = [];
   const scales: { track: number; scale: ScaleConfig | undefined; at: number }[] = [];

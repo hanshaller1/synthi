@@ -17,14 +17,14 @@ import { EngineSource } from "./engine-worklet";
 import { decodeSample } from "./audio";
 import { midiHz } from "./model";
 import type { Patch } from "./model";
-import type { SampleSlot } from "./elektron-config";
+import type { SampleEngine } from "./project-samples";
 
 /* Tech Kick rack: column 01 shows the layer timeline, the sound designs, the
    layer mixer and the drive macros; the Character column the rendered
    waveform above the controls of the selected layer. */
 
 export type TechKickProps = MachineEditor & {
-  onSample: (file: File, slot?: SampleSlot) => void;
+  onSamples: (engine: SampleEngine, slot?: 1 | 2) => void;
   onPatch?: (values: Partial<Patch>) => void;
   tempo?: number;
 };
@@ -281,7 +281,7 @@ async function renderHit(p: Patch, ghost: number): Promise<Rendered> {
 const TK_KEYS = Object.keys(TK_CONTROLS) as TechKickParam[];
 function useRenderedHit(p: Patch, ghost: number) {
   const [state, setState] = useState<Rendered | "error" | null>(null);
-  const key = TK_KEYS.map((id) => p[id]).join(",") + `|${p.techSample?.length ?? 0}|${p.techSampleName}|${ghost}`;
+  const key = TK_KEYS.map((id) => p[id]).join(",") + `|${p.techSample?.length ?? 0}|${p.techSample?.slice(-64) ?? ""}|${p.techSampleName}|${ghost}`;
   useEffect(() => {
     if (typeof OfflineAudioContext === "undefined") { setState("error"); return; }
     let cancelled = false;
@@ -382,14 +382,9 @@ function SampleTools({ props }: { props: TechKickProps }) {
   return <div className="tech-sample">
     <div className="twin-sample">
       <ChoiceCell id="tkSample" label={`Sample · ${techSampleName(p)}`} editor={props} />
-      <label className="small-button upload" title="Sample für den Sample-Layer importieren">
+      <button type="button" className="small-button upload" title="Sample für den Sample-Layer importieren" onClick={() => props.onSamples("techKick")}>
         <Upload size={13} /><span className="sr-only">Sample importieren</span>
-        <input type="file" accept="audio/*" aria-label="Sample für den Sample-Layer importieren" onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) props.onSample(file, "tech");
-          event.target.value = "";
-        }} />
-      </label>
+      </button>
     </div>
     <SamplePreview patch={p} />
     <div className="tech-range">

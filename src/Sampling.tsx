@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Disc, Headphones, Library, SlidersHorizontal, Square, Trash2 } from "lucide-react";
+import { Disc, FolderOpen, Headphones, Library, SlidersHorizontal, Square, Trash2 } from "lucide-react";
 import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { IconButton, Knob, Modal, Select, Slider, formatTime } from "./components";
 import { isSampleLoop } from "./engine-config";
@@ -8,15 +8,21 @@ import { WaveZoom, useWaveView } from "./wave-view";
 import type { SynthEngine } from "./audio";
 import type { Track } from "./model";
 import { noteName } from "./model";
+import { audioRef } from "./sample-store";
+import { readSampleFile, sampleFileSeconds } from "./sample-files";
+import type { ProjectSample } from "./project-samples";
 import { readStored, writeStored } from "./storage";
 import {
   DEFAULT_SAMPLING, MAX_SAMPLE_SECONDS, MIN_SAMPLE_SECONDS, SAMPLING_LENGTHS, SampleRecorder,
-  customSampleId, decodeTake, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
+  customSampleId, decodeTake, decodeTakeBytes, defaultEdit, deleteCustomSample, effectiveCrossfade, normalizeEdit, previewAudio,
   readCustomSample, recordingSeconds, sanitizeSampling, samplingSeconds, saveCustomSample, trimmedWav, wavePeaks,
 } from "./sample-recorder";
 import type { CustomSample, Recording, SampleEdit, SamplingSettings } from "./sample-recorder";
 
 type Phase = "idle" | "starting" | "armed" | "recording";
+export type SampleEditRequest = { track: number }
+  | { source: "file"; audio: Blob | string; name: string; loop?: ProjectSample["loop"]; root?: number }
+  | { source: "custom"; id: string } | { source: "factory"; id: string };
 type Props = {
   ensureAudio: () => Promise<SynthEngine>;
   audioReady: boolean;
@@ -25,9 +31,10 @@ type Props = {
   selectedTrack: number;
   library: CustomSample[];
   onLibrary: (library: CustomSample[]) => void;
-  /** Opens the sample of a track's sampler in the editor (a new object for
-   * every request). */
-  request: { track: number } | null;
+  request: SampleEditRequest | null;
+  /** Called after the unsaved-take check, before replacing the editor contents. */
+  onAcceptRequest: (request: SampleEditRequest, mayReplace: boolean) => boolean;
+  onSamples: (keys?: string[]) => void;
   /** Loads a saved sample into `track`'s sampler; false when it failed. */
   onAssign: (sample: CustomSample, track: number, root: number) => Promise<boolean>;
   notify: (text: string) => void;
@@ -43,7 +50,7 @@ const lengthLabel = (steps: number, tempo: number) => steps === 0 ? `Max · ${MA
 /** Times in the editor to 10 µs, half a sample at 48 kHz. */
 const formatExact = (seconds: number) => seconds < 1 ? `${(seconds * 1000).toFixed(2)} ms` : `${seconds.toFixed(5)} s`;
 const FACTORY_RATE = 48000;
-const FACTORY_GROUPS = [false, true].flatMap((granular) => {
+export const FACTORY_GROUPS = [false, true].flatMap((granular) => {
   const samples = SAMPLE_LIBRARY.filter((sample) => sample.granular === granular);
   return [...new Set(samples.map((sample) => sample.category))].map((category) => ({
     label: granular ? `Granular · ${category}` : category, samples: samples.filter((sample) => sample.category === category),
@@ -63,7 +70,7 @@ const silent = (take: Recording) => take.channels.every((data) => data.every((v)
 /** Sampling in the title bar: settings, ARM (threshold), REC (sample now),
  * preview and stop, which opens the editor for trim, loop and saving. */
 export default function Sampling(props: Props) {
-  const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify, request } = props;
+  const { ensureAudio, audioReady, tempo, tracks, selectedTrack, library, onLibrary, onAssign, notify, request, onAcceptRequest, onSamples } = props;
   // The session's callbacks outlive renders; they call the latest handler.
   const onTake = useRef(props.onTake);
   onTake.current = props.onTake;
@@ -463,8 +470,11 @@ export default function Sampling(props: Props) {
     const recording = data ? await decodeTake(data) : factory?.take;
     if (!recording) throw new Error("Der Track hat kein Sample.");
     let item: CustomSample | undefined;
-    if (data) for (const candidate of library)
-      if (!item && candidate.name === patch.sampleName && await readCustomSample(candidate.id) === data) item = candidate;
+    if (data) for (const candidate of library) {
+      if (item || candidate.name !== patch.sampleName) continue;
+      const own = await readCustomSample(candidate.id);
+      if (own && await audioRef(own) === await audioRef(data)) item = candidate;
+    }
     const seconds = recordingSeconds(recording);
     show(recording, normalizeEdit({
       start: patch.sampleStart * seconds, end: patch.sampleEnd * seconds, loop: isSampleLoop(patch),
@@ -473,18 +483,50 @@ export default function Sampling(props: Props) {
     item && entryOf(item, recording));
   };
   /** Opening reads and decodes: nothing else changes the editor meanwhile. */
-  const open = async (work: () => Promise<void>) => {
-    if (busy || !mayReplace()) return;
+  const open = async (work: () => Promise<void>, accept?: (allowed: boolean) => boolean) => {
+    const allowed = !busy && mayReplace();
+    if ((accept && !accept(allowed)) || !allowed) return;
     setBusy(true);
     try { await work(); } catch (error) { notify(`Sample öffnen: ${message(error)}`); } finally { setBusy(false); }
   };
-  const openRequest = useRef<(index: number) => void>(() => undefined);
-  openRequest.current = (index) => void open(async () => {
-    await openTrack(index);
-    setAssignTrack(index);
-    setRoot(Math.round(tracks[index].patch.sampleRoot));
-  });
-  useEffect(() => { if (request) openRequest.current(request.track); }, [request]);
+  const openRequest = useRef<(request: SampleEditRequest) => void>(() => undefined);
+  openRequest.current = (request) => void open(async () => {
+    if ("track" in request) {
+      await openTrack(request.track);
+      setAssignTrack(request.track);
+      setRoot(Math.round(tracks[request.track].patch.sampleRoot));
+      return;
+    }
+    if (request.source === "custom") {
+      const item = library.find(({ id }) => id === request.id);
+      if (!item) throw new Error("Das Sample ist nicht mehr in der Custom-Bibliothek.");
+      await openItem(item);
+    } else if (request.source === "factory") {
+      const factory = factoryTake(request.id);
+      if (factory) show(factory.take, defaultEdit(factory.take), factory.name);
+    } else {
+      const { audio, loop, name } = request;
+      const limit = () => new Error("Im Editor sind höchstens 30 Minuten und 500 MB möglich.");
+      let recording: Recording;
+      if (typeof audio === "string") recording = await decodeTake(audio);
+      else {
+        if (audio.size > 500 * 1024 * 1024 || (await sampleFileSeconds(audio) ?? 0) > 1800) throw limit();
+        const converted = await readSampleFile(audio);
+        if (converted.size > 500 * 1024 * 1024) throw limit();
+        recording = await decodeTakeBytes(await converted.arrayBuffer());
+      }
+      const seconds = recordingSeconds(recording);
+      if (seconds > 1800) throw limit();
+      const edit = defaultEdit(recording);
+      show(recording, normalizeEdit({ ...edit, end: Math.min(edit.end, MAX_SAMPLE_SECONDS),
+        ...(loop ? { loop: true, loopStart: loop.start, loopEnd: loop.end, crossfade: loop.crossfade } : {}),
+      }, seconds), name.slice(0, 60));
+    }
+    setAssignTrack(selectedTrack);
+    setRoot(request.source === "file" ? request.root ?? 60
+      : request.source === "factory" ? SAMPLE_LIBRARY.find(({ id }) => id === request.id)?.root ?? 60 : 60);
+  }, allowed => onAcceptRequest(request, allowed));
+  useEffect(() => { if (request) openRequest.current(request); }, [request]);
   const assign = async (item: CustomSample) => {
     if (busy) return;
     setBusy(true);
@@ -536,6 +578,9 @@ export default function Sampling(props: Props) {
         <IconButton label={phase === "recording" ? "Aufnahme beenden und bearbeiten" : phase === "armed" ? "ARM aufheben" : "Trim, Loop, Speichern und Zuweisen"}
           disabled={phase === "starting" || (phase === "idle" && !take)} onClick={stop}>
           <Square size={11} fill="currentColor" />
+        </IconButton>
+        <IconButton label="Samples: Ordner durchsuchen, laden und verwalten" onClick={() => { setSettingsOpen(false); onSamples(); }}>
+          <FolderOpen size={14} />
         </IconButton>
         {/* Input level while armed or recording, with the ARM threshold. */}
         {session && <i className="sampling-meter" style={{ width: `${meter * 100}%` }} />}
@@ -654,6 +699,10 @@ export default function Sampling(props: Props) {
                 <button type="button" className="small-button" disabled={busy || !savedEntry} onClick={() => savedEntry && void assign(savedEntry)}
                   title={savedEntry ? "Den Track auf den Sampler mit diesem Sample umstellen" : "Erst speichern, dann zuweisen"}>
                   ZUWEISEN
+                </button>
+                <button type="button" className="small-button" disabled={busy || !savedEntry}
+                  onClick={() => { if (savedEntry) { closeEditor(); onSamples([`custom/${savedEntry.id}`]); } }}>
+                  IN ENGINES LADEN …
                 </button>
                 {!savedEntry && <em>Erst speichern, dann zuweisen.</em>}
               </div>

@@ -12,9 +12,7 @@ import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
 import { randomizeKickPatch } from "./kick-config";
 import { randomizeSnarePatch } from "./snare-config";
 import { randomizeHatPatch } from "./hat-config";
-import { isElektronEngine, patchSamplePayloads, randomizeElektronPatch, twinImportedIndex } from "./elektron-config";
-import type { SampleSlot } from "./elektron-config";
-import { TECH_IMPORTED_INDEX } from "./tech-kick";
+import { isElektronEngine, patchSamplePayloads, randomizeElektronPatch } from "./elektron-config";
 import MasterFX from "./MasterFX";
 import { TrackPlayback } from "./track-playback";
 import type { TrackPlaybackState } from "./track-playback";
@@ -104,6 +102,7 @@ import {
   LOCK_PARAMS,
   PARAMS,
   PRESETS,
+  PROJECT_VERSIONS,
   clamp,
   clone,
   encodeWav,
@@ -114,13 +113,18 @@ import {
   sanitizeProject,
 } from "./model";
 import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
-import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
+import { download, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
+import type { SampleEditRequest } from "./Sampling";
+import SamplesDialog from "./SamplesDialog";
+import type { SampleChanges, SamplesRequest } from "./sample-actions";
+import { sampleEngine, samplePatch } from "./sample-patch";
 import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
 import { AudioRecording } from "./audio-recording";
 import { AUDIO_RECORDING_HELP } from "./help-content";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
+import { SampleSettings } from "./SampleSettings";
 import { migrateSendId } from "./model";
 import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
@@ -129,6 +133,9 @@ import { HostedPluginWindow } from "./PluginWindow";
 import { FX_SLOT_TITLES } from "./FxRack";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
+import { adoptAudio, audioDataUrl, backupBeforeAdoption, isAudioRef, MissingAudioError, openAudioStore, storeAudio } from "./sample-store";
+import { addProjectSamples, missingNames, OWN_PREFIX, patchAudio, projectAudio, removeProjectSamples, replacePatchAudio, replaceProjectAudio } from "./project-samples";
+import type { ProjectSample, SampleEngine } from "./project-samples";
 import { listCustomSamples, readCustomSample } from "./sample-recorder";
 import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
@@ -176,12 +183,15 @@ function TrigPosition({ track }: { track: number }) {
   const head = usePlayhead(track);
   return <span>{String(Math.max(0, head) + 1).padStart(2, "0")}</span>;
 }
+const missingAudioMessage = (names: string[]) =>
+  `Audio fehlt: ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` und ${names.length - 5} weitere` : ""}. Diese Samples bleiben stumm, bis sie neu geladen werden.`;
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Largest project file "Open project" accepts. */
-const MAX_PROJECT_FILE_MB = 64;
+/** Largest project file "Open project" accepts: a browser reads a file as one
+ * text of at most 512 MB. */
+const MAX_PROJECT_FILE_MB = 400;
 /** A track's pattern on a clipboard, with the mode it was written in. */
 type CopiedPattern = { pattern: Pattern; mode: EditorMode };
 
@@ -205,8 +215,18 @@ export default function App() {
   const [pluginWindow, setPluginWindow] = useState<MasterPluginTarget | { trackId: number; slot: FxSlot }>();
   /** The Custom sample library (recordings), see sample-recorder.ts. */
   const [customSamples, setCustomSamples] = useState<CustomSample[]>([]);
-  /** Asks the sample editor for a track's sample; a new object each time. */
-  const [sampleRequest, setSampleRequest] = useState<{ track: number } | null>(null);
+  const [sampleRequest, setSampleRequest] = useState<SampleEditRequest | null>(null);
+  const dialogEdit = useRef<{ request: SampleEditRequest; session: number; current: () => boolean } | undefined>(undefined);
+  const [samplesDialog, setSamplesDialog] = useState<{ request: SamplesRequest; session: number; trackId?: number }>();
+  const closeSamples = useCallback(() => {
+    const edit = dialogEdit.current;
+    if (edit) {
+      dialogEdit.current = undefined;
+      setSampleRequest(current => current === edit.request ? null : current);
+    }
+    setSamplesDialog(undefined);
+  }, []);
+  const samplePicks = useRef(new Map<string, { value: string; session: number }>());
   useEffect(() => {
     let current = true;
     void listCustomSamples().then((list) => { if (current) setCustomSamples(list); }).catch(() => undefined);
@@ -328,7 +348,11 @@ export default function App() {
   const projectSession = useRef(0),
     sessionCounter = useRef(0),
     snapshotSession = useRef(new WeakMap<Project, number>());
-  const newProjectSession = () => { projectSession.current = ++sessionCounter.current; };
+  const newProjectSession = () => {
+    projectSession.current = ++sessionCounter.current;
+    samplePicks.current.clear();
+    closeSamples();
+  };
   /** A copy of the open project for the undo or redo stack, with its session. */
   const snapshot = () => {
     const copy = clone(projectRef.current);
@@ -337,7 +361,10 @@ export default function App() {
   };
   /** Opens an undo or redo snapshot: its project and its session. */
   const restoreSnapshot = (p: Project) => {
-    projectSession.current = snapshotSession.current.get(p) ?? projectSession.current;
+    const restored = snapshotSession.current.get(p) ?? projectSession.current;
+    if (restored !== projectSession.current) closeSamples();
+    projectSession.current = restored;
+    samplePicks.current.clear();
     projectRef.current = p;
     setProject(p);
   };
@@ -396,9 +423,8 @@ export default function App() {
       return { ...p, masterFx: { ...p.masterFx, sends } };
     });
   }, [updateProject]);
-  const changePatch = useCallback(
-    (partial: Partial<Patch>, which = trackRef.current) => {
-      const previous = projectRef.current.tracks[which].patch;
+  const editedPatch = useCallback(
+    (previous: Patch, partial: Partial<Patch>) => {
       const edits = enginePatchEdits(filterPatchEdits(partial), previous);
       const removesRoutes = partial.mods && partial.mods.length < previous.mods.length &&
         partial.mods.every((route) => previous.mods.includes(route)) && Object.keys(partial).length === 1;
@@ -406,14 +432,21 @@ export default function App() {
       if (!removesRoutes && engineRef.current && !engineRef.current.combAvailable && (needsAdvancedFilter(next) || needsEngineWorklet(next))) {
         notify("Diese Klangfunktionen benötigen AudioWorklet über HTTPS oder localhost."); return;
       }
+      return parameterEdits(previous, fmPatchEdits(previous, edits));
+    }, [notify],
+  );
+  const changePatch = useCallback(
+    (partial: Partial<Patch>, which = trackRef.current) => {
+      const patch = editedPatch(projectRef.current.tracks[which].patch, partial);
+      if (!patch) return;
       updateProject((p) => ({
         ...p,
         tracks: p.tracks.map((t, i) =>
-          i === which ? { ...t, patch: parameterEdits(t.patch, fmPatchEdits(t.patch, edits)) } : t,
+          i === which ? { ...t, patch } : t,
         ),
       }));
     },
-    [updateProject, notify],
+    [updateProject, editedPatch],
   );
   /** DA_VOICE renders and imports asynchronously, and the editor can close
    * meanwhile: the result goes to the track selected at the start, and only
@@ -955,7 +988,8 @@ export default function App() {
     // `keepStored`: an unreadable stored project could not be copied aside,
     // so autosave stays off and does not replace it.
     let cancelled = false, keepStored = false;
-    void Promise.all([
+    // First the audio store: it cleans up before this tab refers to anything.
+    void openAudioStore().then(() => Promise.all([
       // The project with its revision, from the same moment.
       readStoredMany(["project", "projectRevision"]),
       readStored<Patch[]>("presets"),
@@ -963,7 +997,7 @@ export default function App() {
       readStored<unknown>("audioLatency"),
       readStored<unknown>("audioOutput"),
       readStored<unknown>("chordInput"),
-    ])
+    ]))
       .then(async ([[p, revision], presets, mapping, latency, output, chords]) => {
         if (cancelled) return;
         revisionRef.current = typeof revision === "string" ? revision : undefined;
@@ -995,6 +1029,25 @@ export default function App() {
           latencyRef.current = latency as LatencyMode;
           setLatencyMode(latency as LatencyMode);
         }
+        // An unreadable preset is left out; it must not keep the project from loading.
+        let own = Array.isArray(presets) ? presets.flatMap((preset) => { try { return [sanitizePatch(preset)]; } catch { return []; } }) : [];
+        // Audio that older versions kept inside the project and the presets
+        // moves to the sample store. What was stored stays as a backup; without
+        // room for that, everything plays from where it is.
+        let payloads = [...(restored ? projectAudio(restored) : []), ...own.flatMap(patchAudio)];
+        if (payloads.some((audio) => !isAudioRef(audio))) {
+          try { await backupBeforeAdoption(p, presets); } catch { payloads = payloads.filter(isAudioRef); }
+        }
+        if (payloads.length) {
+          const { map, missing } = await adoptAudio(payloads);
+          if (cancelled) return;
+          if (restored) {
+            restored = replaceProjectAudio(restored, map);
+            const names = missingNames(restored, missing);
+            if (names.length) notify(missingAudioMessage(names));
+          }
+          own = own.map((preset) => replacePatchAudio(preset, map));
+        }
         // What is stored (or, without a project, the demo it starts with) is
         // not written back until it changes: a tab only opened writes nothing.
         storedRef.current = restored ?? projectRef.current;
@@ -1003,7 +1056,7 @@ export default function App() {
           projectRef.current = restored;
           setProject(restored);
         }
-        if (Array.isArray(presets)) setUserPresets(presets.map(sanitizePatch));
+        if (own.length) setUserPresets(own);
         if (Array.isArray(mapping))
           setBindings(
             mapping.map((m) => m && { ...m, param: migrateSendId(m.param) as MidiTarget }).map((m) => m && m.param === "resonance" && restored?.tracks[m.track]?.patch.legacyPeakModulation ? { ...m, param: "filterPeakGain" as const, legacyPeak: true } : m&&/^lfo\.[1-3]\.retrigger$/.test(m.param)?{...m,param:lfoParameterId(m.param) as MidiTarget,legacyRetrigger:true}:m).filter(
@@ -1418,43 +1471,94 @@ export default function App() {
     notify(`${what}: verworfen, inzwischen wurde ein anderes Projekt geöffnet.`);
     return false;
   };
-  const uploadSample = async (file: File, slot?: SampleSlot) => {
-    const which = track, session = projectSession.current;
-    if (file.size > 15 * 1024 * 1024) {
-      notify("Bitte ein Sample unter 15 MB verwenden.");
-      return;
+  const openSamples = (request: SamplesRequest = {}) => {
+    const trackId = request.track === undefined ? undefined : projectRef.current.tracks[request.track]?.id;
+    setSamplesDialog({ request, trackId, session: projectSession.current });
+  };
+  const preloadSample = async (audio: string, current: () => boolean) => {
+    let prepared: SynthEngine | null = null;
+    while (current() && engineRef.current && engineRef.current !== prepared) {
+      prepared = engineRef.current;
+      try { await prepared.loadSample(audio); }
+      catch (error) { if (prepared === engineRef.current) throw error; }
     }
-    try {
-      const data = await fileData(file),
-        engine = await ensureAudio();
-      const buffer = await engine.loadSample(data);
-      if (buffer.duration > 60) {
-        notify("Bitte ein Sample mit maximal 60 Sekunden verwenden.");
-        return;
-      }
-      if (!sameProject(session, `Sample ${file.name}`)) return;
+  };
+  const applySamples = async ({ loads, engines, removals, play }: SampleChanges, signal: AbortSignal) => {
+    if (!samplesDialog) return false;
+    const { request: { track: which, engine, slot }, trackId, session } = samplesDialog;
+    const current = () => !signal.aborted && projectSession.current === session;
+    if (play && which !== undefined && engine) {
+      samplePicks.current.delete(pickKey(which, slot));
+      await preloadSample(play.audio, current);
+    }
+    if (signal.aborted || !sameProject(session, "Samples")) return false;
+    const before = projectRef.current;
+    const target = which === undefined ? undefined : before.tracks[which];
+    let patch: Patch | undefined;
+    if (play && engine && target && target.id === trackId && sampleEngine(target.patch) === engine) {
+      patch = editedPatch(target.patch, samplePatch(engine, play, target.patch, slot));
+    }
+    let samples = before.samples;
+    for (const { audios, engine } of removals) samples = removeProjectSamples(samples, audios, [engine]);
+    samples = addProjectSamples(samples, loads, engines);
+    const audios = new Set(samples.map(sample => sample.audio));
+    if (loads.some(sample => !audios.has(sample.audio))) {
+      notify("Das Projekt kann bis zu 5000 geladene Samples verwalten.");
+      return false;
+    }
+    if (samples !== before.samples || patch) {
       checkpoint();
-      changePatch(slot === 1 ? { twinSample1: data, twinSampleName1: file.name, twSample1: twinImportedIndex }
-        : slot === 2 ? { twinSample2: data, twinSampleName2: file.name, twSample2: twinImportedIndex }
-        : slot === "tech" ? { techSample: data, techSampleName: file.name, techSampleSeconds: buffer.duration, tkSample: TECH_IMPORTED_INDEX }
-        : { sample: data, sampleName: file.name }, which);
-      notify(`Sample geladen: ${file.name} · ${buffer.duration.toFixed(1)} s`);
-    } catch (e) {
-      notify(`Sample: ${errorMessage(e)}`);
+      updateProject(p => ({ ...p, samples, tracks: patch ? p.tracks.map((t, i) => i === which ? { ...t, patch } : t) : p.tracks }));
     }
+    return true;
+  };
+  const pickKey = (which: number, slot?: 1 | 2) => `${which}/${slot ?? 0}`;
+  const beginSamplePick = (which: number, value: string, slot?: 1 | 2) => {
+    const key = pickKey(which, slot), pick = { value, session: projectSession.current };
+    samplePicks.current.set(key, pick);
+    return {
+      current: () => samplePicks.current.get(key) === pick && projectSession.current === pick.session,
+      finish: () => { if (samplePicks.current.get(key) === pick) samplePicks.current.delete(key); },
+    };
+  };
+  const pickOwnSample = async (sample: ProjectSample, slot?: 1 | 2) => {
+    const which = track, before = projectRef.current.tracks[which], engine = sampleEngine(before.patch);
+    if (!engine) return;
+    const pick = beginSamplePick(which, OWN_PREFIX + sample.audio, slot);
+    try {
+      await preloadSample(sample.audio, pick.current);
+      if (!pick.current()) return;
+      const target = projectRef.current.tracks[which];
+      if (target?.id !== before.id || sampleEngine(target.patch) !== engine) return;
+      const next = editedPatch(target.patch, samplePatch(engine, sample, target.patch, slot));
+      if (!next) return;
+      checkpoint();
+      updateProject(p => ({ ...p, tracks: p.tracks.map((t, i) => i === which ? { ...t, patch: next } : t) }));
+    } catch (error) {
+      if (pick.current()) notify(`Sample: ${errorMessage(error)}`);
+    } finally { pick.finish(); }
+  };
+  const removeOwnSample = (sample: ProjectSample, engine: SampleEngine) => {
+    const before = projectRef.current.samples, next = removeProjectSamples(before, new Set([sample.audio]), [engine]);
+    if (next === before) return;
+    checkpoint();
+    updateProject(p => ({ ...p, samples: next }));
   };
   /** Puts a saved Custom sample into a track's sampler (switching the track
    * to the sampler): the whole sample, its loop and crossfade, original
-   * pitch on `root`. The audio is copied into the project, as an import is,
+   * pitch on `root`. The audio goes into the sample store, as an import does,
    * so projects and their export keep working without the library. */
-  const assignCustomSample = async (sample: CustomSample, which: number, root = 60) => {
+  const assignCustomSample = async (sample: CustomSample, which: number, root = 60, current = () => true) => {
     const session = projectSession.current;
     try {
-      const data = await readCustomSample(sample.id);
-      if (!data) {
+      const stored = await readCustomSample(sample.id);
+      if (!stored) {
         notify(`„${sample.name}“ ist nicht mehr im Browser gespeichert.`);
         return false;
       }
+      // With the browser's storage full, the project carries the audio itself.
+      const data = await storeAudio(stored).catch(() => stored);
+      if (!current()) return false;
       const engine = await ensureAudio();
       if (!engine.combAvailable) {
         notify("Der Sampler benötigt AudioWorklet über HTTPS oder localhost.");
@@ -1462,7 +1566,7 @@ export default function App() {
       }
       // Loaded first: a voice reads the decoded sample synchronously.
       await engine.loadSample(data);
-      if (!sameProject(session, `„${sample.name}“`)) return false;
+      if (!current() || !sameProject(session, `„${sample.name}“`)) return false;
       checkpoint();
       engine.panic(which);
       changePatch({
@@ -1509,8 +1613,25 @@ export default function App() {
   };
   /** Returns whether the file can be opened again; a larger one is still
    * written as a backup. */
-  const exportJson = () => {
-    const file = new Blob([JSON.stringify(project, null, 2)], {
+  const exportJson = async () => {
+    const missing = new Set<string>(), parts: string[] = [];
+    try {
+      // The audio follows the project once per sample; a track and the loaded
+      // samples name it. As parts, so that it need not fit into one text.
+      for (const audio of projectAudio(project)) {
+        if (!isAudioRef(audio)) continue;
+        try {
+          parts.push(`${parts.length ? "," : ""}\n    ${JSON.stringify(audio)}: ${JSON.stringify(await audioDataUrl(audio))}`);
+        } catch (error) {
+          if (!(error instanceof MissingAudioError)) throw error;
+          missing.add(audio);
+        }
+      }
+    } catch (error) {
+      notify(`Export fehlgeschlagen: ${errorMessage(error)}`);
+      return false;
+    }
+    const file = new Blob([JSON.stringify(project, null, 2).replace(/\n\}$/, ""), ',\n  "audio": {', ...parts, "\n  }\n}"], {
       type: "application/json",
     });
     download(file, `${project.name.replace(/[^a-z0-9_-]/gi, "-")}.phase.json`);
@@ -1518,8 +1639,19 @@ export default function App() {
       notify(`Projekt exportiert, aber ${Math.ceil(file.size / 1024 / 1024)} MB groß: „Open project“ öffnet höchstens ${MAX_PROJECT_FILE_MB} MB. Samples kürzen oder entfernen, damit es sich wieder öffnen lässt.`);
       return false;
     }
-    notify("Projekt inklusive Samples exportiert.");
+    notify(missing.size ? `Projekt exportiert. ${missingAudioMessage(missingNames(project, missing))}` : "Projekt inklusive Samples exportiert.");
     return true;
+  };
+  /** A preset file carries its samples in the patch itself, as ever, so that
+   * older versions read it too. */
+  const exportPatch = async () => {
+    try {
+      const map = new Map<string, string>();
+      for (const audio of patchAudio(patch)) map.set(audio, await audioDataUrl(audio));
+      download(new Blob([JSON.stringify(replacePatchAudio(patch, map), null, 2)], { type: "application/json" }), `${patch.name}.phase-preset.json`);
+    } catch (error) {
+      notify(`Export fehlgeschlagen: ${errorMessage(error)}`);
+    }
   };
   const importFile = async (file: File) => {
     if (file.size > MAX_PROJECT_FILE_MB * 1024 * 1024) {
@@ -1531,9 +1663,11 @@ export default function App() {
       // A project is recognised by its tracks, whatever its version: one this
       // version cannot read is refused, not taken for a preset.
       if (raw && typeof raw === "object" && "tracks" in raw) {
-        if (![1, 2].includes(raw.version))
+        if (!PROJECT_VERSIONS.includes(raw.version))
           throw new Error(`Projektdatei der Version ${typeof raw.version === "number" || typeof raw.version === "string" ? raw.version : "?"} wird von dieser PHASE-Version nicht unterstützt`);
-        const imported = sanitizeProject(raw);
+        const sanitized = sanitizeProject(raw);
+        const { map, missing } = await adoptAudio(projectAudio(sanitized), raw.audio);
+        const imported = replaceProjectAudio(sanitized, map), names = missingNames(imported, missing);
         if (engineRef.current) await engineRef.current.prepare(imported);
         checkpoint();
         stop();
@@ -1541,9 +1675,10 @@ export default function App() {
         projectRef.current = imported;
         setProject(imported);
         setModal(null);
-        notify("Projekt importiert.");
+        notify(names.length ? `Projekt importiert. ${missingAudioMessage(names)}` : "Projekt importiert.");
       } else {
-        const imported = sanitizePatch(raw);
+        const sanitized = sanitizePatch(raw);
+        const imported = replacePatchAudio(sanitized, (await adoptAudio(patchAudio(sanitized))).map);
         const engine = engineRef.current;
         if (engine) await Promise.all(patchSamplePayloads(imported).map((data) => engine.loadSample(data)));
         loadPreset(imported);
@@ -1894,6 +2029,16 @@ export default function App() {
         </div>
         <Sampling ensureAudio={ensureAudio} audioReady={audioReady} tempo={project.tempo} tracks={project.tracks}
           selectedTrack={track} library={customSamples} onLibrary={setCustomSamples} request={sampleRequest}
+          onAcceptRequest={(request, allowed) => {
+            setSampleRequest(current => current === request ? null : current);
+            const edit = dialogEdit.current;
+            if (edit?.request !== request) return allowed;
+            dialogEdit.current = undefined;
+            if (!allowed || !edit.current() || !sameProject(edit.session, "Sample öffnen")) return false;
+            closeSamples();
+            return true;
+          }}
+          onSamples={(keys) => openSamples({ keys })}
           onAssign={assignCustomSample} notify={notify} onTake={stopAfterSampling} />
         <AudioRecordButton recording={audioRecording} ensureAudio={ensureAudio} />
         <div className="topbar-actions">
@@ -2204,7 +2349,11 @@ export default function App() {
               onRandomPanel={randomizePanel}
               onResetPanel={resetPanel}
               onPreset={cyclePreset}
-              onSample={(file, slot) => void uploadSample(file, slot)}
+              onSamples={(engine, slot) => openSamples({ engine, track, slot })}
+              ownSamples={project.samples} onOwnSample={(sample, slot) => void pickOwnSample(sample, slot)}
+              onRemoveOwnSample={removeOwnSample}
+              pendingSample={(slot) => samplePicks.current.get(pickKey(track, slot))?.value}
+              cancelSample={(slot) => samplePicks.current.delete(pickKey(track, slot))}
               customSamples={customSamples}
               bindVoiceBank={bindVoiceBank}
               onVoicePreview={(audio, start = 0, end = 0) => {
@@ -2215,10 +2364,17 @@ export default function App() {
                 void ensureAudio().then((engine) => { if (request === voicePreview.current) return engine.previewRegion(audio, start, end); })
                   .catch((e) => notify(errorMessage(e)));
               }}
-              onEditSample={() => setSampleRequest({ track })}
+              onEditSample={() => { dialogEdit.current = undefined; setSampleRequest({ track }); }}
               onCustomSample={(id) => {
                 const sample = customSamples.find((item) => item.id === id), which = track;
-                if (sample) void assignCustomSample(sample, which).then((done) => { if (done) notify(`Custom-Sample geladen: ${sample.name}`); });
+                if (!sample) return;
+                const idBefore = projectRef.current.tracks[which].id;
+                const pick = beginSamplePick(which, `custom:${id}`);
+                void assignCustomSample(sample, which, 60, () => {
+                  const target = projectRef.current.tracks[which];
+                  return pick.current() && target?.id === idBefore && target.patch.engine === "sampler";
+                })
+                  .then((done) => { if (done) notify(`Custom-Sample geladen: ${sample.name}`); }).finally(pick.finish);
               }}
               relationCount={RELATION_KINDS.reduce((sum, kind) => sum + relationTargets(project.tracks, track, kind, false).length + relationSources(project.tracks, track, kind, false).length, 0)}
               relations={<TrackRelations tracks={project.tracks} index={track} patch={patch} onSelect={selectTrack}
@@ -2418,6 +2574,14 @@ export default function App() {
         </div>
       )}
 
+      {samplesDialog && <SamplesDialog request={samplesDialog.request} samples={project.samples} tracks={project.tracks}
+        library={customSamples} ensureAudio={ensureAudio} onApply={applySamples}
+        onEdit={(request, current) => {
+          if (!current() || !sameProject(samplesDialog.session, "Sample öffnen")) return;
+          dialogEdit.current = { request, current, session: samplesDialog.session };
+          setSampleRequest(request);
+        }} onClose={closeSamples} notify={notify} />}
+
       {modal === "library" && (
         <Modal
           title="A sound for every idea."
@@ -2497,14 +2661,7 @@ export default function App() {
             </span>
             <button
               className="text-button"
-              onClick={() =>
-                download(
-                  new Blob([JSON.stringify(patch, null, 2)], {
-                    type: "application/json",
-                  }),
-                  `${patch.name}.phase-preset.json`,
-                )
-              }
+              onClick={() => void exportPatch()}
             >
               <Download size={12} /> Export current patch
             </button>
@@ -2725,7 +2882,7 @@ export default function App() {
               <strong>Save project</strong>
               <span>Im Browser speichern</span>
             </button>
-            <button onClick={exportJson}>
+            <button onClick={() => void exportJson()}>
               <Download size={20} />
               <strong>Export project</strong>
               <span>Mit eingebetteten Samples</span>
@@ -2755,7 +2912,7 @@ export default function App() {
                   </span>
                 </p>
                 <div>
-                  <button className="primary" autoFocus onClick={() => { if (exportJson()) newProject(pendingNew, true); }}>
+                  <button className="primary" autoFocus onClick={() => void exportJson().then((done) => { if (done) newProject(pendingNew, true); })}>
                     <Download size={15} /> Speichern und neu
                   </button>
                   <button onClick={() => newProject(pendingNew)}>Ohne Speichern</button>
@@ -2792,7 +2949,7 @@ export default function App() {
           onClose={rendering ? () => {} : closeModal}
         >
           <div className="export-options">
-            <button onClick={exportJson}>
+            <button onClick={() => void exportJson()}>
               <Layers3 size={23} />
               <div>
                 <strong>PHASE project</strong>
@@ -2801,14 +2958,7 @@ export default function App() {
               <Download size={16} />
             </button>
             <button
-              onClick={() =>
-                download(
-                  new Blob([JSON.stringify(patch, null, 2)], {
-                    type: "application/json",
-                  }),
-                  `${patch.name}.phase-preset.json`,
-                )
-              }
+              onClick={() => void exportPatch()}
             >
               <AudioLines size={23} />
               <div>
@@ -2934,6 +3084,7 @@ export default function App() {
           </div>
           <AudioOutputSetting value={audioOutput} onChange={(id) => void changeOutput(id)} />
           <AudioRecordingSettings recording={audioRecording} tracks={project.tracks} />
+          <SampleSettings />
           <PluginSettings />
           <label className="toggle-row">
             <span>
@@ -3164,16 +3315,16 @@ export default function App() {
                 DN II Swarmer, Wavetone, FM Drum und FM Tone sind eigenständige Synthesetypen. FM Tone zeigt das Algorithmus-Schaltbild; in Character wählen die Tabs A, B, B1, B2 und TONE einen Operator bzw. die Operator-Matrix.
               </p>
               <p>
-                Granular und Sampler enthalten eine interne Textur. Eigene 32
-                Wavetables, 32 Granular-Texturen und 88 Sampler-Sounds sind
-                integriert. Eigene Samples über <b>Import sample</b> laden (max.
-                15 MB / 60 s).
+                <b>Samples</b> öffnet sich über das Ordnersymbol in SAMPLING oder den Import-Knopf der Engine.
+                Suche in Ordnern, Dateien, Favoriten, Custom und Factory, höre vor und wähle die Ziel-Engines.
+                Geladene Samples stehen je Projekt unter <b>Eigene</b>. Ein einzelnes Sample vom Import-Knopf spielt der Track sofort.
+                Beim Entfernen aus dem Menü spielt der Track seinen bisherigen Klang weiter. Für Dateien über 15 MB oder 60 s wählst du im Editor einen Ausschnitt.
               </p>
               <p>
                 <b>Sampling</b> (Titelleiste): Quelle, Schwelle und Länge im Regler-Button. ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop öffnet den Editor für Trim (S/E), Loop (LS/LE) und Crossfade.
                 − und + oder Strg + Mausrad zoomen die Wellenform, ZUM START und ZUM ENDE zeigen die Marken aus der Nähe, Ziehen neben den Marken verschiebt die Ansicht.
-                Speichern legt das Sample in der Custom-Bibliothek ab; erst danach lässt es sich einem Track zuweisen. Im Sampler steht es unter <b>Custom</b>.
-                Vorhandene Samples öffnen den Editor über BEARBEITEN in der Custom-Bibliothek, über die Factory-Liste darunter oder über <b>EDIT</b> im Sampler. Bei gespeicherten Samples ersetzt „Änderungen speichern“ das bisherige, ALS NEUES SPEICHERN behält es; Factory-Samples bleiben immer erhalten.
+                Speichern legt das Sample in der Custom-Bibliothek ab. Danach kannst du es einem Track zuweisen oder über IN ENGINES LADEN … im Dialog vorauswählen.
+                Vorhandene Samples öffnest du über BEARBEITEN im Dialog Samples und in der Custom-Bibliothek, über die Factory-Liste im Editor oder über <b>EDIT</b> im Sampler.
               </p>
               <p>
                 <b>Sample-Werkzeuge</b> aktivierst du in den Studio-Einstellungen unter Effekt-Plugins → Sample. Öffne das Werkzeug neben VORHÖREN.

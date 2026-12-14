@@ -39,16 +39,16 @@ export async function readStoredMany(keys: string[]): Promise<unknown[]> {
     tx.onabort = () => reject(tx.error);
   });
 }
-/** Runs `work` in one readwrite transaction: what it reads and writes lands
+/** Runs `work` in one transaction (readwrite unless `mode` says so): what it reads and writes lands
  * together or not at all, and other writers (other tabs too) wait for it,
  * so a read-modify-write cannot lose their changes. `work` only queues
  * requests on the store and reacts in their callbacks: awaiting anything
  * else would end the transaction early. Resolves with what `work` passed to
  * `done`, once all of it is committed. */
-export async function transactStored<T>(work: (store: IDBObjectStore, done: (result: T) => void) => void): Promise<T> {
+export async function transactStored<T>(work: (store: IDBObjectStore, done: (result: T) => void) => void, mode: IDBTransactionMode = "readwrite"): Promise<T> {
   const db = await database();
   return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction("data", "readwrite");
+    const tx = db.transaction("data", mode);
     let result: T;
     tx.oncomplete = () => resolve(result);
     tx.onerror = () => reject(tx.error);

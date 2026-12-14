@@ -5,6 +5,7 @@
  * IndexedDB and assigned to the sampler from there. Nothing leaves the
  * browser. */
 import { clamp, encodeWav } from "./model";
+import { audioRef, readAudio } from "./sample-store";
 import { fileData, readStored, updateStored } from "./storage";
 
 /** Hard cap of one recording: 128 steps at the slowest tempo (40 BPM). A
@@ -257,25 +258,25 @@ export function wavePeaks(channels: readonly Float32Array[], columns: number, fr
   return peaks;
 }
 const decoded = new Map<string, Promise<Recording>>();
-/** Decodes the audio of a stored, imported or assigned sample (a data URL)
- * for editing and display. It needs no running audio engine, and a WAV keeps
+/** Decodes the audio of a stored, imported or assigned sample (a reference
+ * into the sample store or a data URL) for editing and display. It needs no running audio engine, and a WAV keeps
  * its own sample rate. The last few stay decoded. */
 export function decodeTake(data: string): Promise<Recording> {
   const cached = decoded.get(data);
   if (cached) return cached;
-  const load = (async (): Promise<Recording> => {
-    const raw = atob(data.slice(data.indexOf(",") + 1)), bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    // The rate of a plain WAV header; other formats are decoded at 48 kHz.
-    const rate = raw.startsWith("RIFF") && raw.slice(12, 16) === "fmt " ? new DataView(bytes.buffer).getUint32(24, true) : 0;
-    const buffer = await new OfflineAudioContext(1, 1, rate >= 8000 && rate <= 96000 ? rate : 48000).decodeAudioData(bytes.buffer);
-    const left = buffer.getChannelData(0);
-    return { channels: [left, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left], sampleRate: buffer.sampleRate };
-  })();
+  const load = readAudio(data).then(({ bytes }) => decodeTakeBytes(bytes));
   decoded.set(data, load);
   load.catch(() => decoded.delete(data));
   if (decoded.size > 3) decoded.delete(decoded.keys().next().value!);
   return load;
+}
+export async function decodeTakeBytes(bytes: ArrayBuffer): Promise<Recording> {
+  const head = new DataView(bytes), tag = (at: number) => bytes.byteLength >= 44 ? head.getUint32(at) : 0;
+  // The rate of a plain WAV header ("RIFF", "fmt "); other formats are decoded at 48 kHz.
+  const rate = tag(0) === 0x52494646 && tag(12) === 0x666d7420 ? head.getUint32(24, true) : 0;
+  const buffer = await new OfflineAudioContext(1, 1, rate >= 8000 && rate <= 96000 ? rate : 48000).decodeAudioData(bytes);
+  const left = buffer.getChannelData(0);
+  return { channels: [left, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left], sampleRate: buffer.sampleRate };
 }
 /** The trimmed take as a WAV data URL (16 bit, the take's sample rate). */
 export async function trimmedWav(take: Recording, edit: SampleEdit) {
@@ -296,6 +297,9 @@ export type CustomSample = {
   loopStart: number;
   loopEnd: number;
   crossfade: number;
+  /** The audio's reference (see sample-store.ts): tells a replaced recording
+   * from the one a project has loaded. Entries of older versions lack it. */
+  audio?: string;
 };
 const LIBRARY_KEY = "custom-samples";
 const audioKey = (id: string) => `custom-sample:${id}`;
@@ -317,7 +321,8 @@ export async function readCustomSample(id: string): Promise<string | undefined> 
  * list in one transaction, so the list never names audio that is missing or
  * the wrong one, and a save or delete running at the same time keeps its
  * entry (see updateStored). */
-export function saveCustomSample(entry: CustomSample, data: string): Promise<CustomSample[]> {
+export async function saveCustomSample(sample: CustomSample, data: string): Promise<CustomSample[]> {
+  const entry = { ...sample, audio: await audioRef(data) };
   return updateStored(LIBRARY_KEY, (list) => [...libraryOf(list).filter((item) => item.id !== entry.id), entry].sort((a, b) => a.created - b.created),
     { [audioKey(entry.id)]: data });
 }

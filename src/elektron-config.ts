@@ -94,8 +94,6 @@ export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numb
 }
 
 export type TwinSlot = 1 | 2;
-/** Where an imported sample goes: a Twinshot slot or the Tech Kick sample layer. */
-export type SampleSlot = TwinSlot | "tech";
 // Preserve the old sample boundaries (floor of the doubled index / 2).
 // Allow for floating-point error when scaling the old modulation amounts.
 export const twinSelection = (value: number) => twinSamples[Math.floor(value + 1e-9)];

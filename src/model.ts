@@ -26,6 +26,9 @@ import type { FxControl, FxSettings } from "./fx-spec";
 import { sanitizeVoiceBank } from "./voice-model";
 import { addPluginParameterSink, ensurePluginParameter, isPluginParameterId } from "./plugin-parameters";
 import { PLUGIN_ID, PLUGIN_PARAMETER_KEY } from "./plugin-api";
+import { isSamplePayload } from "./sample-store";
+import { sanitizeProjectSamples } from "./project-samples";
+import type { ProjectSample } from "./project-samples";
 import type { VoiceBank } from "./voice-model";
 export const TRACK_COUNT = 12;
 export const KEYBOARD_OCTAVES = 4;
@@ -1325,8 +1328,11 @@ export function endlessLength(pattern: Pattern, position: number, fill = false):
   }
   return 8 * cycleLength;
 }
+/** Project versions this PHASE reads. 3 keeps the audio of imported samples
+ * apart (sample-store.ts); older builds refuse it instead of losing it. */
+export const PROJECT_VERSIONS: readonly unknown[] = [1, 2, 3];
 export type Project = {
-  version: 2;
+  version: 3;
   name: string;
   tempo: number;
   swing: number;
@@ -1339,6 +1345,8 @@ export type Project = {
   chain: number[];
   chainEnabled: boolean;
   tracks: Track[];
+  /** The own samples loaded into this project's engine menus. */
+  samples: ProjectSample[];
 };
 /** Most entries a pattern chain holds. */
 export const CHAIN_MAX = 64;
@@ -1879,7 +1887,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     );
   }
   return {
-    version: 2,
+    version: 3,
     name: template === "demo" ? "Midnight circuit" : "Untitled idea",
     tempo: 118,
     swing: 0.12,
@@ -1890,6 +1898,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     chain: [],
     chainEnabled: false,
     tracks,
+    samples: [],
   };
 }
 export function shouldTrigger(
@@ -2015,12 +2024,7 @@ export function sanitizePatch(value: unknown): Patch {
     p.multimodeType = value.multimodeType as MultimodeFilter;
   if (["positive", "negative"].includes(String(value.combPolarity)))
     p.combPolarity = value.combPolarity as Patch["combPolarity"];
-  p.sample =
-    typeof value.sample === "string" &&
-    value.sample.startsWith("data:audio/") &&
-    value.sample.length < 30_000_000
-      ? value.sample
-      : null;
+  p.sample = isSamplePayload(value.sample) ? value.sample : null;
   p.sampleName =
     typeof value.sampleName === "string"
       ? value.sampleName.slice(0, 100)
@@ -2028,14 +2032,13 @@ export function sanitizePatch(value: unknown): Patch {
   p.sampleLoop = value.sampleLoop !== false;
   for (const key of ["twinSample1", "twinSample2"] as const) {
     const data = value[key];
-    if (typeof data === "string" && data.startsWith("data:audio/") && data.length < 30_000_000) p[key] = data;
+    if (isSamplePayload(data)) p[key] = data;
   }
   for (const key of ["twinSampleName1", "twinSampleName2"] as const) {
     const name = value[key];
     if (typeof name === "string") p[key] = name.slice(0, 100);
   }
-  if (typeof value.techSample === "string" && value.techSample.startsWith("data:audio/") && value.techSample.length < 30_000_000)
-    p.techSample = value.techSample;
+  if (isSamplePayload(value.techSample)) p.techSample = value.techSample;
   if (typeof value.techSampleName === "string") p.techSampleName = value.techSampleName.slice(0, 100);
   if (typeof value.techSampleSeconds === "number" && Number.isFinite(value.techSampleSeconds))
     p.techSampleSeconds = Math.max(0, Math.min(60, value.techSampleSeconds));
@@ -2220,12 +2223,12 @@ function sanitizeRelations(value: unknown, track: number, count: number): TrackR
 export function sanitizeProject(value: unknown): Project {
   if (
     !isRecord(value) ||
-    ![1, 2].includes(Number(value.version)) ||
+    !PROJECT_VERSIONS.includes(Number(value.version)) ||
     !Array.isArray(value.tracks) ||
     ![4, 8, TRACK_COUNT].includes(value.tracks.length)
   )
     throw new Error(
-      "Keine gültige PHASE-Projektdatei (Version 1/2, vier, acht oder zwölf Tracks).",
+      "Keine gültige PHASE-Projektdatei (Version 1 bis 3, vier, acht oder zwölf Tracks).",
     );
   const p = makeProject();
   p.name = typeof value.name === "string" ? value.name.slice(0, 80) : p.name;
@@ -2330,6 +2333,7 @@ export function sanitizeProject(value: unknown): Project {
   p.chain = Array.isArray(value.chain)
     ? value.chain.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 8).slice(0, CHAIN_MAX) : [];
   p.chainEnabled = value.chainEnabled === true;
+  p.samples = sanitizeProjectSamples(value.samples);
   p.tracks = p.tracks.map((base, i) => {
     const v = (value.tracks as unknown[])[i];
     if (v === undefined && i >= 4) return base;

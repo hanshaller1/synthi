@@ -7,7 +7,9 @@ import { VOICE_FIRST_KEY, VOICE_SOUNDS, VOICE_START, VOICE_VOICE, makeVoiceBank,
 import type { KnobFn } from "./machine-ui";
 import type { VoiceBankWriter } from "./voice-model";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
-import type { SampleSlot } from "./elektron-config";
+import type { SampleMenuProps } from "./sample-actions";
+import type { SampleEngine } from "./project-samples";
+import { OWN_PREFIX } from "./project-samples";
 import { decodeTake, recordingSeconds, wavePeaks } from "./sample-recorder";
 import type { CustomSample, Recording } from "./sample-recorder";
 import { WaveZoom, useWaveView } from "./wave-view";
@@ -16,8 +18,8 @@ import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { AudioLines, SlidersHorizontal, Upload } from "lucide-react";
-import { Disclosure, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
+import { AudioLines, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { Disclosure, IconButton, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
 import { PARAMS, clamp, noteName } from "./model";
 import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
@@ -34,13 +36,13 @@ import {
 } from "./catalog";
 /** Option values of the Custom group, see sample-recorder.ts. */
 const CUSTOM_PREFIX = "custom:";
-type Props = {
+type Props = SampleMenuProps & {
   patch: Patch;
   onPatch: (p: Partial<Patch>) => void;
   onCheckpoint: () => void;
   onLearn: (key: MidiTarget) => void;
   onParam: (p: Param, v: number) => void;
-  onSample: (f: File, slot?: SampleSlot) => void;
+  onSamples: (engine: SampleEngine, slot?: 1 | 2) => void;
   /** Project tempo, for timing displays such as the Tech Kick timeline. */
   tempo: number;
   /** Saved recordings; the sampler lists them under Custom. */
@@ -173,7 +175,7 @@ export default function SourceEditor({
   patch: p,
   onPatch,
   onParam,
-  onSample,
+  onSamples, ownSamples, onOwnSample, onRemoveOwnSample, pendingSample, cancelSample,
   customSamples,
   onCustomSample,
   onEditSample,
@@ -204,7 +206,8 @@ export default function SourceEditor({
   const machine = drums || elektron;
   // Engines whose character controls fit next to the basic ones in column 01.
   const merged = ["subtractive", "wavetable", "additive", "ring", "sampler"].includes(p.engine);
-  const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSample, onPatch, tempo };
+  const machineEditor = { patch: p, onParam, onCheckpoint, onLearn, knob, onSamples, onPatch, tempo,
+    ownSamples, onOwnSample, onRemoveOwnSample, pendingSample, cancelSample };
   // The Plaits and Rings resonator and cloud models, and Subtractive on the
   // engine worklet (hard sync, OSC 2 pulse width, phases), play up to four voices.
   const maxVoices = maxUnison(p), unison = Math.min(Math.round(p.unison), maxVoices);
@@ -357,13 +360,24 @@ export default function SourceEditor({
   const additiveSpectrum = ADDITIVE_SPECTRA.find((spectrum) =>
     ADDITIVE_KEYS.every((key) => Math.abs(p[key] - spectrum[key]) < 0.00001),
   )?.id ?? "custom";
+  const sampleTarget = p.engine === "granular" ? "granular" : "sampler";
+  const own = isSample ? ownSamples.filter(sample => sample.engines.includes(sampleTarget)) : [];
+  const playingOwn = own.find(sample => sample.audio === p.sample);
+  const currentSample = playingOwn ? OWN_PREFIX + playingOwn.audio : p.sample ? "uploaded" : selectedId;
   const pickSample = (id: string) => {
+    if (id.startsWith(OWN_PREFIX)) {
+      const sample = own.find(sample => OWN_PREFIX + sample.audio === id);
+      if (sample) onOwnSample(sample);
+      return;
+    }
     if (id.startsWith(CUSTOM_PREFIX)) {
       onCustomSample(id.slice(CUSTOM_PREFIX.length));
       return;
     }
     const sample = samples.find((s) => s.id === id);
-    if (sample)
+    if (sample) {
+      cancelSample();
+      onCheckpoint();
       onPatch({
         sample: null,
         [p.engine === "granular" ? "grainSampleId" : "sampleId"]: id,
@@ -371,23 +385,27 @@ export default function SourceEditor({
         sampleRoot: sample.root,
         sampleLoop: sample.granular || sample.category === "Pad",
       } as Partial<Patch>);
+    }
   };
   const sampleCategories = [...new Set(samples.map((s) => s.category))];
-  // The menu's order: library groups, then this browser's recordings.
   const sampleOrder = [
+    ...own.map(({ audio }) => OWN_PREFIX + audio),
     ...sampleCategories.flatMap((category) => samples.filter((s) => s.category === category).map((s) => s.id)),
     ...(p.engine === "sampler" ? customSamples.map((sample) => CUSTOM_PREFIX + sample.id) : []),
   ];
   const sampleLabel = p.engine === "granular" ? "Granular-Sample" : "Sampler-Sample";
   const sampleSelector = (
-    <ListStepper label={sampleLabel} values={sampleOrder} current={p.sample ? "uploaded" : selectedId}
-      onPick={(id) => { onCheckpoint(); pickSample(id); }}>
+    <ListStepper label={sampleLabel} values={sampleOrder} current={currentSample} pending={pendingSample}
+      onPick={pickSample}>
     <Select
       label={`${sampleLabel} auswählen`}
-      value={p.sample ? "uploaded" : selectedId}
+      value={currentSample}
       onChange={pickSample}
     >
-      {p.sample && <option value="uploaded">Imported · {p.sampleName}</option>}
+      {own.length > 0 && <optgroup label="Eigene">
+        {own.map(({ audio, name }) => <option key={audio} value={OWN_PREFIX + audio}>{name}</option>)}
+      </optgroup>}
+      {p.sample && !playingOwn && <option value="uploaded">Imported · {p.sampleName}</option>}
       {sampleCategories.map((category) => (
         <optgroup key={category} label={category}>
           {samples.filter((s) => s.category === category).map((sample) => (
@@ -576,18 +594,11 @@ export default function SourceEditor({
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {isSample && (
             <div className="source-sample-tools">
-              <label className="small-button upload">
+              <button type="button" className="small-button upload" onClick={() => onSamples(sampleTarget)}>
                 <Upload size={12} /> Import sample
-                <input
-                  type="file"
-                  accept="audio/*"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) onSample(file);
-                    event.target.value = "";
-                  }}
-                />
-              </label>
+              </button>
+              {playingOwn && <IconButton label={`„${playingOwn.name}“ aus dem Menü dieser Engine entfernen`}
+                onClick={() => onRemoveOwnSample(playingOwn, sampleTarget)}><Trash2 size={12} /></IconButton>}
               {p.engine === "sampler" && (
                 <>
                   <button type="button" className="small-button" title="Das Sample im Editor öffnen: trimmen, Loop, mit einem Werkzeug bearbeiten, unter Custom speichern"

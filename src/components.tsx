@@ -7,7 +7,7 @@ import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, DragEventHandler, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Dices, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, KEYBOARD_OCTAVE_MAX, KEYBOARD_OCTAVE_MIN, KEYBOARD_VIEW_MAX, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
@@ -889,6 +889,8 @@ export function Modal({
   onClose,
   wide = false,
   closeOnBackdrop = true,
+  onDragOver,
+  onDrop,
 }: {
   title: string;
   subtitle?: string;
@@ -898,6 +900,8 @@ export function Modal({
   /** Off while a click beside the dialog is likely a slip, such as between
    * the dialog and a window it has opened. */
   closeOnBackdrop?: boolean;
+  onDragOver?: DragEventHandler<HTMLDivElement>;
+  onDrop?: DragEventHandler<HTMLDivElement>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -909,12 +913,15 @@ export function Modal({
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
       if (e.key === "Tab" && ref.current) {
-        const items = ref.current.querySelectorAll<HTMLElement>(
+        const items = [...ref.current.querySelectorAll<HTMLElement>(
           'button:not(:disabled),input,select,textarea,[tabindex="0"]',
-        );
+        )].filter(item => item.tabIndex >= 0 && !item.matches(":disabled") && item.getClientRects().length > 0);
         const first = items[0],
           last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        if (!ref.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last?.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -932,6 +939,8 @@ export function Modal({
   return (
     <div
       className="modal-overlay"
+      onDragOver={onDragOver}
+      onDrop={onDrop}
       onPointerDown={(e) => {
         if (closeOnBackdrop && e.target === e.currentTarget) onClose();
       }}

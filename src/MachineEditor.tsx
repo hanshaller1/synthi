@@ -139,14 +139,9 @@ export function MachineSource(props: Props) {
 function TwinSample({ slot, props }: { slot: TwinSlot; props: Props }) {
   return <div className="twin-sample">
     <ChoiceCell id={slot === 1 ? "twSample1" : "twSample2"} label={`Sample · ${twinSampleName(props.patch, slot)}`} editor={props} />
-    <label className="small-button upload" title={`Sample für Slot ${slot} importieren`}>
-      <Upload size={13} /><span className="sr-only">Import slot {slot}</span>
-      <input type="file" accept="audio/*" aria-label={`Sample für Slot ${slot} importieren`} onChange={(event) => {
-        const file = event.target.files?.[0];
-        if (file) props.onSample(file, slot);
-        event.target.value = "";
-      }} />
-    </label>
+    <button type="button" className="small-button upload" title={`Sample für Slot ${slot} importieren`} onClick={() => props.onSamples("twinshot", slot)}>
+      <Upload size={13} /><span className="sr-only">Sample für Slot {slot} importieren</span>
+    </button>
   </div>;
 }
 
