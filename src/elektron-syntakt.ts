@@ -4,11 +4,17 @@ import type { ElektronControl } from "./elektron-controls";
 
 export const TONAL_NAMES = ["SY TONE", "SY DUAL VCO", "SY RAW", "SY BITS", "SY CHIP", "SY SWARM", "SY CHORD", "SY TOY"] as const;
 export const UTILITY_NAMES = ["SP TWINSHOT", "UT NOISE GEN", "UT IMPULSE"] as const;
-/** Slot values are positions in this list (×2, +1 reverse): the classic
- * sounds only, so "Imported sample" keeps its place in saved projects. */
+/** Slot values are positions in this list of classic sounds and the import. */
 export const twinSamples = [...CLASSIC_SAMPLER_SAMPLES.map((sample) => ({ id: sample.id, name: sample.name, root: sample.root })),
   { id: null, name: "Imported sample", root: 60 }];
-const twinChoices = twinSamples.flatMap(({ name }) => [name, name + " · Reverse"]);
+const twinChoices = twinSamples.map(({ name }) => name);
+const twinLoopChoices = ["One shot", "One shot reverse", "Loop", "Loop reverse", "Ping-pong", "Ping-pong reverse"];
+export const decodeTwinChoice = (value: number) => {
+  const index = Math.round(value);
+  return { mode: Math.floor(index / 2), reverse: index % 2 === 1 };
+};
+export const encodeTwinChoice = (mode: number, reverse: boolean) => mode * 2 + Number(reverse);
+export const isTwinLoop = (id: string): id is "twLoop1" | "twLoop2" => id === "twLoop1" || id === "twLoop2";
 export const chordModes = [
   ["Unison × 2", [0, 0]], ["Unison × 3", [0, 0, 0]], ["Unison × 4", [0, 0, 0, 0]],
   ["Minor", [0, 3, 7]], ["Major", [0, 4, 7]], ["Sus2", [0, 2, 7]], ["Sus4", [0, 5, 7]],
@@ -86,14 +92,14 @@ export const SY_CONTROLS = {
   twTune1: tune("Slot 1 tune"), twSample1: choice("Slot 1 sample", twinChoices, 0),
   // The maximum decay is infinite: a looping slot then holds as long as the note.
   twFilter1: signed("Slot 1 filter"), twDecay1: time("Slot 1 decay (max = infinite)", 1.15, 8, .01),
-  twTune2: tune("Slot 2 tune"), twSample2: choice("Slot 2 sample", twinChoices, 24),
+  twTune2: tune("Slot 2 tune"), twSample2: choice("Slot 2 sample", twinChoices, 12),
   twMix: pct("Slot mix", .45),
   twStart1: pct("Slot 1 start"), twEnd1: pct("Slot 1 end", 1),
   twStart2: pct("Slot 2 start"), twEnd2: pct("Slot 2 end", 1),
   twFilter2: signed("Slot 2 filter"), twDecay2: time("Slot 2 decay (max = infinite)", 1.15, 8, .01),
   twOffset: ctl("Slot timing offset", [-.5, .5, 0], "time"),
-  twLoop1: choice("Slot 1 loop mode", ["One shot", "Loop", "Ping-pong"]),
-  twLoop2: choice("Slot 2 loop mode", ["One shot", "Loop", "Ping-pong"]),
+  twLoop1: choice("Slot 1 loop mode", twinLoopChoices),
+  twLoop2: choice("Slot 2 loop mode", twinLoopChoices),
   twCross1: time("Slot 1 loop crossfade", 0, .25), twCross2: time("Slot 2 loop crossfade", 0, .25),
   twPan1: signed("Slot 1 pan"), twPan2: signed("Slot 2 pan"),
   utSweep: tune("Filter sweep depth"), utSweepTime: time("Filter sweep time", .17, 4, .001),

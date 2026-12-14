@@ -6,7 +6,8 @@ import type { KnobUnits } from "./components";
 import { KICK_CONTROLS, isKickParameter } from "./kick-config";
 import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
 import { HAT_CONTROLS, isHatParameter } from "./hat-config";
-import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
+import { ELEKTRON_CONTROLS, isElektronParameter, twinImportedIndex } from "./elektron-config";
+import { isTwinLoop } from "./elektron-syntakt";
 import { TECH_IMPORTED_INDEX, TECH_SAMPLE_GROUPS } from "./tech-kick";
 import { oneShotDecay } from "./elektron-controls";
 import { DN_TONE_RATIO_SERIES } from "./elektron-digitone";
@@ -34,6 +35,8 @@ export type Section = { title: string; groups: readonly Group[]; note?: string }
 
 /** Choices up to this size are stepped encoders; longer lists stay menus. */
 const STEPPED_LIMIT = 12;
+const usesChoiceCell = (id: Param, def: ControlDef | undefined) =>
+  isTwinLoop(id) || (def?.options?.length ?? 0) > STEPPED_LIMIT;
 
 export function controlDef(id: Param): ControlDef | undefined {
   if (isKickParameter(id)) return KICK_CONTROLS[id];
@@ -117,7 +120,7 @@ function MachineSelectOptions({ id, patch }: { id: Param; patch: Patch }) {
   </>;
   const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
   return <>{def?.options?.map((name, value) => <option key={value} value={value}>
-    {imported && name.startsWith("Imported sample") ? name.replace("Imported sample", imported) : name}
+    {imported && value === twinImportedIndex ? imported : name}
   </option>)}</>;
 }
 
@@ -141,7 +144,7 @@ function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
   const [min, max] = def?.range ?? [0, 1];
   const discrete = def?.options || def?.unit === "number" || def?.unit === "bits";
   const description = def?.hint ? `${full} – ${def.hint}` : short && short !== full ? full : undefined;
-  const control = def?.options && def.options.length > STEPPED_LIMIT ? <ChoiceCell id={id} label={short} editor={editor} className="wide" />
+  const control = usesChoiceCell(id, def) ? <ChoiceCell id={id} label={short} editor={editor} className="wide" />
     : editor.knob(id, short ?? full, controlFormat(id), !def?.options && min > 0 && max / min >= 100, discrete ? 1 : undefined, description);
   // A control that does nothing in the current setting stays in place, dimmed
   // and locked, instead of disappearing (inactiveControls).
@@ -152,8 +155,8 @@ function MachineCell({ cell, editor }: { cell: Cell; editor: MachineEditor }) {
 /** Cells per row and the width of a long menu, in encoder cells. */
 const ROW_CELLS = 4;
 const cellWidth = (cell: Cell) => {
-  const def = controlDef(cellParts(cell)[0]);
-  return def?.options && def.options.length > STEPPED_LIMIT ? 2 : 1;
+  const [id] = cellParts(cell);
+  return usesChoiceCell(id, controlDef(id)) ? 2 : 1;
 };
 
 /** Rows as the grid fills them. A knob left alone in the last row takes the

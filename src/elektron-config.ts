@@ -1,4 +1,4 @@
-import { SY_CONTROLS, TONAL_MACHINES, UTILITY_MACHINES, twinSamples } from "./elektron-syntakt";
+import { SY_CONTROLS, TONAL_MACHINES, UTILITY_MACHINES, decodeTwinChoice, encodeTwinChoice, isTwinLoop, twinSamples } from "./elektron-syntakt";
 import { DN_CONTROLS, DN_MACHINES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { TECH_KICK_MACHINE, TK_CONTROLS, randomizeTechKick, techKickLength } from "./tech-kick";
@@ -96,8 +96,10 @@ export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numb
 export type TwinSlot = 1 | 2;
 /** Where an imported sample goes: a Twinshot slot or the Tech Kick sample layer. */
 export type SampleSlot = TwinSlot | "tech";
-export const twinSelection = (value: number) => twinSamples[Math.floor(value / 2)];
-export const twinImportedIndex = (twinSamples.length - 1) * 2;
+// Preserve the old sample boundaries (floor of the doubled index / 2).
+// Allow for floating-point error when scaling the old modulation amounts.
+export const twinSelection = (value: number) => twinSamples[Math.floor(value + 1e-9)];
+export const twinImportedIndex = twinSamples.length - 1;
 export const twinPayload = (p: Patch, slot: TwinSlot) => slot === 1 ? p.twinSample1 : p.twinSample2;
 export const patchSamplePayloads = (p: Patch) =>
   [p.sample, p.twinSample1, p.twinSample2, p.techSample, ...(p.engine === "voice" ? voicePayloads(p.voiceBank) : [])]
@@ -131,7 +133,7 @@ export function elektronOneShot(p: Patch, maxForLive = false, tempo = 120): numb
   }
   if (p.engine === "utility") {
     if (p.utilityMachine === 0) {
-      if (p.twLoop1 || p.twLoop2) return undefined;
+      if (decodeTwinChoice(p.twLoop1).mode !== 0 || decodeTwinChoice(p.twLoop2).mode !== 0) return undefined;
       return Math.max(upper("twDecay1"), upper("twDecay2")) + Math.max(Math.abs(p.twOffset), upper("twOffset")) + .015;
     }
     if (p.utilityMachine === 1) {
@@ -158,7 +160,11 @@ export function randomizeElektronPatch(p: Patch): Partial<Patch> {
     if (id === "syEnvelopeMode") continue;
     const { range: [min, max, initial], options, unit } = ELEKTRON_CONTROLS[id];
     const spread = (machine.advanced as readonly ElektronParam[]).includes(id) ? .25 : .55;
-    if (id === "twSample1" || id === "twSample2") result[id] = 2 * Math.floor(Math.random() * (twinSamples.length - 1)) + (p[id] % 2);
+    if (id === "twSample1" || id === "twSample2") result[id] = Math.floor(Math.random() * twinImportedIndex);
+    else if (isTwinLoop(id)) {
+      const { mode, reverse } = decodeTwinChoice(p[id]);
+      result[id] = encodeTwinChoice(Math.random() < spread / 2 ? Math.floor(Math.random() * 3) : mode, reverse);
+    }
     else if (options) result[id] = Math.random() < spread / 2 ? Math.floor(Math.random() * options.length) : p[id];
     else if (min > 0 && (unit === "time" || unit === "hz" || unit === "ratio"))
       result[id] = Math.max(min, Math.min(max, initial * 2 ** ((Math.random() * 2 - 1) * spread * 2.5)));

@@ -263,7 +263,7 @@ async function renderHit(p: Patch, ghost: number): Promise<Rendered> {
     buffer = context.createBuffer(1, data.length, RATE);
     buffer.copyToChannel(data, 0);
   } else if (p.techSample) buffer = await importedBuffer(p.techSample);
-  const twin = [buffer ? { buffer, reverse: false, rootHz: 261.63 } : undefined];
+  const twin = [buffer ? { buffer, rootHz: 261.63 } : undefined];
   const merger = context.createChannelMerger(channels);
   merger.connect(context.destination);
   const patches = ghost >= 0 ? [p, soloPatch(p, ghost)] : [p];

@@ -83,7 +83,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Nicht enthalten:** Sättigung (eigener Effekt-Slot und Heat im Master), Limiter pro Spur (am Ende sitzt der True-Peak-Limiter), M/S.
   - Die Registerleiste wurde bei 1280 × 768 geprüft.
 
-## Samples und Sample-Werkzeuge (SMP-03 und SMP-04 offen)
+## Samples und Sample-Werkzeuge (SMP-03 offen)
 
 Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderung umsetzen.
 
@@ -138,7 +138,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
     3. Twinshot und Tech Kick.
     4. Schreiben in `PHASE` und Übernahme der Custom-Bibliothek.
   - **Vor der Umsetzung klären:** ob sich auch Factory-Samples aus den Menüs ausblenden lassen sollen; wie lange das Einlesen bei der echten Sammlung dauert; wie der Browser nach einem Neustart die Freigabe für mehrere Ordner erfragt; ob der Browser das Schreibrecht nur für den Unterordner oder für den ganzen gewählten Ordner verlangt; ob AIFF nötig ist (Chrome kann es voraussichtlich nicht dekodieren).
-- [ ] **SMP-04 – Twinshot: Reverse gehört zum Loop-Modus** (Vorgabe des Nutzers vom 13. Dezember 2026, noch nicht freigegeben):
+- [x] **SMP-04 – Twinshot: Reverse gehört zum Loop-Modus** (Vorgabe des Nutzers vom 13. Dezember 2026, am 14. Dezember 2026 umgesetzt):
   - **Heute:** Das Sample-Menü jedes Slots führt jeden Klang doppelt, einmal normal und einmal als „· Reverse“ (65 Einträge werden zu 130). Der Loop-Modus kennt One shot, Loop und Ping-pong.
   - **Neu:** Jeder Klang steht einmal im Menü. Der Loop-Modus bietet One shot, One shot reverse, Loop und Loop reverse.
   - **Ping-pong:** bleibt erhalten, ebenfalls vorwärts und rückwärts (Vorschlag), damit alte Sounds ihre Entsprechung haben.

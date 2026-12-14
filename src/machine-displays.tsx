@@ -5,7 +5,8 @@ import { kickDuration, kickGate } from "./kick-config";
 import { SNARE_MACHINES, snareDuration, snareGate } from "./snare-config";
 import { HAT_MACHINES, hatDuration, hatGate } from "./hat-config";
 import { KICK_MACHINES } from "./kick-config";
-import { TONAL_NAMES, UTILITY_NAMES, chipModes, chordModes, dualModes, twinSamples } from "./elektron-syntakt";
+import { TONAL_NAMES, UTILITY_NAMES, chipModes, chordModes, dualModes, decodeTwinChoice } from "./elektron-syntakt";
+import { twinSelection } from "./elektron-config";
 import { DN_DRUM_ROUTES, DN_TONE_ROUTES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { SAMPLE_LIBRARY, sampleData } from "./catalog";
@@ -391,17 +392,15 @@ function useSamplePeaks(id: string | null) {
   }, [id]);
 }
 function TwinLane({ patch: p, slot }: { patch: Patch; slot: 1 | 2 }) {
-  const value = Math.round(slot === 1 ? p.twSample1 : p.twSample2);
-  const sample = twinSamples[Math.floor(value / 2)];
+  const sample = twinSelection(slot === 1 ? p.twSample1 : p.twSample2);
   const peaks = useSamplePeaks(sample?.id ?? null);
   const start = clamp(slot === 1 ? p.twStart1 : p.twStart2), end = clamp(slot === 1 ? p.twEnd1 : p.twEnd2);
   const level = slot === 1 ? 1 - p.twMix * .6 : .4 + p.twMix * .6;
-  const shown = peaks && (value % 2 ? [...peaks].reverse() : peaks);
   const top = slot === 1 ? 2 : H / 2 + 1, height = H / 2 - 3, mid = top + height / 2;
-  const x0 = Math.min(start, end) * W, x1 = Math.max(start, end) * W;
+  const x0 = start * W, x1 = Math.max(start, end) * W;
   return <g className={`twin-lane lane-${slot}`} style={{ opacity: .45 + .55 * level }}>
-    {shown ? <path className="plot-sample" d={`${line(shown.map((v, i): Point => [i / (shown.length - 1) * W, mid - v * (height / 2 - 1)]))}${
-      line([...shown].reverse().map((v, i): Point => [(1 - i / (shown.length - 1)) * W, mid + v * (height / 2 - 1)])).replace("M", "L")}Z`} />
+    {peaks ? <path className="plot-sample" d={`${line(peaks.map((v, i): Point => [i / (peaks.length - 1) * W, mid - v * (height / 2 - 1)]))}${
+      line([...peaks].reverse().map((v, i): Point => [(1 - i / (peaks.length - 1)) * W, mid + v * (height / 2 - 1)])).replace("M", "L")}Z`} />
       : <line className="plot-axis" x1="0" x2={W} y1={mid} y2={mid} />}
     <rect className="plot-mask" x="0" y={top} width={x0} height={height} />
     <rect className="plot-mask" x={x1} y={top} width={W - x1} height={height} />
@@ -418,10 +417,10 @@ export function TwinDisplay({ patch }: { patch: Patch }) {
   </svg>;
 }
 export function twinSampleName(p: Patch, slot: 1 | 2) {
-  const value = Math.round(slot === 1 ? p.twSample1 : p.twSample2);
-  const sample = twinSamples[Math.floor(value / 2)];
+  const sample = twinSelection(slot === 1 ? p.twSample1 : p.twSample2);
+  const { reverse } = decodeTwinChoice(slot === 1 ? p.twLoop1 : p.twLoop2);
   const name = sample?.id ? sample.name : (slot === 1 ? p.twinSampleName1 : p.twinSampleName2) || "Imported sample";
-  return `${name}${value % 2 ? " (rev)" : ""}`;
+  return `${name}${reverse ? " (rev)" : ""}`;
 }
 const NOISE_SLOPES = [0, -3, -6, 3, 6];
 function NoiseGenDisplay({ patch: p }: { patch: Patch }) {

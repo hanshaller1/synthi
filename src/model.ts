@@ -2,6 +2,7 @@ import { SAMPLER_SAMPLES } from "./catalog";
 import { pcmWavHeader, WAV_HEADER_BYTES } from "./wav-header";
 import { MODULATION_PARAMS, MODULATION_LABELS, MOD_SOURCES, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
+import { TWINSHOT_VERSION, migrateTwinshotPatch, migrateTwinshotLocks } from "./twinshot-migration";
 import type { DynamicParam } from "./modulation-spec";
 import { DYNAMIC_META, DYNAMIC_PARAMS, DYNAMIC_TARGETS, normalizeModulationPatch } from "./parameter-spec";
 import { makeStrip, sanitizeStrip } from "./strip-spec";
@@ -466,6 +467,7 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     engineVersion: 1 | 2;
     modVersion: 1 | 2;
     lfoVersion: 2;
+    twinshotVersion: typeof TWINSHOT_VERSION;
     fxVersion: 1 | 2;
     wave: Wave;
     wave2: Wave;
@@ -1239,7 +1241,7 @@ export function replaceSteps(pattern: Pattern, steps: Step[]): Pattern {
   const e = pattern.euclid;
   return { ...pattern, steps, ...(e ? { euclid: { ...e, originals: e.pressed.map((index) => ({ index, step: steps[index] })) } } : {}) };
 }
-function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number, length: number): Euclid | undefined {
+function sanitizeEuclid(value: unknown, migrateLocks: (locks: unknown) => unknown, division: number, length: number): Euclid | undefined {
   if (!isRecord(value)) return undefined;
   const base = makeEuclid(), int = (v: unknown, min: number, max: number, fallback: number) => Math.round(num(v, min, max, fallback));
   const pressed = Array.isArray(value.pressed)
@@ -1250,7 +1252,7 @@ function sanitizeEuclid(value: unknown, legacyLfos: unknown, division: number, l
   if (Array.isArray(value.originals))
     for (const o of value.originals)
       if (isRecord(o) && pressed.includes(o.index as number) && isRecord(o.step) && slots[o.index as number] === undefined) slots[o.index as number] = o.step;
-  const stored = sanitizeSteps(slots, legacyLfos, division, length);
+  const stored = sanitizeSteps(slots, migrateLocks, division, length);
   return {
     enabled: value.enabled === true,
     pulses1: int(value.pulses1, 0, MAX_STEPS, base.pulses1), pulses2: int(value.pulses2, 0, MAX_STEPS, base.pulses2),
@@ -1500,7 +1502,7 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     name: "Velvet circuit",
     engine: "subtractive",
     engineVersion: 2,
-    modVersion: 2, fxVersion: 2, lfoVersion: 2,
+    modVersion: 2, fxVersion: 2, lfoVersion: 2, twinshotVersion: TWINSHOT_VERSION,
     wave: "sawtooth",
     wave2: "triangle",
     filterType: "lowpass",
@@ -1933,7 +1935,7 @@ const num = (v: unknown, min: number, max: number, fallback: number) =>
 const waves: Wave[] = ["sine", "sawtooth", "triangle", "square"];
 export function sanitizePatch(value: unknown): Patch {
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
-  value = migrateLfoPatch(migrateSendKeys(value));
+  value = migrateTwinshotPatch(migrateLfoPatch(migrateSendKeys(value)));
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
   const p = makePatch();
   for (const key of Object.keys(BASE_PARAMS) as BaseParam[])
@@ -2102,7 +2104,7 @@ function sanitizeLockNumber(key: Param, value: unknown) {
 }
 /** Steps of a pattern with `division` steps per bar and `length` steps
  * (both for older retrigs). */
-function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, length: number): Step[] {
+function sanitizeSteps(value: unknown, migrateLocks: (locks: unknown) => unknown, division: number, length: number): Step[] {
   if (!Array.isArray(value)) return Array.from({ length: MAX_STEPS }, makeStep);
   return Array.from({ length: MAX_STEPS }, makeStep).map((s, k) => {
     const q = value[k];
@@ -2136,7 +2138,7 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
     s.endless = q.endless === true;
     s.chord = sanitizeChord(q.chord, microLimit(s.span));
     if (isCondition(q.condition)) s.condition = q.condition;
-    const stepLocks = migrateSendKeys(migrateLfoLocks(q.locks,legacyLfos));
+    const stepLocks = migrateLocks(q.locks);
     if (isRecord(stepLocks))
       for (const key of Object.keys(stepLocks) as Param[])
         if (LOCK_PARAMS.includes(key) || ensurePluginParameter(key))
@@ -2144,7 +2146,7 @@ function sanitizeSteps(value: unknown, legacyLfos: unknown, division: number, le
     return s;
   });
 }
-function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
+function sanitizeNotes(value: unknown, migrateLocks: (locks: unknown) => unknown): PianoNote[] {
   if (!Array.isArray(value)) return [];
   if (value.length > MAX_PIANO_NOTES) throw new Error(`Maximal ${MAX_PIANO_NOTES} Piano-Roll-Noten pro Pattern.`);
   const ids = new Set<string>();
@@ -2153,7 +2155,7 @@ function sanitizeNotes(value: unknown, legacyLfos?:unknown): PianoNote[] {
     while (ids.has(id)) id += `-${k}`;
     ids.add(id);
     const locks: Partial<Numbers> = {};
-    const noteLocks = migrateSendKeys(migrateLfoLocks(n.locks,legacyLfos));
+    const noteLocks = migrateLocks(n.locks);
     if (isRecord(noteLocks)) for (const key of Object.keys(noteLocks)) ensurePluginParameter(key);
     if (isRecord(noteLocks)) for (const key of LOCK_PARAMS)
       if (key in noteLocks) locks[key] = sanitizeLockNumber(key, noteLocks[key]);
@@ -2332,6 +2334,10 @@ export function sanitizeProject(value: unknown): Project {
     const v = (value.tracks as unknown[])[i];
     if (v === undefined && i >= 4) return base;
     if (!isRecord(v)) throw new Error("Ungültiger Track.");
+    const rawPatch = isRecord(v.patch) ? v.patch : undefined;
+    const legacyLfos = rawPatch?.lfoVersion !== 2 ? rawPatch?.lfos : undefined;
+    const legacyTwinPatch = rawPatch?.twinshotVersion !== TWINSHOT_VERSION ? rawPatch : undefined;
+    const migrateLocks = (locks: unknown) => migrateSendKeys(migrateLfoLocks(migrateTwinshotLocks(locks, legacyTwinPatch), legacyLfos));
     base.patch = sanitizePatch(v.patch);
     base.name =
       typeof v.name === "string" ? v.name.slice(0, 80) : base.patch.name;
@@ -2363,9 +2369,8 @@ export function sanitizeProject(value: unknown): Project {
           )
         )
           pat.direction = item.direction as Pattern["direction"];
-        const legacyLfos=isRecord(v.patch)&&v.patch.lfoVersion!==2?v.patch.lfos:undefined;
-        pat.steps = sanitizeSteps(item.steps,legacyLfos,pat.division,pat.length);
-        pat.notes = sanitizeNotes(item.notes,legacyLfos);
+        pat.steps = sanitizeSteps(item.steps,migrateLocks,pat.division,pat.length);
+        pat.notes = sanitizeNotes(item.notes,migrateLocks);
         if (isRecord(item.scale)) pat.scale = {
           enabled: item.scale.enabled === true,
           root: Math.round(num(item.scale.root, 0, 11, 0)),
@@ -2373,7 +2378,7 @@ export function sanitizeProject(value: unknown): Project {
         };
         const memory = sanitizeChordMemory(item.chordMemory);
         if (memory) pat.chordMemory = memory;
-        const euclid = sanitizeEuclid(item.euclid,legacyLfos,pat.division,pat.length);
+        const euclid = sanitizeEuclid(item.euclid,migrateLocks,pat.division,pat.length);
         if (euclid) pat.euclid = euclid;
         if (isRecord(item.pianoPlayback)) {
           const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
@@ -2385,7 +2390,7 @@ export function sanitizeProject(value: unknown): Project {
           pat.pianoBackup = {
             swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
             swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
-            notes: sanitizeNotes(saved.notes,legacyLfos), steps: sanitizeSteps(saved.steps,legacyLfos,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
+            notes: sanitizeNotes(saved.notes,migrateLocks), steps: sanitizeSteps(saved.steps,migrateLocks,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
             length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
             division: savedDivision,
             direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,

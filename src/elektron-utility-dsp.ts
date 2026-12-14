@@ -1,8 +1,9 @@
-import { SY_CONTROLS } from "./elektron-syntakt";
+import { SY_CONTROLS, decodeTwinChoice } from "./elektron-syntakt";
 
 export const elektronUtilityDsp = `
 const elTwinCache = new Map();
 const elTwinInfinite = ${SY_CONTROLS.twDecay1.range[1]};
+const elTwinChoice = ${decodeTwinChoice.toString()};
 const elTwinParam = [
   ["twTune1", "twStart1", "twEnd1", "twFilter1", "twDecay1", "twLoop1", "twCross1", "twPan1"],
   ["twTune2", "twStart2", "twEnd2", "twFilter2", "twDecay2", "twLoop2", "twCross2", "twPan2"],
@@ -28,7 +29,10 @@ const elTwin = {
       state.advance = this.hz * drumRatio(p[tune]) / state.rootHz * state.asset.rate * drumSeconds;
       state.filter = p[filter];
       state.pole = drumPole(p[filter] < 0 ? 19000 * 2 ** (p[filter] * 8) : 25 * 2 ** (p[filter] * 8.3));
-      state.loop = p[loop];
+      const { mode, reverse } = elTwinChoice(p[loop]);
+      state.loop = mode;
+      // The first update sees the locked and modulated parameters of this note.
+      if (!this.frames) state.direction = reverse ? -1 : 1;
       state.cross = Math.min((state.end - state.start) * .49, p[cross] * state.asset.rate);
       state.pan = p[pan];
       state.decay = p[decay] >= elTwinInfinite ? 0 : drumDecayStep(p[decay]);
@@ -39,8 +43,8 @@ const elTwin = {
       if (!input) return {};
       if (input.channels) elTwinCache.set(input.key, { channels: input.channels, rate: input.rate });
       const asset = elTwinCache.get(input.key);
-      return { asset: asset?.channels[0].length >= 3 ? asset : null, rootHz: input.rootHz, reverse: input.reverse,
-        direction: input.reverse ? -1 : 1, elapsed: 0, progress: 0, position: null, finished: false };
+      return { asset: asset?.channels[0].length >= 3 ? asset : null, rootHz: input.rootHz,
+        direction: 1, elapsed: 0, progress: 0, position: null, finished: false };
     });
   },
   sample(t) {
@@ -50,7 +54,7 @@ const elTwin = {
       const state = this.c.slots[i];
       if (!state.asset || state.finished || t < Math.max(0, i === 0 ? -p.twOffset : p.twOffset)) continue;
       const { start, end, direction, advance, asset, loop, cross, pan, filter, pole } = state;
-      let position = state.position ?? (state.reverse ? end - 1 : start);
+      let position = state.position ?? (direction < 0 ? end - 1 : start);
       position = elClamp(position, start, end - 1);
       let a = elTwinRead(asset.channels[0], position, advance, start, end);
       let b = asset.channels[1] ? elTwinRead(asset.channels[1], position, advance, start, end) : a;

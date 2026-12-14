@@ -1902,11 +1902,11 @@ export class SynthEngine {
       const selected = twinSelection(choice);
       const data = twinPayload(p, slot);
       const buffer = selected.id ? this.builtin(selected.id) : data ? this.sampleCache.get(data) : undefined;
-      return buffer ? { buffer, reverse: choice % 2 === 1, rootHz: midiHz(selected.root) } : undefined;
+      return buffer ? { buffer, rootHz: midiHz(selected.root) } : undefined;
     }) : undefined;
     if (p.engine === "techKick") {
       const buffer = this.techSampleBuffer(p);
-      twin = buffer ? [{ buffer, reverse: false, rootHz: 261.63 }] : [undefined];
+      twin = buffer ? [{ buffer, rootHz: 261.63 }] : [undefined];
     }
     const previousTone = p.engine === "dnTone" ? sounding.filter((v) => v.track === track && v.patch.engine === "dnTone")
       .reduce<Voice | undefined>((latest, candidate) => !latest || candidate.time > latest.time ? candidate : latest, undefined) : undefined;

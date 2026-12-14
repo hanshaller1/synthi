@@ -236,7 +236,7 @@ registerProcessor('phase-engine-voice',PhaseEngineVoice);
 // entry does not invalidate voices that already hold the corresponding PCM.
 const sampleBanks = new WeakMap<Context, { buffers: Map<AudioBuffer, { id: string; bytes: number }>; bytes: number; serial: number }>();
 const twinBanks = new WeakMap<Context, { buffers: Map<AudioBuffer, { id: string; bytes: number }>; bytes: number; serial: number }>();
-export type TwinWorkletSample = { buffer: AudioBuffer; rootHz: number; reverse: boolean };
+export type TwinWorkletSample = { buffer: AudioBuffer; rootHz: number };
 type ElektronPlayback = {
   tempo: number;
   twin?: readonly (TwinWorkletSample | undefined)[];
@@ -265,14 +265,14 @@ export class EngineSource extends EventTarget {
       twinBanks.set(context, bank);
       options.twin = playback.twin.map((slot) => {
         if (!slot) return null;
-        const { buffer, rootHz, reverse } = slot;
+        const { buffer, rootHz } = slot;
         const existing = bank.buffers.get(buffer);
         const bytes = Math.min(2, buffer.numberOfChannels) * buffer.length * 4;
         const entry = existing ?? { id: "twin-" + (++bank.serial), bytes };
         bank.buffers.delete(buffer);
         bank.buffers.set(buffer, entry);
         if (!existing) bank.bytes += bytes;
-        return { key: entry.id, rootHz, reverse, rate: buffer.sampleRate,
+        return { key: entry.id, rootHz, rate: buffer.sampleRate,
           channels: existing ? undefined : Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, ch) => buffer.getChannelData(ch)) };
       });
       while (bank.bytes > 64 * 1024 * 1024 && bank.buffers.size > playback.twin.length) {

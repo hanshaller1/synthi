@@ -1,6 +1,7 @@
 import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
 import { ENGINE_DISCRETE, sampleSliceSelection } from "./engine-config";
 import { FILTER_DISCRETE } from "./filter-config";
+import { decodeTwinChoice, encodeTwinChoice, isTwinLoop } from "./elektron-syntakt";
 import { TARGET_CHOICES } from "./modulation";
 import { PARAMETER_REGISTRY, getParameter, setParameters } from "./parameters";
 import { makePatch } from "./model";
@@ -97,6 +98,7 @@ function randomValue(id: string, p: Patch, comb: boolean): Value | undefined {
   }
   const meta = PARAMETER_REGISTRY[id as Param];
   if (!meta) return undefined;
+  if (isTwinLoop(id)) return encodeTwinChoice(Math.floor(Math.random() * 3), decodeTwinChoice(p[id]).reverse);
   if (meta.options) return pick(meta.options).value;
   const value = meta.scale === "log" && meta.min > 0 ? time(meta.max, meta.min) : between(meta.min, meta.max);
   return WHOLE.has(id) || /^fm\d(Wave|Mode)$/.test(id) ? Math.round(value) : value;
