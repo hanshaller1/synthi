@@ -191,6 +191,19 @@ function sendPolicy(track: Track): Partial<Record<FxSlot, boolean>> {
   byVersion.set(cacheKey, policy);
   return policy;
 }
+const lockedSwitches = new WeakMap<Track["patterns"], string>();
+/** The FX slots that a step or note lock of the track switches on, as a list
+ * ("delayMode,reverbMode"): the same list is the same string. */
+function lockedSlots(track: Track) {
+  const cached = lockedSwitches.get(track.patterns);
+  if (cached !== undefined) return cached;
+  const switched = (Object.keys(FX_SLOT_MODES) as FxSlot[]).filter((slot) => {
+    const id = `fx.${slot}.bypass` as Param;
+    return track.patterns.some((pattern) => [...pattern.steps, ...pattern.notes].some(({ locks }) => (locks?.[id] ?? 1) < .5));
+  }).join();
+  lockedSwitches.set(track.patterns, switched);
+  return switched;
+}
 /** Parameters a slide moves gradually: continuous numbers, never choices,
  * whole-number settings or values sampled only when a note starts. */
 const SLIDE_STEPPED = new Set<string>([...ENGINE_DISCRETE, ...FILTER_DISCRETE, ...DRUM_DISCRETE, ...ELEKTRON_DISCRETE]);
@@ -848,6 +861,8 @@ export class SynthEngine {
       if (current) this.applySharing(current, t);
     }
   }
+  /** The slots locks switch on, as last given to each bus (see lockedSlots). */
+  private switchedSlots: (string | undefined)[] = [];
   /** The send policy last given to each bus, see applySharing(). */
   private sharing: (Partial<Record<FxSlot, boolean>> | undefined)[] = [];
   /** Which of the track's reverb/delay may run as a shared instance. The
@@ -887,7 +902,10 @@ export class SynthEngine {
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
     // Locks, relations, the sidechain source or the send levels may change
     // the policy without a patch edit; a change re-routes the effects at once.
-    const rerouted = this.applySharing(track, t, false);
+    // Slots that locks switch on changed: their stages must be there in time.
+    const switched = lockedSlots(track), rebuilt = switched !== this.switchedSlots[track.id];
+    if (rebuilt) { this.switchedSlots[track.id] = switched; b.setSwitchedSlots(switched ? switched.split(",") as FxSlot[] : []); }
+    const rerouted = this.applySharing(track, t, false) || rebuilt;
     const fader = faderGain(track.fader);
     if (previous === p && this.audible[track.id] === audible && this.faders[track.id] === fader && !tempoChanged) {
       if (rerouted) b.updateEffects(p, p, t);

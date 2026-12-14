@@ -13,10 +13,20 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
   constructor(options){
     super();this.slot=options.processorOptions.slot;this.structure='';this.valueSets={};this.arrays={};this.parameterNames={};
     for(const mode of phaseFxModes[this.slot]){this.valueSets[mode]={};this.arrays[mode]=[];this.parameterNames[mode]=phaseFxControls[mode].map(key=>'fx.'+this.slot+'.'+mode+'.'+key);}
-    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=options.processorOptions.wet?1:0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.wasBypassed=true;this.idling=false;this.quiet=0;
+    this.model=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.idle=new PhaseFxModel(this.slot,phaseFxModes[this.slot][0]);this.previous=null;this.fade=0;this.mix=options.processorOptions.wet?1:0;this.disposed=false;this.oldValues={};this.telemetry=0;this.reporting=options.processorOptions.telemetry;this.beat=options.processorOptions.beat;this.wasBypassed=true;this.idling=false;this.quiet=0;
     this.port.onmessage=({data})=>{if(data==='dispose'){this.disposed=true;this.port.close();}else if(data.type==='telemetry'){this.reporting=data.enabled;this.telemetry=0;}else if(data.type==='align'){this.alignAt=data.at;}};
   }
-  read(mode,i){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode];for(let k=0;k<keys.length;k++){const key=keys[k],a=arrays[k],target=a[a.length===1?0:i];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*Math.min(1,1/(sampleRate*.004));}return v;}
+  // moving: a value still glides or its control changes within the block.
+  // Otherwise every further read of the block would return the same values.
+  read(mode,i){
+    const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode],events=phaseFxEvents[mode],glide=Math.min(1,1/(sampleRate*.004));let moving=false;
+    for(let k=0;k<keys.length;k++){
+      const key=keys[k],a=arrays[k],old=v[key],target=a[a.length===1?0:i],next=events[key]||old===undefined?target:old+(target-old)*glide;
+      if(a.length!==1||next!==old)moving=true;
+      v[key]=next;
+    }
+    this.moving=moving;return v;
+  }
   reset(model,mode,v){model.reset(mode,Math.round(v.stages??4));model.voices=Math.round(v.voices??2);model.springCount=Math.round(v.springCount??2);model.oversampling=v.oversampling??0;}
   // Block-rate equivalent of read(): exact for targets constant within the block.
   readBlock(mode,count){const v=this.valueSets[mode],keys=phaseFxControls[mode],arrays=this.arrays[mode],a=1-Math.pow(1-Math.min(1,1/(sampleRate*.004)),count);for(let k=0;k<keys.length;k++){const key=keys[k],values=arrays[k],target=values[values.length-1];v[key]=phaseFxEvents[mode][key]||v[key]===undefined?target:v[key]+(target-v[key])*a;}return v;}
@@ -32,7 +42,12 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
     // first beat (block accurate), so it sits on the beat like the LFOs.
     if(this.alignAt!==undefined&&currentTime+count/sampleRate>this.alignAt){this.alignAt=undefined;if(this.slot==='modulationMode'&&(this.valueSets[this.model.mode].sync??0)>=.5)for(const m of [this.model,this.idle,this.previous])if(m)m.phase=0;}
     const desired=this.read(requested,0),structure=requested+':'+(desired.stages??0)+':'+(desired.springCount??0)+':'+(desired.voices??0)+':'+(desired.oversampling??0);
-    if(!this.structure){this.structure=structure;this.reset(this.model,requested,desired);}
+    if(!this.structure){
+      this.structure=structure;this.reset(this.model,requested,desired);this.idling=true;
+      // Built while the transport runs: a synced wave starts where one that
+      // has run since beat 1 would be.
+      const b=this.beat;if(b&&desired.sync>=.5)this.model.phase=(((b.beats+(currentTime-b.at)*b.tempo/60)/Math.max(1/24,desired.division))%1+1)%1;
+    }
     if(structure!==this.structure&&!this.previous){
       this.oldValues={...this.valueSets[this.model.mode]};this.previous=this.model;this.model=this.idle;this.reset(this.model,requested,desired);this.fade=0;this.structure=structure;
     }
@@ -57,9 +72,10 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
       this.wasBypassed=false;this.idling=false;this.model.idle(count,v,tempo);this.quiet+=count;
       output[0].fill(0);output[1].fill(0);this.report(count,p);return true;
     }
-    this.model.probe=0;let peak=0;
+    this.model.probe=0;let peak=0;const v=this.valueSets[mode];this.moving=true;
     for(let i=0;i<count;i++){
-      const mode=this.model.mode,v=this.read(mode,i),left=input[0]?.[i]??0,right=input[1]?.[i]??left,tempo=p.tempo[p.tempo.length===1?0:i],bypass=p.bypass[0]>=.5;
+      if(this.moving)this.read(mode,i);
+      const left=input[0]?.[i]??0,right=input[1]?.[i]??left,tempo=p.tempo[p.tempo.length===1?0:i],bypass=p.bypass[0]>=.5;
       const target=bypass?0:fxClamp(v.mix,0,1);this.mix+=(target-this.mix)*Math.min(1,1/(sampleRate*.004));
       if(bypass&&this.mix<.000001){
         if(!this.idling){this.reset(this.model,mode,v);this.idling=true;}
@@ -83,14 +99,17 @@ class PhaseTrackEffect extends AudioWorkletProcessor {
 }
 for(const slot of Object.keys(phaseFxModes)){class Stage extends PhaseTrackEffect{};Stage.slot=slot;registerProcessor('phase-track-effect-'+slot,Stage);}
 `;
+/** The transport's position: `beats` since its start at time `at`. */
+export type TransportBeat={at:number;beats:number;tempo:number};
 export class WorkletFxStage {
   readonly input:AudioWorkletNode;readonly output:AudioWorkletNode;
   reading?:{mode:string;previousMode?:string;transition:number;values:Record<string,number>;phase:number;age:number;gate:number;time:number;bypass:number;tempo:number;sampleRate:number};
   private reporting=false;
   /** `wet`: the stage only ever plays its effect (Mix 100 %, never bypassed),
    * as a send instance does. Its mix then starts at 100 % instead of fading
-   * in from the input, which would pass the dry send signal for a moment. */
-  constructor(private context:AudioContext|OfflineAudioContext,readonly slot:FxSlot,wet=false){this.input=this.output=new AudioWorkletNode(context,`phase-track-effect-${slot}`,{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{slot,telemetry:false,wet}});this.input.port.onmessage=({data})=>{if(this.reporting)this.reading=data;};}
+   * in from the input, which would pass the dry send signal for a moment.
+   * `beat`: for a stage built after the transport start, see StageSlot. */
+  constructor(private context:AudioContext|OfflineAudioContext,readonly slot:FxSlot,wet=false,beat?:TransportBeat){this.input=this.output=new AudioWorkletNode(context,`phase-track-effect-${slot}`,{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{slot,telemetry:false,wet,beat}});this.input.port.onmessage=({data})=>{if(this.reporting)this.reading=data;};}
   setReporting(enabled:boolean){if(this.reporting===enabled)return;this.reporting=enabled;this.reading=undefined;this.input.port.postMessage({type:"telemetry",enabled});}
   private live=new Map<string,number>();
   /** Sequencer steps (`live` false) queue their values. A live edit replaces

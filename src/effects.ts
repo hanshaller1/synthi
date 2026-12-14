@@ -782,7 +782,7 @@ export class EffectRack {
   private select(p:Patch,at:number,force=false,scheduled=false){
     // Keep an active rack in place as queued locks bypass or enable stages.
     const advanced=this.ready&&(usesAdvancedEffects(p)||scheduled&&p.fxVersion===2&&this.advanced);
-    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets,this.keys);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setAudible(this.audible,at);}
+    if(advanced&&!this.worklet){this.worklet=new WorkletRack(this.context,this.feedInput,this.advancedOut,this.lfoClock,this.sharing,this.targets,this.keys);this.worklet.setReporting(this.reporting);this.worklet.setSendPolicy(this.sendPolicy);this.worklet.setSwitchedSlots(this.switchedSlots);this.worklet.setAudible(this.audible,at);}
     if(force||advanced!==this.advanced){
       this.advanced=advanced;
       for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain]){
@@ -819,13 +819,17 @@ export class EffectRack {
     for(const gain of [this.legacyOut.gain,this.legacyFeed.gain,this.advancedOut.gain])gain.cancelScheduledValues(at);
     if(this.patch)this.select(this.patch,at,true);
   }
-  /** Number of legacy insert stages with a processing graph. */
-  get builtStages(){return this.legacy.builtStages;}
+  /** Number of insert stages with a processing graph. */
+  get builtStages(){return this.legacy.builtStages+(this.worklet?.builtStages??0);}
   /** Per slot: may this track's reverb/delay run as a shared send? Only if
    * no sequencer lock changes the effect, the switching of the effects or
    * (matrix v1) the bus panning, see SynthEngine. Otherwise a locked step
    * would turn the insert into a send and back. */
   setSendPolicy(policy:Partial<Record<FxSlot,boolean>>){this.sendPolicy=policy;this.legacy.sendPolicy=policy;this.worklet?.setSendPolicy(policy);}
+  private switchedSlots:readonly FxSlot[]=[];
+  /** Slots that sequencer locks switch on: the worklet rack keeps their
+   * stages, a step can be planned too late to build one (see StageSlot). */
+  setSwitchedSlots(slots:readonly FxSlot[]){this.switchedSlots=slots;this.worklet?.setSwitchedSlots(slots);}
   private audible=true;
   /** Mute/solo of the track bus; shared instances stop with it, see SharedFxPool. */
   setAudible(audible:boolean,at:number){this.audible=audible;this.legacy.setAudible(audible,at);this.worklet?.setAudible(audible,at);}

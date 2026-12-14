@@ -1,3 +1,50 @@
+# Audio-Last: Aussetzer mit Effekt-Plugins vom 14.12.2026
+
+Basis: `4ae1671`. Meldung: Aussetzer, Knacken und Verzögerung, seit Fiasco-Plugins in den Track-FX laufen.
+
+## Ursachen
+
+1. **Vier eingebaute Effekt-Stufen je Plugin-Track.** Die Wahl eines Plugins setzt `fxVersion: 2` und legt den Track auf das Worklet-Rack. Dieses baute immer alle vier eingebauten Stufen mit zusammen 173 Effekt-Reglern auf, auch im Slot des Plugins und auch bei ausgeschalteten Effekten. Jeder Regler ist ein AudioParam, den der Browser bei jedem Block an den Prozessor übergibt: 17 bis 23 µs je Stufe im Bypass. Dazu schrieb jeder Step alle Werte neu (13.700 statt 2.200 Aufrufe pro Sekunde bei sechs Plugin-Tracks). Die Fiasco-Prozessoren selbst brauchen je 0,1 bis 2,6 % eines Kerns.
+2. **`sampleRate` pro Sample.** Im AudioWorkletGlobalScope ist `sampleRate` ein Zugriff in den Browser. Die Effekte lesen den Wert je Sample bis zu einigen Dutzend Mal. Derselbe Code lief in einer Testschleife mit konstantem Wert drei- bis fünfmal schneller. Aufgefallen ist das erst mit den Plugins, weil ein Track nach der Plugin-Wahl auch Hall und Delay als Worklet statt nativ rechnet.
+3. **Reglerwerte pro Sample.** Die eingebauten Effekte glätteten jeden Regler bei jedem Sample, auch wenn sich nichts bewegte.
+
+Keine Ursachen: Die Garbage Collection kostet den Audio-Thread rund 1 ms pro Sekunde, und der Heap des Main-Threads schwankt ohne Plugins genauso. Abgeschnittene Stimmen sind mit und ohne Plugins gleich viele, sie folgen aus Stimmenlimit, Choke und Retrigger. Die Live-Anzeigen im Mix und in Master FX ändern an den Aussetzern nichts.
+
+## Umsetzung
+
+- `src/stage-slot.ts` baut die eingebaute Stufe eines Slots erst auf, wenn der Effekt, ein Lock oder eine Route auf seinen Bypass sie braucht, und gibt sie zehn Sekunden nach dem Ausschalten frei. Das Signal wechselt ungehört, weil die Stufe im Bypass den Eingang unverändert ausgibt. Ein Export baut nichts ab.
+- Effekte, die ein Lock irgendwo im Track einschaltet, bleiben aufgebaut. Ein Step kann so knapp geplant sein (Transportstart, Pattern-Sprung, ausgelasteter Main-Thread), dass die Stufe sonst erst 20 bis 40 ms nach ihm bereit wäre.
+- Das Worklet-Modul liest `sampleRate` einmal.
+- Die Effekte lesen ihre Regler innerhalb eines Blocks nur weiter, solange ein Wert gleitet oder sich im Block ändert.
+
+## Messung
+
+Chrome 158 headless auf dem Zielrechner (Ryzen 7 5700X), fertige `release/PHASE.html`, 44,1 kHz, Latenz *Stabil*. Anteil der Audiozeit, den der Audio-Thread rechnet:
+
+| Projekt | vorher | nachher |
+| --- | ---: | ---: |
+| Demo ohne Plugins | 26 % | 26 % |
+| Sechs Tracks mit je einem Fiasco-Plugin | 63 % | 34 % |
+| Dieselben, Hall oder Delay zusätzlich per Lock | 72 % | 49 % |
+| Zehn Plugins auf sechs Tracks, zwei Spektral-Plugins in den Sends | 76 % | 42 % |
+| Sechs Tracks mit je einem eingebauten Worklet-Effekt | 80 % | 41 % |
+| Sechs Tracks mit Hall, Delay und Plugin | 99 % | 55 % |
+
+Im letzten Projekt zählte der Browser in drei Läufen von je 30 Sekunden 66, 62 und 84 Aussetzer, nachher jedes Mal 0. Unverändert bleiben 3 bis 5 kurze Aussetzer (40 bis 60 ms) in den ersten Sekunden nach dem Audiostart.
+
+Seit wann: Sechs eingebaute Worklet-Effekte lasteten schon den Stand vor den Plugins (`750336f`, 07.12.2026) zu 74 % aus, sechs Plugin-Tracks den ersten Stand mit Plugins (09.12.) zu 63 %. Das Rack war also schon vorher teuer; erst die Plugin-Wahl legte gewöhnliche Tracks darauf. Rechenzeit je Effekt und Block: Hall (Plate) 544 → 54 µs, Delay (Digital) 176 → 15 µs, Chorus 241 → 72 µs, Hard Clip 123 → 15 µs.
+
+## Klanggleichheit
+
+- Alle 21 eingebauten Effekte geben in Node bitgleiche Samples aus, auch mit Reglerbewegungen, Moduswechsel und Bypass.
+- Offline-Renderings mit festem Zufalls-Seed: 311 Klänge (alle Werksklänge, Engines, Filterarten, Kanalzug-Module) gegen `4ae1671`. Fünf lagen über −90 dB; vier davon weichen auch zwischen zwei alten Renderings so weit voneinander ab, der fünfte war in der Wiederholung identisch. Locks, Live-Regler vor geplanten Locks, Panic, Routen und WAV-Export liegen im Rauschen.
+- Bewusste Unterschiede: Wird ein freilaufender Modulationseffekt eingeschaltet, beginnt seine Schwingung an anderer Stelle; mit BPM-Sync sitzt sie wie bisher auf dem Takt. Wer beim Einschalten zugleich einen Regler ändert, bekommt in den ersten 80 ms geringfügig andere Werte, weil die neue Stufe nicht vom alten Wert herübergleitet. Live eingeschaltete Effekte setzen rund 40 ms nach dem Klick ein; mit weniger Vorlauf hatte das Signal unter Last Lücken. Per Lock eingeschaltete Effekte beginnen wie bisher auf ihrem Step, gemessen bei 120, 70, 40 und 20 ms Planungsvorlauf.
+- In einem laufenden `AudioContext` blieb ein konstantes Signal durch das Rack beim Auf- und Abbau sample-genau konstant, auch neben einem rechenintensiven weiteren Worklet. Abgebaute Stufen hinterlassen keine Prozessoren.
+
+Zweite, unabhängige Ursachensuche mit Codex: gleicher Befund auf Platz 1. Es wurden keine Testdateien oder Test-Abhängigkeiten angelegt; eine Hörprüfung am echten Projekt steht aus.
+
+---
+
 # Vertiefter Code-Review vom 10.12.2026
 
 Geprüfter Stand ist [`e97d59e` auf GitHub `main`](https://github.com/hanshaller1/synthi/commit/e97d59ec08916787621bedb7401136e0c542bfad). Der erneute `git pull --ff-only origin main` meldete „Already up to date“. Lokaler HEAD, `origin/main` und GitHub stimmten überein. `e97d59e` ergänzt ausschließlich das erste Protokoll. Die Codekorrekturen stammen aus [`e528568`](https://github.com/hanshaller1/synthi/commit/e5285689d965dbdd33129d4ee34246fbd63e2cd2).
