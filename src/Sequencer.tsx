@@ -491,6 +491,8 @@ export default function Sequencer(p: Props) {
   const editableSteps = timelines[track];
   const selection = editableSteps.findIndex((s) => s.index === selectedStep);
   const change = (patch: Partial<Step>) => p.onStep(track, selectedStep, patch);
+  const mono = project.tracks[track].patch.voiceMode === "mono";
+  const slideOn = step.trigless ? step.slide : step.noteSlide;
   /** Micro timing of the selected step is relative to the length it plays
    * with; a new LENGTH keeps the time (Elektron: micro timing does not
    * depend on the note length). */
@@ -536,7 +538,7 @@ export default function Sequencer(p: Props) {
       setMarkStatus(`${plural(cells.length)} kopiert. Strg+V fügt ab dem ausgewählten Step ein.`);
     },
     clear: (cells = markedCells()) => {
-      const edits = cells.filter(([t, i]) => stepAt(t, i).on).map(([t, i]) => ({ track: t, index: i, patch: { on: false, trigless: false, slide: false } }));
+      const edits = cells.filter(([t, i]) => stepAt(t, i).on).map(([t, i]) => ({ track: t, index: i, patch: { on: false, trigless: false, slide: false, noteSlide: false, accent: false } }));
       if (edits.length) p.onSteps(edits);
       setMarkStatus(`${plural(edits.length)} gelöscht.`);
     },
@@ -606,6 +608,16 @@ export default function Sequencer(p: Props) {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
+  const markArticulation = (key: "noteSlide" | "accent") => {
+    const cells = markedCells().filter(([t, i]) => {
+      const s = stepAt(t, i);
+      return s.on && !s.trigless && (key === "accent" || project.tracks[t].patch.voiceMode === "mono");
+    });
+    const on = cells.length > 0 && cells.every(([t, i]) => stepAt(t, i)[key]);
+    return { on, disabled: !cells.length,
+      toggle: () => p.onSteps(cells.map(([track, index]) => ({ track, index, patch: { [key]: !on } }))) };
+  };
+  const markedSlide = markArticulation("noteSlide"), markedAccent = markArticulation("accent");
   const markBar = (marked.size > 0 || markStatus) && editor === "step" && (
     <div className="step-marks" role="toolbar" aria-label="Markierte Steps">
       <strong>{marked.size ? `${plural(marked.size)} markiert` : "Steps"}</strong>
@@ -620,6 +632,12 @@ export default function Sequencer(p: Props) {
         <button type="button" className="small-button" aria-label="Micro timing früher" onClick={() => markOps.nudge(-1, false)}>‹</button>
         <button type="button" className="small-button" aria-label="Micro timing später" onClick={() => markOps.nudge(1, false)}>›</button>
       </span>}
+      {marked.size > 1 && <>
+        <button type="button" className={`small-button ${markedSlide.on ? "on" : ""}`} disabled={markedSlide.disabled}
+          aria-pressed={markedSlide.on} title="Slide für markierte Noten-Trigs · nur Mono" onClick={markedSlide.toggle}>SLIDE</button>
+        <button type="button" className={`small-button ${markedAccent.on ? "on" : ""}`} disabled={markedAccent.disabled}
+          aria-pressed={markedAccent.on} title="Accent für markierte Noten-Trigs" onClick={markedAccent.toggle}>ACCENT</button>
+      </>}
       {markStatus && <span className="step-marks-status" role="status">{markStatus}</span>}
       <button type="button" className="small-button" aria-label="Markierung aufheben" onClick={() => { setMarked(new Set()); setMarkStatus(""); }}>×</button>
     </div>
@@ -729,7 +747,10 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
           {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
         </>}
         {s.on && !s.trigless && <>
-          <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}{s.chord.length > 0 && <span className="step-chord">{chordBadge(s)}</span>}</span>
+          <span className="step-note">{continuation ? "↤ " : ""}{noteName(s.note)}{s.chord.length > 0 && <span className="step-chord">{chordBadge(s)}</span>}
+            {s.noteSlide && project.tracks[ti].patch.voiceMode === "mono" && <span className="step-chord" title="Slide">↗</span>}
+            {s.accent && <span className="step-chord" title="Accent">!</span>}
+          </span>
           <span className="step-duration">{dragging ? `${Math.round(s.velocity * 100)}%` : duration}</span>
           {hasLock && <i className="step-lock" />}
           {s.probability < 1 && <small>{Math.round(s.probability * 100)}</small>}
@@ -979,20 +1000,24 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
             aria-pressed={step.trigless}
             title="Lock-Trig: spielt keine Note. Die Parameter-Locks des Steps wirken an seiner Position bis zum nächsten Step auf Track-FX und auf noch klingende Stimmen."
             disabled={euclidOn}
-            onClick={() => change(step.trigless ? { trigless: false, slide: false } : { trigless: true, on: true })}
+            onClick={() => change(step.trigless ? { trigless: false, slide: false } : { trigless: true, on: true, noteSlide: false, accent: false })}
           >
             LOCK
           </button>
           <button
             type="button"
-            className={`small-button ${step.slide ? "on" : ""}`}
-            aria-pressed={step.slide}
-            disabled={!step.trigless}
-            title="Slide (nur Lock-Trigs): Die gelockten Werte gleiten über die Länge des Steps vom vorherigen Wert zum Ziel."
-            onClick={() => change({ slide: !step.slide })}
+            className={`small-button ${slideOn ? "on" : ""}`}
+            aria-pressed={slideOn}
+            disabled={!step.trigless && (!step.on || !mono)}
+            title={step.trigless ? "Die gelockten Werte gleiten über die Länge des Steps vom vorherigen Wert zum Ziel."
+              : mono ? "Die Note gleitet in die nächste gespielte Note, ohne neuen Anschlag." : "Noten-Slide ist nur in Mono verfügbar."}
+            onClick={() => change(step.trigless ? { slide: !step.slide } : { noteSlide: !step.noteSlide })}
           >
             SLIDE
           </button>
+          <button type="button" className={`small-button ${step.accent ? "on" : ""}`} aria-pressed={step.accent}
+            disabled={!step.on || step.trigless} title="Betont den Anschlag mit mehr Pegel, stärkerer Filterhüllkurve und kürzerem Filter-Decay."
+            onClick={() => change({ accent: !step.accent })}>ACCENT</button>
         </span>
       </div>
       <button
@@ -1061,7 +1086,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
             className="small-button on step-add"
             disabled={outside}
             title={outside ? "Der Step liegt hinter der Pattern-Länge. Zuerst LENGTH erhöhen." : "Note-Trig auf diesem Step setzen"}
-            onClick={() => change({ on: true, trigless: false, slide: false })}
+            onClick={() => change({ on: true, trigless: false, slide: false, noteSlide: false, accent: false })}
           >
             <Plus size={12} /> Hinzufügen
           </button>

@@ -1,5 +1,6 @@
 import { SynthEngine, lockedPatch } from "./audio";
 import { audioBufferLead, audioLookahead, midiOutputTime } from "./audio-timing";
+import { controlFrame } from "./lfo-phase";
 import { clamp, conditionEvaluated, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
 import { ConditionState, monoSilentNote } from "./sequence";
 import type { Numbers, Pattern, PianoNote, Project } from "./model";
@@ -206,11 +207,16 @@ export class TrackPlayback {
       last = this.segment(range.start, endTime(last), last.cycle + 1, last.absolute + last.end - last.from);
     }
     this.sortEvents();
-    while (this.pending.length && this.pending[0].at <= until) {
+    const rate = context.sampleRate, untilFrame = controlFrame(until, rate);
+    let chordFrame = -1;
+    let chords: ReadonlyMap<number, readonly number[]> | undefined;
+    const layers = layeredTracks(p.tracks, track.id);
+    while (this.pending.length && controlFrame(this.pending[0].at, rate) < untilFrame) {
       const event = this.pending.shift()!;
       event.segment.emitted.add(event.key);
       if (event.at < now - .1) continue;
       const at = Math.max(now, event.at);
+      this.engine.flushNoteReleases(controlFrame(at, rate) / rate);
       if (!event.note) {
         // Early notes sort before their grid point, so they have played by now.
         const locks = event.segment.early.get(event.cell!);
@@ -222,12 +228,27 @@ export class TrackPlayback {
       // A mono track plays one of the notes starting together, as the main
       // transport and the WAV export do: not the last one the engine gets.
       if (track.patch.voiceMode === "mono" && monoSilentNote(pattern, n, passes)) continue;
+      const frame = controlFrame(at, rate);
+      if (frame !== chordFrame) {
+        chordFrame = frame;
+        const tones = [n.note];
+        if (track.patch.voiceMode !== "mono") {
+          for (const other of this.pending) {
+            if (controlFrame(Math.max(now, other.at), rate) !== frame) break;
+            if (other.note && other.at >= now - .1 && this.passes(other.segment, other.note, other.at)) tones.push(other.note.note);
+          }
+          tones.sort((a, b) => a - b);
+        }
+        chords = new Map(layers.map((id) => [id, tones]));
+      }
       if (event.cell !== undefined) event.segment.early.set(event.cell, n.locks);
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));
       this.engine.play(this.track, n.note, n.velocity, patch, at, gate, {
-        configure: true, scheduledAt: event.at, played: (id) => this.onNote(id, n.note, n.velocity, at, gate) });
+        configure: true, scheduledAt: event.at, sequence: n, chords,
+        played: (id) => this.onNote(id, n.note, n.accent ? 1 : n.velocity, at, gate) });
     }
+    this.engine.flushNoteReleases((untilFrame - 1) / rate);
     this.onPosition(this.track, Math.floor(this.position(this.track)!.step));
     while (this.segments.length > 1 && this.segments[1].at <= now) this.segments.shift();
     this.trimSwingChanges(pattern);

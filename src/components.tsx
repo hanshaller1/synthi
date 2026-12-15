@@ -272,8 +272,10 @@ function checkParameterBinding(id:Param|undefined,modulation:false|undefined){
   else {if(modulation===false)throw new Error("Registrierte Parameter dürfen die Modulationsbindung nicht deaktivieren.");if(!Object.hasOwn(PARAMETER_REGISTRY,id))throw new Error(`Unregistrierte Regler-Parameter-ID: ${id}`);}
   return id===undefined?undefined:PARAMETER_REGISTRY[id];
 }
-export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,power=1,parameterId,modulation,onChange,format=percent,onLearn,className="",...input}:Omit<InputHTMLAttributes<HTMLInputElement>,"value"|"min"|"max"|"step"|"type"|"onChange">&ParameterBinding&{
+export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,power=1,parameterId,modulation,onChange,format=percent,onLearn,className="",defaultValue,...input}:Omit<InputHTMLAttributes<HTMLInputElement>,"value"|"min"|"max"|"step"|"type"|"onChange"|"defaultValue">&ParameterBinding&{
   value:number;min?:number;max?:number;step?:number;log?:boolean;power?:number;
+  /** With a value: a double-click sets it, as on the knobs. */
+  defaultValue?:number;
   onChange:(value:number)=>void;format?:(value:number)=>string;onLearn?:()=>void;
 }){
   const meta=checkParameterBinding(parameterId,modulation);
@@ -281,11 +283,12 @@ export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,po
   const scale={min,max,log,power},nonlinear=log&&min>=0||power!==1;
   const label=input["aria-label"]??meta?.label??"Parameter";
   const menu=useParameterMenu({label,target:parameterId,learn:onLearn});
-  const title=input.title??`${label}: ${format(value)}${menu.hint}`;
+  const title=input.title??`${label}: ${format(value)}${defaultValue!==undefined?" · Doppelklick: Standardwert":""}${menu.hint}`;
   return <span className={`parameter-slider ${className}`} data-parameter-id={parameterId}>
     <input {...input} type="range" min={nonlinear?0:min} max={nonlinear?1:max} step={nonlinear ? .001 : step>0 ? step : "any"} value={nonlinear?parameterPosition(value,scale):value}
       aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={format(value)} title={title}
       onContextMenu={menu.onContextMenu ?? input.onContextMenu}
+      onDoubleClick={defaultValue===undefined?input.onDoubleClick:(e)=>{input.onDoubleClick?.(e);if(!e.defaultPrevented)onChange(clamp(defaultValue,min,max));}}
       onChange={e=>{let next=nonlinear?parameterAt(+e.target.value,scale):+e.target.value;if(step)next=Math.round(next/step)*step;onChange(clamp(next,min,max));}}/>
     <ModulationOverlay id={parameterId} base={value} scale={scale} kind="slider" format={format} baseTitle={title}/>
   </span>;

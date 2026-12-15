@@ -4411,22 +4411,13 @@ kbd {
 .master-resonator.off .master-knobs { opacity: .5; }
 .master-resonator .master-open { margin-left: auto; }
 .master-description.master-missing { color: #edc18e; }
-/* Master · Dynamics / Stereo: Mono-Bass in one row (PLG-08). */
+/* Master · Dynamics / Stereo: Mono-Bass laid out like the Limiter (PLG-08). */
 .master-mono-bass {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
   padding-top: 6px;
   border-top: 1px solid #38412f;
 }
-.master-mono-bass-title {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.master-mono-bass-title h3 {
-  margin: 0;
-  font-size: 11px;
-}
+/* One knob, centred and tucked under the title row so the column needs no scrollbar. */
+.studio-viewport .master-grid .master-mono-bass .master-knobs { grid-template-columns: auto; padding: 0; margin-top: -24px; }

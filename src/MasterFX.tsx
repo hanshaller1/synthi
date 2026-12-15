@@ -539,14 +539,16 @@ export default function MasterFX({
               {knob("compressorMix", "Mix", 0, 1)}
               {knob("width", "Stereo width", 0, 2)}
             </div>
-            {/* One row, so the stereo display keeps its room. */}
+            {/* Laid out like the Limiter: title and switch, the knob below. */}
             <section className="master-mono-bass"
               title="Mono-Bass legt alles unter der Trennfrequenz in die Mitte, auch den Bass aus Echo und Hall. Eigener Schalter, wirkt nach den Sends.">
-              <div className="master-mono-bass-title">
+              <div className="master-section-title">
                 <h3>Mono-Bass</h3>
                 {toggle("monoBassEnabled", "Mono-Bass")}
               </div>
-              {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
+              <div className="master-knobs">
+                {knob("monoBassFrequency", "Crossover", 40, 300, formatHz, true)}
+              </div>
             </section>
             <MasterScope title="Stereobild · Gain Reduction" note="Korrelation −1 … +1">
               <StereoDynamics taps={taps} />

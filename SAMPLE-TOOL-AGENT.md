@@ -37,7 +37,7 @@ Stand 10. Dezember 2026, angepasst auf Wunsch des Nutzers: Teil B darf parallel 
 2. **Teil A erst nach dem Channel Strip.** In `C:\Projekte\synthi` entsteht gerade MIX-01 auf dem Branch `feature/channel-strip`.
    - Es gibt nur diese eine Arbeitskopie: keine weiteren Klone, keine Worktrees.
    - Beide Aufträge ändern dieselben Dateien, unter anderem `App.tsx`, `help-content.ts` und das CSS.
-   - Beide erzeugen `index.html`, `docs/index.html` und `release/PHASE.html` neu.
+   - Beide erzeugen `index.html` und `release/PHASE.html` neu.
 
    Teil A beginnt deshalb erst, wenn `feature/channel-strip` in `main` gemergt ist, auf einem eigenen Branch von `main`. Die REC-01-Arbeit ist inzwischen committet und keine Startbedingung mehr.
 3. **PHASE nur zum Testen benutzen, solange dort ein anderer Agent arbeitet.**

@@ -182,7 +182,8 @@ function globalCategory(p: Patch): TargetCategory {
     // Detune and width appear with the second voice, as in the voice block.
     section("Unison", voice ? [["unison", "Unison voices"], Math.round(p.unison) > 1 && ["unisonDetune", "Unison detune"],
       Math.round(p.unison) > 1 && ["unisonWidth", "Unison width"]] : []),
-    section("Pitch", [["pitch", "Pitch"], voice && ["drift", "Analog drift"], voice && p.voiceMode === "mono" && ["glide", "Portamento"]]),
+    section("Pitch", [["pitch", "Pitch"], voice && ["drift", "Analog drift"], ["glide", "Portamento"]]),
+    section("Voice", [["accent", "Accent"]]),
   ]);
 }
 function filterCategory(p: Patch): TargetCategory {

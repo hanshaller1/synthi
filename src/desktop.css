@@ -112,12 +112,15 @@ body, #root { overflow: hidden; }
 /* CHORD, HOLD and the height toggle sit apart from the octave row above. */
 .studio-viewport .keyboard-controls .keyboard-options { margin-top: 6px; }
 .studio-viewport .keyboard-controls .octave-buttons { margin: 0; }
+/* The keyboard/step switch stands apart; the label centres over − note +. */
+.studio-viewport .keyboard-controls .octave-buttons > button:first-child { margin-right: 6px; }
+.studio-viewport .keyboard-controls .eyebrow { margin-left: 32px; }
 .studio-viewport .keyboard-height { font: 9px var(--mono); padding: 3px 5px; }
 .studio-viewport .keyboard-compact .keyboard-controls .eyebrow { display: none; }
 /* The keyboard as the track's step sequencer: the steps, the trig editor and
    one row for locks and retrig. The height is fixed, so that the steps stay
    in place whatever the selected one holds. */
-.studio-viewport .keyboard-section.keyboard-steps { --keyboard-height: 180px; }
+.studio-viewport .keyboard-section.keyboard-steps { --keyboard-height: 160px; }
 .studio-viewport .octave-buttons button:has(> svg) { display: grid; place-items: center; }
 .studio-viewport .octave-buttons button:disabled { opacity: .4; }
 .studio-viewport .keyboard-sequencer { flex: 1 1 0; width: auto; min-width: 0; border: 0; border-radius: 0; overflow: hidden; }
@@ -315,8 +318,8 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .eq-faders small { font-size: 6px; }
 .studio-viewport .master-grid .master-space > section { flex: 0 0 auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .studio-viewport .master-grid .master-space > section + section { padding-top: 12px; border-top: 1px solid var(--panel-line); }
-.studio-viewport .master-grid .master-space .master-section-title { min-height: 32px; gap: 5px; }
-.studio-viewport .master-grid .master-space .master-section-title h3 { font-size: 13px; }
+.studio-viewport .master-grid :is(.master-space, .master-mono-bass) .master-section-title { min-height: 32px; gap: 5px; }
+.studio-viewport .master-grid :is(.master-space, .master-mono-bass) .master-section-title h3 { font-size: 13px; }
 
 /* Sends: Send 1 and Send 2, one tab each, each with its effect menu, window
  * button (plugins with their own interface) and switch. A tab's dot lights
@@ -340,6 +343,9 @@ body, #root { overflow: hidden; }
 .studio-viewport .master-grid .space-send.off :is(.fx-preview, .fx-options, .master-knobs) { opacity: .5; }
 /* Up to eleven controls (Multi-tap): smaller knobs in tighter rows. */
 .studio-viewport .master-grid .space-send .master-knobs { --studio-knob-size: 40px; gap: 4px 5px; padding: 0; }
+/* Four per row; a row with fewer knobs is centred. */
+.studio-viewport .master-grid .space-send .master-knobs.master-knobs-four { display: flex; flex-wrap: wrap; justify-content: center; }
+.studio-viewport .master-grid .space-send .master-knobs.master-knobs-four > * { flex: 0 0 calc((100% - 15px) / 4); min-width: 0; }
 /* Live displays take only the room the controls leave. The negative margin
  * cancels the column gap, so hidden displays leave no gap behind. */
 .studio-viewport .master-grid .master-scope { flex: 1 1 0; min-height: 0; max-height: 520px; margin-top: -12px; container-type: size; }

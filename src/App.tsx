@@ -683,8 +683,10 @@ export default function App() {
         };
         transport.onNote = (track, note, velocity, time, duration) => {
           const midi = midiRef.current;
-          if (midi.access?.outputs.has(midi.output))
-            midi.scheduleNote(track, note, velocity, midiOutputTime(context, time), duration);
+          if (midi.access?.outputs.has(midi.output)) {
+            const end = midi.scheduleNote(track, note, velocity, midiOutputTime(context, time), duration);
+            if (end) return (at) => end(midiOutputTime(context, at));
+          }
         };
         preview.onNote = transport.onNote;
         context.onstatechange = () =>
@@ -803,7 +805,7 @@ export default function App() {
       sendMidi = true,
       /** The notes of one chord key share it: the first sets the audio time
        * all of them are recorded at, so they start together. */
-      group?: { time?: number },
+      group?: { time?: number; chord: readonly number[] },
     ) => {
       const key = `${which}:${note}`, token = Symbol();
       const latched = latchedNotes.current.get(key);
@@ -820,8 +822,8 @@ export default function App() {
         const p = projectRef.current,
           t = p.tracks[which];
         const buffered = audioBufferLead(engine.context) > 0;
-        const time = buffered ? engine.context.currentTime : undefined;
-        engine.play(which, note, velocity, t.patch, time);
+        const time = group ? (group.time ??= engine.context.currentTime) : buffered ? engine.context.currentTime : undefined;
+        engine.play(which, note, velocity, t.patch, time, undefined, { chord: group?.chord });
         setActiveNotes((prev) => new Set(prev).add(note));
         liveVoices.current.set(note, which);
         const midi = midiRef.current;
@@ -830,7 +832,7 @@ export default function App() {
         if (recordRef.current) {
           // Record where the live note enters the same audio stream as the
           // grid. A playhead last updated by the timer can still show an older step.
-          const at = group ? (group.time ??= time ?? engine.context.currentTime) : time;
+          const at = time;
           const transport = transportRef.current?.position(which, at);
           const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which, at) : null) ?? transport;
           const patternIndex = buffered ? position?.pattern ?? p.activePattern : p.activePattern;
@@ -859,7 +861,7 @@ export default function App() {
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             } else {
               chordCapture.current = { track: which, pattern: patternIndex, index: entry.index, held: new Set([note]), time: now };
-              changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity, chord: [] }, patternIndex);
+              changeStep(which, entry.index, { on: true, trigless: false, slide: false, noteSlide: false, accent: false, note, velocity, chord: [] }, patternIndex);
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             }
           }
@@ -929,7 +931,8 @@ export default function App() {
     const sound = p.tracks[which].patch, slicePerKey = sound.engine === "voice" && Math.round(sound.voiceKeys) === 0;
     const notes = slicePerKey ? [key] : [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
     keyChords.current.set(id, notes);
-    const group = notes.length > 1 ? {} : undefined;
+    const newNotes = notes.filter((n) => !noteHolds.current.get(`${which}:${n}`));
+    const group = newNotes.length > 1 ? { chord: newNotes } : undefined;
     for (const n of notes) {
       const ref = `${which}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
       noteHolds.current.set(ref, holds + 1);
@@ -992,7 +995,10 @@ export default function App() {
         if (!hit) return;
         const when = at + (hit.at - first) * unit;
         const gate = Math.max(0.02, hit.duration * unit);
-        engine.play(which, n.note, hit.velocity, patch, when, gate, { configure: true, scheduledAt: when });
+        const chord = notes.filter((_, i) => hits[i][r]?.at === hit.at).map((tone) => tone.note).sort((a, b) => a - b);
+        engine.play(which, n.note, hit.velocity, patch, when, gate, {
+          configure: true, scheduledAt: when, chord, sequence: { accent: step.accent }, audition: true,
+        });
         end = Math.max(end, when + gate);
       });
       // The track takes its sound back once the step has played; while the
@@ -3211,7 +3217,8 @@ export default function App() {
             <h3>24 voices. Three ways to play.</h3>
             <p>
               Poly: Filter und Hüllkurven pro Stimme. Para: gemeinsame
-              Filter-/Amp-Hüllkurven. Mono: eine Note mit Legato und Portamento.
+              Filter-/Amp-Hüllkurven. Mono spielt eine Note und kann überlappende Noten per Legato verbinden.
+              Portamento (GLIDE) gibt es in allen Modi, in Poly und Para Ton für Ton. GLIDE LEGATO gleitet bei gehaltenen Noten, GLIDE IMMER auch nach dem Loslassen.
               Der Modus lässt sich pro Track im Instrument umschalten. Bis zu
               8 Stimmen pro Track; ausklingende Stimmen werden zuerst ersetzt.
             </p>
@@ -3364,6 +3371,7 @@ export default function App() {
                 Wahrscheinlichkeit, Gate, Microtiming, Retrig und Bedingungen im
                 Trig-Editor bearbeiten.
               </p>
+              <p><b>SLIDE und ACCENT</b> (Trig-Editor, für markierte Steps auch in der Leiste): Bei einem Noten-Trig auf einem Mono-Track gleitet SLIDE ohne neuen Anschlag in die nächste gespielte Note, wie bei einer Acid-Bassline; die Glide-Zeit kommt aus dem Sound. ACCENT betont den Anschlag mit der Stärke des Accent-Reglers. Im Raster: <b>↗</b> Slide, <b>!</b> Accent. Bei Lock-Trigs gleitet SLIDE die gelockten Werte.</p>
               <p><b>Fill:</b> Schaltet Noten mit Bedingung <code>fill</code> frei und unterdrückt <code>!fill</code>. Always-Noten spielen weiter. FILL ON zeigt den aktiven Zustand.</p>
               <p><b>Bedingungen:</b> <code>1ST</code> nur im ersten Durchlauf, <code>A:B</code> im Durchlauf A von je B (1:2 bis 8:8), <code>PRE</code> wenn die letzte ausgewertete Bedingung des Tracks wahr war, <code>NEI</code> dasselbe für den Track davor; <code>!</code> kehrt um.</p>
               <p>

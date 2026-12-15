@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { Disclosure, IconButton, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
-import { PARAMS, clamp, noteName } from "./model";
+import { MONO_GLIDE_DEFAULT, PARAMS, clamp, noteName } from "./model";
 import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
@@ -496,10 +496,10 @@ export default function SourceEditor({
     </Select>
   );
   const signedPercent = (v: number) => `${v > 0.0005 ? "+" : ""}${Math.round(v * 100)}%`;
-  const voiceCell = (key: "noise" | "noiseColor" | "unisonDetune" | "unisonWidth" | "drift" | "glide", label: string, aria: string, format: (v: number) => string) => (
+  const voiceCell = (key: "noise" | "noiseColor" | "unisonDetune" | "unisonWidth" | "drift" | "glide" | "accent", label: string, aria: string, format: (v: number) => string, defaultValue?: number) => (
     <label className="voice-cell">
       <span><b>{label}</b><output>{format(p[key])}</output></span>
-      <Slider aria-label={aria} parameterId={key} value={p[key]} format={format} onPointerDown={onCheckpoint} onLearn={() => onLearn(key)} onChange={(v) => onParam(key, v)} />
+      <Slider aria-label={aria} parameterId={key} value={p[key]} format={format} defaultValue={defaultValue} onDoubleClick={defaultValue === undefined ? undefined : onCheckpoint} onPointerDown={onCheckpoint} onLearn={() => onLearn(key)} onChange={(v) => onParam(key, v)} />
     </label>
   );
   return (
@@ -550,7 +550,8 @@ export default function SourceEditor({
         <div className={`knob-grid source-basic ${merged ? "source-expanded" : ""}`}>{basic[p.engine]}{merged && extra[p.engine]}</div>
         </>}
         {/* Voice: noise, unison and pitch drift act on every engine. */}
-        {hasElektronVoiceExtras(p) && <div className="voice-block">
+        <div className="voice-block">
+          {hasElektronVoiceExtras(p) && <>
           <div className="voice-pair">
             {voiceCell("noise", "NOISE", "Noise level", percent)}
             {voiceCell("noiseColor", "COLOR", "Noise color", signedPercent)}
@@ -571,15 +572,28 @@ export default function SourceEditor({
             {voiceCell("unisonDetune", "DETUNE", "Unison detune", cents)}
             {voiceCell("unisonWidth", "WIDTH", "Unison width", percent)}
           </div>}
-          {p.voiceMode === "mono" && <div className="voice-pair">
-            {voiceCell("glide", "GLIDE", "Portamento", formatTime)}
-            <button
+          </>}
+          <div className="voice-pair">
+            {voiceCell("glide", "GLIDE", "Portamento", formatTime, p.voiceMode === "mono" ? MONO_GLIDE_DEFAULT : PARAMS.glide[2])}
+            {voiceCell("accent", "ACCENT", "Accent-Stärke", percent, PARAMS.accent[2])}
+          </div>
+          <div className="voice-pair">
+            <div className="glide-mode" role="radiogroup" aria-label="Glide-Modus">
+              {([["legato", "GLIDE LEGATO", "Glide nur, wenn die vorige Note beim Anschlag noch klingt"],
+                ["always", "GLIDE IMMER", "Glide bei jeder Note, auch nach losgelassener Taste"]] as const).map(([id, label, title]) => (
+                <button key={id} type="button" role="radio" aria-checked={p.glideMode === id} title={title}
+                  className={`small-button ${p.glideMode === id ? "on" : ""}`}
+                  onClick={() => { if (p.glideMode !== id) { onCheckpoint(); onPatch({ glideMode: id }); } }}>{label}</button>
+              ))}
+            </div>
+            {p.voiceMode === "mono" && <button
               className={`small-button legato-button ${p.legato ? "on" : ""}`}
               aria-pressed={p.legato}
+              title="Legato: Überlappende Noten behalten ihre Stimme und Hüllkurven"
               onClick={() => onPatch({ legato: !p.legato })}
-            >LEGATO {p.legato ? "ON" : "OFF"}</button>
-          </div>}
-        </div>}
+            >LEGATO {p.legato ? "AN" : "AUS"}</button>}
+          </div>
+        </div>
       </section>
       <section className="module character-module" data-engine={p.engine}>
         <div className="module-title">

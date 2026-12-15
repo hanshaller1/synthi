@@ -132,7 +132,7 @@ export class ControlTimeline {
     this.compact(false);return result;
   }
   panic(at:number){
-    this.events=this.events.filter(e=>e.at<at||!(["note","release","lfoTrigger","clockReset"].includes(e.type)||e.trigger));
+    this.events=this.events.filter(e=>e.at<at||!(["note","release","lfoTrigger","clockReset","retune"].includes(e.type)||e.trigger));
     this.event({type:"panic",at});
   }
   private compact(advance:boolean){

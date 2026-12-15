@@ -158,16 +158,20 @@
 }
 
 /* Shared workspace controls leave the remaining height to the active editor. */
+/* Swing sits in the middle of the heading, between equal side columns. */
 .studio-viewport .main-heading {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   gap: 14px;
   margin-bottom: 0;
 }
+.studio-viewport .main-heading > .workspace-tabs { justify-self: start; }
+.studio-viewport .main-heading > .main-heading-actions { justify-self: end; }
 .studio-viewport .main-heading > .workspace-tabs,
 .studio-viewport .main-heading-actions {
   flex-shrink: 0;
 }
 .studio-viewport .main-heading .swing-control {
-  margin-right: auto;
   color: #909a89;
   flex-shrink: 0;
 }

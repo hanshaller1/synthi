@@ -1,6 +1,7 @@
 export type PortInfo = { id: string; name: string };
 export class MidiController {
   private noteQueue: { channel: number; note: number; velocity: number; at: number; on: boolean }[] = [];
+  private noteGeneration = 0;
   private sounding = new Map<string, number>();
   private noteTimer: number | undefined;
   access: MIDIAccess | null = null;
@@ -84,13 +85,24 @@ export class MidiController {
   }
   scheduleNote(channel: number, note: number, velocity: number, at: number, duration: number) {
     if (!this.access?.outputs.has(this.output)) return;
-    this.noteQueue.push(
-      { channel, note, velocity, at, on: true },
-      { channel, note, velocity: 0, at: at + duration * 1000, on: false },
-    );
+    const on = { channel, note, velocity, at, on: true };
+    this.noteQueue.push(on);
+    const generation = this.noteGeneration, deferred = !Number.isFinite(duration);
+    const end = (time: number) => {
+      if (generation !== this.noteGeneration) return;
+      const pending = deferred && time <= at ? this.noteQueue.indexOf(on) : -1;
+      if (pending >= 0) this.noteQueue.splice(pending, 1);
+      else this.noteQueue.push({ channel, note, velocity: 0, at: deferred ? Math.max(at + 1, time) : time, on: false });
+      this.queueNotes();
+    };
+    if (!deferred) end(at + duration * 1000);
+    else this.queueNotes();
+    this.flushNotes();
+    if (deferred) return end;
+  }
+  private queueNotes() {
     this.noteQueue.sort((a, b) => a.at - b.at || Number(a.on) - Number(b.on));
     if (this.noteTimer === undefined) this.noteTimer = window.setInterval(() => this.flushNotes(), 10);
-    this.flushNotes();
   }
   private flushNotes() {
     const until = performance.now() + 20;
@@ -111,6 +123,7 @@ export class MidiController {
     }
   }
   panic() {
+    this.noteGeneration++;
     this.noteQueue = [];
     this.sounding.clear();
     if (this.noteTimer !== undefined) window.clearInterval(this.noteTimer);

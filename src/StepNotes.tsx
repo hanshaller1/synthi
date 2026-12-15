@@ -199,7 +199,7 @@ export function StepNotes({ step, span, pattern, mono = false, onChange, onMemor
       <button type="button" className="small-button" disabled={!memory[slot]?.length} onClick={clearSlot}>Leeren</button>
     </div>
     {mono && silenced > 0 && <p className="step-note-message mono-hint">
-      Monophonic: Gleichzeitige Noten spielen nur Note 1. Mit eigener Time oder Strum spielen die Noten nacheinander, mit Glide und Legato.
+      Mono: Bei gleichzeitig beginnenden Noten spielt nur Note 1. Time und Strum versetzen die Anschläge. Mit SLIDE gleitet die letzte Note in den nächsten gespielten Noten-Trig. ACCENT betont den Anschlag und verkürzt das Filter-Decay.
     </p>}
     {(message || notes.length > 8) && <p className="step-note-message" role="status">
       {message || "Ein Track spielt höchstens so viele Noten zugleich, wie er Stimmen hat (bis 8); weitere Noten gehen über MIDI-Out hinaus."}

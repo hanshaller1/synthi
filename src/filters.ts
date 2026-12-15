@@ -48,6 +48,7 @@ export class VoiceFilter {
   private reportSink?:AudioNode;
   private branchSerial=0;
   private patch?: Patch;
+  private noteMoves: { at: number; end: number; from: number; to: number }[] = [];
   constructor(private context: Context, private bypass = false) {
     this.input = context.createGain(); this.output = context.createGain();
     if (bypass) this.input.connect(this.output);
@@ -82,9 +83,56 @@ export class VoiceFilter {
     });
   }
   parameter(key: string) { return key in this.values ? this.source(key).offset : undefined; }
-  setNote(note: number, when: number) {
+  setNote(note: number, when: number, from?: number, glide = 0) {
     this.values.note = note;
-    this.sources.note?.offset.setValueAtTime(note, when);
+    this.rememberNote({ at: when, end: when + glide, from: from ?? note, to: note });
+    const offset = this.sources.note?.offset;
+    if (!offset) return;
+    if (from === undefined) offset.setValueAtTime(note, when);
+    else {
+      offset.cancelScheduledValues(when);
+      offset.setValueAtTime(from, when);
+      offset.linearRampToValueAtTime(note, when + glide);
+    }
+  }
+  private rememberNote(move: typeof this.noteMoves[number]) {
+    // Keep the last movement before the live clock, and all future events.
+    while (this.noteMoves.length > 1 && this.noteMoves[1].at <= this.context.currentTime) this.noteMoves.shift();
+    let i = this.noteMoves.length;
+    while (i > 0 && this.noteMoves[i - 1].at >= move.at) i--;
+    if (this.noteMoves[i]?.at === move.at) this.noteMoves[i] = move;
+    else this.noteMoves.splice(i, 0, move);
+  }
+  /** Rebuilds the shared key tracking after a paraphonic attack or key
+   * handover, preserving the pitch reached by any interrupted ramp. */
+  scheduleNoteTargets(targets: readonly { at: number; note: number; glide: number }[]) {
+    if (!targets.length) return;
+    const start = targets[0].at, offset = this.source("note").offset;
+    let index = this.noteMoves.length;
+    while (index > 0 && this.noteMoves[index - 1].at >= start) index--;
+    let previous = this.noteMoves[index - 1];
+    this.noteMoves.length = index;
+    const pitchAt = (time: number) => previous
+      ? time >= previous.end ? previous.to
+        : previous.from + (previous.to - previous.from) * Math.max(0, (time - previous.at) / (previous.end - previous.at))
+      : this.values.note;
+    if (typeof offset.cancelAndHoldAtTime === "function") offset.cancelAndHoldAtTime(start);
+    else {
+      offset.cancelScheduledValues(start);
+      if (previous && start < previous.end) offset.linearRampToValueAtTime(pitchAt(start), start);
+    }
+    for (let i = 0; i < targets.length; i++) {
+      const { at, note, glide } = targets[i];
+      const duration = previous?.to === note && previous.end > at ? previous.end - at : glide;
+      const from = duration > 0 ? pitchAt(at) : note;
+      const move = { at, end: at + duration, from, to: note };
+      offset.setValueAtTime(from, at);
+      const edge = Math.min(move.end, targets[i + 1]?.at ?? Infinity);
+      previous = move;
+      if (edge > at) offset.linearRampToValueAtTime(pitchAt(edge), edge);
+      this.rememberNote(move);
+    }
+    this.values.note = targets[targets.length - 1].note;
   }
   private destroy(branch: Branch) {
     if (!this.branches.delete(branch)) return;
@@ -170,7 +218,11 @@ export class VoiceFilter {
     this.setShape(p, when); this.controls(p, when, undefined, true); this.patch = { ...p };
   }
   connect(destination: AudioNode) { return this.output.connect(destination); }
-  reset() { for (const b of this.branches) b.worklet?.port.postMessage("reset"); }
+  reset() {
+    this.sources.note?.offset.cancelScheduledValues(this.context.currentTime);
+    this.noteMoves.length = 0;
+    for (const b of this.branches) b.worklet?.port.postMessage("reset");
+  }
   dispose() {
     if (this.disposed) return; this.disposed = true;
     for (const timer of this.timers) window.clearTimeout(timer); this.timers.clear();

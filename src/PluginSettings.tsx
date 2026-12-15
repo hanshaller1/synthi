@@ -1,6 +1,6 @@
 import { CircleAlert, FolderOpen, RefreshCw, ShieldCheck } from "lucide-react";
 import { MASTER_RESONATOR_ID, PHASE_PLUGIN_API_VERSION } from "./plugin-api";
-import { canAssignPlugin, choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, usePluginHost } from "./plugin-host";
+import { canAssignPlugin, choosePluginFolder, grantPluginFolder, reloadPlugins, setPluginAssignment, setPluginFolderEnabled, usePluginHost } from "./plugin-host";
 import type { PluginAssignment, PluginFileStatus } from "./plugin-host";
 
 /** The places a plugin can be offered; any number of them. */
@@ -64,6 +64,8 @@ export function PluginSettings() {
   const bundledCount = host.files.length - folderFiles.length;
   const hint = !host.supported
     ? "Dieser Browser bietet keinen Ordnerzugriff (File System Access API). Mitgelieferte Plugins funktionieren auch ohne Ordnerzugriff."
+    : !host.folderEnabled
+      ? "Nur mitgelieferte Plugins. Die lokale Suche ist aus, daher erscheint jedes Plugin nur einmal."
     : host.permission === "none"
       ? "Projektordner wählen, z. B. C:\\Projekte: PHASE durchsucht dann bei jedem Start jedes Projekt darin nach einem Ordner „phasefx“ mit Effekt-Plugins (*.phasefx.js). Ein Ordner mit den Plugin-Dateien selbst geht auch. Die Wahl bleibt im Browser gespeichert."
       : host.permission === "granted"
@@ -78,30 +80,40 @@ export function PluginSettings() {
         </span>
         {host.supported && (
           <div className="output-options">
-            {host.permission !== "none" && host.permission !== "granted" && (
+            {host.folderEnabled && host.permission !== "none" && host.permission !== "granted" && (
               <button type="button" className="small-button" onClick={() => void grantPluginFolder()}>
                 <ShieldCheck size={12} /> Freigabe erteilen
               </button>
             )}
-            {host.permission === "granted" && (
+            {host.folderEnabled && host.permission === "granted" && (
               <button type="button" className="small-button" disabled={host.loading} onClick={() => void reloadPlugins()}>
                 <RefreshCw size={12} /> {host.loading ? "Lädt …" : "Neu laden"}
               </button>
             )}
-            <button type="button" className="small-button" onClick={() => void choosePluginFolder()}>
+            <button type="button" className="small-button" disabled={!host.folderEnabled}
+              title={host.folderEnabled ? undefined : "Erst „Lokal suchen“ einschalten"} onClick={() => void choosePluginFolder()}>
               <FolderOpen size={12} /> {host.folder ? "Anderer Ordner" : "Ordner wählen"}
             </button>
           </div>
         )}
       </div>
+      {host.supported && (
+        <label className="toggle-row">
+          <span>
+            <strong>Lokal suchen</strong>
+            <small>Plugins auch aus dem gewählten Ordner laden. Aus: nur die mitgelieferten, keine doppelten Einträge.</small>
+          </span>
+          <input type="checkbox" checked={host.folderEnabled} onChange={(e) => void setPluginFolderEnabled(e.target.checked)} />
+        </label>
+      )}
       {host.message && <p className="plugin-message" role="alert">{host.message}</p>}
       {host.loadingBundled && <p className="plugin-message" role="status">Mitgelieferte Plugins werden geladen …</p>}
-      {host.permission === "granted" && host.folder?.toLowerCase() === "phasefx" && (
+      {host.folderEnabled && host.permission === "granted" && host.folder?.toLowerCase() === "phasefx" && (
         <p className="plugin-message">
           Gewählt ist ein einzelner Ordner „phasefx“ eines Projekts. Um die Plugins aller Projekte zu laden, mit „Anderer Ordner“ den Projektordner darüber wählen, z. B. C:\Projekte.
         </p>
       )}
-      {host.permission === "granted" && host.folders.length > 0 && (
+      {host.folderEnabled && host.permission === "granted" && host.folders.length > 0 && (
         <ul className="plugin-folders" aria-label="Gefundene phasefx-Ordner">
           {host.folders.map((folder) => (
             <li key={folder.path} title={`${host.folder}/${folder.path}`}>

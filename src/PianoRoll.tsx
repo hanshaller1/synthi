@@ -477,7 +477,7 @@ export default function PianoRoll(p: Props) {
             onPointerDown={(e) => noteDown(e, n)} onDoubleClick={() => commit(notes.filter((x) => x.id !== n.id))}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}`}>
             <span className="roll-resize left" title="Notenanfang ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "left")} />
-            <span className="roll-note-name">{noteName(n.note)}{Object.keys(n.locks).length ? " •" : ""}</span>
+            <span className="roll-note-name">{noteName(n.note)}{n.accent && <span title="Accent"> !</span>}{Object.keys(n.locks).length ? " •" : ""}</span>
             <span className="roll-resize right" title="Notenende ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "right")} />
           </div>)}
           {box && <div className="roll-marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
@@ -511,14 +511,27 @@ export default function PianoRoll(p: Props) {
             Länge <StepValueInput key={first.id} label="Notendauer in Steps" min={MIN_NOTE_LENGTH} max={256} value={first.duration} onCommit={(duration) => editSelected({ duration })} />
           </label>
           <label>Velocity <NumberInput aria-label="Noten-Velocity" min={1} max={100} value={Math.round(first.velocity * 100)} onChange={(v) => editSelected({ velocity: clamp(v / 100, .01, 1) })} /></label>
+          <button type="button" className={`small-button ${selection.every((n) => n.accent) ? "on" : ""}`}
+            aria-pressed={selection.every((n) => n.accent)} title="Betont den Anschlag mit mehr Pegel, stärkerer Filterhüllkurve und kürzerem Filter-Decay."
+            onClick={() => {
+              const accent = !selection.every((n) => n.accent);
+              commit(notes.map((n) => {
+                if (!selected.has(n.id)) return n;
+                const next = { ...n };
+                if (accent) next.accent = true;
+                else delete next.accent;
+                return next;
+              }));
+            }}>ACCENT</button>
           <label>Chance % <NumberInput aria-label="Noten-Wahrscheinlichkeit" min={0} max={100} value={Math.round(first.probability * 100)} onChange={(v) => editSelected({ probability: clamp(v / 100, 0, 1), group: undefined })} /></label>
           <label>Micro <NumberInput aria-label="Noten-Microtiming in Steps" min={-3.6} max={3.6} step={.01} value={+first.micro.toFixed(2)} onChange={(micro) => editSelected({ micro })} /></label>
           <label>Bedingung <ConditionSelect label="Noten-Bedingung" value={first.condition} onChange={(condition) => editSelected({ condition, group: undefined })} /></label>
         </>}
       </div>
       {monoSilent.size > 0 && <p className="roll-mono-hint">
-        Monophonic: Von gleichzeitig beginnenden Noten spielt nur eine – die höchste, bei unveränderten Step-Akkorden Note 1. Die anderen ({monoSilent.size}) sind gestrichelt. Mit versetztem Start oder Micro spielen sie nacheinander, mit Glide und Legato.
+        Mono: Von gleichzeitig beginnenden Noten spielt nur eine – die höchste, bei unveränderten Step-Akkorden Note 1. Die anderen ({monoSilent.size}) sind gestrichelt. Mit versetztem Start oder Micro spielen sie nacheinander.
       </p>}
+      {p.patch.voiceMode === "mono" && <p className="roll-mono-hint">Mit LEGATO AN gehen überlappende Noten ohne neuen Anschlag ineinander über.</p>}
       {first && <Disclosure className="roll-locks" title={<>Parameter Locks <span>{Object.keys(first.locks).length}</span></>}>
         <div className="roll-lock-controls">
           <LockControls showHeading={false} locks={first.locks} patch={p.patch} onSet={(key, value) => commit(notes.map((n) => {

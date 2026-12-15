@@ -5,7 +5,7 @@ export function createModulationKernel(dependencies:Record<string,any>){
   const modulationFxSlots=Object.keys(modulationFxModes),modulationFxModeIds=modulationFxSlots.map(slot=>'fx.'+slot+'.mode');
   return class ModulationKernel {
     [key:string]:any;
-  constructor(options:any){this.c=options.config;this.allSources=!!options.allSources;this.reporting=options.telemetry;this.eventsEpoch=0;this.notesEpoch=0;this.eventCache={};this.lastNoteEpoch=[-1,-1,-1];this.sr=options.sampleRate;this.trackSeed=options.trackSeed??1;this.params={tempo:options.tempo??118,wheel:0,pressure:0,bend:0,active:1};this.groups={};this.lfoValues=[{},{},{}];this.fieldIds=[1,2,3].map((i:number)=>Object.fromEntries([...this.c.fields,'mode','shape','sync','polarity','division','randomRepeat'].map((key:string)=>[key,'lfo.'+i+'.'+key])));this.groupRoutes();this.track=options.track;this.clockOnly=!!options.clockOnly;this.clockOrigin=0;this.freePhase=[0,0,0];this.freeInitialized=[false,false,false];this.held=[0,0,0];this.started=false;this.disposed=false;this.notes=[];this.note={start:options.start,note:options.note,velocity:options.velocity,release:Infinity,seed:options.seed,values:this.c.values};this.lfoStart=this.note.start;this.phase=[0,0,0];this.initialized=[false,false,false];this.lastModes=[null,null,null];this.randomPhase=0;this.randomStarted=false;this.randomSeed=options.track?1:options.seed;this.age=0;this.sample=0;this.sources={};this.last={};this.modeValues={...this.c.modes};
+  constructor(options:any){this.c=options.config;this.allSources=!!options.allSources;this.reporting=options.telemetry;this.eventsEpoch=0;this.notesEpoch=0;this.eventCache={};this.lastNoteEpoch=[-1,-1,-1];this.sr=options.sampleRate;this.trackSeed=options.trackSeed??1;this.params={tempo:options.tempo??118,wheel:0,pressure:0,bend:0,active:1};this.groups={};this.lfoValues=[{},{},{}];this.fieldIds=[1,2,3].map((i:number)=>Object.fromEntries([...this.c.fields,'mode','shape','sync','polarity','division','randomRepeat'].map((key:string)=>[key,'lfo.'+i+'.'+key])));this.groupRoutes();this.track=options.track;this.clockOnly=!!options.clockOnly;this.clockOrigin=0;this.freePhase=[0,0,0];this.freeInitialized=[false,false,false];this.held=[0,0,0];this.started=false;this.disposed=false;this.notes=[];this.note={start:options.start,note:options.note,velocity:options.velocity,accent:options.accent,release:Infinity,seed:options.seed,values:this.c.values};this.lfoStart=this.note.start;this.phase=[0,0,0];this.initialized=[false,false,false];this.lastModes=[null,null,null];this.randomPhase=0;this.randomStarted=false;this.randomSeed=options.track?1:options.seed;this.age=0;this.sample=0;this.sources={};this.last={};this.modeValues={...this.c.modes};
 this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2].map(()=>new Phase(this.lfoStart));this.randomIntegrator=new Phase(0);this.clockValues=new Float32Array(7);}
   groupRoutes(){this.groups={};for(const route of this.c.routes)(this.groups[route.target]??=[]).push(route);}
   reset(){this.started=true;}
@@ -17,7 +17,13 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
     if(event.type==='epoch')this.eventsEpoch++;
     if(event.type==='config'){if(event.trigger||JSON.stringify(event.config.routes.filter((r:any)=>event.config.ranges[r.target]?.event))!==JSON.stringify(this.c.routes.filter((r:any)=>this.c.ranges[r.target]?.event))||Object.entries(event.config.ranges).some(([id,m]:[string,any])=>m.event&&event.config.values[id]!==this.c.values[id]))this.eventsEpoch++;this.c=event.config;this.modeValues={...this.c.modes};this.groupRoutes();}
     if(event.type==='note'){this.lfoStart=event.at;this.eventsEpoch++;this.notesEpoch++;const n={...event,release:Infinity,start:event.at,values:this.c.values};this.notes.push(n);this.note=n;this.reset();}
-    if(event.type==='release'){const n=this.notes.find((n:any)=>n.id===event.id);if(n)n.release=event.at;if(!this.track)this.note.release=event.at;const held=this.notes.filter((n:any)=>n.release>now);if(held.length)this.note=held[held.length-1];}
+    if(event.type==='release'){
+      const n=this.track?this.notes.find((n:any)=>n.id===event.id):this.note;
+      if(!n||n.release<=event.at)return;
+      n.release=event.at;
+      const held=this.notes.filter((n:any)=>n.release>now);
+      if(held.length)this.note=held[held.length-1];
+    }
     if(event.type==='retune'){const n=this.track?this.notes.find((n:any)=>n.id===event.id):this.note;if(n)n.note=event.note;}
     if(event.type==='pressure'){for(const n of this.notes)if(event.note===undefined||n.note===event.note)n.pressure=event.value;if(!this.track&&(event.note===undefined||this.note.note===event.note))this.note.pressure=event.value;}
     if(event.type==='panic'){for(const n of this.notes)n.release=now;this.note.release=now;}
@@ -31,7 +37,7 @@ this.freeIntegrators=[0,1,2].map(()=>new Phase(0));this.localIntegrators=[0,1,2]
       if(now<this.note.start||this.params.active<.5){for(const id of this.c.ids)this.last[id]=0;return;}
       if(!this.started)this.reset();
       const n=this.note,s=this.sources,c=this.c;
-      s.velocity=n.velocity;s.keytrack=(n.note-60)/36;s.modwheel=this.params.wheel;s.pressure=n.pressure??this.params.pressure;s.pitchbend=this.params.bend;
+      s.velocity=n.velocity;s.accent=n.accent??0;s.keytrack=(n.note-60)/36;s.modwheel=this.params.wheel;s.pressure=n.pressure??this.params.pressure;s.pitchbend=this.params.bend;
       if(this.allSources||c.sourceFlags.randomNote){if(this.noiseStart!==n.start||this.noiseSeed!==n.seed){this.noiseStart=n.start;this.noiseSeed=n.seed;this.noiseValue=lfoNoise(Math.floor(n.start*10000),n.seed);}s.randomNote=this.noiseValue;}
       if(this.allSources||c.sourceFlags.ampEnv)s.ampEnv=this.envelope('amp',now);if(this.allSources||c.sourceFlags.filterEnv)s.filterEnv=this.envelope('filter',now);
       // Unrouted generators are skipped (all are computed for CPU snapshots and

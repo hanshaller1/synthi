@@ -824,7 +824,7 @@ export class EffectRack {
     if(this.select(p,time,false,true))this.worklet!.update(p,time,this.tempo,true);
     else this.legacy.scheduleEffects(this.legacyPatch(p),time);
   }
-  effectNote(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){if(this.select(p,at,false,true))this.worklet!.note(id,note,velocity,p,at,seed);}
+  effectNote(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number,accent=0){if(this.select(p,at,false,true))this.worklet!.note(id,note,velocity,p,at,seed,accent);}
   effectRelease(id:number,at:number){this.worklet?.release(id,at);}
   effectRetune(id:number,note:number,at:number){this.worklet?.retune(id,note,at);}
   effectLfoTrigger(at:number,seed?:number){this.worklet?.triggerLfo(at,seed);}

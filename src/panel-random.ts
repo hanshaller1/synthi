@@ -4,7 +4,7 @@ import { FILTER_DISCRETE } from "./filter-config";
 import { decodeTwinChoice, encodeTwinChoice, isTwinLoop } from "./elektron-syntakt";
 import { TARGET_CHOICES } from "./modulation";
 import { PARAMETER_REGISTRY, getParameter, setParameters } from "./parameters";
-import { makePatch } from "./model";
+import { makePatch, MONO_GLIDE_DEFAULT } from "./model";
 import type { ModTarget, Numbers, Param, Patch } from "./model";
 
 /** The panels with random and reset buttons. "source" is the machine or synth
@@ -60,7 +60,8 @@ const RANGES: Record<string, (p: Patch) => number> = {
   pan: () => between(-.7, .7),
   noise: () => sometimes(.4, () => between(.02, .45)),
   resonance: () => between(0, 14),
-  glide: () => time(.6),
+  glide: (p) => p.voiceMode === "mono" ? time(.6) : p.glide,
+  accent: (p) => p.accent,
   // Amp envelope shape: mostly off or gentle, decays leaning to the natural
   // fast-then-slow curve; spread on some draws only.
   ampHold: () => Math.random() < .35 ? time(.3, .005) : .001,
@@ -161,6 +162,7 @@ const DEFAULT_PATCH = makePatch();
  * as a new sound has them, which differ per LFO. */
 export function defaultPanelValues(patch: Patch, panels: readonly RandomPanel[]): Record<string, Value> {
   const { values, current } = panelValues(patch, panels, (id) => {
+    if (id === "glide" && patch.voiceMode === "mono") return MONO_GLIDE_DEFAULT;
     if (Object.hasOwn(TARGET_CHOICES, id)) return DEFAULT_PATCH[id as keyof Patch] as Value;
     const meta = PARAMETER_REGISTRY[id as Param];
     return meta?.options ? getParameter(DEFAULT_PATCH, id) : meta?.default;

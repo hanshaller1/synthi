@@ -818,8 +818,10 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
   { name: "DRIFT · Analog drift", text: "Zufällige kleine Verstimmung pro Note und Stimme in Cent, wie bei analogen Oszillatoren. Wirkt in jeder Engine." },
   { name: "DETUNE · Unison detune", text: "Verstimmung zwischen den Unison-Stimmen in Cent. Erscheint ab zwei Stimmen." },
   { name: "WIDTH · Unison width", text: "Stereobreite der Unison-Stimmen. Erscheint ab zwei Stimmen." },
-  { name: "GLIDE · Portamento", text: "Gleitzeit zwischen aufeinanderfolgenden Noten. Erscheint im Stimmenmodus Monophonic." },
-  { name: "LEGATO", text: "Bei gebundenen Noten wird die Hüllkurve nicht neu gestartet. Erscheint im Stimmenmodus Monophonic." },
+  { name: "GLIDE · Portamento", text: "Gleitzeit zwischen zwei Noten, in allen Stimmenmodi; 0 schaltet Glide aus. In Poly und Para gleitet jeder Ton für sich: Akkordtöne werden von tief nach hoch dem vorigen Akkord zugeordnet." },
+  { name: "GLIDE LEGATO · GLIDE IMMER", text: "Glide-Modus. LEGATO gleitet nur, wenn die vorige Note beim Anschlag noch klingt (gebunden gespielt). IMMER gleitet bei jeder Note, auch nach dem Loslassen." },
+  { name: "LEGATO", text: "Nur in Mono. AN: Bei überlappenden Noten – live, im Sequencer und in der Piano-Roll – läuft die Stimme weiter; Amp- und Filterhüllkurve starten nicht neu. AUS: Jede Note schlägt neu an." },
+  { name: "ACCENT", text: "Stärke betonter Noten (ACCENT am Step oder an der Piano-Roll-Note): bis doppelter Pegel, bis zu zwei Oktaven mehr Filterhüllkurve und bis zu 60 % kürzeres Filter-Decay. Die Modulationsquelle Accent ist bei betonten Anschlägen 1, sonst 0." },
 ];
 
 /* ------------------------------------------------------------ filter */
@@ -1000,7 +1002,8 @@ export const AMP_HELP: readonly HelpSection[] = [
     { name: "Send 2", text: "Wie Send 1, in Send 2 der Summe. In älteren Projekten hieß er Reverb send.", detail: "0–100 %" },
   ] },
   { title: "Hinweise", items: [
-    { name: "Stimmenmodus", text: "Im Synthesizer-Kopf: Polyphonic spielt mehrere Noten, Paraphonic teilt Filter und Amp, Monophonic spielt eine Note mit Glide und Legato." },
+    { name: "Stimmenmodus", text: "Poly spielt mehrere Noten, Para teilt Filter und Amp, Mono spielt eine Note und verbindet überlappende Noten mit Legato. Portamento steht in allen drei Modi zur Verfügung." },
+    { name: "SLIDE und ACCENT", text: "In Mono hält ein Noten-Step mit SLIDE bis zur nächsten gespielten Note und gleitet ohne neuen Anschlag in sie hinein. ACCENT betont den Anschlag mit mehr Pegel und stärkerer, kürzerer Filterhüllkurve." },
     { name: "Modulation", text: "Alle Regler lassen sich per Rechtsklick modulieren, mit MIDI Learn belegen und als Parameter-Lock pro Step speichern." },
   ] },
 ];
@@ -1058,7 +1061,7 @@ export const RELATION_HELP: Record<"layer" | "choke" | "duck", { lead: string; s
 export const MODULATION_HELP: readonly HelpSection[] = [
   { title: "Aufbau", intro: "Eine Route verbindet eine Quelle mit einem Ziel; ein Track hat höchstens 24 Routen. Alle Listen dieser Seite zeigen dieselben Routen, eine Änderung wirkt überall.", items: [
     { name: "Ziele", text: "Unter LFO 1–3, Mod envelope 1/2 und Macros / Random stehen die Routen dieser Quellen, direkt bei ihren Reglern. „+ Ziel“ öffnet eine neue Zeile; die Route entsteht, sobald ein Parameter gewählt ist, und startet mit 25 % Amount." },
-    { name: "Weitere Quellen", text: "Velocity, Key tracking, Mod wheel, Aftertouch / Pressure, Pitch bend, Amp- und Filter-Hüllkurve sowie Random per note haben auf dieser Seite keine eigenen Regler; ihre Routen stehen in diesem Block." },
+    { name: "Weitere Quellen", text: "Velocity, Accent, Key tracking, Mod wheel, Aftertouch / Pressure, Pitch bend, Amp- und Filter-Hüllkurve sowie Random per note haben auf dieser Seite keine eigenen Regler; ihre Routen stehen in diesem Block." },
     { name: "Alle Routen", text: "Die komplette Matrix in ihrer Reihenfolge, zum Aufklappen. Hier lässt sich auch die Quelle einer Route wechseln." },
     { name: "Rechtsklick auf einen Regler", text: "Zeigt die Routen, die diesen Parameter modulieren, mit Kurve, Amount und Löschen, und fügt neue Quellen hinzu." },
   ] },

@@ -10,10 +10,11 @@ import { DYNAMIC_META, getParameter, isDynamicParameter, setParameters } from ".
 import { PARAMETER_REGISTRY, modulationValue, routeCurve } from "./parameters";
 /** Options of the parameters that are not numbers, in modulation order. */
 export const TARGET_CHOICES={wave:["sine","triangle","sawtooth","square"],wave2:["sine","triangle","sawtooth","square"],fmAlgorithm:FM_ALGORITHMS.map(a=>a.id),excitation:["noise","pick","bow"],filterType:["lowpass","highpass","bandpass","notch","multimode","comb"],multimodeType:MULTIMODE_FILTERS.map(m=>m.id),combPolarity:["positive","negative"],sampleId:SAMPLER_SAMPLES.map(s=>s.id),grainSampleId:GRANULAR_SAMPLES.map(s=>s.id),sampleLoop:[false,true]};
-export type Expression={pressure?:number;pitchbend?:number;seed?:number;stack?:Set<string>;control?:(time:number)=>{sources:Record<string,number>}};
+export type Expression={accent?:number;pressure?:number;pitchbend?:number;seed?:number;stack?:Set<string>;control?:(time:number)=>{sources:Record<string,number>}};
 export function sourceValue(p:Patch,source:ModSource,time:number,start:number,note:number,velocity:number,wheel:number,tempo:number,releaseAt=Infinity,expression:Expression={}) :number {
   const current=expression.control?.(time).sources[source];if(current!==undefined)return current;
   if(source==="velocity")return velocity;
+  if(source==="accent")return expression.accent??0;
   if(source==="keytrack")return (note-60)/36;
   if(source==="modwheel")return wheel;
   if(source==="pressure")return expression.pressure??0;

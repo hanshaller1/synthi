@@ -306,7 +306,7 @@ export class WorkletRack {
         for(const id of ids)for(const destination of this.destinations(id))this.mod.connect(id,destination);
         this.mod.expression("tempo",tempo,at);for(const [key,value] of Object.entries(this.expressions))this.mod.expression(key as "wheel",value,at);
         // A route added while notes sound: the control kernel still needs them.
-        for(const [noteId,n] of this.notes)if(n.release===undefined||n.release>at){this.mod.note(noteId,n.note,n.velocity,n.at,n.seed);if(n.release!==undefined)this.mod.release(n.release,noteId);}
+        for(const [noteId,n] of this.notes)if(n.release===undefined||n.release>at){this.mod.note(noteId,n.note,n.velocity,n.at,n.seed,n.accent);if(n.release!==undefined)this.mod.release(n.release,noteId);}
       }
     }else if(!ids.length&&this.context instanceof AudioContext){
       // The last FX route was removed live: its control worklet and the hold
@@ -322,13 +322,13 @@ export class WorkletRack {
     this.mod?.expression("tempo",tempo,at);this.previous=p;
   }
   /** Recent notes, so that a control worklet created later knows them. */
-  private notes=new Map<number,{note:number;velocity:number;at:number;seed?:number;release?:number}>();
-  note(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number){
+  private notes=new Map<number,{note:number;velocity:number;at:number;seed?:number;accent:number;release?:number}>();
+  note(id:number,note:number,velocity:number,p:Patch,at:number,seed?:number,accent=0){
     for(const [key,n] of this.notes)if(n.release!==undefined&&n.release<at-30)this.notes.delete(key);
-    this.notes.set(id,{note,velocity,at,seed});
-    this.update(p,at,this.tempo,true);this.mod?.note(id,note,velocity,at,seed);
+    this.notes.set(id,{note,velocity,at,seed,accent});
+    this.update(p,at,this.tempo,true);this.mod?.note(id,note,velocity,at,seed,accent);
   }
-  release(id:number,at:number){const n=this.notes.get(id);if(n)n.release=at;this.mod?.release(at,id);}
+  release(id:number,at:number){const n=this.notes.get(id);if(n)n.release=Math.min(n.release??Infinity,at);this.mod?.release(at,id);}
   retune(id:number,note:number,at:number){const n=this.notes.get(id);if(n)n.note=note;this.mod?.retune(note,at,id);}
   triggerLfo(at:number,seed?:number){this.mod?.triggerLfo(at,seed);}
   pressure(value:number,at:number,note?:number){this.mod?.pressure(value,at,note);}

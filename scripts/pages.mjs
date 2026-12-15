@@ -3,12 +3,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPluginFile, mirrorPluginFiles, PLUGIN_INDEX, readPluginDirectory } from "./plugin-files.mjs";
 
+// GitHub Pages publishes main → /(root): the app and its shipped plugins live
+// in the repository root only.
 const root = new URL("../", import.meta.url);
-const docs = new URL("docs/", root);
 
-await mkdir(docs, { recursive: true });
-await copyFile(new URL("dist/PHASE.html", root), new URL("index.html", docs));
-await writeFile(new URL(".nojekyll", docs), "");
 await copyFile(new URL("dist/PHASE.html", root), new URL("index.html", root));
 await writeFile(new URL(".nojekyll", root), "");
 await mkdir(new URL("release/", root), { recursive: true });
@@ -27,11 +25,7 @@ if (entries) {
     if (isPluginFile(entry.name)) plugins.set(entry.name, await readFile(join(source, entry.name)));
     else if (entry.name === PLUGIN_INDEX) index = await readFile(join(source, PLUGIN_INDEX));
   }
-  for (const base of [root, docs]) {
-    await mirrorPluginFiles(fileURLToPath(new URL("phasefx/", base)), plugins, index);
-  }
+  await mirrorPluginFiles(fileURLToPath(new URL("phasefx/", root)), plugins, index);
 }
 
-console.log(
-  `GitHub Pages output written to ${fileURLToPath(docs)} and repository root.`,
-);
+console.log(`GitHub Pages output written to the repository root (${fileURLToPath(root)}).`);

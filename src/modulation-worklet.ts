@@ -43,8 +43,8 @@ export const ControlKernel=createModulationKernel({lfoValue,lfoNoise,lfoFadeGain
 export class ControlPlanner {
   readonly timeline:ControlTimeline;
   private options:any;
-  constructor(context:Pick<Context,"sampleRate"|"currentTime">,p:Patch,start:number,note:number,velocity:number,seed:number,clock?:ControlPlanner,trackSeed=1,track=false,clockOnly=false){
-    this.options={config:modulationConfig(p,[]),start,note,velocity,seed,trackSeed,track,clockOnly,sampleRate:context.sampleRate,allSources:!clockOnly};
+  constructor(context:Pick<Context,"sampleRate"|"currentTime">,p:Patch,start:number,note:number,velocity:number,seed:number,clock?:ControlPlanner,trackSeed=1,track=false,clockOnly=false,accent=0){
+    this.options={config:modulationConfig(p,[]),start,note,velocity,accent,seed,trackSeed,track,clockOnly,sampleRate:context.sampleRate,allSources:!clockOnly};
     this.timeline=new ControlTimeline(()=>new ControlKernel(this.options),context.sampleRate,controlFrame(clockOnly?context.currentTime:start,context.sampleRate),clock?.timeline,typeof AudioContext!=="undefined"&&context instanceof AudioContext?()=>context.currentTime:undefined);
   }
   initial(p:Patch){this.options={...this.options,config:modulationConfig(p,[])};this.timeline.replaceInitial(()=>new ControlKernel(this.options));}
@@ -80,7 +80,7 @@ class PhaseModulation extends AudioWorkletProcessor {
     this.port.onmessage=({data})=>{
       if(data.type==='dispose'){this.disposed=true;this.port.close();return;}
       if(data.type==='telemetry'){this.reporting=data.enabled;this.k.reporting=data.enabled;this.samples=0;return;}
-      if(data.type==='panic')this.events=this.events.filter(e=>e.at<data.at||!(['note','release','lfoTrigger','clockReset'].includes(e.type)||e.trigger));
+      if(data.type==='panic')this.events=this.events.filter(e=>e.at<data.at||!(['note','release','lfoTrigger','clockReset','retune'].includes(e.type)||e.trigger));
       if(data.removedRoutes)removeScheduledRoutes(this.events,data.at,data.removedRoutes);
       // In time order without re-sorting: an export posts every event ahead.
       let low=0,high=this.events.length;
@@ -168,12 +168,12 @@ export class Modulator {
   private options:AudioWorkletNodeOptions;
   // Track clocks only run an AudioWorklet while something consumes it.
   private users=0;private idleTimer?:number;private sink?:AudioNode;
-  constructor(private context:Context,p:Patch,ids:readonly string[],start:number,note=60,velocity=0,track=false,seed=1,clock?:Modulator,private clockOnly=false,control?:ControlPlanner){
+  constructor(private context:Context,p:Patch,ids:readonly string[],start:number,note=60,velocity=0,track=false,seed=1,clock?:Modulator,private clockOnly=false,control?:ControlPlanner,accent=0){
     this.ids=[...ids];this.trackSeed=clock?.trackSeed??(clockOnly?seed:1);
     this.control=control??(clockOnly?new ControlPlanner(context,p,start,note,velocity,seed,undefined,this.trackSeed,true,true):undefined);
     // A voice keeps a few spare outputs for targets routed while it is held (extend).
     const outputs=clockOnly?1:track?32:Math.min(32,Math.max(1,ids.length)+4);
-    this.options={numberOfInputs:clock?1:0,channelCount:7,channelCountMode:"explicit",channelInterpretation:"discrete",numberOfOutputs:outputs,outputChannelCount:Array(outputs).fill(clockOnly?7:1),processorOptions:{config:modulationConfig(p,ids),start,note,velocity,track,seed,trackSeed:this.trackSeed,clockOnly,telemetry:false,internalTelemetry:context instanceof AudioContext&&track&&!clockOnly}};
+    this.options={numberOfInputs:clock?1:0,channelCount:7,channelCountMode:"explicit",channelInterpretation:"discrete",numberOfOutputs:outputs,outputChannelCount:Array(outputs).fill(clockOnly?7:1),processorOptions:{config:modulationConfig(p,ids),start,note,velocity,accent,track,seed,trackSeed:this.trackSeed,clockOnly,telemetry:false,internalTelemetry:context instanceof AudioContext&&track&&!clockOnly}};
     if(!clockOnly)this.createNode();
     if(clock){this.clock=clock;this.clockNode=clock.acquire();this.clockNode.connect(this.node);}
   }
@@ -272,7 +272,7 @@ export class Modulator {
     this.nodeRef?.port.postMessage({type:"config",config:cached.posted,at,frame:controlFrame(at,this.context.sampleRate),trigger,removedRoutes});
     this.control?.config(cached.config,at,trigger,removedRoutes);
   }
-  note(id:number,note:number,velocity:number,at:number,seed=note+1){this.send({type:"note",id,note,velocity,seed,at});}
+  note(id:number,note:number,velocity:number,at:number,seed=note+1,accent=0){this.send({type:"note",id,note,velocity,accent,seed,at});}
   release(at:number,id?:number){this.send({type:"release",id,at});}
   retune(note:number,at:number,id?:number){this.send({type:"retune",note,at,id});}
   pressure(value:number,at:number,note?:number){this.send({type:"pressure",value,at,note});}

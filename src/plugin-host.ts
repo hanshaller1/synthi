@@ -42,6 +42,8 @@ export type PluginHostState = {
   folder?: string;
   /** none: no folder chosen; prompt: the browser asks again (button). */
   permission: "none" | "granted" | "prompt" | "denied";
+  /** The chosen folder is searched. Off: only the shipped plugins load. */
+  folderEnabled: boolean;
   loading: boolean;
   loadingBundled: boolean;
   files: PluginFileStatus[];
@@ -62,11 +64,11 @@ type DirectoryHandle = FileSystemDirectoryHandle & {
 };
 type PickerWindow = Window & { showDirectoryPicker?: (options?: { id?: string; mode?: "read" }) => Promise<DirectoryHandle> };
 
-const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments";
+const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments", FOLDER_ENABLED_KEY = "pluginFolderEnabled";
 const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginAssignment => use !== "master");
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
 
-let state: PluginHostState = { supported, permission: "none", loading: false, loadingBundled: false, files: [], folders: [], plugins: {}, assignments: {} };
+let state: PluginHostState = { supported, permission: "none", folderEnabled: true, loading: false, loadingBundled: false, files: [], folders: [], plugins: {}, assignments: {} };
 let handle: DirectoryHandle | undefined;
 let serial = 0;
 const listeners = new Set<() => void>();
@@ -123,13 +125,14 @@ export function startPluginHost() {
 async function restorePluginFolder() {
   if (!supported || handle) return;
   try {
-    const stored = await readStored<DirectoryHandle>(FOLDER_KEY);
+    const [stored, enabled] = await Promise.all([readStored<DirectoryHandle>(FOLDER_KEY), readStored<boolean>(FOLDER_ENABLED_KEY).catch(() => undefined)]);
+    if (enabled === false) update({ folderEnabled: false });
     if (!stored || handle) return;
     const permission = await stored.queryPermission?.({ mode: "read" }) ?? "prompt";
     if (handle) return;
     handle = stored;
     update({ folder: stored.name, permission });
-    if (permission === "granted") await reloadPlugins();
+    if (permission === "granted" && state.folderEnabled) await reloadPlugins();
   } catch (error) {
     update({ message: `Plugin-Ordner konnte nicht geöffnet werden: ${(error as Error).message}` });
   }
@@ -162,6 +165,20 @@ export async function grantPluginFolder() {
   if (handle !== folder) return;
   update({ permission });
   if (permission === "granted") await reloadPlugins();
+}
+
+/** Switches the search of the chosen folder on or off (remembered in the
+ * browser). Off drops the folder's plugins, so each shipped one appears once. */
+export async function setPluginFolderEnabled(enabled: boolean) {
+  if (state.folderEnabled === enabled) return;
+  update({ folderEnabled: enabled });
+  void writeStored(FOLDER_ENABLED_KEY, enabled).catch(() => {});
+  if (enabled) {
+    if (handle && state.permission === "granted") await reloadPlugins();
+    return;
+  }
+  folderScan = { entries: [], folders: [] };
+  publishPlugins({});
 }
 
 const PLUGIN_FILE = /\.phasefx\.js$/i;
@@ -286,7 +303,7 @@ async function loadBundledPlugins() {
 let reloadAgain = false;
 /** Reads every `*.phasefx.js` of the folder (and of its projects) again. */
 export async function reloadPlugins() {
-  if (!handle) return;
+  if (!handle || !state.folderEnabled) return;
   if (state.loading) { reloadAgain = true; return; }
   update({ loading: true, message: undefined });
   await restoreAssignments();
@@ -298,6 +315,8 @@ export async function reloadPlugins() {
     try { scanned = await scanPluginFolder(folder); } catch (error) { failure = error; }
     // Another folder was chosen meanwhile: its plugins, not these.
     if (reloadAgain || handle !== folder) continue;
+    // The folder search was switched off meanwhile: keep only the shipped plugins.
+    if (!state.folderEnabled) { update({ loading: false }); return; }
     if (!scanned) {
       publishPlugins({ loading: false, message: `Plugin-Ordner konnte nicht gelesen werden: ${(failure as Error).message}` });
       return;

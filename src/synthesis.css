@@ -440,6 +440,8 @@
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 .legato-button { align-self: end; height: 26px; }
+.glide-mode { display: flex; gap: 4px; align-self: end; }
+.glide-mode .small-button { height: 26px; flex: 1; }
 @media (max-height: 860px) {
   /* Machines with an extra menu under the display trade display height for it. */
   .studio-viewport .synth-grid .machine-visuals:has(.slot-extra) { --source-display-height: 66px; }

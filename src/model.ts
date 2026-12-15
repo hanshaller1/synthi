@@ -115,6 +115,7 @@ export type Modulation = {
   amount: number;
   curve?: "linear" | "exponential" | "logarithmic";
 };
+export const MONO_GLIDE_DEFAULT = .08;
 export const BASE_PARAMS = {
   ...FM_PARAMS,
   ...FILTER_PARAMS,
@@ -165,7 +166,8 @@ export const BASE_PARAMS = {
   mix: [0, 1, 0.5],
   sub: [0, 1, 0.18],
   noise: [0, 1, 0.01],
-  glide: [0, 2, 0.08],
+  glide: [0, 2, 0],
+  accent: [0, 1, 0.5],
   shape: [0, 1, 0.35],
   fmRatio: [0.25, 16, 2],
   fmIndex: [0, 20, 3],
@@ -240,6 +242,7 @@ const TARGET_SPEC = {
   unisonDetune: destination("Unison detune", "Global"),
   unisonWidth: destination("Unison width", "Global"),
   glide: destination("Portamento", "Global", true),
+  accent: destination("Accent", "Global", true),
   wave: destination("Oscillator 1 waveform", "Subtractive", true),
   wave2: destination("Oscillator 2 waveform", "Subtractive", true),
   detune: destination("Oscillator detune", "Subtractive"),
@@ -480,6 +483,7 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     multimodeType: MultimodeFilter;
     combPolarity: "positive" | "negative";
     voiceMode: "mono" | "para" | "poly";
+    glideMode: "legato" | "always";
     legato: boolean;
     lfos: [Lfo, Lfo, Lfo];
     fxOrder: FxSlot[];
@@ -621,6 +625,8 @@ export type Step = {
   trigless: boolean;
   /** Trigless only: the locked values glide there over the step. */
   slide: boolean;
+  noteSlide: boolean;
+  accent: boolean;
   /** Length ∞ (MAX): the note holds until the next note trig of the pattern
    * starts, in playback order; the only trig of a pattern holds for a whole
    * pass. The step itself takes one position; gate does not apply. */
@@ -736,6 +742,7 @@ export const SCALES = {
 export type ScaleConfig = { enabled: boolean; root: number; name: keyof typeof SCALES };
 export type EditorMode = "step" | "piano";
 export type PianoNote = {
+  accent?: boolean;
   id: string;
   start: number;
   duration: number;
@@ -1178,7 +1185,7 @@ export function playedPattern(pattern: Pattern): Pattern {
   const mask = euclidMask(e, pattern.length), pressed = new Set(e.pressed), template = euclidTemplate(e);
   const steps = pattern.steps.map((s, i) => {
     if (i >= pattern.length) return s;
-    if (!mask[i]) return s.on || s.span !== 1 ? { ...s, on: false, trigless: false, slide: false, span: 1 } : s;
+    if (!mask[i]) return s.on || s.span !== 1 ? { ...s, on: false, trigless: false, slide: false, noteSlide: false, accent: false, span: 1 } : s;
     return pressed.has(i) ? { ...s, on: true, trigless: false, slide: false, span: 1 } : template;
   });
   const result = { ...pattern, steps };
@@ -1202,7 +1209,7 @@ export function editStep(pattern: Pattern, index: number, partial: Partial<Step>
     if (!pressed) return pattern;
     const original = e.originals.find((o) => o.index === index)?.step;
     return { ...pattern, euclid: { ...e, pressed: e.pressed.filter((i) => i !== index), originals: e.originals.filter((o) => o.index !== index) },
-      steps: pattern.steps.map((s, k) => (k === index ? original ?? { ...s, on: false } : s)) };
+      steps: pattern.steps.map((s, k) => (k === index ? original ?? changedStep(s, { on: false }) : s)) };
   }
   const base = pressed ? pattern.steps[index] : euclidTemplate(e), stored = pattern.steps[index];
   const next: Step = { ...base, ...partial, on: true, trigless: false, slide: false, span: 1 };
@@ -1215,9 +1222,10 @@ export function editStep(pattern: Pattern, index: number, partial: Partial<Step>
  * length, chance, …), and switching on an empty step alone starts from a
  * new one: a new trig never inherits the values of a removed one. */
 function changedStep(s: Step, partial: Partial<Step>): Step {
-  if (partial.on === false && s.on) return { ...makeStep(), ...partial };
+  if (partial.on === false && s.on) return { ...makeStep(), ...partial, noteSlide: false, accent: false };
   if (partial.on === true && !s.on && Object.keys(partial).length === 1) return { ...makeStep(), on: true };
   const next = { ...s, ...partial };
+  if (!next.on || next.trigless) { next.noteSlide = false; next.accent = false; }
   // An older ∞ step keeps its count of ratchets (Step.retrigCount) only
   // until its retrig or length is edited.
   if (next.retrigCount !== undefined && (["retrig", "retrigRate", "endless", "span"] as const).some((key) => key in partial)) delete next.retrigCount;
@@ -1490,6 +1498,8 @@ export const makeStep = (): Step => ({
   locks: {},
   trigless: false,
   slide: false,
+  noteSlide: false,
+  accent: false,
   endless: false,
 });
 export const makePattern = (): Pattern => ({
@@ -1519,6 +1529,8 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     multimodeType: "lp4",
     combPolarity: "positive",
     voiceMode: "poly",
+    glide: overrides.voiceMode === "mono" ? MONO_GLIDE_DEFAULT : 0,
+    glideMode: overrides.voiceMode === "mono" ? "legato" : "always",
     legato: true,
     fxOrder: ["saturationMode", "modulationMode", "delayMode", "reverbMode"],
     fxEnabled: {
@@ -1963,6 +1975,11 @@ export function sanitizePatch(value: unknown): Patch {
     p.engine = value.engine as Engine;
   if (["mono", "para", "poly"].includes(String(value.voiceMode)))
     p.voiceMode = value.voiceMode as Patch["voiceMode"];
+  if (value.glideMode === "legato" || value.glideMode === "always") p.glideMode = value.glideMode;
+  else {
+    p.glideMode = p.voiceMode === "mono" ? "legato" : "always";
+    p.glide = p.voiceMode === "mono" ? num(value.glide, 0, 2, MONO_GLIDE_DEFAULT) : 0;
+  }
   p.legato = value.legato !== false;
   p.unison = Math.round(p.unison);
   p.wavetable = Math.round(p.wavetable);
@@ -2079,6 +2096,9 @@ export function sanitizePatch(value: unknown): Patch {
         amount: num(m.amount, -1, 1, 0),
         curve: ["exponential","logarithmic"].includes(String(m.curve)) ? m.curve as "exponential"|"logarithmic" : "linear",
       }));
+  // Portamento was inactive outside Mono, even when a patch had Glide routes.
+  if (p.voiceMode !== "mono" && value.glideMode !== "always" && value.glideMode !== "legato")
+    p.mods = p.mods.filter((route) => route.target !== "glide");
   // Old partial v2 imports also retain the former zero OP-3 indices. New
   // patches get musical defaults; serialized presets always carry their values.
   if (value.fmVersion === 2) {
@@ -2138,6 +2158,8 @@ function sanitizeSteps(value: unknown, migrateLocks: (locks: unknown) => unknown
     }
     s.trigless = q.trigless === true;
     s.slide = s.trigless && q.slide === true;
+    s.noteSlide = !s.trigless && q.noteSlide === true;
+    s.accent = !s.trigless && q.accent === true;
     s.endless = q.endless === true;
     s.chord = sanitizeChord(q.chord, microLimit(s.span));
     if (isCondition(q.condition)) s.condition = q.condition;
@@ -2168,6 +2190,7 @@ function sanitizeNotes(value: unknown, migrateLocks: (locks: unknown) => unknown
       duration: num(n.duration, 0.001, 256, 1),
       note: Math.round(num(n.note, 0, 127, 60)),
       velocity: num(n.velocity, 0.01, 1, 0.8),
+      ...(n.accent === true ? { accent: true as const } : {}),
       probability: num(n.probability, 0, 1, 1),
       condition: isCondition(n.condition) ? n.condition : "always",
       micro: num(n.micro, -3.6, 3.6, 0),
@@ -2341,8 +2364,15 @@ export function sanitizeProject(value: unknown): Project {
     const rawPatch = isRecord(v.patch) ? v.patch : undefined;
     const legacyLfos = rawPatch?.lfoVersion !== 2 ? rawPatch?.lfos : undefined;
     const legacyTwinPatch = rawPatch?.twinshotVersion !== TWINSHOT_VERSION ? rawPatch : undefined;
-    const migrateLocks = (locks: unknown) => migrateSendKeys(migrateLfoLocks(migrateTwinshotLocks(locks, legacyTwinPatch), legacyLfos));
     base.patch = sanitizePatch(v.patch);
+    const legacyPolyGlide = base.patch.voiceMode !== "mono" && rawPatch?.glideMode !== "always" && rawPatch?.glideMode !== "legato";
+    const migrateLocks = (locks: unknown) => {
+      const migrated = migrateSendKeys(migrateLfoLocks(migrateTwinshotLocks(locks, legacyTwinPatch), legacyLfos));
+      if (!legacyPolyGlide || !isRecord(migrated) || !Object.hasOwn(migrated, "glide")) return migrated;
+      const next = { ...migrated };
+      delete next.glide;
+      return next;
+    };
     base.name =
       typeof v.name === "string" ? v.name.slice(0, 80) : base.patch.name;
     base.mute = v.mute === true;

@@ -27,6 +27,7 @@ export const MOD_SOURCES = {
   lfo2: {label:"LFO 2",group:"LFO",depth:"lfo.2.depth",polarity:"lfo.2.polarity"},
   lfo3: {label:"LFO 3",group:"LFO",depth:"lfo.3.depth",polarity:"lfo.3.polarity"},
   velocity: {label:"Velocity",group:"Expression",range:[0,1]}, keytrack: {label:"Key tracking",group:"Expression",range:[-60/36,67/36]},
+  accent: {label:"Accent",group:"Expression",range:[0,1]},
   modwheel: {label:"Mod wheel",group:"Expression",range:[0,1]}, pressure: {label:"Aftertouch / Pressure",group:"Expression",range:[0,1]},
   pitchbend: {label:"Pitch bend",group:"Expression",range:[-1,1]},
   ampEnv: {label:"Amp envelope",group:"Envelopes",range:[0,1]}, filterEnv: {label:"Filter envelope",group:"Envelopes",range:[0,1]},
