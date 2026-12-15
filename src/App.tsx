@@ -594,6 +594,11 @@ export default function App() {
     setPlaying(false);
     setCuedPattern(null);
     playheads.clear();
+    // Stop returns to the top: step recording (Live Rec while stopped)
+    // starts again at step 1, not after the last recorded step.
+    setSelectedStep(0);
+    setPage(0);
+    setKeyboardPage(0);
   }, [releaseLiveNotes]);
   /** A finished sample take stops the sequencer and a playing piano track;
    * the take is complete before, so the stop is not in the recording. */
