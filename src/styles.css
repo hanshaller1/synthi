@@ -2914,6 +2914,16 @@ h1 > i {
   accent-color: #b1b8a3;
   cursor: pointer;
 }
+.pattern-length-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.text-input.pattern-length-value {
+  width: 5rem;
+  flex: 0 0 auto;
+  padding-block: 6px;
+}
 .info-note {
   font-size: 10px;
   line-height: 1.85;

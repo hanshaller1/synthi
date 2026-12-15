@@ -71,9 +71,9 @@ import {
 import Instrument from "./Instrument";
 import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
-import { activeChain, makeNote, migrateToSteps, stepHits, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, patternTicks, resizePattern, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
-import type { MigrationReport } from "./sequence";
+import type { MigrationReport, PatternLengthEdit } from "./sequence";
 import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
 import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput } from "./chords";
 import type { ChordInput } from "./chords";
@@ -88,6 +88,7 @@ import {
   relationSources,
   relationTargets,
   MAX_STEPS,
+  MASTER_LENGTH_MAX,
   MAX_STEP_NOTES,
   MAX_PIANO_NOTES,
   editStep,
@@ -118,7 +119,7 @@ import {
   sanitizePatch,
   sanitizeProject,
 } from "./model";
-import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PianoNote, Project, Step, Track } from "./model";
+import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PatternSettings, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
@@ -319,7 +320,7 @@ export default function App() {
   /** Step recording of a chord: notes played together go onto one step. The
    * step the first note set stays open while any of them is held (live: for
    * that step or 80 ms). */
-  const chordCapture = useRef<{ track: number; pattern: number; index: number; held: Set<number>; time: number } | null>(null);
+  const chordCapture = useRef<{ track: number; pattern: number; index: number; held: Set<number>; time: number; masterPhase?: number } | null>(null);
   /** The keyboard's chord mode (Digitone II KEYBOARD SETUP). */
   const [chordInput, setChordInput] = useState<ChordInput>(CHORD_INPUT_DEFAULT);
   const chordInputRef = useRef(chordInput);
@@ -502,25 +503,57 @@ export default function App() {
     [updateProject],
   );
   const changeTrack = (which: number, partial: Partial<Track>) =>
-    updateProject((p) => ({
-      ...p,
-      tracks: p.tracks.map((t, i) => (i === which ? { ...t, ...partial } : t)),
-    }));
+    updateProject((p) => {
+      let next = { ...p, tracks: p.tracks.map((t, i) => i === which ? { ...t, ...partial } : t) };
+      // A replacement may restore a different Piano Roll length. In a
+      // Pattern-mode slot the replacing track sets the length for all tracks.
+      partial.patterns?.forEach((pattern, i) => {
+        if (p.patternSettings[i].mode === "pattern" && pattern.length !== p.tracks[which].patterns[i].length)
+          next = resizePatternSlot(next, i, pattern.length);
+      });
+      return next;
+    });
   /** Changes the active pattern of a track: values, or a function of it. */
   const changePattern = (which: number, partial: Partial<Pattern> | ((pat: Pattern) => Pattern)) =>
+    updateProject((p) => {
+      const index = p.activePattern, pat = p.tracks[which].patterns[index];
+      const edited = typeof partial === "function" ? partial(pat) : { ...pat, ...partial };
+      const next = {
+        ...p,
+        tracks: p.tracks.map((t, i) => i === which
+          ? { ...t, patterns: t.patterns.map((pattern, j) => j === index ? edited : pattern) }
+          : t),
+      };
+      return p.patternSettings[index].mode === "pattern" && edited.length !== pat.length
+        ? resizePatternSlot(next, index, edited.length) : next;
+    });
+  const changePatternLength = (index: number, which: number, length: number, before?: readonly PatternLengthEdit[]) =>
+    updateProject((p) => {
+      if (p.patternSettings[index].mode === "pattern") return resizePatternSlot(p, index, length, before);
+      return { ...p, tracks: p.tracks.map((t, i) => i === which
+        ? { ...t, patterns: t.patterns.map((pat, j) => j === index ? resizePattern(pat, t.mode, length, before?.[i]) : pat) }
+        : t) };
+    });
+  const editPatternTiming = (index: number, patch: Partial<Pick<PatternSettings, "masterLength" | "changeLength">>) =>
     updateProject((p) => ({
       ...p,
-      tracks: p.tracks.map((t, i) =>
-        i === which
-          ? {
-              ...t,
-              patterns: t.patterns.map((pat, j) =>
-                j === p.activePattern ? (typeof partial === "function" ? partial(pat) : { ...pat, ...partial }) : pat,
-              ),
-            }
-          : t,
-      ),
+      patternSettings: p.patternSettings.map((settings, i) => i === index ? { ...settings, ...patch } : settings),
     }));
+  const changePatternMode = (index: number, mode: PatternSettings["mode"]) => {
+    if (projectRef.current.patternSettings[index].mode === mode) return;
+    checkpoint();
+    updateProject((p) => {
+      const patternSettings = p.patternSettings.map((settings, i): PatternSettings => {
+        if (i !== index) return settings;
+        if (mode === "pattern") return { ...settings, mode };
+        return { mode, masterLength: clamp(Math.ceil(patternTicks(p, index) / 2), 1, MASTER_LENGTH_MAX), changeLength: "off" };
+      });
+      const next = { ...p, patternSettings };
+      return mode === "pattern"
+        ? resizePatternSlot(next, index, p.tracks[trackRef.current].patterns[index].length)
+        : next;
+    });
+  };
   const setParams = (values: Partial<Record<Param, number>>) => {
     // From the newest state, not the rendered one: a plugin window may set
     // several values in one gesture, and each must keep the locks before it.
@@ -842,16 +875,24 @@ export default function App() {
           if (t.mode === "piano") {
             if (pat.notes.length >= MAX_PIANO_NOTES) { notify(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern.`); return; }
             if (!recordedNotes.current.size) checkpoint();
-            const start = clamp(position ? position.step % pat.length : selectedStep, 0, pat.length - .001);
+            // Reverse playback starts at the right edge on a master reset.
+            const step = position && transport?.masterPhase !== undefined && position === transport
+              ? position.step : position ? position.step % pat.length : selectedStep;
+            const start = clamp(step, 0, pat.length - .001);
             const n = { ...makeNote(start, note), velocity };
             recordedNotes.current.set(key, { id: n.id, track: which, pattern: patternIndex,
               absolute: position?.absolute ?? start, time: at ?? engine.context.currentTime,
               unit: 240 / p.tempo / pat.division, live: !!position });
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === patternIndex ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
-            const shown = playedPattern(pat), head = buffered ? transport?.index ?? -1 : playheads.get()[which], entry = stepAtPosition(shown, (head < 0 ? selectedStep : head) % pat.length);
+            // A master restart can already be audible before its timer-driven
+            // step highlight has caught up.
+            const masterPhase = transport?.masterPhase;
+            const head = buffered || masterPhase !== undefined ? transport?.index ?? -1 : playheads.get()[which];
+            const entry = stepAtPosition(playedPattern(pat), (head < 0 ? selectedStep : head) % pat.length);
             const capture = chordCapture.current, now = performance.now();
             if (capture && capture.track === which && capture.pattern === patternIndex && capture.held.size > 0
+              && capture.masterPhase === masterPhase
               && (head < 0 || capture.index === entry.index || now - capture.time < 80)) {
               // A further note of a chord: onto the step of its first note.
               capture.held.add(note);
@@ -862,7 +903,7 @@ export default function App() {
               // Euclidean mode: notes go only onto generated trigs.
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             } else {
-              chordCapture.current = { track: which, pattern: patternIndex, index: entry.index, held: new Set([note]), time: now };
+              chordCapture.current = { track: which, pattern: patternIndex, index: entry.index, held: new Set([note]), time: now, masterPhase };
               changeStep(which, entry.index, { on: true, trigless: false, slide: false, noteSlide: false, accent: false, note, velocity, chord: [] }, patternIndex);
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             }
@@ -2021,6 +2062,10 @@ export default function App() {
       onStep={changeStep}
       onTrack={changeTrack}
       onPattern={changePattern}
+      onPatternLength={changePatternLength}
+      onPatternTiming={editPatternTiming}
+      onPatternMode={changePatternMode}
+      onCheckpoint={checkpoint}
       onSelectPattern={(activePattern, immediate) => {
         const transport = transportRef.current;
         // While running, a pattern follows at the end of the playing one.

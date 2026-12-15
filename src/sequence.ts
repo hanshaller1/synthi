@@ -26,6 +26,23 @@ export function lengthenSteps(steps: Step[], from: number, to: number, before = 
   return steps.map((_, i) => (i < from ? source[i] : i < to ? clone(source[i % from]) : before[i]));
 }
 
+export type PatternLengthEdit = Pick<Pattern, "length" | "steps">;
+export function resizePattern(pattern: Pattern, mode: Track["mode"], length: number, before: PatternLengthEdit = pattern): Pattern {
+  if (length === pattern.length) return pattern;
+  // Euclidean trigs are regenerated for the new length. Piano notes and
+  // their playback range keep their stored positions.
+  if (mode !== "step" || pattern.euclid?.enabled) return { ...pattern, length };
+  return { ...pattern, length, steps: lengthenSteps(pattern.steps, before.length, length, before.steps) };
+}
+
+export function resizePatternSlot(project: Project, index: number, length: number, edit?: readonly PatternLengthEdit[]): Project {
+  return { ...project, tracks: project.tracks.map((track, i) => {
+    const pattern = track.patterns[index], resized = resizePattern(pattern, track.mode, length, edit?.[i]);
+    if (resized === pattern) return track;
+    return { ...track, patterns: track.patterns.map((p, j) => j === index ? resized : p) };
+  }) };
+}
+
 /** A step's note length in grid positions. An ∞ step holds until the grid
  * point of the next note trig (`hold`, from endlessLength); without one it
  * plays one full step. */
@@ -327,6 +344,17 @@ export function patternTicks(project: Project, index: number) {
     const p = track.patterns[index];
     return (p.direction === "pingpong" ? Math.max(1, p.length * 2 - 2) : p.length) * 32 / p.division;
   }));
+}
+export function patternTiming(project: Project, index: number): { masterTicks: number; changeTicks: number } {
+  const { mode, masterLength, changeLength } = project.patternSettings[index];
+  if (mode === "pattern") {
+    const longest = patternTicks(project, index);
+    return { masterTicks: longest, changeTicks: longest };
+  }
+  const masterTicks = masterLength === "inf" ? Infinity : 2 * masterLength;
+  const changeTicks = changeLength === "off" ? Infinity
+    : changeLength === "longest" ? patternTicks(project, index) : 2 * changeLength;
+  return { masterTicks, changeTicks: Math.min(masterTicks, changeTicks) };
 }
 /** The pattern chain, if it is switched on and holds a pattern. */
 export const activeChain = (project: Project) => project.chainEnabled && project.chain.length ? project.chain : undefined;

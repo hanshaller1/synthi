@@ -17,15 +17,17 @@ import {
   UnlockKeyhole,
   History,
 } from "lucide-react";
-import { IconButton, Select, Modal, NumberInput, PanelHeader } from "./components";
+import { IconButton, Select, Modal, NumberInput, PanelHeader, SettingsSegments } from "./components";
 import { RetrigEditor, retrigRateLabel } from "./RetrigEditor";
-import { stepHits } from "./sequence";
+import { patternTiming, stepHits } from "./sequence";
+import type { PatternLengthEdit } from "./sequence";
 import { lengthChoice } from "./engine-config";
 import { LengthField } from "./LengthField";
 import {
   CHAIN_MAX,
   PATTERN_COUNT,
   MAX_STEPS,
+  MASTER_LENGTH_MAX,
   STEP_DIVISIONS,
   noteValueLabel,
   patternLabel,
@@ -50,18 +52,18 @@ import type {
   EditorMode,
   Param,
   Pattern,
+  PatternSettings,
   PatternStep,
   PianoNote,
   Project,
   Step,
 } from "./model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
 import { ConditionSelect } from "./ConditionSelect";
-import { lengthenSteps } from "./sequence";
 import { StepNotes } from "./StepNotes";
 import { EuclidPanel } from "./EuclidPanel";
 import { chordName } from "./chords";
@@ -110,6 +112,24 @@ type TrackSwitch = "mute" | "solo";
 type QueuedSwitches = Record<TrackSwitch, number[]>;
 const NO_SWITCHES: QueuedSwitches = { mute: [], solo: [] };
 
+const PATTERN_MODES = [{ id: "pattern", label: "Pattern" }, { id: "track", label: "Spur" }] as const;
+const BLOCKED_CHANGE = "Kein Patternwechsel möglich, solange Master INF und Change OFF.";
+
+/** One history entry for the whole field edit, including repeated arrow keys. */
+function LengthNumberInput({ onCheckpoint, onFocus, onChange, ...input }: ComponentProps<typeof NumberInput> & { onCheckpoint: () => void }) {
+  const edited = useRef(false);
+  return <NumberInput {...input} onFocus={(event) => {
+    edited.current = false;
+    onFocus?.(event);
+  }} onChange={(value) => {
+    if (!edited.current) {
+      edited.current = true;
+      onCheckpoint();
+    }
+    onChange(value);
+  }} />;
+}
+
 type Props = {
   /** In the keyboard panel: only the selected track's steps and step editor. */
   dock?: boolean;
@@ -143,6 +163,10 @@ type Props = {
   onStep: (track: number, index: number, patch: Partial<Step>, pattern?: number) => void;
   onTrack: (track: number, patch: { mute?: boolean; solo?: boolean }) => void;
   onPattern: (track: number, patch: Partial<Pattern>) => void;
+  onPatternLength: (index: number, track: number, length: number, before?: readonly PatternLengthEdit[]) => void;
+  onPatternMode: (index: number, mode: PatternSettings["mode"]) => void;
+  onPatternTiming: (index: number, patch: Partial<Pick<PatternSettings, "masterLength" | "changeLength">>) => void;
+  onCheckpoint: () => void;
   /** `immediate`: switch at once instead of at the end of the playing pattern. */
   onSelectPattern: (index: number, immediate: boolean) => void;
   /** The pattern that follows the playing one, selected while running. */
@@ -222,8 +246,82 @@ export default function Sequencer(p: Props) {
   // track's preview its line; after every render again, as React builds new
   // rows (page, fold, pattern) without them.
   const root = useRef<HTMLElement>(null), playingRef = useRef(p.playing);
-  // The pattern length field: where its current edit started (see LENGTH).
-  const lengthEdit = useRef<{ track: number; pattern: number; length: number; steps: Step[] } | null>(null);
+  const [lengthSlot, setLengthSlot] = useState<number | null>(null);
+  const closeLength = useCallback(() => setLengthSlot(null), []);
+  const lengthEdit = useRef<PatternLengthEdit[] | undefined>(undefined);
+  const activeSettings = project.patternSettings[project.activePattern];
+  const changeBlocked = p.playing && p.preview.state !== "playing"
+    && patternTiming(project, project.activePattern).changeTicks === Infinity;
+  const lengthButton = activeSettings.mode === "pattern" ? "LEN"
+    : `M${activeSettings.masterLength === "inf" ? "∞" : activeSettings.masterLength}·CH${activeSettings.changeLength === "off"
+      ? "–" : activeSettings.changeLength === "longest" ? "L" : activeSettings.changeLength}`;
+  const lengthInput = (index: number, inDialog = false) => {
+    const shared = project.patternSettings[index].mode === "pattern";
+    return <LengthNumberInput
+      key={`${index}:${track}:${shared}`}
+      aria-label={shared ? "Gemeinsame Pattern-Länge" : "Pattern-Länge der gewählten Spur"}
+      title={`${shared ? "Gilt für alle Spuren. " : "Gilt für die gewählte Spur. "}Beim Verlängern werden Steps wiederholt.`}
+      className={inDialog ? "text-input pattern-length-value" : undefined}
+      min={1}
+      max={MAX_STEPS}
+      value={project.tracks[track].patterns[index].length}
+      onFocus={() => { lengthEdit.current = project.tracks.map((t) => t.patterns[index]); }}
+      onCheckpoint={p.onCheckpoint}
+      onChange={(length) => p.onPatternLength(index, track, length, lengthEdit.current)}
+    />;
+  };
+  const timingDialog = (index: number) => {
+    const { mode, masterLength, changeLength } = project.patternSettings[index];
+    const masterSteps = typeof masterLength === "number", changeSteps = typeof changeLength === "number";
+    const setTiming = (patch: Partial<Pick<PatternSettings, "masterLength" | "changeLength">>) => {
+      p.onCheckpoint();
+      p.onPatternTiming(index, patch);
+    };
+    return <Modal title={`Pattern-Länge · ${patternLabel(index)}`} onClose={closeLength}>
+      <div className="audio-recording-settings">
+        <div className="toggle-row">
+          <strong>Modus</strong>
+          <SettingsSegments label="Modus" options={PATTERN_MODES} value={mode} onChange={(value) => p.onPatternMode(index, value)} />
+        </div>
+        {mode === "pattern" ? (
+          <div className="toggle-row">
+            <span><strong>LENGTH</strong><small>Alle Spuren, jede in ihrer eigenen Auflösung.</small></span>
+            {lengthInput(index, true)}
+          </div>
+        ) : (
+          <>
+            <div className="toggle-row output-row">
+              <span><strong>MASTER LENGTH</strong><small>Nach so vielen Sechzehnteln starten alle Spuren neu. INF: nie.</small></span>
+              <div className="pattern-length-controls">
+                <Select label="Master Length" value={masterSteps ? "steps" : "inf"} onChange={(value) => setTiming({ masterLength: value === "inf" ? "inf" : 16 })}>
+                  <option value="inf">INF</option>
+                  <option value="steps">Steps</option>
+                </Select>
+                <LengthNumberInput aria-label="Master Length in Sechzehnteln" className="text-input pattern-length-value"
+                  disabled={!masterSteps} min={1} max={MASTER_LENGTH_MAX} value={masterSteps ? masterLength : 16}
+                  onCheckpoint={p.onCheckpoint} onChange={(value) => p.onPatternTiming(index, { masterLength: value })} />
+              </div>
+            </div>
+            <div className="toggle-row output-row">
+              <span><strong>CHANGE LENGTH</strong><small>Wann ein vorgemerkter oder verketteter Wechsel greift. OFF wartet auf Master Length. Bei Master INF und Change OFF bleibt das Pattern aktiv. Ein kürzerer Change-Wert hat Vorrang.</small></span>
+              <div className="pattern-length-controls">
+                <Select label="Change Length" value={changeSteps ? "steps" : changeLength} onChange={(value) =>
+                  setTiming({ changeLength: value === "steps" ? 16 : value === "longest" ? "longest" : "off" })}>
+                  <option value="off">OFF</option>
+                  <option value="longest">Längste Spur</option>
+                  <option value="steps">Steps</option>
+                </Select>
+                <LengthNumberInput aria-label="Change Length in Sechzehnteln" className="text-input pattern-length-value"
+                  disabled={!changeSteps} min={1} max={MASTER_LENGTH_MAX} value={changeSteps ? changeLength : 16}
+                  onCheckpoint={p.onCheckpoint} onChange={(value) => p.onPatternTiming(index, { changeLength: value })} />
+              </div>
+            </div>
+            {masterLength === "inf" && changeLength === "off" && <p className="plugin-message" role="status">{BLOCKED_CHANGE}</p>}
+          </>
+        )}
+      </div>
+    </Modal>;
+  };
   playingRef.current = p.playing;
   const paintPlayheads = useCallback(() => {
     const element = root.current;
@@ -1286,7 +1384,9 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       className={`${project.activePattern === i ? "selected" : ""} ${p.cuedPattern === i ? "cued" : ""}`}
                       aria-pressed={project.activePattern === i}
                       title={p.playing
-                        ? `${label} nach dem laufenden Pattern spielen. Shift + Klick wechselt sofort.`
+                        ? changeBlocked && p.cuedPattern === i
+                          ? `${BLOCKED_CHANGE} Shift + Klick wechselt sofort.`
+                          : `${label} nach dem laufenden Pattern spielen. Shift + Klick wechselt sofort.`
                         : `Pattern ${label} wählen`}
                       onClick={(e) => p.onSelectPattern(i, e.shiftKey)}
                     >
@@ -1302,12 +1402,18 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                 >
                   <CopyPlus size={14} />
                 </IconButton>
-                <div className="pattern-chain" role="group" aria-label="Pattern-Kette">
+                <div className="pattern-chain" role="group" aria-label="Pattern-Länge und Pattern-Kette">
+                  <button type="button" aria-haspopup="dialog" aria-expanded={lengthSlot !== null}
+                    title={`Pattern-Länge · ${patternLabel(project.activePattern)} einstellen`}
+                    onClick={() => setLengthSlot(project.activePattern)}>
+                    {lengthButton}
+                  </button>
                   <button
                     type="button"
                     className={project.chainEnabled ? "selected" : ""}
                     aria-pressed={project.chainEnabled}
-                    title="Pattern-Kette: Play spielt die Patterns der Kette nacheinander und wiederholt sie; gewechselt wird jeweils am Ende eines Patterns."
+                    title={project.chainEnabled && changeBlocked ? BLOCKED_CHANGE
+                      : "Pattern-Kette. Play spielt die Kette in Reihenfolge und wiederholt sie. Der Wechsel folgt der Pattern-Länge oder den Einstellungen im Spurmodus."}
                     onClick={() => p.onChain({ chainEnabled: !project.chainEnabled })}
                   >
                     CHAIN
@@ -1410,26 +1516,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
               )}
               <label>
                 LENGTH
-                <NumberInput
-                  aria-label="Pattern length"
-                  title="Beim Verlängern werden die Steps wiederholt (aus 1, 5, 9, 13 von 16 werden bei 32 auch 17, 21, 25, 29)."
-                  min={1}
-                  max={MAX_STEPS}
-                  value={pattern.length}
-                  onFocus={() => {
-                    lengthEdit.current = { track, pattern: project.activePattern, length: pattern.length, steps: pattern.steps };
-                  }}
-                  onChange={(length) => {
-                    // The Euclidean sequencer spreads its pulses over any length.
-                    if (project.tracks[track].mode !== "step" || pattern.euclid?.enabled) { p.onPattern(track, { length }); return; }
-                    // Measured from the length the edit started at, so that
-                    // stepping 16 → 32 with the arrows repeats like typing 32.
-                    const edit = lengthEdit.current;
-                    const base = edit && edit.track === track && edit.pattern === project.activePattern
-                      ? edit : { length: pattern.length, steps: pattern.steps };
-                    p.onPattern(track, { length, steps: lengthenSteps(pattern.steps, base.length, length, base.steps) });
-                  }}
-                />
+                {lengthInput(project.activePattern)}
               </label>
               <Select
                 label="Step-Auflösung"
@@ -1644,6 +1731,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
           )}
         </div>
       )}
+      {lengthSlot !== null && timingDialog(lengthSlot)}
     </section>
   );
 }
