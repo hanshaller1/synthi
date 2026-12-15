@@ -543,11 +543,14 @@ export default function App() {
     } else changePatch(values);
   };
   const setParam = (key: Param, value: number) => setParams({ [key]: value });
+  /** While the notes of one chord key are released: their shared audio time,
+   * so all of them end at the same moment (see keyUp). */
+  const releaseAt = useRef<number | undefined>(undefined);
   const finishRecording = useCallback((key: string) => {
     const take = recordedNotes.current.get(key);
     if (!take) return;
     recordedNotes.current.delete(key);
-    const context = engineRef.current?.context, now = context?.currentTime ?? take.time;
+    const context = engineRef.current?.context, now = releaseAt.current ?? context?.currentTime ?? take.time;
     const position = (previewRef.current?.state === "playing" ? previewRef.current.position(take.track, now) : null) ?? transportRef.current?.position(take.track, now);
     const pattern = context && audioBufferLead(context) ? position?.pattern : projectRef.current.activePattern;
     const elapsed = take.live && position && pattern === take.pattern
@@ -793,6 +796,9 @@ export default function App() {
       velocity = 0.8,
       which = trackRef.current,
       sendMidi = true,
+      /** The notes of one chord key share it: the first sets the audio time
+       * all of them are recorded at, so they start together. */
+      group?: { time?: number },
     ) => {
       const key = `${which}:${note}`, token = Symbol();
       const latched = latchedNotes.current.get(key);
@@ -819,8 +825,9 @@ export default function App() {
         if (recordRef.current) {
           // Record where the live note enters the same audio stream as the
           // grid. A playhead last updated by the timer can still show an older step.
-          const transport = transportRef.current?.position(which, time);
-          const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which, time) : null) ?? transport;
+          const at = group ? (group.time ??= time ?? engine.context.currentTime) : time;
+          const transport = transportRef.current?.position(which, at);
+          const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which, at) : null) ?? transport;
           const patternIndex = buffered ? position?.pattern ?? p.activePattern : p.activePattern;
           const pat = t.patterns[patternIndex];
           if (t.mode === "piano") {
@@ -829,7 +836,7 @@ export default function App() {
             const start = clamp(position ? position.step % pat.length : selectedStep, 0, pat.length - .001);
             const n = { ...makeNote(start, note), velocity };
             recordedNotes.current.set(key, { id: n.id, track: which, pattern: patternIndex,
-              absolute: position?.absolute ?? start, time: time ?? engine.context.currentTime,
+              absolute: position?.absolute ?? start, time: at ?? engine.context.currentTime,
               unit: 240 / p.tempo / pat.division, live: !!position });
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === patternIndex ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
@@ -896,7 +903,12 @@ export default function App() {
   );
   const toggleHold = () => {
     const enabled = !holdRef.current; holdRef.current = enabled; setHold(enabled);
-    if (!enabled) for (const held of [...latchedNotes.current.values()]) noteOff(held.note, held.track, held.sendMidi, true);
+    if (!enabled) {
+      releaseAt.current = engineRef.current?.context.currentTime;
+      try {
+        for (const held of [...latchedNotes.current.values()]) noteOff(held.note, held.track, held.sendMidi, true);
+      } finally { releaseAt.current = undefined; }
+    }
   };
   const noteOnRef = useRef(noteOn);
   noteOnRef.current = noteOn;
@@ -912,10 +924,11 @@ export default function App() {
     const sound = p.tracks[which].patch, slicePerKey = sound.engine === "voice" && Math.round(sound.voiceKeys) === 0;
     const notes = slicePerKey ? [key] : [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
     keyChords.current.set(id, notes);
+    const group = notes.length > 1 ? {} : undefined;
     for (const n of notes) {
       const ref = `${which}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
       noteHolds.current.set(ref, holds + 1);
-      if (!holds) void noteOnRef.current(n, velocity, which, sendMidi);
+      if (!holds) void noteOnRef.current(n, velocity, which, sendMidi, group);
     }
   }, []);
   const keyUp = useCallback((key: number, which?: number, sendMidi = true) => {
@@ -924,12 +937,15 @@ export default function App() {
     if (!id || !notes) { noteOff(key, which, sendMidi); return; }
     const track = Number(id.split(":")[0]);
     keyChords.current.delete(id);
-    for (const n of notes) {
-      const ref = `${track}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
-      if (holds > 1) { noteHolds.current.set(ref, holds - 1); continue; }
-      noteHolds.current.delete(ref);
-      noteOff(n, track, sendMidi);
-    }
+    releaseAt.current = engineRef.current?.context.currentTime;
+    try {
+      for (const n of notes) {
+        const ref = `${track}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
+        if (holds > 1) { noteHolds.current.set(ref, holds - 1); continue; }
+        noteHolds.current.delete(ref);
+        noteOff(n, track, sendMidi);
+      }
+    } finally { releaseAt.current = undefined; }
   }, [noteOff]);
   const keyUpRef = useRef(keyUp), keyDownRef = useRef(keyDown);
   keyUpRef.current = keyUp;
