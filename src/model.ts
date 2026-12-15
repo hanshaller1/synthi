@@ -1351,6 +1351,14 @@ export type PatternSettings = {
 const DEFAULT_PATTERN_SETTINGS: PatternSettings = { mode: "pattern", masterLength: 16, changeLength: "off" };
 const LEGACY_PATTERN_SETTINGS: PatternSettings = { mode: "track", masterLength: "inf", changeLength: "longest" };
 
+export type TempSave = Readonly<{
+  tracks: readonly Readonly<Pick<Track, "patch" | "mode" | "relations"> & { pattern: Pattern }>[];
+  settings: PatternSettings;
+  swing: number;
+  swingResolution: 8 | 16;
+  masterFx: MasterFx;
+}>;
+
 export type Project = {
   version: 4;
   name: string;
@@ -1361,6 +1369,8 @@ export type Project = {
   masterFx: MasterFx;
   activePattern: number;
   patternSettings: PatternSettings[];
+  /** A separate, immutable copy of the pattern and kit in each saved slot. */
+  tempSaves?: readonly (TempSave | null)[];
   /** Pattern chain: pattern indices played one after another, repeating, while
    * `chainEnabled` is on. */
   chain: number[];
@@ -2236,7 +2246,9 @@ function sanitizeNotes(value: unknown, migrateLocks: (locks: unknown) => unknown
     };
   });
 }
-export function normalizeTrackSampleLocks(track: Track, previous?: Track): Track {
+export function normalizeTrackSampleLocks<T extends Pick<Track, "patch" | "patterns">>(
+  track: T, previous?: Track, patternSlot?: number,
+): T {
   const selection = sampleSliceSelection(track.patch.sampleSlices, track.patch.sampleSlice);
   const patch = track.patch.sampleSlices === selection.sampleSlices && track.patch.sampleSlice === selection.sampleSlice
     ? track.patch : { ...track.patch, ...selection };
@@ -2248,6 +2260,7 @@ export function normalizeTrackSampleLocks(track: Track, previous?: Track): Track
     return next.every((item, i) => item === items[i]) ? items : next;
   };
   const patterns = track.patterns.map((pattern, i) => {
+    if (patternSlot !== undefined && i !== patternSlot) return pattern;
     if (patch.sampleSlices === previous?.patch.sampleSlices && pattern === previous?.patterns[i]) return pattern;
     const steps = normalize(pattern.steps), notes = normalize(pattern.notes);
     const saved = pattern.pianoBackup, euclid = pattern.euclid;
@@ -2295,31 +2308,14 @@ function sanitizePatternSettings(value: unknown): PatternSettings {
   return { ...LEGACY_PATTERN_SETTINGS };
 }
 
-export function sanitizeProject(value: unknown): Project {
-  if (
-    !isRecord(value) ||
-    !PROJECT_VERSIONS.includes(Number(value.version)) ||
-    !Array.isArray(value.tracks) ||
-    ![4, 8, TRACK_COUNT].includes(value.tracks.length)
-  )
-    throw new Error(
-      "Keine gültige PHASE-Projektdatei (Version 1 bis 4, vier, acht oder zwölf Tracks).",
-    );
-  const legacyPatterns = Number(value.version) < 4;
-  const storedPatternCount = legacyPatterns ? LEGACY_PATTERN_COUNT : PATTERN_COUNT;
-  const storedSettings = Array.isArray(value.patternSettings) ? value.patternSettings : [];
-  const p = makeProject();
-  p.name = typeof value.name === "string" ? value.name.slice(0, 80) : p.name;
-  p.tempo = num(value.tempo, 40, 240, 118);
-  p.swing = num(value.swing, 0, 1, 0);
-  p.swingResolution = value.swingResolution === 8 ? 8 : 16;
-  p.master = num(value.master, 0, 1, 0.7);
+function sanitizeMasterFx(value: unknown) {
+  const masterFx = makeMasterFx();
   // Before the sends, echo and hall were inserts on the whole mix. Such a
   // project sends every track fully into a switched-on one, its Mix becoming
   // the return level, which keeps the effect on the mix.
   const sendAll = { delay: false, reverb: false };
-  if (isRecord(value.masterFx)) {
-    const m = value.masterFx;
+  if (isRecord(value)) {
+    const m = value;
     // Space before PLG-07 (one delay, one reverb): read as before, then
     // turned into Send 1 and Send 2.
     const legacy = makeLegacySpace();
@@ -2335,12 +2331,12 @@ export function sanitizeProject(value: unknown): Project {
       "limiterEnabled",
       "resonatorEnabled",
     ] as const)
-      if (typeof m[key] === "boolean") p.masterFx[key] = m[key];
+      if (typeof m[key] === "boolean") masterFx[key] = m[key];
     // The resonator's state is the plugin's own data: kept as it is (JSON
     // data up to 4 MB); the plugin migrates and checks it.
     if (isRecord(m.resonator)) {
       const state = m.resonator.state, size = state === undefined ? 0 : JSON.stringify(state)?.length ?? Infinity;
-      p.masterFx.resonator = { version: typeof m.resonator.version === "string" ? m.resonator.version.slice(0, 40) : "", ...(state !== undefined && size < 4_000_000 ? { state } : {}) };
+      masterFx.resonator = { version: typeof m.resonator.version === "string" ? m.resonator.version.slice(0, 40) : "", ...(state !== undefined && size < 4_000_000 ? { state } : {}) };
     }
     const ranges = {
       driveMode: [0, 7],
@@ -2366,20 +2362,19 @@ export function sanitizeProject(value: unknown): Project {
       limiterRelease: [0.01, 1],
     };
     for (const [key, range] of Object.entries(ranges))
-      Object.assign(p.masterFx, {
+      Object.assign(masterFx, {
         [key]: num(
           m[key],
           range[0],
           range[1],
-          p.masterFx[key as keyof MasterFx] as number,
+          masterFx[key as keyof MasterFx] as number,
         ),
       });
-    p.masterFx.driveMode = Math.round(p.masterFx.driveMode);
-    p.masterFx.sidechainSource = Math.round(p.masterFx.sidechainSource);
-    const mf = p.masterFx;
+    masterFx.driveMode = Math.round(masterFx.driveMode);
+    masterFx.sidechainSource = Math.round(masterFx.sidechainSource);
     const snap = (c: FxControl, v: number) => c.options ? c.options.reduce((best, o) => Math.abs(o.value - v) < Math.abs(best - v) ? o.value : best, c.options[0].value) : v;
     if (Array.isArray(m.sends) && m.sends.length === 2) {
-      mf.sends = m.sends.map((raw, i) => sanitizeSend(raw, mf.sends[i], snap)) as [MasterSend, MasterSend];
+      masterFx.sends = m.sends.map((raw, i) => sanitizeSend(raw, masterFx.sends[i], snap)) as [MasterSend, MasterSend];
     } else {
       if ((FX_SLOT_MODES.delayMode as readonly unknown[]).includes(m.delayMode)) legacy.delayMode = m.delayMode as string;
       if ((FX_SLOT_MODES.reverbMode as readonly unknown[]).includes(m.reverbMode)) legacy.reverbMode = m.reverbMode as string;
@@ -2391,22 +2386,159 @@ export function sanitizeProject(value: unknown): Project {
               if (!c.param) legacy.spaceSettings[mode][c.key] = snap(c, num(settings[c.key], c.min, c.max, c.default));
         }
       if (!("delayMode" in m)) {
-        sendAll.delay = mf.enabled && legacy.delayEnabled && legacy.delay > 0;
-        sendAll.reverb = mf.enabled && legacy.reverbEnabled && legacy.reverb > 0;
+        sendAll.delay = masterFx.enabled && legacy.delayEnabled && legacy.delay > 0;
+        sendAll.reverb = masterFx.enabled && legacy.reverbEnabled && legacy.reverb > 0;
         // A Mix that never sounded is no return level: full, as for new projects.
         if (!sendAll.delay) legacy.delay = 1;
         if (!sendAll.reverb) legacy.reverb = 1;
       }
-      mf.sends = sendsFromLegacy(legacy);
+      masterFx.sends = sendsFromLegacy(legacy);
     }
     if ([2, 3, 8].includes(Number(m.eqBands)))
-      p.masterFx.eqBands = Number(m.eqBands) as 2 | 3 | 8;
+      masterFx.eqBands = Number(m.eqBands) as 2 | 3 | 8;
     for (const key of ["eq2", "eq3", "eq8"] as const)
       if (Array.isArray(m[key]))
-        p.masterFx[key] = p.masterFx[key].map((v, i) =>
+        masterFx[key] = masterFx[key].map((v, i) =>
           num((m[key] as unknown[])[i], -18, 18, v),
         );
   }
+  return { masterFx, sendAll };
+}
+
+/** A stored pattern's locks migrate with the patch that gives them meaning. */
+function sanitizeTrackSound(value: unknown, swing: number) {
+  const rawPatch = isRecord(value) ? value : undefined;
+  const legacyLfos = rawPatch?.lfoVersion !== 2 ? rawPatch?.lfos : undefined;
+  const legacyTwinPatch = rawPatch?.twinshotVersion !== TWINSHOT_VERSION ? rawPatch : undefined;
+  const patch = sanitizePatch(value);
+  const legacyPolyGlide = patch.voiceMode !== "mono" && rawPatch?.glideMode !== "always" && rawPatch?.glideMode !== "legato";
+  const migrateLocks = (locks: unknown) => {
+    const migrated = migrateSendKeys(migrateLfoLocks(migrateTwinshotLocks(locks, legacyTwinPatch), legacyLfos));
+    if (!legacyPolyGlide || !isRecord(migrated) || !Object.hasOwn(migrated, "glide")) return migrated;
+    const next = { ...migrated };
+    delete next.glide;
+    return next;
+  };
+  return {
+    patch,
+    pattern(item: unknown, pat = makePattern()) {
+      if (!isRecord(item)) return pat;
+      pat.swingMode = item.swingMode === "custom" || item.swingMode === "off" ? item.swingMode : "global";
+      pat.swing = num(item.swing, 0, 1, swing);
+      pat.swingResolution = item.swingResolution === 8 ? 8 : 16;
+      pat.length = Math.round(num(item.length, 1, MAX_STEPS, 16));
+      pat.division = isStepDivision(item.division)
+        ? Number(item.division)
+        : 16;
+      if (
+        ["forward", "reverse", "pingpong", "random"].includes(
+          String(item.direction),
+        )
+      )
+        pat.direction = item.direction as Pattern["direction"];
+      pat.steps = sanitizeSteps(item.steps,migrateLocks,pat.division,pat.length);
+      pat.notes = sanitizeNotes(item.notes,migrateLocks);
+      if (isRecord(item.scale)) pat.scale = {
+        enabled: item.scale.enabled === true,
+        root: Math.round(num(item.scale.root, 0, 11, 0)),
+        name: typeof item.scale.name === "string" && Object.hasOwn(SCALES, item.scale.name) ? item.scale.name as ScaleConfig["name"] : "minor",
+      };
+      const memory = sanitizeChordMemory(item.chordMemory);
+      if (memory) pat.chordMemory = memory;
+      const euclid = sanitizeEuclid(item.euclid,migrateLocks,pat.division,pat.length);
+      if (euclid) pat.euclid = euclid;
+      if (isRecord(item.pianoPlayback)) {
+        const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
+        pat.pianoPlayback = { start, end: Math.round(num(item.pianoPlayback.end, start + 1, pat.length, pat.length)), loop: item.pianoPlayback.loop !== false };
+      }
+      if (isRecord(item.pianoBackup)) {
+        const saved = item.pianoBackup;
+        const savedDivision = isStepDivision(saved.division) ? Number(saved.division) : pat.division;
+        pat.pianoBackup = {
+          swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
+          swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
+          notes: sanitizeNotes(saved.notes,migrateLocks), steps: sanitizeSteps(saved.steps,migrateLocks,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
+          length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
+          division: savedDivision,
+          direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,
+        };
+      }
+      if (patch.engine === "fm") {
+        const migrateSteps = (steps: Step[]) => steps.map((s) => ({ ...s, locks: migrateFmLocks(s.locks, patch) }));
+        const migrateNotes = (notes: PianoNote[]) => notes.map((n) => ({ ...n, locks: migrateFmLocks(n.locks, patch) }));
+        pat.steps = migrateSteps(pat.steps); pat.notes = migrateNotes(pat.notes);
+        if (pat.pianoBackup) { pat.pianoBackup.steps = migrateSteps(pat.pianoBackup.steps); pat.pianoBackup.notes = migrateNotes(pat.pianoBackup.notes); }
+        if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrateSteps([o.step])[0] }));
+      }
+      if (rawPatch && rawPatch.filterPeakGain === undefined && patch.filterType === "multimode" && patch.multimodeType === "peak") {
+        const migrate = <T extends { locks: Partial<Numbers> }>(items: T[]) => items.map((item) => {
+          const locks = { ...item.locks };
+          if (locks.resonance !== undefined) { locks.filterPeakGain = locks.resonance; delete locks.resonance; }
+          return { ...item, locks };
+        });
+        pat.steps = migrate(pat.steps); pat.notes = migrate(pat.notes);
+        if (pat.pianoBackup) { pat.pianoBackup.steps = migrate(pat.pianoBackup.steps); pat.pianoBackup.notes = migrate(pat.pianoBackup.notes); }
+        if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrate([o.step])[0] }));
+      }
+      return pat;
+    },
+  };
+}
+
+function sanitizeTempSaves(value: unknown[], trackCount: number): Project["tempSaves"] {
+  return Array.from({ length: PATTERN_COUNT }, (_, slot): TempSave | null => {
+    const saved = value[slot];
+    if (!isRecord(saved) || !isRecord(saved.settings) || !isRecord(saved.masterFx) ||
+      !Array.isArray(saved.tracks) || saved.tracks.length !== trackCount) return null;
+    const swing = num(saved.swing, 0, 1, 0);
+    const settings = sanitizePatternSettings(saved.settings);
+    try {
+      const { masterFx, sendAll } = sanitizeMasterFx(saved.masterFx);
+      const tracks: TempSave["tracks"][number][] = [];
+      for (const [i, track] of saved.tracks.entries()) {
+        if (!isRecord(track) || !isRecord(track.pattern) || !isRecord(track.patch)) return null;
+        const sound = sanitizeTrackSound(track.patch, swing);
+        const mode = track.mode === "piano" ? "piano" : "step";
+        const basePatch = sound.patch;
+        const patch = { ...basePatch, ...(sendAll.delay && { send1: 1 }), ...(sendAll.reverb && { send2: 1 }) };
+        const normalized = normalizeTrackSampleLocks({ patch, patterns: [sound.pattern(track.pattern)] });
+        tracks.push({ patch: normalized.patch, pattern: normalized.patterns[0], mode,
+          relations: sanitizeRelations(track.relations, i, trackCount) });
+      }
+      const length = Math.max(...tracks.map(({ pattern }) => pattern.length));
+      return {
+        settings, swing, swingResolution: saved.swingResolution === 8 ? 8 : 16, masterFx,
+        tracks: settings.mode === "pattern"
+          ? tracks.map(track => ({ ...track, pattern: resizePattern(track.pattern, track.mode, length) }))
+          : tracks,
+      };
+    } catch {
+      return null;
+    }
+  });
+}
+
+export function sanitizeProject(value: unknown): Project {
+  if (
+    !isRecord(value) ||
+    !PROJECT_VERSIONS.includes(Number(value.version)) ||
+    !Array.isArray(value.tracks) ||
+    ![4, 8, TRACK_COUNT].includes(value.tracks.length)
+  )
+    throw new Error(
+      "Keine gültige PHASE-Projektdatei (Version 1 bis 4, vier, acht oder zwölf Tracks).",
+    );
+  const legacyPatterns = Number(value.version) < 4;
+  const storedPatternCount = legacyPatterns ? LEGACY_PATTERN_COUNT : PATTERN_COUNT;
+  const storedSettings = Array.isArray(value.patternSettings) ? value.patternSettings : [];
+  const p = makeProject();
+  p.name = typeof value.name === "string" ? value.name.slice(0, 80) : p.name;
+  p.tempo = num(value.tempo, 40, 240, 118);
+  p.swing = num(value.swing, 0, 1, 0);
+  p.swingResolution = value.swingResolution === 8 ? 8 : 16;
+  p.master = num(value.master, 0, 1, 0.7);
+  const { masterFx, sendAll } = sanitizeMasterFx(value.masterFx);
+  p.masterFx = masterFx;
   p.activePattern = Math.round(num(value.activePattern, 0, storedPatternCount - 1, 0));
   p.patternSettings = p.patternSettings.map((settings, i) => legacyPatterns
     ? (i < storedPatternCount ? { ...LEGACY_PATTERN_SETTINGS } : settings)
@@ -2419,18 +2551,8 @@ export function sanitizeProject(value: unknown): Project {
     const v = (value.tracks as unknown[])[i];
     if (v === undefined && i >= 4) return base;
     if (!isRecord(v)) throw new Error("Ungültiger Track.");
-    const rawPatch = isRecord(v.patch) ? v.patch : undefined;
-    const legacyLfos = rawPatch?.lfoVersion !== 2 ? rawPatch?.lfos : undefined;
-    const legacyTwinPatch = rawPatch?.twinshotVersion !== TWINSHOT_VERSION ? rawPatch : undefined;
-    base.patch = sanitizePatch(v.patch);
-    const legacyPolyGlide = base.patch.voiceMode !== "mono" && rawPatch?.glideMode !== "always" && rawPatch?.glideMode !== "legato";
-    const migrateLocks = (locks: unknown) => {
-      const migrated = migrateSendKeys(migrateLfoLocks(migrateTwinshotLocks(locks, legacyTwinPatch), legacyLfos));
-      if (!legacyPolyGlide || !isRecord(migrated) || !Object.hasOwn(migrated, "glide")) return migrated;
-      const next = { ...migrated };
-      delete next.glide;
-      return next;
-    };
+    const sound = sanitizeTrackSound(v.patch, p.swing);
+    base.patch = sound.patch;
     base.name =
       typeof v.name === "string" ? v.name.slice(0, 80) : base.patch.name;
     base.mute = v.mute === true;
@@ -2445,69 +2567,8 @@ export function sanitizeProject(value: unknown): Project {
     base.pristine = typeof v.pristine === "boolean" ? v.pristine
       : base.name === INIT_PRESET.name && base.patch.name === INIT_PRESET.name && base.patch.engine === INIT_PRESET.engine;
     if (Array.isArray(v.patterns))
-      base.patterns = base.patterns.map((pat, j) => {
-        if (j >= storedPatternCount) return pat;
-        const item = (v.patterns as unknown[])[j];
-        if (!isRecord(item)) return pat;
-        pat.swingMode = item.swingMode === "custom" || item.swingMode === "off" ? item.swingMode : "global";
-        pat.swing = num(item.swing, 0, 1, p.swing);
-        pat.swingResolution = item.swingResolution === 8 ? 8 : 16;
-        pat.length = Math.round(num(item.length, 1, MAX_STEPS, 16));
-        pat.division = isStepDivision(item.division)
-          ? Number(item.division)
-          : 16;
-        if (
-          ["forward", "reverse", "pingpong", "random"].includes(
-            String(item.direction),
-          )
-        )
-          pat.direction = item.direction as Pattern["direction"];
-        pat.steps = sanitizeSteps(item.steps,migrateLocks,pat.division,pat.length);
-        pat.notes = sanitizeNotes(item.notes,migrateLocks);
-        if (isRecord(item.scale)) pat.scale = {
-          enabled: item.scale.enabled === true,
-          root: Math.round(num(item.scale.root, 0, 11, 0)),
-          name: typeof item.scale.name === "string" && Object.hasOwn(SCALES, item.scale.name) ? item.scale.name as ScaleConfig["name"] : "minor",
-        };
-        const memory = sanitizeChordMemory(item.chordMemory);
-        if (memory) pat.chordMemory = memory;
-        const euclid = sanitizeEuclid(item.euclid,migrateLocks,pat.division,pat.length);
-        if (euclid) pat.euclid = euclid;
-        if (isRecord(item.pianoPlayback)) {
-          const start = Math.round(num(item.pianoPlayback.start, 0, pat.length - 1, 0));
-          pat.pianoPlayback = { start, end: Math.round(num(item.pianoPlayback.end, start + 1, pat.length, pat.length)), loop: item.pianoPlayback.loop !== false };
-        }
-        if (isRecord(item.pianoBackup)) {
-          const saved = item.pianoBackup;
-          const savedDivision = isStepDivision(saved.division) ? Number(saved.division) : pat.division;
-          pat.pianoBackup = {
-            swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
-            swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
-            notes: sanitizeNotes(saved.notes,migrateLocks), steps: sanitizeSteps(saved.steps,migrateLocks,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
-            length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
-            division: savedDivision,
-            direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,
-          };
-        }
-        if (base.patch.engine === "fm") {
-          const migrateSteps = (steps: Step[]) => steps.map((s) => ({ ...s, locks: migrateFmLocks(s.locks, base.patch) }));
-          const migrateNotes = (notes: PianoNote[]) => notes.map((n) => ({ ...n, locks: migrateFmLocks(n.locks, base.patch) }));
-          pat.steps = migrateSteps(pat.steps); pat.notes = migrateNotes(pat.notes);
-          if (pat.pianoBackup) { pat.pianoBackup.steps = migrateSteps(pat.pianoBackup.steps); pat.pianoBackup.notes = migrateNotes(pat.pianoBackup.notes); }
-          if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrateSteps([o.step])[0] }));
-        }
-        if (isRecord(v.patch) && v.patch.filterPeakGain === undefined && base.patch.filterType === "multimode" && base.patch.multimodeType === "peak") {
-          const migrate = <T extends { locks: Partial<Numbers> }>(items: T[]) => items.map((item) => {
-            const locks = { ...item.locks };
-            if (locks.resonance !== undefined) { locks.filterPeakGain = locks.resonance; delete locks.resonance; }
-            return { ...item, locks };
-          });
-          pat.steps = migrate(pat.steps); pat.notes = migrate(pat.notes);
-          if (pat.pianoBackup) { pat.pianoBackup.steps = migrate(pat.pianoBackup.steps); pat.pianoBackup.notes = migrate(pat.pianoBackup.notes); }
-          if (pat.euclid) pat.euclid.originals = pat.euclid.originals.map((o) => ({ index: o.index, step: migrate([o.step])[0] }));
-        }
-        return pat;
-      });
+      base.patterns = base.patterns.map((pat, j) => j < storedPatternCount
+        ? sound.pattern((v.patterns as unknown[])[j], pat) : pat);
     return normalizeTrackSampleLocks(base);
   });
   p.patternSettings.forEach(({ mode }, i) => {
@@ -2518,6 +2579,7 @@ export function sanitizeProject(value: unknown): Project {
   if (sendAll.delay || sendAll.reverb)
     for (const track of p.tracks)
       track.patch = { ...track.patch, ...(sendAll.delay && { send1: 1 }), ...(sendAll.reverb && { send2: 1 }) };
+  if (Array.isArray(value.tempSaves)) p.tempSaves = sanitizeTempSaves(value.tempSaves, p.tracks.length);
   return p;
 }
 export function encodeWav(buffer: AudioBuffer): Blob {

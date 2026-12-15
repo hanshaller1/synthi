@@ -120,7 +120,7 @@ import {
   sanitizePatch,
   sanitizeProject,
 } from "./model";
-import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PatternLengthEdit, PatternSettings, PianoNote, Project, Step, Track } from "./model";
+import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PatternLengthEdit, PatternSettings, PianoNote, Project, Step, TempSave, Track } from "./model";
 import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
@@ -129,7 +129,7 @@ import type { SampleChanges, SamplesRequest } from "./sample-actions";
 import { sampleEngine, samplePatch } from "./sample-patch";
 import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
 import { AudioRecording } from "./audio-recording";
-import { AUDIO_RECORDING_HELP, PATTERN_BANK_HELP, PATTERN_LENGTH_HELP } from "./help-content";
+import { AUDIO_RECORDING_HELP, PATTERN_BANK_HELP, PATTERN_LENGTH_HELP, TEMP_SAVE_HELP } from "./help-content";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
 import { SampleSettings } from "./SampleSettings";
@@ -137,7 +137,7 @@ import { migrateSendId } from "./model";
 import { loadedPlugin, startPluginHost, usePluginHost } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
 import type { MasterPluginTarget } from "./master-audio";
-import { HostedPluginWindow } from "./PluginWindow";
+import { HostedPluginWindow, PatternShortcutContext } from "./PluginWindow";
 import { FX_SLOT_TITLES } from "./FxRack";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
@@ -175,9 +175,9 @@ type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
 /** The computer piano by key position (KeyboardEvent.code), so it plays the
  * same on any layout: the middle letter row from A is C to E an octave
  * higher, the row above the black keys. On a German keyboard "KeyY" is Z
- * and "Semicolon" Ö. */
+ * and "Semicolon" Ö. F-sharp is left empty for the Pattern Save shortcut. */
 const KEYBOARD_KEYS = [
-  "KeyA", "KeyW", "KeyS", "KeyE", "KeyD", "KeyF", "KeyT", "KeyG", "KeyY",
+  "KeyA", "KeyW", "KeyS", "KeyE", "KeyD", "KeyF", null, "KeyG", "KeyY",
   "KeyH", "KeyU", "KeyJ", "KeyK", "KeyO", "KeyL", "KeyP", "Semicolon",
 ];
 /** Octave down and up: the two keys left of C (Y and X on a German
@@ -376,7 +376,8 @@ export default function App() {
   };
   /** A copy of the open project for the undo or redo stack, with its session. */
   const snapshot = () => {
-    const copy = clone(projectRef.current);
+    const { tempSaves: _, ...project } = projectRef.current;
+    const copy = clone(project);
     snapshotSession.current.set(copy, projectSession.current);
     return copy;
   };
@@ -386,8 +387,9 @@ export default function App() {
     if (restored !== projectSession.current) closeSamples();
     projectSession.current = restored;
     samplePicks.current.clear();
-    projectRef.current = p;
-    setProject(p);
+    const next = { ...p, tempSaves: projectRef.current.tempSaves };
+    projectRef.current = next;
+    setProject(next);
   };
   /** Counts DA_VOICE preview requests (see onVoicePreview). */
   const voicePreview = useRef(0);
@@ -414,11 +416,11 @@ export default function App() {
     setUndoAvailable(true);
   }, []);
   const updateProject = useCallback(
-    (fn: (p: Project) => Project) => {
+    (fn: (p: Project) => Project, patternSlot?: number) => {
       const previous = projectRef.current, proposed = fn(previous);
       const next = { ...proposed, tracks: proposed.tracks.map((track, i) => {
         if (track === previous.tracks[i]) return track;
-        const normalized = normalizeTrackSampleLocks(track, previous.tracks[i]);
+        const normalized = normalizeTrackSampleLocks(track, previous.tracks[i], patternSlot);
         // Any edit of the sound ends a slot's untouched state, see isFreeTrack().
         return normalized.pristine && normalized.patch !== previous.tracks[i]?.patch
           ? { ...normalized, pristine: false } : normalized;
@@ -430,6 +432,58 @@ export default function App() {
     },
     [],
   );
+  const savePattern = useCallback(() => {
+    if (migrationRef.current) return;
+    const p = projectRef.current, slot = p.activePattern;
+    const saved: TempSave = clone({
+      tracks: p.tracks.map(({ patterns, patch, mode, relations }) => ({ pattern: patterns[slot], patch, mode, relations })),
+      settings: p.patternSettings[slot],
+      swing: p.swing,
+      swingResolution: p.swingResolution,
+      masterFx: p.masterFx,
+    });
+    const tempSaves = Array.from({ length: PATTERN_COUNT }, (_, i) => i === slot ? saved : p.tempSaves?.[i] ?? null);
+    const next = { ...p, tempSaves };
+    projectRef.current = next;
+    setProject(next);
+    notify(`Pattern ${patternLabel(slot)} temporär gesichert.`);
+  }, [notify]);
+  const reloadPattern = useCallback(() => {
+    if (migrationRef.current) return;
+    const p = projectRef.current, slot = p.activePattern, saved = p.tempSaves?.[slot];
+    if (!saved) {
+      notify(`Pattern ${patternLabel(slot)}: keine temporäre Sicherung.`);
+      return;
+    }
+    const { tracks, settings, swing, swingResolution, masterFx } = clone(saved);
+    checkpoint();
+    // Apply as a live edit. The transport owns its cursors and already
+    // scheduled events, and the engine keeps its sounding voices.
+    updateProject((p) => ({
+      ...p, swing, swingResolution, masterFx,
+      patternSettings: p.patternSettings.map((current, i) => i === slot ? settings : current),
+      tracks: p.tracks.map((track, i) => {
+        const { pattern, patch, mode, relations } = tracks[i];
+        return { ...track, patch, mode, relations, patterns: track.patterns.map((current, j) => j === slot ? pattern : current) };
+      }),
+    }), slot);
+    const length = tracks[trackRef.current].pattern.length;
+    setSelectedStep((position) => Math.min(position, length - 1));
+    notify(`Pattern ${patternLabel(slot)} neu geladen.`);
+  }, [checkpoint, notify, updateProject]);
+  const patternShortcut = useCallback((e: KeyboardEvent) => {
+    if ((e.code !== "KeyT" && e.code !== "KeyR") || e.ctrlKey || e.metaKey || e.altKey || e.repeat || migrationRef.current) return;
+    const el = e.composedPath()[0] as HTMLElement | undefined;
+    if (el?.isContentEditable || el?.closest?.('textarea,input:not([type="range"],[type="checkbox"],[type="radio"],[type="button"])')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === "KeyT") savePattern();
+    else reloadPattern();
+  }, [savePattern, reloadPattern]);
+  useEffect(() => {
+    window.addEventListener("keydown", patternShortcut, true);
+    return () => window.removeEventListener("keydown", patternShortcut, true);
+  }, [patternShortcut]);
   /** Stores the state of a master plugin, the resonator's or a send's
    * (window and panel knobs). */
   const storeMasterPlugin = useCallback((target: MasterPluginTarget, state: unknown) => {
@@ -2203,6 +2257,7 @@ export default function App() {
       checkpoint();
       changePatch({ mods: mods.filter((_, i) => i !== index) }, track);
     }}>
+    <PatternShortcutContext.Provider value={patternShortcut}>
     <div className="app-shell studio-viewport">
       {migration && <Modal title={`Track ${migration.track + 1} in Step-Sequencer migrieren?`} subtitle={`Vorschau für alle ${PATTERN_COUNT} Patterns dieses Tracks`} onClose={closeMigration}>
         <div className="migration-details">
@@ -2574,6 +2629,26 @@ export default function App() {
                   <ChevronRight size={11} aria-hidden="true" />
                 </button>
               )}
+              <button
+                type="button"
+                className="heading-action"
+                title="Pattern temporär sichern (T)"
+                aria-label="Pattern temporär sichern (T)"
+                disabled={!!migration}
+                onClick={savePattern}
+              >
+                <Save size={14} aria-hidden="true" /> <span>Save</span>
+              </button>
+              <button
+                type="button"
+                className="heading-action"
+                title="Gesicherten Pattern-Zustand neu laden (R)"
+                aria-label="Gesicherten Pattern-Zustand neu laden (R)"
+                disabled={!!migration || !project.tempSaves?.[project.activePattern]}
+                onClick={reloadPattern}
+              >
+                <RotateCcw size={14} aria-hidden="true" /> <span>Reload</span>
+              </button>
               <button
                 onClick={() => setKeyboardVisible((v) => !v)}
                 className={`heading-action ${keyboardVisible ? "active" : ""}`}
@@ -3396,7 +3471,10 @@ export default function App() {
                 <kbd>Space</kbd> Sequencer starten / stoppen
               </p>
               <p>
-                <kbd>A W S E D F T G Z H U J K O L P Ö</kbd> Keyboard (deutsche Tastatur)
+                <kbd>A W S E D F G Z H U J K O L P Ö</kbd> Keyboard (deutsche Tastatur, ohne Fis)
+              </p>
+              <p>
+                <kbd>T</kbd> Pattern temporär sichern · <kbd>R</kbd> gesichertes Pattern neu laden
               </p>
               <p>
                 <kbd>Y</kbd> / <kbd>X</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
@@ -3449,6 +3527,7 @@ export default function App() {
                 Richtung. {PATTERN_BANK_HELP}
               </p>
               <p><b>Pattern-Länge.</b> {PATTERN_LENGTH_HELP[0].text} {PATTERN_LENGTH_HELP[1].text} {PATTERN_LENGTH_HELP[5].text}</p>
+              <p><b>Temporäres Save / Reload.</b> {TEMP_SAVE_HELP}</p>
               <p>
                 <b>Live Rec:</b> Im Step-Modus werden Trigs eingetragen. In der
                 Piano Roll werden polyphone Noten mit Anschlagstärke und gemessener
@@ -3575,6 +3654,7 @@ export default function App() {
         </Modal>
       )}
     </div>
+    </PatternShortcutContext.Provider>
     </ParameterMenuProvider>
     </ModulationProvider>
   );

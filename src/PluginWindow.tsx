@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { Columns2, Maximize2, X } from "lucide-react";
 import type { PhasePluginHost, PluginMonitor, PluginPlacement } from "./plugin-api";
@@ -6,6 +6,7 @@ import { subscribePluginInstances } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
 
 type Point = { x: number; y: number };
+export const PatternShortcutContext = createContext<((event: KeyboardEvent) => void) | undefined>(undefined);
 /** The window of a sample tool: large over the editor, or beside it, so both
  * can be used at once (the right half on wide screens, else the lower one;
  * the editor makes room, see styles.css). The content scrolls instead of
@@ -26,14 +27,17 @@ function sampleBounds(ui: { width: number; height: number }, beside: boolean) {
 /**
  * The window of a plugin's own interface (PLG-02): non-modal, movable, with
  * the plugin's document in an iframe of its own, so its styles, popovers and
- * keyboard handling stay apart from PHASE (and PHASE's shortcuts stay off
- * while it has the focus). The interface reaches PHASE only through `host`
+ * keyboard handling stay apart from PHASE. The app-wide pattern shortcuts
+ * also listen inside the frame. The interface reaches PHASE through `host`
  * (`window.phasefxHost` in the frame).
  */
 export function PluginWindow({ plugin, host, toolbar, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; toolbar?: ReactNode; onClose: () => void }) {
   const title = `${plugin.manifest.name} ${plugin.manifest.version} · ${host.location}`;
   const ui = plugin.module.ui!;
   const frame = useRef<HTMLIFrameElement>(null);
+  const patternShortcut = useContext(PatternShortcutContext);
+  const shortcutRef = useRef(patternShortcut);
+  shortcutRef.current = patternShortcut;
   // The largest size that fits the screen, in the plugin's aspect ratio.
   const fit = () => {
     const scale = Math.min(1, (window.innerWidth * 0.94) / ui.width, (window.innerHeight * 0.88 - 32) / ui.height);
@@ -67,18 +71,21 @@ export function PluginWindow({ plugin, host, toolbar, onClose }: { plugin: Loade
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) host.close();
     };
+    const shortcut = (event: KeyboardEvent) => shortcutRef.current?.(event);
     const loaded = () => {
-      element.contentWindow?.addEventListener("keydown", escape);
-      element.focus({ preventScroll: true });
+      element.contentWindow?.addEventListener("keydown", shortcut, true);
+      if (sample) {
+        element.contentWindow?.addEventListener("keydown", escape);
+        element.focus({ preventScroll: true });
+      }
     };
-    if (sample) element.addEventListener("load", loaded);
+    element.addEventListener("load", loaded);
     const bootstrap = "<script>window.phasefxHost = Promise.resolve(window.frameElement && window.frameElement.__phasefxHost);</script>";
     element.srcdoc = ui.html.includes("<head>") ? ui.html.replace("<head>", `<head>${bootstrap}`) : bootstrap + ui.html;
     return () => {
-      if (sample) {
-        element.removeEventListener("load", loaded);
-        element.contentWindow?.removeEventListener("keydown", escape);
-      }
+      element.removeEventListener("load", loaded);
+      element.contentWindow?.removeEventListener("keydown", shortcut, true);
+      if (sample) element.contentWindow?.removeEventListener("keydown", escape);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -156,7 +163,8 @@ export function createPluginHost(binding: PluginHostBinding) {
   const valueListeners = new Set<(key: string, value: number) => void>();
   const tempoListeners = new Set<(bpm: number) => void>();
   const monitorListeners = new Set<(monitor: PluginMonitor | undefined) => void>();
-  let own: unknown;
+  let own: { state: unknown } | undefined;
+  let lastState = binding.state();
   let editing = false;
   /** The window is gone: no more writes, and every monitor subscription ends
    * (the instance must not keep calling into a removed frame). */
@@ -202,8 +210,9 @@ export function createPluginHost(binding: PluginHostBinding) {
     getState: () => copy(binding.state()),
     setState: (state) => {
       if (closed) return;
-      own = copy(state);
-      binding.store(own);
+      const stored = copy(state);
+      own = { state: stored };
+      binding.store(stored);
     },
     subscribeState: (listener) => { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     beginEdit: () => { if (!editing && !closed) binding.checkpoint(); editing = true; },
@@ -221,12 +230,15 @@ export function createPluginHost(binding: PluginHostBinding) {
     /** The stored state or values changed; tells the interface unless it
      * wrote them. */
     external(state: unknown, stored?: Record<string, number>) {
+      const stateChanged = !Object.is(state, lastState);
+      const ownWrite = own && Object.is(state, own.state);
+      lastState = state;
+      own = undefined;
       const next = values(state, stored);
       for (const [key, value] of Object.entries(next)) if (lastValues[key] !== value) for (const listener of valueListeners) listener(key, value);
       lastValues = next;
-      if (state === own) return;
-      own = undefined;
-      for (const listener of stateListeners) listener(copy(state));
+      if (stateChanged && !ownWrite)
+        for (const listener of stateListeners) listener(copy(state));
     },
     tempoChanged(bpm: number) { for (const listener of tempoListeners) listener(bpm); },
     monitorChanged() {

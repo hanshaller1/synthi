@@ -827,6 +827,7 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
 /* ------------------------------------------------------------ filter */
 export type HelpItem = { name: string; text: string; detail?: string };
 export const PATTERN_BANK_HELP = "Die Pattern-Bank zeigt 16 Speicherplätze von A01 bis A16 in zwei Reihen. Jeder enthält alle zwölf Tracks.";
+export const TEMP_SAVE_HELP = "Save (T) sichert im aktuellen Slot die Sequenzen aller Tracks, ihre Sounds samt Insert-Plugins, den Editor-Modus, die Track-Beziehungen, die Slot-Einstellungen, den globalen Swing und die Master-Effekte samt Send- und Resonator-Plugins. Tempo, Lautstärke, Mute, Solo, Fader, Track-Namen, Kette, Sample-Liste und andere Pattern-Slots bleiben beim Reload (R) erhalten. Reload wirkt sofort bei laufender Wiedergabe. Ctrl/Cmd+Z holt den Stand davor zurück. Das Projekt speichert je Slot eine temporäre Sicherung.";
 export const PATTERN_LENGTH_HELP: readonly HelpItem[] = [
   { name: "Modus Pattern", text: "Im Modus Pattern gilt LENGTH für alle Spuren, jeweils in ihrer eigenen Auflösung." },
   { name: "Modus Spur", text: "Im Modus Spur hat jede Spur ihre eigene Länge. MASTER LENGTH steuert gemeinsame Neustarts und CHANGE LENGTH den Patternwechsel." },

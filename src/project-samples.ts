@@ -110,9 +110,13 @@ export function removeProjectSamples(list: ProjectSample[], audios: Set<string>,
 const PATCH_AUDIO = ["sample", "twinSample1", "twinSample2", "techSample"] as const;
 /** Every imported sample a patch holds, also of engines it does not play now. */
 export const patchAudio = (patch: Patch) => PATCH_AUDIO.flatMap((key) => patch[key] ?? []);
-/** Every imported sample a project needs: its tracks' and the loaded ones. */
+const projectPatches = (project: Project) => [
+  ...project.tracks.map(({ patch }) => patch),
+  ...(project.tempSaves?.flatMap((slot) => slot?.tracks.map(({ patch }) => patch) ?? []) ?? []),
+];
+/** Every imported sample a project needs, including those held by a temp save. */
 export const projectAudio = (project: Project) =>
-  [...new Set([...project.tracks.flatMap(({ patch }) => patchAudio(patch)), ...project.samples.map(({ audio }) => audio)])];
+  [...new Set([...projectPatches(project).flatMap(patchAudio), ...project.samples.map(({ audio }) => audio)])];
 /** The patch with its payloads replaced as `map` says (see adoptAudio). */
 export function replacePatchAudio(patch: Patch, map: Map<string, string>): Patch {
   const changes = PATCH_AUDIO.filter((key) => map.has(patch[key] ?? ""));
@@ -126,6 +130,14 @@ export function replaceProjectAudio(project: Project, map: Map<string, string>):
       const patch = replacePatchAudio(track.patch, map);
       return patch === track.patch ? track : { ...track, patch };
     }),
+    ...(project.tempSaves && { tempSaves: project.tempSaves.map((slot) => {
+      if (!slot) return slot;
+      const tracks = slot.tracks.map((track) => {
+        const patch = replacePatchAudio(track.patch, map);
+        return patch === track.patch ? track : { ...track, patch };
+      });
+      return tracks.every((track, i) => track === slot.tracks[i]) ? slot : { ...slot, tracks };
+    }) }),
     // Two inline copies of one sound can become the same reference.
     samples: sanitizeProjectSamples(project.samples.map((sample) => ({ ...sample, audio: map.get(sample.audio) ?? sample.audio }))),
   };
@@ -133,6 +145,6 @@ export function replaceProjectAudio(project: Project, map: Map<string, string>):
 /** Names of a project's samples whose audio is missing, for a message. */
 export const missingNames = (project: Project, missing: Set<string>) => [...new Set([
   ...project.samples.filter(({ audio }) => missing.has(audio)).map(({ name }) => name),
-  ...project.tracks.flatMap(({ patch: p }) => [[p.sample, p.sampleName], [p.twinSample1, p.twinSampleName1], [p.twinSample2, p.twinSampleName2], [p.techSample, p.techSampleName]])
+  ...projectPatches(project).flatMap((p) => [[p.sample, p.sampleName], [p.twinSample1, p.twinSampleName1], [p.twinSample2, p.twinSampleName2], [p.techSample, p.techSampleName]])
     .flatMap(([audio, name]) => audio && missing.has(audio) ? name || "Sample" : []),
 ])];
