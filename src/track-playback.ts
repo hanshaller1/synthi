@@ -1,11 +1,11 @@
 import { SynthEngine, lockedPatch } from "./audio";
+import { audioBufferLead, audioLookahead, midiOutputTime } from "./audio-timing";
 import { clamp, conditionEvaluated, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
 import { ConditionState, monoSilentNote } from "./sequence";
 import type { Numbers, Pattern, PianoNote, Project } from "./model";
 import { effectiveSwing, swingOffset, triggerEventOrder } from "./swing";
 import type { Swing } from "./swing";
 
-const LOOKAHEAD = .12;
 export type TrackPlaybackState = { track: number; state: "stopped" | "playing" | "paused" };
 type Segment = {
   at: number; from: number; end: number; unit: number; cycle: number; absolute: number;
@@ -49,17 +49,16 @@ export class TrackPlayback {
     for (const id of layeredTracks(this.getProject().tracks, this.track)) this.engine.panic(id);
   }
 
-  private currentSegment() {
-    const now = this.engine.context.currentTime;
+  private currentSegment(now = this.engine.context.currentTime) {
     return [...this.segments].reverse().find((s) => s.at <= now) ?? this.segments[0];
   }
-  position(track: number) {
+  position(track: number, now = this.engine.context.currentTime) {
     if (track !== this.track || this.state === "stopped") return null;
-    if (this.state === "paused") return this.paused;
-    const s = this.currentSegment();
+    if (this.state === "paused") return { ...this.paused, pattern: this.patternIndex };
+    const s = this.currentSegment(now);
     if (!s) return null;
-    const progress = clamp((this.engine.context.currentTime - s.at) / s.unit, 0, s.end - s.from);
-    return { step: s.from + progress, absolute: s.absolute + progress };
+    const progress = clamp((now - s.at) / s.unit, 0, s.end - s.from);
+    return { step: s.from + progress, absolute: s.absolute + progress, pattern: this.patternIndex };
   }
   start(track: number) {
     const p = this.getProject();
@@ -77,7 +76,10 @@ export class TrackPlayback {
     this.engine.previewTrack = track;
     this.engine.update(p);
     this.rebase(this.paused.step, this.paused.absolute, this.paused.cycle);
-    if(!resume)this.engine.resetLfoClocks(this.engine.context.currentTime+.04,track);
+    if (!resume) {
+      const context = this.engine.context;
+      this.engine.resetLfoClocks(audioBufferLead(context) ? this.segments[0].at : context.currentTime + .04, track);
+    }
     this.timer = window.setInterval(() => this.schedule(), 20);
     this.onState({ track, state: this.state });
     this.schedule();
@@ -138,7 +140,8 @@ export class TrackPlayback {
     // Audio/MIDI events inside the lookahead have already been handed off.
     // Both resolutions meet at this pair boundary, so the new warp cannot
     // cross the old one, including the coincident triggers at 100% swing.
-    const committed = current.absolute + (now + LOOKAHEAD + 1 / this.engine.context.sampleRate - current.at) / current.unit;
+    const context = this.engine.context;
+    const committed = current.absolute + (now + audioLookahead(context) + 1 / context.sampleRate - current.at) / current.unit;
     const previous = this.swingAt(committed);
     const pair = pattern.division * 2 / Math.min(previous.resolution, swing.resolution);
     const from = Math.ceil(committed / pair) * pair;
@@ -167,14 +170,16 @@ export class TrackPlayback {
     this.pending = [];
     this.segments = [];
     this.engine.restore(p);
-    this.segment(step >= range.end || step < range.start ? range.start : step, this.engine.context.currentTime + .04, cycle, absolute);
+    const context = this.engine.context;
+    this.segment(step >= range.end || step < range.start ? range.start : step, context.currentTime + .04 + audioBufferLead(context), cycle, absolute);
   }
   private schedule() {
     if (this.state !== "playing") return;
     const p = this.getProject(), track = p.tracks[this.track], pattern = track.patterns[this.patternIndex];
     if (p.activePattern !== this.patternIndex || track.mode !== "piano") { this.stop(); return; }
     const range = pianoRange(pattern), previousRange = pianoRange(this.snapshot!);
-    const now = this.engine.context.currentTime, position = this.position(this.track)!, current = this.currentSegment();
+    const context = this.engine.context, now = context.currentTime, until = now + audioLookahead(context);
+    const position = this.position(this.track)!, current = this.currentSegment();
     const swing = effectiveSwing(pattern, p);
     if (pattern.length !== this.snapshot!.length || pattern.division !== this.snapshot!.division ||
         range.start !== previousRange.start || range.end !== previousRange.end || range.loop !== previousRange.loop ||
@@ -197,11 +202,11 @@ export class TrackPlayback {
       this.rebase(range.start, last.absolute + last.end - last.from, last.cycle + 1);
       last = this.segments[this.segments.length - 1];
     }
-    while (range.loop && endTime(last) < now + LOOKAHEAD + 1/this.engine.context.sampleRate) {
+    while (range.loop && endTime(last) < until + 1/context.sampleRate) {
       last = this.segment(range.start, endTime(last), last.cycle + 1, last.absolute + last.end - last.from);
     }
     this.sortEvents();
-    while (this.pending.length && this.pending[0].at <= now + LOOKAHEAD) {
+    while (this.pending.length && this.pending[0].at <= until) {
       const event = this.pending.shift()!;
       event.segment.emitted.add(event.key);
       if (event.at < now - .1) continue;
@@ -221,12 +226,20 @@ export class TrackPlayback {
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));
       this.engine.play(this.track, n.note, n.velocity, patch, at, gate, {
-        configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, gate) });
+        configure: true, scheduledAt: event.at, played: (id) => this.onNote(id, n.note, n.velocity, at, gate) });
     }
     this.onPosition(this.track, Math.floor(this.position(this.track)!.step));
     while (this.segments.length > 1 && this.segments[1].at <= now) this.segments.shift();
     this.trimSwingChanges(pattern);
-    if (!range.loop && now >= endTime(last)) this.stop();
+    if (!range.loop && now >= endTime(last)) {
+      // Automatic stop clears queued MIDI. Let the last buffered notes reach
+      // the output first, while manual stop still clears them immediately.
+      if (context instanceof AudioContext && audioBufferLead(context)) {
+        const outputEnd = midiOutputTime(context, endTime(last));
+        if (outputEnd > performance.now()) return;
+      }
+      this.stop();
+    }
   }
   pause() {
     if (this.state !== "playing") return;

@@ -48,6 +48,7 @@ import {
 import { EffectRack, SharedFxPool, usesAdvancedEffects } from "./effects";
 import { FX_CONTROLS, FX_PARAMETERS, FX_SLOT_MODES } from "./fx-spec";
 import { VoiceFilter } from "./filters";
+import { audioBufferLead, audioLookahead } from "./audio-timing";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { loadedPlugin, preparePluginWorklets } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
@@ -1273,7 +1274,7 @@ export class SynthEngine {
       }
     };
     const from = Math.max(0, Math.min(buffer.duration, start));
-    source.start(c.currentTime + .005, from, Math.max(.005, Math.min(buffer.duration, end) - from));
+    source.start(c.currentTime + .005 + audioBufferLead(c), from, Math.max(.005, Math.min(buffer.duration, end) - from));
     this.regionPreview = playing;
   }
   stopRegionPreview() {
@@ -1572,7 +1573,9 @@ export class SynthEngine {
    * its choke targets. Without `duration` the note is held until release().
    * `played` reports every track that sounded. */
   play(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number,
-    options: { configure?: boolean; played?: (track: number) => void } = {}) {
+    options: { configure?: boolean; played?: (track: number) => void; scheduledAt?: number } = {}) {
+    if (options.scheduledAt !== undefined && audioBufferLead(this.context))
+      this.reportLateNote(track, note, options.scheduledAt);
     const tracks = this.project?.tracks;
     const ids = tracks?.[track] ? layeredTracks(tracks, track) : [track];
     let failure: unknown;
@@ -1616,14 +1619,8 @@ export class SynthEngine {
     triggerLfo = true,
   ): Voice {
     const c=this.context,start=controlFrame(Math.max(when,c.currentTime),c.sampleRate)/c.sampleRate;
-    // Debug: a note scheduled for a time that already passed starts late.
     this.debugCounters.notes++;
-    if (when < c.currentTime - .002) {
-      const late = c.currentTime - when;
-      this.debugCounters.lateNotes++;
-      this.debugCounters.maxLate = Math.max(this.debugCounters.maxLate, late);
-      this.debugListener?.("late", { track, note, late });
-    }
+    if (!audioBufferLead(c)) this.reportLateNote(track, note, when);
     this.buses[track].strip.resume(this.trackPatches[track] ?? patch, start);
     const attackSeed=triggerLfo?++this.attackSerial[track]:this.attackSerial[track],effectId=++this.voiceSerial;
     // Granular voices always keep a planner: the grain scheduler samples it for
@@ -2388,18 +2385,20 @@ export class SynthEngine {
               };
             }
           };
+          const grainLookahead = .15 + audioBufferLead(c);
           grainSchedulers.push(until=>{
             deadline=until;
-            if(c instanceof AudioContext)scheduleGrains(Math.min(deadline,c.currentTime+.15));
+            if(c instanceof AudioContext)scheduleGrains(Math.min(deadline,c.currentTime+grainLookahead));
           });
           if(c instanceof OfflineAudioContext){
             // All shared clock note/config events must exist before looking
             // through the whole note. Later voices can modulate its FREE rate.
             this.offlineGrains.push(()=>scheduleGrains(Math.min(deadline,voice.end)));
           }else{
-            scheduleGrains(Math.min(deadline,start+.15));
+            const until = audioBufferLead(c) ? Math.max(start + .15, c.currentTime + grainLookahead) : start + .15;
+            scheduleGrains(Math.min(deadline,until));
             const timer=window.setInterval(()=>{
-              const until=Math.min(deadline,voice.end,c.currentTime+.15);
+              const until=Math.min(deadline,voice.end,c.currentTime+grainLookahead);
               scheduleGrains(until);
               if(until>=Math.min(deadline,voice.end)){
                 window.clearInterval(timer);
@@ -3029,6 +3028,13 @@ export class SynthEngine {
     if (releaseAfter !== undefined) voice.release(start + Math.max(1 / c.sampleRate, releaseAfter));
     return voice;
   }
+  private reportLateNote(track: number, note: number, when: number) {
+    const late = this.context.currentTime - when;
+    if (late <= .002) return;
+    this.debugCounters.lateNotes++;
+    this.debugCounters.maxLate = Math.max(this.debugCounters.maxLate, late);
+    this.debugListener?.("late", { track, note, late });
+  }
   noteOff(track: number, note: number, when = this.context.currentTime) {
     const wasLast = this.monoHeld[track].at(-1)?.note === note;
     this.monoHeld[track] = this.monoHeld[track].filter((v) => v.note !== note);
@@ -3197,7 +3203,7 @@ export type StepEvent = {
 export type PatternEvent = { pattern: number; chainPosition: number; time: number };
 /** `song`: set by a Song Position Pointer, which may lie in another chain entry. */
 type ResumePoint = { tick: number; patternStart: number; pattern: number; chainPosition: number; song: boolean };
-type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent };
+type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent; tick: number };
 type ScheduledNote = {
   track: number; note: number; velocity: number; patch: Patch;
   at: number; gate: number;
@@ -3217,10 +3223,11 @@ export class Transport {
   private epoch = 0;
   private pending: PendingEvent[] = [];
   private uiQueue: UiEvent[] = [];
-  private positions = new Map<number, { step: number; absolute: number; time: number; duration: number; advance: number; reverse: boolean }[]>();
+  private positions = new Map<number, { step: number; index: number; pattern: number; absolute: number; time: number; duration: number; advance: number; reverse: boolean }[]>();
   fill = false;
   external = false;
   private clockPulses = 0;
+  private clockAnchor?: { wall: number; audio: number };
   private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0 }));
   private chances: ChanceState[] = Array.from({ length: TRACK_COUNT }, () => new Map());
   /** Condition outcomes for PRE and NEI; they carry over pattern changes. */
@@ -3248,9 +3255,8 @@ export class Transport {
   private resumePoint: ResumePoint | null = null;
   /** The point the transport started at (null: from the top). */
   private origin: ResumePoint | null = null;
-  /** The pass before the last switch, while that switch may still be ahead of
-   * the audio: pausing there resumes in it instead of skipping its rest. */
-  private previousPass: { patternStart: number; pattern: number; chainPosition: number } | null = null;
+  /** Passes that have been planned past but may still be playing. */
+  private previousPasses: Pick<ResumePoint, "patternStart" | "pattern" | "chainPosition">[] = [];
   onStep: (event: StepEvent) => void = () => {};
   /** A pattern switch, when it becomes audible; at start, the first pattern. */
   onPattern: (event: PatternEvent) => void = () => {};
@@ -3264,12 +3270,13 @@ export class Transport {
   get running() { return this.timer !== undefined || this.external; }
   /** External clock mode before the first clock pulse: started, not playing. */
   private get waiting() { return this.external && this.clockPulses === 0; }
-  position(track: number) {
-    const frames = this.positions.get(track), now = this.engine.context.currentTime;
+  position(track: number, now = this.engine.context.currentTime) {
+    const frames = this.positions.get(track);
     const p = frames ? [...frames].reverse().find((frame) => frame.time <= now) : undefined;
     if (!p || !this.running) return null;
     const progress = clamp((now - p.time) / p.duration, 0, p.advance);
-    return { step: Math.max(0, p.reverse ? p.step + 1 - progress : p.step + progress), absolute: p.absolute + progress };
+    return { step: Math.max(0, p.reverse ? p.step + 1 - progress : p.step + progress), absolute: p.absolute + progress,
+      index: p.index, pattern: p.pattern };
   }
   get paused() { return this.resumePoint !== null; }
   /** `resume` continues from the paused position if the same pattern is
@@ -3294,18 +3301,19 @@ export class Transport {
     this.chainPosition = position;
     this.cued = null;
     this.resetCursors(this.tick, point?.patternStart);
-    this.next = this.engine.context.currentTime + 0.07;
+    const context = this.engine.context;
+    this.next = context.currentTime + 0.07 + audioBufferLead(context);
     this.clockNext = this.next;
     this.epoch = this.next;
     this.knownUntil = -Infinity;
     this.external = external;
-    // An external clock starts at its first pulse (see clock()), not 70 ms
-    // after MIDI Start: the LFOs and the earliest note time follow it there.
+    // An external clock takes its start time from its first pulse (see clock()).
     if (!external) {
       this.onPlaybackStart?.(this.epoch);
       this.engine.resetLfoClocks(this.epoch);
     }
     this.clockPulses = 0;
+    this.clockAnchor = undefined;
     this.announce({ pattern, chainPosition: chain ? position : -1, time: this.next });
     if (!external && point) { this.onSongPosition(this.tick / 2, this.next); this.onClock(0xfb, this.next); }
     else if (!external) this.onClock(0xfa, this.next);
@@ -3332,7 +3340,7 @@ export class Transport {
     this.pending = [];
     this.positions.clear();
     this.uiQueue = [];
-    this.previousPass = null;
+    this.previousPasses = [];
   }
   private announce(event: PatternEvent) {
     this.shown = event.pattern;
@@ -3381,42 +3389,43 @@ export class Transport {
   private passEnds(project: Project, tick: number, time: number, quantum: number) {
     const next = this.upcoming(project);
     if (next) {
-      this.previousPass = { patternStart: this.patternStart, pattern: this.patternIndex, chainPosition: this.chainPosition };
+      this.previousPasses.push({ patternStart: this.patternStart, pattern: this.patternIndex, chainPosition: this.chainPosition });
       this.patternIndex = next.pattern;
       this.chainPosition = next.chainPosition;
       this.cued = null;
       this.patternStart = this.boundary;
       this.cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: this.boundary, position: 0 }));
       this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
-      this.uiQueue.push({ kind: "pattern", event: { ...next, time: time + (this.boundary - tick) * quantum } });
+      this.uiQueue.push({ kind: "pattern", event: { ...next, time: time + (this.boundary - tick) * quantum }, tick: this.boundary });
     }
     this.boundary += patternTicks(project, this.patternIndex);
   }
   private schedule() {
     const c = this.engine.context, project = this.getProject();
+    const restartLead = .04 + audioBufferLead(c), lookahead = audioLookahead(c);
     if (this.shown !== project.activePattern) {
       this.engine.panic();
       this.jump(project, this.tick);
-      this.next = Math.max(c.currentTime + 0.04, this.clockNext);
+      this.next = Math.max(c.currentTime + restartLead, this.clockNext);
       this.epoch = this.next;
     }
     // Skip elapsed clock time after a suspended/background tab; never burst old notes.
     if (this.next < c.currentTime - 0.15) {
       const skipped = Math.ceil((c.currentTime - this.next) / (60 / project.tempo / 8));
       this.tick += skipped;
-      this.next = c.currentTime + 0.04;
+      this.next = c.currentTime + restartLead;
       this.clockNext = this.next;
       this.epoch = this.next;
       this.announcePlanned();
       this.resetCursors(this.tick);
     }
     const early = this.earliest(project);
-    while (this.next < c.currentTime + 0.12 + early + 1/c.sampleRate) {
+    while (this.next < c.currentTime + lookahead + early + 1/c.sampleRate) {
       this.scheduleTick(this.tick++, this.next);
       this.next += 60 / project.tempo / 8;
     }
     this.knownUntil = this.next - early;
-    while (this.clockNext < c.currentTime + 0.12) {
+    while (this.clockNext < c.currentTime + lookahead) {
       if (this.clockNext >= c.currentTime - 0.03) this.onClock(0xf8, this.clockNext);
       this.clockNext += 60 / project.tempo / 24;
     }
@@ -3441,7 +3450,19 @@ export class Transport {
     const first = this.clockPulses === 0;
     if (this.clockPulses++ % 3 === 0) {
       const project = this.getProject(), quantum = 60 / project.tempo / 8, tick = this.tick++;
-      const at = this.engine.context.currentTime + 0.025, last = tick + Math.ceil(this.earliest(project) / quantum);
+      const context = this.engine.context, lead = audioBufferLead(context), earliest = this.earliest(project);
+      let at = context.currentTime + .025;
+      if (lead) {
+        // Keep the cadence of the received pulses even between render callbacks.
+        // Re-anchor if a stall has used up the buffer reserved at the first pulse.
+        const wall = performance.now(), anchor = this.clockAnchor;
+        const projected = anchor ? anchor.audio + (wall - anchor.wall) / 1000 : -Infinity;
+        if (projected < at) {
+          at += lead;
+          this.clockAnchor = { wall, audio: at };
+        } else at = projected;
+      }
+      const last = tick + Math.ceil(earliest / quantum);
       if (first) {
         // The first pulse is the downbeat: notes pulled ahead of it start with it.
         this.epoch = at;
@@ -3499,6 +3520,7 @@ export class Transport {
           head: { track: track.id, step: frame.index, cycle: frame.cycle, time: baseTime } });
         const frames = this.positions.get(track.id) ?? [];
         frames.push({ step: track.mode === "piano" && pattern.direction !== "random" ? stepIndex(position, pattern.length, pattern.direction) : frame.index,
+          index: frame.index, pattern: this.patternIndex,
           absolute: position, time: baseTime, duration, advance: frame.advance,
           reverse: pattern.length > 1 && (pattern.direction === "reverse" || (pattern.direction === "pingpong" && position % Math.max(1, pattern.length * 2 - 2) >= pattern.length - 1)) });
         while (frames.length > 1 && frames[1].time <= this.engine.context.currentTime) frames.shift();
@@ -3512,9 +3534,9 @@ export class Transport {
     }
   }
   private flush() {
-    const now = this.engine.context.currentTime;
+    const context = this.engine.context, now = context.currentTime, until = now + audioLookahead(context);
     this.pending.sort((a,b)=>triggerEventOrder(a,b,this.engine.context.sampleRate));
-    while (this.pending.length && this.pending[0].at < now + 0.12) {
+    while (this.pending.length && this.pending[0].at < until) {
       const event = this.pending.shift()!;
       if (event.at < now - 0.1) continue;
       const project = this.getProject(), track = project.tracks[event.track];
@@ -3530,14 +3552,17 @@ export class Transport {
       if (!event.note || track.mute) continue;
       const n = event.note, patch = n.locks ? lockedPatch(track.patch, n.locks) : n.patch;
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
-        configure: true, played: (id) => this.onNote(id, n.note, n.velocity, at, n.gate) });
+        configure: true, scheduledAt: event.at, played: (id) => this.onNote(id, n.note, n.velocity, at, n.gate) });
     }
     // Slide sub-steps up to the look-ahead, as far as every note is planned.
-    this.engine.flushSlides(Math.min(now + 0.12, this.knownUntil));
+    this.engine.flushSlides(Math.min(until, this.knownUntil));
     this.uiQueue.sort((a, b) => a.event.time - b.event.time);
     while (this.uiQueue.length && this.uiQueue[0].event.time <= now) {
       const item = this.uiQueue.shift()!;
-      if (item.kind === "pattern") this.announce(item.event);
+      if (item.kind === "pattern") {
+        while (this.previousPasses.length && this.previousPasses[0].patternStart < item.tick) this.previousPasses.shift();
+        this.announce(item.event);
+      }
       else this.onStep(item.event);
     }
   }
@@ -3549,17 +3574,15 @@ export class Transport {
     if (this.waiting) { const origin = this.origin; this.halt(); this.resumePoint = origin; return; }
     const project = this.getProject(), quantum = 60 / project.tempo / 8;
     const playing = this.external ? this.tick : this.tick - (this.next - this.engine.context.currentTime) / quantum;
-    const tick = 2 * Math.ceil(playing / 2 - 1e-6), previous = this.previousPass;
-    // A switch planned ahead but not reached by the next 16th: resume in the
-    // pattern still playing, so its rest is not skipped, and do not announce
-    // that switch; the pass then ends as usual. Earlier switches are heard.
-    const before = !!previous && tick < this.patternStart;
-    const point: ResumePoint = before
-      ? { tick: Math.max(previous!.patternStart, tick), ...previous!, song: false }
+    const tick = 2 * Math.ceil(playing / 2 - 1e-6);
+    // Several short passes may already be planned. Resume in the one that
+    // contains the next 16th and announce only the switches up to that point.
+    const pass = [...this.previousPasses].reverse().find((p) => p.patternStart <= tick);
+    const target = tick < this.patternStart ? pass ?? this.previousPasses[0] : undefined;
+    const point: ResumePoint = target
+      ? { tick: Math.max(target.patternStart, tick), ...target, song: false }
       : { tick: Math.max(this.patternStart, tick), patternStart: this.patternStart, pattern: this.patternIndex, chainPosition: this.chainPosition, song: false };
-    const planned = this.uiQueue.filter((item) => item.kind === "pattern");
-    if (before) planned.pop();
-    for (const item of planned) this.announce(item.event);
+    for (const item of this.uiQueue) if (item.kind === "pattern" && item.tick <= point.tick) this.announce(item.event);
     this.halt();
     this.resumePoint = point;
   }

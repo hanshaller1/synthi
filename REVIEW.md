@@ -49,6 +49,14 @@ Geprüft in einem laufenden `AudioContext` mit Mess-Plugins: keine Instanz bei a
 
 Last am Projekt des Nutzers (drei Läufe im Wechsel): 77 bis 80 % vorher, 72 bis 73 % nachher, Blöcke über der Zeitgrenze 548 → 375 von rund 3.440. **Offen:** In dieser Messreihe am Abend zählte der Browser je 25 Sekunden noch einzelne Aussetzer, vorher 0 bis 6 und nachher 1 bis 5; am Nachmittag waren es mit `b9709fe` in drei Läufen 0. Dieselbe Datei brauchte abends rund ein Zehntel mehr Zeit. Die größten verbleibenden Posten sind der Tech Kick auf Track 1 (5 bis 8 % der Audiozeit) und rund elf gleichzeitig klingende Sampler-Stimmen auf Track 3 durch 4 Sekunden Release (7 %).
 
+### Nachtrag vom 15.12.2026: Latenz-Stufe „Groß“
+
+Für dichte Projekte gibt es eine vierte Stufe bei **Latenz** (`latencyHint: 0.2`, unter Windows 180 ms Basislatenz). Planer, Piano-Track, Granular, Vorhören, MIDI-Ausgabe und der Aufbau von Effekt-Stufen rechnen dann um den Puffer weiter voraus; bei den drei bisherigen Stufen bleibt das Timing unverändert. Umgesetzt von Codex, geprüft von Claude.
+
+- Projekt des Nutzers mit „Groß“: fünf Läufe von 25 Sekunden ohne Aussetzer, keine zu spät geplante Note.
+- Unter Last liefert Chrome bei großem Puffer unbrauchbare `getOutputTimestamp()`-Werte (bis zu 3,9 s in der Zukunft). MIDI-Ausgabe und Debug-Monitor verlassen sich deshalb nicht darauf: MIDI rechnet mit einer geglätteten Zuordnung aus `currentTime` und Latenz, gemessene Clock-Abstände 16,4 ± 0,2 ms bei 152 BPM; der Monitor verwirft unplausible Zeitstempel.
+- Nicht geprüft: Live Rec in der neuen Stufe und MIDI mit echter Hardware.
+
 ## Klanggleichheit
 
 - Alle 21 eingebauten Effekte geben in Node bitgleiche Samples aus, auch mit Reglerbewegungen, Moduswechsel und Bypass.

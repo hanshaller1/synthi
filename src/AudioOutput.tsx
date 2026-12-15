@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Select } from "./components";
+import { rememberAudioBufferHint } from "./audio-timing";
 
 /** The audio output device. Chromium browsers route an AudioContext to any
  * output with setSinkId ("" is the system default); the DOM typings do not
@@ -15,13 +16,18 @@ export const canChooseOutput = () =>
  * the system default: the constructor throws or, as the specification has
  * it, the context's sinkId later turns "" (see playsOn()). */
 export function createAudioContext(latencyHint: AudioContextLatencyCategory | number, id: string) {
+  const create = (options: AudioContextOptions) => {
+    const context = new AudioContext(options);
+    rememberAudioBufferHint(context, latencyHint);
+    return context;
+  };
   if (id && canChooseOutput())
     try {
-      return new AudioContext({ latencyHint, sinkId: id } as AudioContextOptions);
+      return create({ latencyHint, sinkId: id } as AudioContextOptions);
     } catch {
       /* Unknown or unavailable device: the system default plays. */
     }
-  return new AudioContext({ latencyHint });
+  return create({ latencyHint });
 }
 /** Whether the context already plays on the output `id`. */
 export const playsOn = (context: AudioContext, id: string) => (context as SinkContext).sinkId === id;

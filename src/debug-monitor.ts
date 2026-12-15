@@ -1,4 +1,5 @@
 import type { SynthEngine } from "./audio";
+import { audioBufferLead } from "./audio-timing";
 import { prepareFilterWorklet } from "./filter-worklet";
 
 /* Debug monitor: collects what can make the audio crackle or click while
@@ -26,7 +27,7 @@ export type DebugSnapshot = {
   audio: {
     state: string; sampleRate: number; latencyHint: string; baseLatencyMs: number; outputLatencyMs: number; renderQuantum: number;
     underruns: number | null; underrunMs: number | null; averageLatencyMs: number | null; maximumLatencyMs: number | null;
-    renderLoad: number | null; renderPeak: number | null; renderUnderrunRatio: number | null; clockDriftMs: number;
+    renderLoad: number | null; renderPeak: number | null; renderUnderrunRatio: number | null; clockDriftMs: number; clockToleranceMs: number;
   };
   main: { longTasks: number; longestTaskMs: number; loopLagMs: number; fps: number; slowestFrameMs: number; hidden: boolean };
   memory: { usedMB: number; totalMB: number; limitMB: number } | null;
@@ -272,17 +273,28 @@ class DebugMonitor {
       this.last.underrunMs = ms(stats.underrunDuration);
     }
     let clockDrift = 0;
-    if (typeof ctx.getOutputTimestamp === "function" && ctx.state === "running") {
-      const stamp = ctx.getOutputTimestamp();
-      if (stamp.contextTime !== undefined && stamp.performanceTime !== undefined && stamp.performanceTime > 0) {
-        const clock = { context: stamp.contextTime, wall: stamp.performanceTime };
-        if (this.last.clock) {
-          clockDrift = (clock.context - this.last.clock.context) * 1000 - (clock.wall - this.last.clock.wall);
-          if (Math.abs(clockDrift) > 15) this.log("warn", "clock", `Audio-Uhr weicht um ${clockDrift.toFixed(1)} ms von der Wanduhr ab – der Audio-Ausgang hat gestockt oder aufgeholt.`, 1000);
+    const bufferLead = audioBufferLead(ctx), clockTolerance = 15 + ms(bufferLead);
+    const stamp = ctx.state === "running" ? ctx.getOutputTimestamp?.() : undefined;
+    if (stamp?.contextTime !== undefined && stamp.performanceTime !== undefined && stamp.performanceTime > 0) {
+      const clock = { context: stamp.contextTime, wall: stamp.performanceTime }, previous = this.last.clock;
+      const age = performance.now() - clock.wall;
+      const renderLead = ms(ctx.currentTime - clock.context);
+      // Discard broken estimates and start a fresh comparison at the next
+      // valid timestamp. Playback stats are independent of this estimate.
+      const plausible = !bufferLead || (
+        age >= 0 && age <= clockTolerance &&
+        clock.context >= 0 && renderLead > 0 &&
+        renderLead <= clockTolerance + ms(bufferLead + (ctx.outputLatency || 0)) &&
+        (!previous || clock.context >= previous.context && clock.wall >= previous.wall)
+      );
+      if (plausible) {
+        if (previous) {
+          clockDrift = (clock.context - previous.context) * 1000 - (clock.wall - previous.wall);
+          if (Math.abs(clockDrift) > clockTolerance) this.log("warn", "clock", `Audio-Uhr weicht um ${clockDrift.toFixed(1)} ms von der Wanduhr ab – der Audio-Ausgang hat gestockt oder aufgeholt.`, 1000);
         }
         this.last.clock = clock;
-      }
-    }
+      } else this.last.clock = null;
+    } else this.last.clock = null;
     // Main thread and memory.
     if (this.window.loopLag > 50) this.log("warn", "lag", `Eventloop verzögert um ${this.window.loopLag.toFixed(0)} ms.`, 1000);
     const memory = (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
@@ -317,7 +329,7 @@ class DebugMonitor {
         underruns: stats ? stats.underrunEvents : null, underrunMs: stats ? ms(stats.underrunDuration) : null,
         averageLatencyMs: stats ? ms(stats.averageLatency) : null, maximumLatencyMs: stats ? ms(stats.maximumLatency) : null,
         renderLoad: this.capacity?.load ?? null, renderPeak: this.capacity?.peak ?? null, renderUnderrunRatio: this.capacity?.underrunRatio ?? null,
-        clockDriftMs: clockDrift,
+        clockDriftMs: clockDrift, clockToleranceMs: clockTolerance,
       },
       main: {
         longTasks: this.window.longTasks, longestTaskMs: this.window.longestTask, loopLagMs: this.window.loopLag,

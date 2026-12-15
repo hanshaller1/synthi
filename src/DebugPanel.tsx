@@ -69,7 +69,7 @@ export default function DebugPanel({ onClose }: { onClose: () => void }) {
           <Row name="Aussetzer" value={snap?.audio.underruns === null ? "nicht gemeldet" : `${t.underruns} (${num(snap?.audio.underrunMs)} ms ges.)`} alert={t.underruns > 0} />
           <Row name="Ø / max Latenz" value={`${num(snap?.audio.averageLatencyMs)} / ${num(snap?.audio.maximumLatencyMs)} ms`} />
           <Row name="Renderlast Ø / Spitze" value={snap?.audio.renderLoad === null ? "nicht gemeldet" : `${num((snap?.audio.renderLoad ?? 0) * 100, 0)} / ${num((snap?.audio.renderPeak ?? 0) * 100, 0)} %`} alert={(snap?.audio.renderPeak ?? 0) > .9} />
-          <Row name="Uhrabweichung" value={`${num(snap?.audio.clockDriftMs)} ms`} alert={Math.abs(snap?.audio.clockDriftMs ?? 0) > 15} />
+          <Row name="Uhrabweichung" value={`${num(snap?.audio.clockDriftMs)} ms`} alert={!!snap && Math.abs(snap.audio.clockDriftMs) > snap.audio.clockToleranceMs} />
         </section>
         <section>
           <h4>Main-Thread</h4>

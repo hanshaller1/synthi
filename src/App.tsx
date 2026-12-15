@@ -19,6 +19,7 @@ import type { TrackPlaybackState } from "./track-playback";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import DebugPanel from "./DebugPanel";
 import { debugMonitor } from "./debug-monitor";
+import { audioBufferLead, midiOutputTime } from "./audio-timing";
 import { playheads, usePlayhead } from "./playheads";
 import {
   ArrowDownToLine,
@@ -161,9 +162,10 @@ type MidiHeld = { track: number; note: number; port: string; channel: number };
 const midiKey = (port: string, channel: number, note?: number) => JSON.stringify(note === undefined ? [port, channel] : [port, channel, note]);
 /** Audio buffer size, chosen via the AudioContext latency hint. */
 const LATENCY_MODES = [
-  { id: "interactive", label: "Niedrig", hint: "Kleinster Puffer, direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
-  { id: "balanced", label: "Ausgewogen", hint: "Größerer Puffer: robuster bei Lastspitzen, minimal verzögertes Spielgefühl." },
-  { id: "playback", label: "Stabil", hint: "Größter Puffer gegen Knistern und Aussetzer; Live-Spiel reagiert spürbar später." },
+  { id: "interactive", latencyHint: "interactive", label: "Niedrig", hint: "Kleinster Puffer, direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
+  { id: "balanced", latencyHint: "balanced", label: "Ausgewogen", hint: "Größerer Puffer: robuster bei Lastspitzen, minimal verzögertes Spielgefühl." },
+  { id: "playback", latencyHint: "playback", label: "Stabil", hint: "Mehr Puffer gegen Knistern und Aussetzer. Live-Spiel reagiert spürbar später." },
+  { id: "large", latencyHint: 0.2, label: "Groß", hint: "Großer Puffer für dichte Projekte. Live-Spiel reagiert deutlich später." },
 ] as const;
 type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
 /** The computer piano by key position (KeyboardEvent.code), so it plays the
@@ -545,10 +547,12 @@ export default function App() {
     const take = recordedNotes.current.get(key);
     if (!take) return;
     recordedNotes.current.delete(key);
-    const position = (previewRef.current?.state === "playing" ? previewRef.current.position(take.track) : null) ?? transportRef.current?.position(take.track);
-    const elapsed = take.live && position && projectRef.current.activePattern === take.pattern
+    const context = engineRef.current?.context, now = context?.currentTime ?? take.time;
+    const position = (previewRef.current?.state === "playing" ? previewRef.current.position(take.track, now) : null) ?? transportRef.current?.position(take.track, now);
+    const pattern = context && audioBufferLead(context) ? position?.pattern : projectRef.current.activePattern;
+    const elapsed = take.live && position && pattern === take.pattern
       ? position.absolute - take.absolute
-      : ((engineRef.current?.context.currentTime ?? take.time) - take.time) / take.unit;
+      : (now - take.time) / take.unit;
     const duration = clamp(elapsed, .01, 256);
     updateProject((p) => ({ ...p, tracks: p.tracks.map((t) => t.id === take.track ? { ...t, patterns: t.patterns.map((pat, i) => i === take.pattern ? { ...pat,
       notes: pat.notes.map((n) => n.id === take.id ? { ...n, duration } : n),
@@ -629,7 +633,8 @@ export default function App() {
       if (!engineRef.current || engineRef.current.context.state === "closed") {
         // The chosen output plays from the start, see createAudioContext().
         const output = outputRef.current;
-        const context = createAudioContext(latencyRef.current, output),
+        const mode = LATENCY_MODES.find(({ id }) => id === latencyRef.current) ?? LATENCY_MODES[0];
+        const context = createAudioContext(mode.latencyHint, output),
           engine = new SynthEngine(context),
           transport = new Transport(engine, () => projectRef.current);
         engineRef.current = engine;
@@ -660,24 +665,18 @@ export default function App() {
         transport.onClock = (status, time) => {
           const midi = midiRef.current;
           if (midi.clockOut && !externalRef.current)
-            midi.send(
-              [status],
-              performance.now() +
-                Math.max(0, time - context.currentTime) * 1000,
-            );
+            midi.send([status], status === 0xfc ? performance.now() : midiOutputTime(context, time));
         };
         transport.onSongPosition = (sixteenths, time) => {
           const midi = midiRef.current;
           if (midi.clockOut && !externalRef.current)
             midi.send([0xf2, sixteenths & 127, (sixteenths >> 7) & 127],
-              performance.now() + Math.max(0, time - context.currentTime) * 1000);
+              midiOutputTime(context, time));
         };
         transport.onNote = (track, note, velocity, time, duration) => {
-          const midi = midiRef.current,
-            at =
-              performance.now() +
-              Math.max(0, time - context.currentTime) * 1000;
-          midi.scheduleNote(track, note, velocity, at, duration);
+          const midi = midiRef.current;
+          if (midi.access?.outputs.has(midi.output))
+            midi.scheduleNote(track, note, velocity, midiOutputTime(context, time), duration);
         };
         preview.onNote = transport.onNote;
         context.onstatechange = () =>
@@ -809,40 +808,46 @@ export default function App() {
         if (pendingNotes.current.get(key) !== token) return;
         const p = projectRef.current,
           t = p.tracks[which];
-        engine.play(which, note, velocity, t.patch);
+        const buffered = audioBufferLead(engine.context) > 0;
+        const time = buffered ? engine.context.currentTime : undefined;
+        engine.play(which, note, velocity, t.patch, time);
         setActiveNotes((prev) => new Set(prev).add(note));
         liveVoices.current.set(note, which);
         const midi = midiRef.current;
         if (sendMidi)
           midi.send([0x90 + which, note, Math.round(velocity * 127)]);
         if (recordRef.current) {
-          const pat = t.patterns[p.activePattern];
+          // Record where the live note enters the same audio stream as the
+          // grid. A playhead last updated by the timer can still show an older step.
+          const transport = transportRef.current?.position(which, time);
+          const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which, time) : null) ?? transport;
+          const patternIndex = buffered ? position?.pattern ?? p.activePattern : p.activePattern;
+          const pat = t.patterns[patternIndex];
           if (t.mode === "piano") {
             if (pat.notes.length >= MAX_PIANO_NOTES) { notify(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern.`); return; }
             if (!recordedNotes.current.size) checkpoint();
-            const position = (previewRef.current?.state === "playing" ? previewRef.current.position(which) : null) ?? transportRef.current?.position(which);
             const start = clamp(position ? position.step % pat.length : selectedStep, 0, pat.length - .001);
             const n = { ...makeNote(start, note), velocity };
-            recordedNotes.current.set(key, { id: n.id, track: which, pattern: p.activePattern,
-              absolute: position?.absolute ?? start, time: engine.context.currentTime,
+            recordedNotes.current.set(key, { id: n.id, track: which, pattern: patternIndex,
+              absolute: position?.absolute ?? start, time: time ?? engine.context.currentTime,
               unit: 240 / p.tempo / pat.division, live: !!position });
-            updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === p.activePattern ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
+            updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === patternIndex ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
-            const shown = playedPattern(pat), head = playheads.get()[which], entry = stepAtPosition(shown, (head < 0 ? selectedStep : head) % pat.length);
+            const shown = playedPattern(pat), head = buffered ? transport?.index ?? -1 : playheads.get()[which], entry = stepAtPosition(shown, (head < 0 ? selectedStep : head) % pat.length);
             const capture = chordCapture.current, now = performance.now();
-            if (capture && capture.track === which && capture.pattern === p.activePattern && capture.held.size > 0
+            if (capture && capture.track === which && capture.pattern === patternIndex && capture.held.size > 0
               && (head < 0 || capture.index === entry.index || now - capture.time < 80)) {
               // A further note of a chord: onto the step of its first note.
               capture.held.add(note);
-              const s = playedPattern(projectRef.current.tracks[which].patterns[p.activePattern]).steps[capture.index], offset = note - s.note;
+              const s = playedPattern(projectRef.current.tracks[which].patterns[patternIndex]).steps[capture.index], offset = note - s.note;
               if (offset !== 0 && !s.chord.some((c) => c.offset === offset) && s.chord.length < MAX_STEP_NOTES - 1)
                 changeStep(which, capture.index, { chord: [...s.chord, { offset }] }, capture.pattern);
             } else if (!stepEditable(pat, entry.index)) {
               // Euclidean mode: notes go only onto generated trigs.
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             } else {
-              chordCapture.current = { track: which, pattern: p.activePattern, index: entry.index, held: new Set([note]), time: now };
-              changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity, chord: [] });
+              chordCapture.current = { track: which, pattern: patternIndex, index: entry.index, held: new Set([note]), time: now };
+              changeStep(which, entry.index, { on: true, trigless: false, slide: false, note, velocity, chord: [] }, patternIndex);
               if (head < 0) setSelectedStep((entry.index + entry.slots) % pat.length);
             }
           }
@@ -956,7 +961,8 @@ export default function App() {
       const unit = 240 / p.tempo / pat.division, patch = lockedPatch(t.patch, step.locks);
       const forward = pat.direction === "forward" ? pat : { ...pat, direction: "forward" as const };
       const hold = step.endless && index < pat.length ? endlessLength(forward, index) : undefined;
-      const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span, at = engine.context.currentTime + 0.03;
+      const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span;
+      const at = engine.context.currentTime + .03 + audioBufferLead(engine.context);
       let end = at;
       // In time order, retrig by retrig, as the sequencer plays them.
       const hits = notes.map((n) => stepHits(step, n, span, pat.division, hold, notes.length));
@@ -965,7 +971,7 @@ export default function App() {
         if (!hit) return;
         const when = at + (hit.at - first) * unit;
         const gate = Math.max(0.02, hit.duration * unit);
-        engine.play(which, n.note, hit.velocity, patch, when, gate, { configure: true });
+        engine.play(which, n.note, hit.velocity, patch, when, gate, { configure: true, scheduledAt: when });
         end = Math.max(end, when + gate);
       });
       // The track takes its sound back once the step has played; while the
