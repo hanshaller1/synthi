@@ -56,11 +56,11 @@ function StripModule({ name, id, on, mixEnabled, locked, disabled, onLearn, onTo
   return (
     <section className={`module effect-module${on && mixEnabled ? "" : " fx-bypassed"}`}>
       <div className="module-title fx-slot-header">
-        <h3>{name}</h3>
+        <h3 className={locked ? "lock-label locked" : undefined}>{name}</h3>
         <ParameterButton
           parameterId={id}
           type="button"
-          className={`fx-power${on ? " on" : ""}${locked ? " locked" : ""}`}
+          className={`fx-power${on ? " on" : ""}`}
           aria-label={label}
           aria-pressed={on}
           disabled={disabled}
@@ -168,7 +168,7 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
   }
 
   const [hp, lp, eq] = STRIP_MODULES;
-  const control = ([id, meta]: ReturnType<typeof stripControls>[number]) => {
+  const control = ([id, meta]: ReturnType<typeof stripControls>[number], hasLockLabel = false) => {
     const label = meta.label === "Threshold" ? "Thresh"
       : meta.label === "Detector HP" ? "Det. HP"
       : meta.unit === "Hz" ? "Freq" : shortLabel(meta.label);
@@ -182,7 +182,7 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
     const units = meta.unit ? { unit: meta.unit, factor: meta.unit === "ms" ? 1000 : meta.unit === "%" ? 100 : 1 } : undefined;
     return meta.options ? (
       <Select key={id} label={PARAMETER_REGISTRY[id].label}
-        parameterId={id} showModulation value={value(id)} onLearn={() => onLearn(id)}
+        parameterId={id} hasLockLabel={hasLockLabel} showModulation value={value(id)} onLearn={() => onLearn(id)}
         onChange={(v) => edit(id, Number(v))}>
         {meta.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
       </Select>
@@ -195,13 +195,13 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
   };
 
   const knobs = (spec: (typeof STRIP_MODULES)[number]) =>
-    stripControls(spec).filter(([, meta]) => !meta.options).map(control);
+    stripControls(spec).filter(([, meta]) => !meta.options).map((entry) => control(entry));
   /** A band of the curve: its name and choice above its knobs. */
   const band = (title: string | undefined, controls: ReturnType<typeof stripControls>) => (
     <div className="mix-band" key={title}>
       <div className="mix-band-title">{title && <span className="eyebrow">{title}</span>}
-        {controls.filter(([, meta]) => meta.options && !meta.trigger).map(control)}</div>
-      <div className="knob-grid fx-controls">{controls.filter(([, meta]) => !meta.options).map(control)}</div>
+        {controls.filter(([, meta]) => meta.options && !meta.trigger).map((entry) => control(entry, !!title))}</div>
+      <div className="knob-grid fx-controls">{controls.filter(([, meta]) => !meta.options).map((entry) => control(entry))}</div>
     </div>
   );
   const dynamicsDisabled = strip && !strip.dynamicsReady;

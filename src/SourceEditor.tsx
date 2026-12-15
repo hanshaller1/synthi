@@ -71,17 +71,22 @@ const ADDITIVE_KEYS = [
   "harmonics", "shape", "brightness", "spectralTilt", "spectralPeak", "spectralResonance", "inharmonicity",
 ] as const;
 
-function SourceSlot({ label, children, selector, interactive = false }: {
+function SourceSlot({ label, detail, children, selector, interactive = false, locked = false }: {
   label: string;
+  detail?: string;
   /** The display has controls of its own, such as zoom and markers. */
   interactive?: boolean;
+  locked?: boolean;
   children: ReactNode;
   selector: ReactNode;
 }) {
+  const lockClass = locked ? " lock-label locked" : "";
   return (
     <div className="source-slot">
-      <div className="source-display" role={interactive ? "group" : "img"} aria-label={label}>
-        <span className="source-caption">{label}</span>
+      <div className="source-display" role={interactive ? "group" : "img"} aria-label={`${label}${detail ?? ""}`}>
+        <span className={`source-caption${detail ? "" : lockClass}`}>
+          {detail ? <><span className={lockClass}>{label}</span>{detail}</> : label}
+        </span>
         {children}
       </div>
       {selector}
@@ -167,7 +172,6 @@ function SampleDisplay({ patch: p, onParam, onCheckpoint }: Pick<Props, "patch" 
           {area("sample-mask", 0, lo)}{area("sample-mask", hi, 1)}
           {line("sample-marker", lo)}{line("sample-marker", hi)}
         </>}
-        {marked.map(({ id, at, loop }) => <circle key={id} cx={clamp(x(at), 2, 198)} cy={loop ? 66 : 5} r={1.7} fill="var(--accent)" pointerEvents="none" />)}
         {wave.zoomed && <rect x={from * 200} y="68" width={Math.max(1, span * 200)} height="2" fill="currentColor" />}
       </g>
     </svg>
@@ -438,6 +442,7 @@ export default function SourceEditor({
   const bank = p.voiceBank, voiceSlices = bank ? visibleSlices(bank) : [];
   const sliceMode = Math.round(p.voiceKeys) === 0;
   const voiceSliceLocked = useParameterLocked("voiceSlice");
+  const wavetableLocked = useParameterLocked("wavetable");
   const voiceShown = bank && (p.voiceSlice > 0 && (voiceSliceLocked || !sliceMode)
     ? bank.slices.find((s) => s.id === Math.round(p.voiceSlice))
     : sliceMode && !voiceSliceLocked ? voiceSlices.find((s) => s.id === shownSlice) ?? voiceSlices[0] : voiceSlices[0]);
@@ -453,7 +458,7 @@ export default function SourceEditor({
   };
   const voiceSelector = (
     <ListStepper label="Slice" values={voiceSlices.map((s) => String(s.id))} current={voiceShown ? String(voiceShown.id) : ""} onPick={pickSlice}>
-      <Select label={sliceMode ? "Slice ansehen und vorhören (die Taste wählt, was spielt)" : "Slice auswählen"} lockParameterId="voiceSlice" value={voiceShown?.id ?? ""} onChange={pickSlice}>
+      <Select label={sliceMode ? "Slice ansehen und vorhören (die Taste wählt, was spielt)" : "Slice auswählen"} lockParameterId="voiceSlice" hasLockLabel={!!voiceShown} value={voiceShown?.id ?? ""} onChange={pickSlice}>
         {!voiceSlices.length && <option value="">Noch keine Slices</option>}
         {bank && voiceSlices.map((s, i) => <option key={s.id} value={s.id}>{sliceMode ? `${noteName(VOICE_FIRST_KEY + i)} · ` : ""}{sliceLabel(bank, s.id)}</option>)}
         {bank && voiceShown && !voiceSlices.includes(voiceShown) && <option value={voiceShown.id}>{sliceLabel(bank, voiceShown.id)}</option>}
@@ -467,6 +472,7 @@ export default function SourceEditor({
     <Select
       label="Wavetable auswählen"
       lockParameterId="wavetable"
+      hasLockLabel
       value={p.wavetable}
       onChange={(value) => onParam("wavetable", +value)}
     >
@@ -552,7 +558,9 @@ export default function SourceEditor({
             );
           }) : (
             <SourceSlot
-              label={p.engine === "voice" ? (voiceShown && bank ? `SLICE · ${sliceLabel(bank, voiceShown.id)}` : "DA_VOICE") : isSample ? "SAMPLE" : p.engine === "physical" ? "EXCITATION" : p.engine === "additive" ? "SPECTRUM" : "WAVETABLE"}
+              label={p.engine === "voice" ? (voiceShown ? "SLICE" : "DA_VOICE") : isSample ? "SAMPLE" : p.engine === "physical" ? "EXCITATION" : p.engine === "additive" ? "SPECTRUM" : "WAVETABLE"}
+              detail={p.engine === "voice" && voiceShown && bank ? ` · ${sliceLabel(bank, voiceShown.id)}` : undefined}
+              locked={p.engine === "voice" ? !!voiceShown && voiceSliceLocked : p.engine === "wavetable" && wavetableLocked}
               selector={singleSelector}
               interactive={isSample}
             >
@@ -574,7 +582,7 @@ export default function SourceEditor({
           <div className="voice-pair">
             <div className="voice-cell">
               <span><b>UNISON</b></span>
-              <Select label="Unison-Stimmen" parameterId="unison" showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
+              <Select label="Unison-Stimmen" parameterId="unison" hasLockLabel showModulation={machine} value={unison} onLearn={() => onLearn("unison")} onChange={(v) => { onCheckpoint(); onParam("unison", +v); }}>
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                   <option value={n} key={n} disabled={n > maxVoices}>{n === 1 ? "Off · 1 voice" : `${n} voices`}{n > maxVoices ? " · max. " + maxVoices : ""}</option>
                 ))}
@@ -634,12 +642,12 @@ export default function SourceEditor({
                     onClick={onEditSample}>EDIT</button>
                   <ParameterButton
                     parameterId="samplePlayback"
-                    className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
+                    className={`small-button lock-label ${isSampleLoop(p) ? "on" : ""}`}
                     onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}
                   >LOOP</ParameterButton>
                   <ParameterButton
                     parameterId="sampleReverse"
-                    className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
+                    className={`small-button lock-label ${p.sampleReverse >= 0.5 ? "on" : ""}`}
                     onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
                   >REVERSE</ParameterButton>
                 </>
@@ -651,12 +659,12 @@ export default function SourceEditor({
               <button className="small-button on" onClick={() => setVoiceOpen(true)}>TEXT &amp; STIMMEN</button>
               <ParameterButton
                 parameterId="samplePlayback"
-                className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
+                className={`small-button lock-label ${isSampleLoop(p) ? "on" : ""}`}
                 onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}
               >LOOP</ParameterButton>
               <ParameterButton
                 parameterId="sampleReverse"
-                className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
+                className={`small-button lock-label ${p.sampleReverse >= 0.5 ? "on" : ""}`}
                 onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
               >REVERSE</ParameterButton>
               <Select label="Klangvorlage (Filter, Effekte, Vocoder; Text und Takes bleiben)" value="" onChange={(name) => {
@@ -679,7 +687,7 @@ export default function SourceEditor({
               {knob("grainPitch", "Pitch scatter", (v) => `${v.toFixed(1)} st`)}
               {knob("grainScan", "Scan speed", (v) => v.toFixed(2))}
             </div>
-            <ParameterButton parameterId="grainFreeze" className={`small-button ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</ParameterButton>
+            <ParameterButton parameterId="grainFreeze" className={`small-button lock-label ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</ParameterButton>
           </Disclosure>}
           {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} bindBank={bindVoiceBank} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
           {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>

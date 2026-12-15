@@ -54,7 +54,7 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
   const control = (key: EngineParam) => {
     const options = ENGINE_OPTIONS[key];
     const label = key === "pickHardness" && p.excitation !== "pick" ? "Attack hardness" : ENGINE_LABELS[key];
-    if (options) return <div key={key} className="engine-choice"><span>{label}</span><Select label={label} parameterId={key} value={p[key]} onLearn={() => onLearn(key)} onChange={(value) => { onCheckpoint(); onParam(key, +value); }}>{options.map((name, value) => <option key={value} value={value}>{name}</option>)}</Select></div>;
+    if (options) return <div key={key} className="engine-choice"><span>{label}</span><Select label={label} parameterId={key} hasLockLabel value={p[key]} onLearn={() => onLearn(key)} onChange={(value) => { onCheckpoint(); onParam(key, +value); }}>{options.map((name, value) => <option key={value} value={value}>{name}</option>)}</Select></div>;
     return knob(key, label, format(key), frequencyControls.has(key) || undefined, ENGINE_DISCRETE.includes(key) ? 1 : undefined);
   };
   if (p.engine === "fm") return <Disclosure title="Sub Oscillator" className="engine-section">

@@ -321,6 +321,7 @@ export default function ModulationEditor({
           <Select
             label={name}
             parameterId={id}
+            hasLockLabel
             value={value}
             onLearn={() => onLearn(id)}
             onChange={(v) => {

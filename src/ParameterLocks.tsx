@@ -7,7 +7,7 @@ import { FILTER_DISCRETE } from "./filter-config";
 import { FM_KEYS } from "./fm-config";
 import { useEffect, useRef, useState } from "react";
 import { LockKeyhole, X } from "lucide-react";
-import { IconButton, LockDot, P_LOCK_DESCRIPTION, Select, Slider, entryText } from "./components";
+import { IconButton, P_LOCK_DESCRIPTION, Select, Slider, entryText } from "./components";
 import { PARAMS, PARAM_LABELS, clamp } from "./model";
 import { sliceLabel, visibleSlices } from "./voice-model";
 import type { Numbers, Param, Patch } from "./model";
@@ -21,24 +21,21 @@ function LockValue({ parameterId, label, value, min, max, integral, onChange }: 
   const [text, setText] = useState(shown);
   const editing = useRef(false), cancelled = useRef(false);
   useEffect(() => { if (!editing.current) setText(shown); }, [shown]);
-  return <span className="lock-number lock-dot-anchor">
-    <input aria-label={`${label} Wert`} aria-description={locked ? P_LOCK_DESCRIPTION : undefined} type="number" min={min} max={max} step={integral ? 1 : "any"} value={text}
-      onFocus={(e) => { editing.current = true; e.currentTarget.select(); }}
-      onChange={(e) => setText(e.currentTarget.value)}
-      onBlur={() => {
-        const parsed = Number(text.replace(",", "."));
-        // An untouched field keeps the exact value behind its rounded text.
-        const edited = !cancelled.current && text.trim() !== "" && text !== shown && Number.isFinite(parsed);
-        editing.current = false; cancelled.current = false;
-        const result = edited ? (integral ? Math.round(clamp(parsed, min, max)) : clamp(parsed, min, max)) : value;
-        setText(integral ? String(Math.round(result)) : entryText(result)); if (result !== value) onChange(result);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; e.currentTarget.blur(); }
-      }} />
-    <LockDot locked={locked} />
-  </span>;
+  return <input aria-label={`${label} Wert`} aria-description={locked ? P_LOCK_DESCRIPTION : undefined} type="number" min={min} max={max} step={integral ? 1 : "any"} value={text}
+    onFocus={(e) => { editing.current = true; e.currentTarget.select(); }}
+    onChange={(e) => setText(e.currentTarget.value)}
+    onBlur={() => {
+      const parsed = Number(text.replace(",", "."));
+      // An untouched field keeps the exact value behind its rounded text.
+      const edited = !cancelled.current && text.trim() !== "" && text !== shown && Number.isFinite(parsed);
+      editing.current = false; cancelled.current = false;
+      const result = edited ? (integral ? Math.round(clamp(parsed, min, max)) : clamp(parsed, min, max)) : value;
+      setText(integral ? String(Math.round(result)) : entryText(result)); if (result !== value) onChange(result);
+    }}
+    onKeyDown={(e) => {
+      if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; e.currentTarget.blur(); }
+    }} />;
 }
 
 export function LockControls({ locks, patch, onSet, showHeading = true, adding = true }: {
@@ -67,8 +64,8 @@ export function LockControls({ locks, patch, onSet, showHeading = true, adding =
           ? [...visibleSlices(bank), ...bank.slices.filter((s) => !visibleSlices(bank).includes(s))].map((s) => ({ value: s.id, label: sliceLabel(bank, s.id) }))
           : [{ value: 0, label: "Take mode" }, ...bank.phrases.flatMap((ph, n) => ph.takes.map((t, k) => ({ value: t.id, label: `Phrase ${n + 1} · Take ${k + 1}${t.starred ? " ★" : ""}` })))];
         return <div className="lock-chip" key={key}>
-          <label>{lockName(key)}</label>
-          <Select label={`${lockName(key)} Lock-Wert`} lockParameterId={key} value={id} onChange={(v) => onSet(key, +v)}>
+          <label className="lock-label locked">{lockName(key)}</label>
+          <Select label={`${lockName(key)} Lock-Wert`} lockParameterId={key} hasLockLabel value={id} onChange={(v) => onSet(key, +v)}>
             {key === "voiceSlice" && <option value={0}>Nach Taste / erster Slice</option>}
             {!options.some((o) => o.value === id) && id !== 0 && <option value={id}>gelöscht</option>}
             {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -77,8 +74,8 @@ export function LockControls({ locks, patch, onSet, showHeading = true, adding =
         </div>;
       }
       return <div className="lock-chip" key={key}>
-        <label>{lockName(key)}<Slider aria-label={`${lockName(key)} per Maus ändern`} parameterId={key} min={min} max={max} log={log} step={integral.has(key)?1:0} value={value!} format={v=>String(+v.toFixed(4))} onChange={set} /></label>
-        {PARAMETER_REGISTRY[key].options ? <Select label={`${lockName(key)} Lock-Wert`} lockParameterId={key} value={value!} onChange={(v) => set(+v)}>{PARAMETER_REGISTRY[key].options!.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select> : <LockValue parameterId={key} label={lockName(key)} value={value!} min={min} max={max} integral={integral.has(key)} onChange={set} />}
+        <label className="lock-label locked">{lockName(key)}<Slider aria-label={`${lockName(key)} per Maus ändern`} parameterId={key} min={min} max={max} log={log} step={integral.has(key)?1:0} value={value!} format={v=>String(+v.toFixed(4))} onChange={set} /></label>
+        {PARAMETER_REGISTRY[key].options ? <Select label={`${lockName(key)} Lock-Wert`} lockParameterId={key} hasLockLabel value={value!} onChange={(v) => set(+v)}>{PARAMETER_REGISTRY[key].options!.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select> : <LockValue parameterId={key} label={lockName(key)} value={value!} min={min} max={max} integral={integral.has(key)} onChange={set} />}
         <IconButton label={`${lockName(key)} Lock entfernen`} onClick={() => onSet(key, null)}><X size={12} /></IconButton>
       </div>;
     })}

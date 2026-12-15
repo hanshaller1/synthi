@@ -3,6 +3,7 @@ import { PanelHelp } from "./HelpDialog";
 import type { ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { Disclosure, EnvelopeGraph, Select, formatHz, formatTime, percent } from "./components";
+import { useParameterLocked } from "./modulation-ui";
 import type { FilterType, MultimodeFilter, Param, Patch } from "./model";
 import { FILTER_CHARACTERS } from "./filter-config";
 import FilterResponse from "./FilterResponse";
@@ -27,8 +28,9 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
   const p = { ...patch, ...locks };
   const comb = p.filterType === "comb", multimode = p.filterType === "multimode";
   const peak = multimode && p.multimodeType === "peak";
-  const discrete = (key: Param, label: string, options: readonly string[]) => (
-    <Select label={label} parameterId={key} value={p[key] ?? PARAMS[key][2]}
+  const baseWidthLocked = useParameterLocked("baseWidthEnabled");
+  const discrete = (key: Param, label: string, options: readonly string[], hasLockLabel = false) => (
+    <Select label={label} parameterId={key} hasLockLabel={hasLockLabel} value={p[key] ?? PARAMS[key][2]}
       onChange={(v) => { onCheckpoint(); onParam(key, +v); }} onLearn={() => onLearn(key)}>
       {options.map((text, i) => <option key={i} value={i}>{text}</option>)}
     </Select>
@@ -110,8 +112,8 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
       <p className="filter-hint">Keytrack: 100 % = eine Oktave je 12 Halbtöne, Referenz C4.
         {comb ? " Wet gain verstärkt den gesamten Comb-Wet-Pfad." : " Classic erhält die bisherige Abstimmung. 2× reduziert Ladder-/Acid-Aliasing mit zusätzlicher CPU-Last und 31 Samples Latenz."}</p>
     </Disclosure>
-    <Disclosure title={<>Base-Width <span>{p.baseWidthEnabled >= .5 ? "ON" : "BYPASS"}</span></>}>
-      {discrete("baseWidthEnabled", "Base-Width", ["Bypass", "On"])}
+    <Disclosure title={<><span className={`lock-label${baseWidthLocked ? " locked" : ""}`}>Base-Width</span>{" "}<span>{p.baseWidthEnabled >= .5 ? "ON" : "BYPASS"}</span></>}>
+      {discrete("baseWidthEnabled", "Base-Width", ["Bypass", "On"], true)}
       <div className="knob-grid filter-knob-grid">
         {knob("baseWidthBase", "Base", (v) => v <= 10 ? "Open" : formatHz(v), true)}
         {knob("baseWidthWidth", "Width", (v) => v >= 12 ? "Open" : `${v.toFixed(2)} oct`)}

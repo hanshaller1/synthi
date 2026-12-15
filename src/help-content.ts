@@ -1113,7 +1113,7 @@ export const CONTROL_HELP: readonly HelpItem[] = [
   { name: "Ziehen", text: "Regler nach oben/rechts ziehen erhöht den Wert; mit Shift fein. Pfeiltasten verstellen einen fokussierten Regler, Home/End setzen die Grenzen." },
   { name: "Doppelklick", text: "Setzt den Regler auf seinen Standardwert." },
   { name: "Wert anklicken", text: "Öffnet die Zahleneingabe (auch mit Enter); Enter übernimmt, Esc verwirft." },
-  { name: "Rechtsklick", text: "Menü für Modulation, MIDI Learn und den Standardwert. Über den Step-Editor lassen sich Werte pro Step sperren (Parameter-Lock). Ein kleiner Punkt unter einem Bedienelement zeigt, dass sein Parameter auf dem gewählten Step gelockt ist." },
+  { name: "Rechtsklick", text: "Menü für Modulation, MIDI Learn und den Standardwert. Über den Step-Editor lassen sich Werte pro Step sperren (Parameter-Lock). Im P-LOCK-Modus ist der Name eines gelockten Parameters auf dem gewählten Step türkis. Bei einem Bedienelement ohne sichtbaren Namen ist es der angezeigte Wert." },
 ];
 
 /* ------------------------------------------------------------ track effects */

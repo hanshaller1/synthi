@@ -148,7 +148,7 @@ export function ChoiceCell({ id, label, editor, className = "" }: { id: Param; l
       editor.onParam(id, +next);
     }
   };
-  const select = <Select label={full} parameterId={id} showModulation value={value}
+  const select = <Select label={full} parameterId={id} hasLockLabel showModulation value={value}
     onLearn={() => editor.onLearn(id)} onChange={pick}>
     {own.length > 0 && <optgroup label="Eigene">
       {own.map(sample => <option key={sample.audio} value={sample === playing ? imported : OWN_PREFIX + sample.audio}>{sample.name}</option>)}

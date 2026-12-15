@@ -6,7 +6,7 @@ import { subscribePluginInstances } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
 import type { Param } from "./model";
 import { pluginParameterId } from "./plugin-parameters";
-import { paintPluginLocks } from "./plugin-lock-dots";
+import { paintPluginLocks } from "./plugin-lock-marks";
 
 type Point = { x: number; y: number };
 export const PatternShortcutContext = createContext<((event: KeyboardEvent) => void) | undefined>(undefined);

@@ -23,31 +23,27 @@ function lockDescription(locked: boolean, existing?: string) {
   return locked ? (existing ? `${existing} · ${P_LOCK_DESCRIPTION}` : P_LOCK_DESCRIPTION) : existing;
 }
 
-export function LockDot({ locked }: { locked: boolean }) {
-  return locked ? <i className="lock-dot" aria-hidden="true" /> : null;
-}
-
 export function LockValueLabel({ parameterId, className = "", children }: {
   parameterId?: Param | readonly Param[]; className?: string; children: ReactNode;
 }) {
   const locked = useParameterLocked(parameterId);
-  return <span className={`${className} lock-dot-anchor`} title={lockDescription(locked)}>
-    {children}<LockDot locked={locked} />
+  return <span className={`${className} lock-label${locked ? " locked" : ""}`} title={lockDescription(locked)}>
+    {children}
   </span>;
 }
 
 export function ParameterButton({ parameterId, locked: override, className = "", children, ...button }:
   ButtonHTMLAttributes<HTMLButtonElement> & { parameterId?: Param; locked?: boolean }) {
   const locked = useParameterLocked(parameterId, override);
-  return <button {...button} className={`${className} lock-dot-anchor`} aria-description={lockDescription(locked, button["aria-description"])}>
-    {children}<LockDot locked={locked} />
+  return <button {...button} className={`${className}${locked ? " locked" : ""}`} aria-description={lockDescription(locked, button["aria-description"])}>
+    {children}
   </button>;
 }
 /** Numeric field that keeps the typed text until Enter or blur, so the whole
  * number can be deleted and retyped (e.g. 16 → 32) without being clamped
  * after every keystroke. Spinner clicks and arrow keys apply immediately;
  * an empty or invalid entry restores the value, Escape discards the draft. */
-export function NumberInput({ value, min, max, step = 1, onChange, drag = false, parameterId, locked: override, ...input }:
+export function NumberInput({ value, min, max, step = 1, onChange, drag = false, parameterId, locked: override, className, ...input }:
   Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max" | "step" | "type" | "onChange" | "onBlur" | "onKeyDown"> & {
   value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
   /** Press and drag up or down to change the value (Shift: finer); a click
@@ -92,7 +88,8 @@ export function NumberInput({ value, min, max, step = 1, onChange, drag = false,
     const next = clamp(+(Math.round(parsed / step) * step).toFixed(6), min, max);
     if (next !== value) onChange(next);
   };
-  const field = <input {...input} {...dragHandlers} aria-description={lockDescription(locked, input["aria-description"])} data-drag={drag || undefined} type="number" min={min} max={max} step={step} value={draft ?? shown}
+  return <input {...input} {...dragHandlers} className={locked ? `${className ?? ""} lock-label locked` : className}
+    aria-description={lockDescription(locked, input["aria-description"])} data-drag={drag || undefined} type="number" min={min} max={max} step={step} value={draft ?? shown}
     onChange={(e) => {
       const native = e.nativeEvent as InputEvent;
       // Steps from the spinner or arrow keys carry no text input type.
@@ -112,9 +109,6 @@ export function NumberInput({ value, min, max, step = 1, onChange, drag = false,
       cancelled.current = e.key === "Escape";
       e.currentTarget.blur();
     }} />;
-  return parameterId !== undefined || override !== undefined
-    ? <span className="lock-dot-anchor">{field}<LockDot locked={locked} /></span>
-    : field;
 }
 export function TempoInput({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   const [text, setText] = useState(String(value));
@@ -262,6 +256,7 @@ export function Select({
   parameterId,
   lockParameterId = parameterId,
   locked: override,
+  hasLockLabel = false,
   showModulation = false,
   disabled,
 }: {
@@ -274,6 +269,7 @@ export function Select({
   parameterId?: Param;
   lockParameterId?: Param;
   locked?: boolean;
+  hasLockLabel?: boolean;
   showModulation?: boolean;
   disabled?: boolean;
 }) {
@@ -283,9 +279,10 @@ export function Select({
   const format = (number: number) => meta?.options?.find((option) => option.value === Math.round(number))?.label ?? String(Math.round(number));
   const title = `${label}${menu.hint ?? ""}`;
   return (
-    <label className={`select-wrap lock-dot-anchor ${className}`} data-parameter-id={parameterId}>
+    <label className={`select-wrap ${className}${locked ? " locked" : ""}`} data-parameter-id={parameterId}>
       <span className="sr-only">{label}</span>
       <select
+        className={locked && !hasLockLabel ? "lock-label locked" : undefined}
         aria-label={label}
         aria-description={lockDescription(locked)}
         value={value}
@@ -299,7 +296,6 @@ export function Select({
       <ChevronDown size={12} />
       {meta && typeof value === "number" && <ModulationOverlay
         id={parameterId} base={value} scale={meta} kind="select" format={format} baseTitle={title} />}
-      <LockDot locked={locked} />
     </label>
   );
 }
@@ -325,14 +321,13 @@ export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,po
   const label=input["aria-label"]??meta?.label??"Parameter";
   const menu=useParameterMenu({label,target:parameterId,learn:onLearn});
   const title=input.title??`${label}: ${format(value)}${defaultValue!==undefined?" · Doppelklick: Standardwert":""}${menu.hint}`;
-  return <span className={`parameter-slider lock-dot-anchor ${className}`} data-parameter-id={parameterId}>
+  return <span className={`parameter-slider ${className}${locked ? " locked" : ""}`} data-parameter-id={parameterId}>
     <input {...input} aria-description={lockDescription(locked, input["aria-description"])} type="range" min={nonlinear?0:min} max={nonlinear?1:max} step={nonlinear ? .001 : step>0 ? step : "any"} value={nonlinear?parameterPosition(value,scale):value}
       aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={format(value)} title={title}
       onContextMenu={menu.onContextMenu ?? input.onContextMenu}
       onDoubleClick={defaultValue===undefined?input.onDoubleClick:(e)=>{input.onDoubleClick?.(e);if(!e.defaultPrevented)onChange(clamp(defaultValue,min,max));}}
       onChange={e=>{let next=nonlinear?parameterAt(+e.target.value,scale):+e.target.value;if(step)next=Math.round(next/step)*step;onChange(clamp(next,min,max));}}/>
     <ModulationOverlay id={parameterId} base={value} scale={scale} kind="slider" format={format} baseTitle={title}/>
-    <LockDot locked={locked} />
   </span>;
 }
 /** Text for the numeric entry: the decimals of the step for stepped
@@ -451,7 +446,7 @@ export function Knob({
   const title = `${name}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Standardwert · Klick auf den Wert oder Enter: Wert eingeben${menu.hint}`;
   const angle = -135 + normalized * 270;
   return (
-    <div className={`knob-control lock-dot-anchor ${locked ? "locked" : ""}`} data-parameter-id={parameterId}
+    <div className={`knob-control${locked ? " locked" : ""}`} data-parameter-id={parameterId}
       onDoubleClick={(e) => {
         // The value readout opens the numeric entry on a single click.
         if (text !== null || (e.target as Element).closest(".knob-value")) return;
@@ -566,7 +561,6 @@ export function Knob({
           {unit && <span aria-hidden="true">{unit}</span>}
         </span>}
       </div>
-      <LockDot locked={locked} />
     </div>
   );
 }

@@ -505,6 +505,7 @@ function FxModule({
           label={`${plugin ? plugin.manifest.name : mode} ${c.label}`}
           parameterId={id}
           locked={locked}
+          hasLockLabel
           value={value}
           onLearn={() => onLearn(id)}
           onChange={(v) => {
@@ -564,7 +565,7 @@ function FxModule({
       data-slot={slot}
     >
       <div className="module-title fx-slot-header">
-        <h3><Sparkles size={12} aria-hidden="true" />{FX_SLOT_TITLES[slot]}</h3>
+        <h3><Sparkles size={12} aria-hidden="true" /><span>{FX_SLOT_TITLES[slot]}</span></h3>
         <ParameterButton
           parameterId={`fx.${slot}.bypass`}
           className={`fx-power ${enabled ? "on" : ""}`}
@@ -706,7 +707,7 @@ function FxToggle({ id, label, value, locked, onLearn, onToggle }: {
         parameterId={id}
         locked={locked}
         type="button"
-        className={`small-button ${on ? "on" : ""} ${locked ? "locked" : ""}`}
+        className={`small-button ${on ? "on" : ""}`}
         aria-pressed={on}
         aria-label={label}
         title={`${label}: ${on ? "On" : "Off"}${locked ? " · Parameter-Lock" : ""}${menu.hint}`}
