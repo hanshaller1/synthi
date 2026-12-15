@@ -355,7 +355,6 @@ export default function ModulationEditor({
     return (
       <Knob
         key={id}
-        locked={id in locks}
         parameterId={id}
         label={name}
         value={value}
@@ -489,8 +488,8 @@ export default function ModulationEditor({
         })}
       </div>
       <div className="mod-source-grid">
-        {[1, 2].map((index) => {
-          const prefix = `modEnv${index}`,
+        {([1, 2] as const).map((index) => {
+          const prefix = `modEnv${index}` as const,
             v = (suffix: string) => getParameter(p, prefix + suffix);
           return (
             <section className="module mod-envelope" key={prefix}>
@@ -503,6 +502,12 @@ export default function ModulationEditor({
               </div>
               <EnvelopeGraph
                 kind="amp"
+                parameterIds={{
+                  attack: [`${prefix}Attack`, `${prefix}AttackCurve`],
+                  decay: [`${prefix}Decay`, `${prefix}DecayCurve`],
+                  sustain: `${prefix}Sustain`,
+                  release: [`${prefix}Release`, `${prefix}ReleaseCurve`],
+                }}
                 env={{
                   attack: v("Attack"),
                   decay: v("Decay"),

@@ -93,7 +93,9 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
     const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
     const adsr = pitch ? knobs.slice(1) : knobs;
     return { title: group.title, content: <>
-      {(pitch || depth) && <EnvelopeGraph kind="amp" env={pitch
+      {(pitch || depth) && <EnvelopeGraph kind="amp" parameterIds={pitch
+        ? { attack: "ringPitchAttack", decay: "ringPitchDecay", sustain: "ringPitchSustain", release: "ringPitchRelease" }
+        : { attack: "ringEnvAttack", decay: "ringEnvDecay", sustain: "ringEnvSustain", release: "ringEnvRelease" }} env={pitch
         ? { attack: p.ringPitchAttack, decay: p.ringPitchDecay, sustain: p.ringPitchSustain, release: p.ringPitchRelease }
         : { attack: p.ringEnvAttack, decay: p.ringEnvDecay, sustain: p.ringEnvSustain, release: p.ringEnvRelease }} />}
       {options.length > 0 && <div className="engine-options">{options.map(control)}</div>}

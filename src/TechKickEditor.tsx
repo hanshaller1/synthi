@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { Upload } from "lucide-react";
-import { Select } from "./components";
+import { ParameterButton, Select } from "./components";
 import { ChoiceCell, DesignStepper, ParamGrid, TabGroups, Tabs } from "./machine-ui";
 import type { Cell, MachineEditor, Section } from "./machine-ui";
 import { TECH_KICK_SPEC } from "./machine-layouts";
@@ -201,13 +201,13 @@ function Mixer({ props }: { props: TechKickProps }) {
           title={`${layer}: Detailregler anzeigen`} onClick={() => setSelectedTab(i)}>{layer}</button>
         {props.knob(keys.level, "Level", (v) => `${Math.round(v * 100)}%`, false, undefined, TK_CONTROLS[keys.level].label)}
         <div className="tech-strip-buttons">
-          <button type="button" className={`tech-toggle mute ${muted ? "on" : ""}`} aria-pressed={muted}
-            title={`${layer} stummschalten`} aria-label={`${layer} stumm`} onClick={() => toggle(keys.mute, muted ? 0 : 1)}>M</button>
-          <button type="button" className={`tech-toggle solo ${solo === i + 1 ? "on" : ""}`} aria-pressed={solo === i + 1}
-            title={`${layer} solo`} aria-label={`${layer} solo`} onClick={() => toggle("tkSolo", solo === i + 1 ? 0 : i + 1)}>S</button>
-          {layer === "Sample" && <button type="button" className={`tech-toggle polarity ${p.tkSamplePolarity >= .5 ? "on" : ""}`}
+          <ParameterButton type="button" parameterId={keys.mute} className={`tech-toggle mute ${muted ? "on" : ""}`} aria-pressed={muted}
+            title={`${layer} stummschalten`} aria-label={`${layer} stumm`} onClick={() => toggle(keys.mute, muted ? 0 : 1)}>M</ParameterButton>
+          <ParameterButton type="button" parameterId="tkSolo" className={`tech-toggle solo ${solo === i + 1 ? "on" : ""}`} aria-pressed={solo === i + 1}
+            title={`${layer} solo`} aria-label={`${layer} solo`} onClick={() => toggle("tkSolo", solo === i + 1 ? 0 : i + 1)}>S</ParameterButton>
+          {layer === "Sample" && <ParameterButton type="button" parameterId="tkSamplePolarity" className={`tech-toggle polarity ${p.tkSamplePolarity >= .5 ? "on" : ""}`}
             aria-pressed={p.tkSamplePolarity >= .5} title="Polarität des Samples umkehren" aria-label="Sample-Polarität umkehren"
-            onClick={() => toggle("tkSamplePolarity", p.tkSamplePolarity >= .5 ? 0 : 1)}>Ø</button>}
+            onClick={() => toggle("tkSamplePolarity", p.tkSamplePolarity >= .5 ? 0 : 1)}>Ø</ParameterButton>}
         </div>
       </div>;
     })}

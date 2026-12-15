@@ -13,14 +13,16 @@ import { OWN_PREFIX } from "./project-samples";
 import { decodeTake, recordingSeconds, wavePeaks } from "./sample-recorder";
 import type { CustomSample, Recording } from "./sample-recorder";
 import { WaveZoom, useWaveView } from "./wave-view";
+import type { WaveHandle } from "./wave-view";
+import { useParameterLocked } from "./modulation-ui";
 import { isDrumEngine, isSampleLoop, maxUnison, sampleSliceSelection } from "./engine-config";
 import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AudioLines, SlidersHorizontal, Trash2, Upload } from "lucide-react";
-import { Disclosure, IconButton, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
-import { MONO_GLIDE_DEFAULT, PARAMS, clamp, noteName } from "./model";
+import { Disclosure, IconButton, P_LOCK_DESCRIPTION, ParameterButton, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
+import { MONO_GLIDE_DEFAULT, PARAMS, PARAM_LABELS, clamp, noteName } from "./model";
 import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
@@ -110,13 +112,20 @@ function SampleDisplay({ patch: p, onParam, onCheckpoint }: Pick<Props, "patch" 
   const { sampleSlices, sampleSlice } = sampleSliceSelection(p.sampleSlices, p.sampleSlice);
   const part = (hi - lo) / sampleSlices, first = lo + sampleSlice * part;
   const loop = !granular && isSampleLoop(p) ? [first + p.sampleLoopStart * part, first + p.sampleLoopEnd * part] as const : undefined;
-  const wave = useWaveView<SampleMarker>({
+  const lockedMarkers = {
+    sampleStart: useParameterLocked("sampleStart"),
+    sampleEnd: useParameterLocked("sampleEnd"),
+    sampleLoopStart: useParameterLocked("sampleLoopStart"),
+    sampleLoopEnd: useParameterLocked("sampleLoopEnd"),
+  };
+  const handles: WaveHandle<SampleMarker>[] = granular ? [] : [
+    { id: "sampleStart", at: p.sampleStart }, { id: "sampleEnd", at: p.sampleEnd },
+    ...(loop ? [{ id: "sampleLoopStart", at: loop[0], loop: true }, { id: "sampleLoopEnd", at: loop[1], loop: true }] as const : []),
+  ];
+  const wave = useWaveView({
     sample: own ?? id,
     frames: seconds * (take?.sampleRate ?? FULL_RATE),
-    handles: granular ? [] : [
-      { id: "sampleStart", at: p.sampleStart }, { id: "sampleEnd", at: p.sampleEnd },
-      ...(loop ? [{ id: "sampleLoopStart", at: loop[0], loop: true }, { id: "sampleLoopEnd", at: loop[1], loop: true }] as const : []),
-    ],
+    handles,
     onGrab: onCheckpoint,
     onMove: (key, at) => {
       const [min, max] = PARAMS[key], value = key === "sampleStart" || key === "sampleEnd" ? at : (at - first) / part;
@@ -141,9 +150,11 @@ function SampleDisplay({ patch: p, onParam, onCheckpoint }: Pick<Props, "patch" 
   const area = (className: string, a: number, b: number) => <rect className={className} x={x(a)} y="0" width={Math.max(0, x(b) - x(a))} height="70" />;
   const line = (className: string, at: number) => <line className={className} x1={x(at)} x2={x(at)} y1="0" y2="70" />;
   const grain = Math.max(1.5 / 200 * span, p.grainSize / seconds) / 2;
+  const marked = handles.filter((handle) => lockedMarkers[handle.id] && handle.at >= from && handle.at <= to);
   return <>
     <WaveZoom wave={wave} />
-    <svg className="waveform sample-preview" viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Sample-Wellenform" {...wave.bind}>
+    <svg className="waveform sample-preview" viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Sample-Wellenform"
+      aria-description={marked.length ? `${P_LOCK_DESCRIPTION}: ${marked.map(({ id }) => PARAM_LABELS[id]).join(", ")}` : undefined} {...wave.bind}>
       {!granular && <title>Start und Ende oben, Loop unten ziehen · Strg + Mausrad: Zoom · daneben ziehen: verschieben · Doppelklick: alles</title>}
       <polygon points={points} fill="currentColor" opacity=".65" />
       <g aria-hidden="true">
@@ -156,6 +167,7 @@ function SampleDisplay({ patch: p, onParam, onCheckpoint }: Pick<Props, "patch" 
           {area("sample-mask", 0, lo)}{area("sample-mask", hi, 1)}
           {line("sample-marker", lo)}{line("sample-marker", hi)}
         </>}
+        {marked.map(({ id, at, loop }) => <circle key={id} cx={clamp(x(at), 2, 198)} cy={loop ? 66 : 5} r={1.7} fill="var(--accent)" pointerEvents="none" />)}
         {wave.zoomed && <rect x={from * 200} y="68" width={Math.max(1, span * 200)} height="2" fill="currentColor" />}
       </g>
     </svg>
@@ -425,8 +437,10 @@ export default function SourceEditor({
   );
   const bank = p.voiceBank, voiceSlices = bank ? visibleSlices(bank) : [];
   const sliceMode = Math.round(p.voiceKeys) === 0;
-  const voiceShown = bank && (sliceMode ? voiceSlices.find((s) => s.id === shownSlice) ?? voiceSlices[0]
-    : p.voiceSlice > 0 ? bank.slices.find((s) => s.id === Math.round(p.voiceSlice)) : voiceSlices[0]);
+  const voiceSliceLocked = useParameterLocked("voiceSlice");
+  const voiceShown = bank && (p.voiceSlice > 0 && (voiceSliceLocked || !sliceMode)
+    ? bank.slices.find((s) => s.id === Math.round(p.voiceSlice))
+    : sliceMode && !voiceSliceLocked ? voiceSlices.find((s) => s.id === shownSlice) ?? voiceSlices[0] : voiceSlices[0]);
   const voiceRegion = bank && voiceShown ? sliceRegion(bank, voiceShown) : undefined;
   const pickSlice = (value: string) => {
     const id = +value, slice = bank?.slices.find((s) => s.id === id);
@@ -439,7 +453,7 @@ export default function SourceEditor({
   };
   const voiceSelector = (
     <ListStepper label="Slice" values={voiceSlices.map((s) => String(s.id))} current={voiceShown ? String(voiceShown.id) : ""} onPick={pickSlice}>
-      <Select label={sliceMode ? "Slice ansehen und vorhören (die Taste wählt, was spielt)" : "Slice auswählen"} value={voiceShown?.id ?? ""} onChange={pickSlice}>
+      <Select label={sliceMode ? "Slice ansehen und vorhören (die Taste wählt, was spielt)" : "Slice auswählen"} lockParameterId="voiceSlice" value={voiceShown?.id ?? ""} onChange={pickSlice}>
         {!voiceSlices.length && <option value="">Noch keine Slices</option>}
         {bank && voiceSlices.map((s, i) => <option key={s.id} value={s.id}>{sliceMode ? `${noteName(VOICE_FIRST_KEY + i)} · ` : ""}{sliceLabel(bank, s.id)}</option>)}
         {bank && voiceShown && !voiceSlices.includes(voiceShown) && <option value={voiceShown.id}>{sliceLabel(bank, voiceShown.id)}</option>}
@@ -452,6 +466,7 @@ export default function SourceEditor({
       current={String(Math.round(p.wavetable))} onPick={(value) => { onCheckpoint(); onParam("wavetable", +value); }}>
     <Select
       label="Wavetable auswählen"
+      lockParameterId="wavetable"
       value={p.wavetable}
       onChange={(value) => onParam("wavetable", +value)}
     >
@@ -617,14 +632,16 @@ export default function SourceEditor({
                 <>
                   <button type="button" className="small-button" title="Das Sample im Editor öffnen: trimmen, Loop, mit einem Werkzeug bearbeiten, unter Custom speichern"
                     onClick={onEditSample}>EDIT</button>
-                  <button
+                  <ParameterButton
+                    parameterId="samplePlayback"
                     className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
                     onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}
-                  >LOOP</button>
-                  <button
+                  >LOOP</ParameterButton>
+                  <ParameterButton
+                    parameterId="sampleReverse"
                     className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
                     onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
-                  >REVERSE</button>
+                  >REVERSE</ParameterButton>
                 </>
               )}
             </div>
@@ -632,14 +649,16 @@ export default function SourceEditor({
           {p.engine === "voice" && (
             <div className="source-sample-tools">
               <button className="small-button on" onClick={() => setVoiceOpen(true)}>TEXT &amp; STIMMEN</button>
-              <button
+              <ParameterButton
+                parameterId="samplePlayback"
                 className={`small-button ${isSampleLoop(p) ? "on" : ""}`}
                 onClick={() => onPatch({ samplePlayback: isSampleLoop(p) ? 2 : 3, sampleLoop: !isSampleLoop(p) })}
-              >LOOP</button>
-              <button
+              >LOOP</ParameterButton>
+              <ParameterButton
+                parameterId="sampleReverse"
                 className={`small-button ${p.sampleReverse >= 0.5 ? "on" : ""}`}
                 onClick={() => onParam("sampleReverse", p.sampleReverse >= 0.5 ? 0 : 1)}
-              >REVERSE</button>
+              >REVERSE</ParameterButton>
               <Select label="Klangvorlage (Filter, Effekte, Vocoder; Text und Takes bleiben)" value="" onChange={(name) => {
                 const sound = VOICE_SOUNDS.find((x) => x.name === name);
                 if (!sound) return;
@@ -660,7 +679,7 @@ export default function SourceEditor({
               {knob("grainPitch", "Pitch scatter", (v) => `${v.toFixed(1)} st`)}
               {knob("grainScan", "Scan speed", (v) => v.toFixed(2))}
             </div>
-            <button className={`small-button ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</button>
+            <ParameterButton parameterId="grainFreeze" className={`small-button ${p.grainFreeze >= .5 ? "on" : ""}`} onClick={() => onParam("grainFreeze", p.grainFreeze >= .5 ? 0 : 1)}>FREEZE</ParameterButton>
           </Disclosure>}
           {voiceOpen && p.engine === "voice" && <VoiceEditor patch={p} onPatch={onPatch} onCheckpoint={onCheckpoint} bindBank={bindVoiceBank} onPreview={onVoicePreview} onClose={() => setVoiceOpen(false)} />}
           {characterGroupTitles[p.engine] && !merged && p.engine !== "granular" && <Disclosure key={`character-${p.engine}`} title={characterGroupTitles[p.engine]} initiallyOpen>

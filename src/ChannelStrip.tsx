@@ -4,7 +4,7 @@ import { Power } from "lucide-react";
 import { PanelHelp } from "./HelpDialog";
 import { StripEq } from "./StripEq";
 import { STRIP_EQ_BANDS } from "./strip-eq";
-import { Knob, Select, SettingsSegments, formatHz, formatTime, percent } from "./components";
+import { Knob, ParameterButton, Select, SettingsSegments, formatHz, formatTime, percent } from "./components";
 import { CompressorPoint, MasterScope, ReductionMeter } from "./MasterScopes";
 import type { ChannelStrip as StripAudio } from "./strip-audio";
 import { compressorGainDb, gainDbToLinear } from "./strip-worklet";
@@ -57,7 +57,8 @@ function StripModule({ name, id, on, mixEnabled, locked, disabled, onLearn, onTo
     <section className={`module effect-module${on && mixEnabled ? "" : " fx-bypassed"}`}>
       <div className="module-title fx-slot-header">
         <h3>{name}</h3>
-        <button
+        <ParameterButton
+          parameterId={id}
           type="button"
           className={`fx-power${on ? " on" : ""}${locked ? " locked" : ""}`}
           aria-label={label}
@@ -70,7 +71,7 @@ function StripModule({ name, id, on, mixEnabled, locked, disabled, onLearn, onTo
         >
           <Power size={13} aria-hidden="true" />
           <span>{on ? "ON" : "BYPASS"}</span>
-        </button>
+        </ParameterButton>
       </div>
       {children}
     </section>
@@ -188,7 +189,7 @@ export default function ChannelStrip({ patch, strip, locks, onPatch, onParam, on
     ) : (
       <Knob key={id} label={label} description={PARAMETER_REGISTRY[id].label} parameterId={id} value={value(id)}
         format={format} units={units}
-        locked={id in locks} onLearn={() => onLearn(id)} onEdit={onCheckpoint}
+        onLearn={() => onLearn(id)} onEdit={onCheckpoint}
         onChange={(v) => onParam(id, v)} />
     );
   };

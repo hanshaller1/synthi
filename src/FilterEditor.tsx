@@ -58,7 +58,9 @@ export default function FilterEditor({ patch, locks, sampleRate, onPatch, onPara
     </div>
     <Disclosure title="Filter Envelope">
       <EnvelopeGraph kind="filter" env={{ attack: p.filterAttack, decay: p.filterDecay, sustain: p.filterSustain, release: p.filterRelease }}
-        curves={{ attack: p.filterAttackCurve, decay: p.filterDecayCurve, release: p.filterReleaseCurve }} />
+        curves={{ attack: p.filterAttackCurve, decay: p.filterDecayCurve, release: p.filterReleaseCurve }}
+        parameterIds={{ attack: ["filterAttack", "filterAttackCurve"], decay: ["filterDecay", "filterDecayCurve"],
+          sustain: "filterSustain", release: ["filterRelease", "filterReleaseCurve"] }} />
       <div className="knob-grid filter-knob-grid filter-adsr-grid">
         {(["filterAttack", "filterDecay", "filterSustain", "filterRelease"] as const).map((key, i) =>
           knob(key, ["Attack", "Decay", "Sustain", "Release"][i], i === 2 ? percent : formatTime, i !== 2))}

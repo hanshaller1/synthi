@@ -189,7 +189,6 @@ export default function Instrument(props: Props) {
         ? elektronKnobUnits[ELEKTRON_CONTROLS[key].unit!] : undefined)}
       log={log}
       step={step}
-      locked={key in props.locks}
       onLearn={() => props.onLearn(key)}
     />
   );
@@ -341,6 +340,10 @@ export default function Instrument(props: Props) {
                   release: props.locks.release ?? p.release,
                 }}
                 hold={props.locks.ampHold ?? p.ampHold}
+                parameterIds={{
+                  attack: (props.locks.ampHold ?? p.ampHold) > .0011 ? ["attack", "ampAttackCurve"] : ["attack", "ampAttackCurve", "ampHold"],
+                  hold: "ampHold", decay: ["decay", "ampDecayCurve"], sustain: "sustain", release: ["release", "ampReleaseCurve"],
+                }}
                 curves={{
                   attack: props.locks.ampAttackCurve ?? p.ampAttackCurve,
                   decay: props.locks.ampDecayCurve ?? p.ampDecayCurve,

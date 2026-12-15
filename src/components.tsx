@@ -1,13 +1,13 @@
 import { PARAMETER_REGISTRY } from "./parameters";
 import { parameterPosition, parameterAt } from "./parameter-scale";
-import { ModulationOverlay } from "./modulation-ui";
+import { ModulationOverlay, useParameterLocked } from "./modulation-ui";
 import { useParameterMenu } from "./parameter-menu";
 import type { Param } from "./model";
 import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
 import { wavetableSpectrum } from "./catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, DragEventHandler, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, DragEventHandler, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Dices, Layers3, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, KEYBOARD_OCTAVE_MAX, KEYBOARD_OCTAVE_MIN, KEYBOARD_VIEW_MAX, clamp, noteName } from "./model";
 import type { Envelope, Patch } from "./model";
@@ -17,17 +17,46 @@ export const formatTime = (v: number) =>
 export const formatHz = (v: number) =>
   v >= 1000 ? `${(v / 1000).toFixed(2)} kHz` : `${Math.round(v)} Hz`;
 export const percent = (v: number) => `${Math.round(v * 100)}%`;
+
+export const P_LOCK_DESCRIPTION = "P-Lock auf diesem Step";
+function lockDescription(locked: boolean, existing?: string) {
+  return locked ? (existing ? `${existing} · ${P_LOCK_DESCRIPTION}` : P_LOCK_DESCRIPTION) : existing;
+}
+
+export function LockDot({ locked }: { locked: boolean }) {
+  return locked ? <i className="lock-dot" aria-hidden="true" /> : null;
+}
+
+export function LockValueLabel({ parameterId, className = "", children }: {
+  parameterId?: Param | readonly Param[]; className?: string; children: ReactNode;
+}) {
+  const locked = useParameterLocked(parameterId);
+  return <span className={`${className} lock-dot-anchor`} title={lockDescription(locked)}>
+    {children}<LockDot locked={locked} />
+  </span>;
+}
+
+export function ParameterButton({ parameterId, locked: override, className = "", children, ...button }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { parameterId?: Param; locked?: boolean }) {
+  const locked = useParameterLocked(parameterId, override);
+  return <button {...button} className={`${className} lock-dot-anchor`} aria-description={lockDescription(locked, button["aria-description"])}>
+    {children}<LockDot locked={locked} />
+  </button>;
+}
 /** Numeric field that keeps the typed text until Enter or blur, so the whole
  * number can be deleted and retyped (e.g. 16 → 32) without being clamped
  * after every keystroke. Spinner clicks and arrow keys apply immediately;
  * an empty or invalid entry restores the value, Escape discards the draft. */
-export function NumberInput({ value, min, max, step = 1, onChange, drag = false, ...input }:
+export function NumberInput({ value, min, max, step = 1, onChange, drag = false, parameterId, locked: override, ...input }:
   Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max" | "step" | "type" | "onChange" | "onBlur" | "onKeyDown"> & {
   value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
   /** Press and drag up or down to change the value (Shift: finer); a click
    * without moving edits the text as before. */
   drag?: boolean;
+  parameterId?: Param;
+  locked?: boolean;
 }) {
+  const locked = useParameterLocked(parameterId, override);
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
   const dragging = useRef<{ y: number; value: number; moved: boolean } | null>(null);
@@ -63,7 +92,7 @@ export function NumberInput({ value, min, max, step = 1, onChange, drag = false,
     const next = clamp(+(Math.round(parsed / step) * step).toFixed(6), min, max);
     if (next !== value) onChange(next);
   };
-  return <input {...input} {...dragHandlers} data-drag={drag || undefined} type="number" min={min} max={max} step={step} value={draft ?? shown}
+  const field = <input {...input} {...dragHandlers} aria-description={lockDescription(locked, input["aria-description"])} data-drag={drag || undefined} type="number" min={min} max={max} step={step} value={draft ?? shown}
     onChange={(e) => {
       const native = e.nativeEvent as InputEvent;
       // Steps from the spinner or arrow keys carry no text input type.
@@ -83,6 +112,9 @@ export function NumberInput({ value, min, max, step = 1, onChange, drag = false,
       cancelled.current = e.key === "Escape";
       e.currentTarget.blur();
     }} />;
+  return parameterId !== undefined || override !== undefined
+    ? <span className="lock-dot-anchor">{field}<LockDot locked={locked} /></span>
+    : field;
 }
 export function TempoInput({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   const [text, setText] = useState(String(value));
@@ -228,6 +260,8 @@ export function Select({
   className = "",
   onLearn,
   parameterId,
+  lockParameterId = parameterId,
+  locked: override,
   showModulation = false,
   disabled,
 }: {
@@ -238,18 +272,22 @@ export function Select({
   className?: string;
   onLearn?: () => void;
   parameterId?: Param;
+  lockParameterId?: Param;
+  locked?: boolean;
   showModulation?: boolean;
   disabled?: boolean;
 }) {
+  const locked = useParameterLocked(lockParameterId, override);
   const menu = useParameterMenu({ label, target: parameterId, learn: onLearn });
   const meta = showModulation && parameterId ? PARAMETER_REGISTRY[parameterId] : undefined;
   const format = (number: number) => meta?.options?.find((option) => option.value === Math.round(number))?.label ?? String(Math.round(number));
   const title = `${label}${menu.hint ?? ""}`;
   return (
-    <label className={`select-wrap ${className}`} data-parameter-id={parameterId}>
+    <label className={`select-wrap lock-dot-anchor ${className}`} data-parameter-id={parameterId}>
       <span className="sr-only">{label}</span>
       <select
         aria-label={label}
+        aria-description={lockDescription(locked)}
         value={value}
         disabled={disabled}
         onChange={(e) => { onChange(e.target.value); e.currentTarget.blur(); }}
@@ -261,6 +299,7 @@ export function Select({
       <ChevronDown size={12} />
       {meta && typeof value === "number" && <ModulationOverlay
         id={parameterId} base={value} scale={meta} kind="select" format={format} baseTitle={title} />}
+      <LockDot locked={locked} />
     </label>
   );
 }
@@ -272,25 +311,28 @@ function checkParameterBinding(id:Param|undefined,modulation:false|undefined){
   else {if(modulation===false)throw new Error("Registrierte Parameter dürfen die Modulationsbindung nicht deaktivieren.");if(!Object.hasOwn(PARAMETER_REGISTRY,id))throw new Error(`Unregistrierte Regler-Parameter-ID: ${id}`);}
   return id===undefined?undefined:PARAMETER_REGISTRY[id];
 }
-export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,power=1,parameterId,modulation,onChange,format=percent,onLearn,className="",defaultValue,...input}:Omit<InputHTMLAttributes<HTMLInputElement>,"value"|"min"|"max"|"step"|"type"|"onChange"|"defaultValue">&ParameterBinding&{
+export function Slider({value,min:givenMin,max:givenMax,step=.01,log:givenLog,power=1,parameterId,modulation,onChange,format=percent,onLearn,className="",defaultValue,locked:override,...input}:Omit<InputHTMLAttributes<HTMLInputElement>,"value"|"min"|"max"|"step"|"type"|"onChange"|"defaultValue">&ParameterBinding&{
   value:number;min?:number;max?:number;step?:number;log?:boolean;power?:number;
   /** With a value: a double-click sets it, as on the knobs. */
   defaultValue?:number;
+  locked?:boolean;
   onChange:(value:number)=>void;format?:(value:number)=>string;onLearn?:()=>void;
 }){
+  const locked = useParameterLocked(parameterId, override);
   const meta=checkParameterBinding(parameterId,modulation);
   const min=givenMin??meta?.min??0,max=givenMax??meta?.max??1,log=givenLog??(meta?.scale==="log");
   const scale={min,max,log,power},nonlinear=log&&min>=0||power!==1;
   const label=input["aria-label"]??meta?.label??"Parameter";
   const menu=useParameterMenu({label,target:parameterId,learn:onLearn});
   const title=input.title??`${label}: ${format(value)}${defaultValue!==undefined?" · Doppelklick: Standardwert":""}${menu.hint}`;
-  return <span className={`parameter-slider ${className}`} data-parameter-id={parameterId}>
-    <input {...input} type="range" min={nonlinear?0:min} max={nonlinear?1:max} step={nonlinear ? .001 : step>0 ? step : "any"} value={nonlinear?parameterPosition(value,scale):value}
+  return <span className={`parameter-slider lock-dot-anchor ${className}`} data-parameter-id={parameterId}>
+    <input {...input} aria-description={lockDescription(locked, input["aria-description"])} type="range" min={nonlinear?0:min} max={nonlinear?1:max} step={nonlinear ? .001 : step>0 ? step : "any"} value={nonlinear?parameterPosition(value,scale):value}
       aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={format(value)} title={title}
       onContextMenu={menu.onContextMenu ?? input.onContextMenu}
       onDoubleClick={defaultValue===undefined?input.onDoubleClick:(e)=>{input.onDoubleClick?.(e);if(!e.defaultPrevented)onChange(clamp(defaultValue,min,max));}}
       onChange={e=>{let next=nonlinear?parameterAt(+e.target.value,scale):+e.target.value;if(step)next=Math.round(next/step)*step;onChange(clamp(next,min,max));}}/>
     <ModulationOverlay id={parameterId} base={value} scale={scale} kind="slider" format={format} baseTitle={title}/>
+    <LockDot locked={locked} />
   </span>;
 }
 /** Text for the numeric entry: the decimals of the step for stepped
@@ -326,7 +368,7 @@ export function Knob({
   defaultValue:givenDefault,
   minLabel,
   maxLabel,
-  locked = false,
+  locked: override,
   onLearn,
   onEdit,
   parameterId,
@@ -352,6 +394,7 @@ export function Knob({
   onLearn?: () => void;
   onEdit?: () => void;
 }) {
+  const locked = useParameterLocked(parameterId, override);
   const meta=checkParameterBinding(parameterId,modulation);
   const min=givenMin??meta?.min??0,max=givenMax??meta?.max??1,log=givenLog??(format===formatHz||meta?.scale==="log"),defaultValue=givenDefault??meta?.default;
   const scale={min,max,log,power};
@@ -408,7 +451,7 @@ export function Knob({
   const title = `${name}: ${format(value)} · Ziehen · Shift: fein · Doppelklick: Standardwert · Klick auf den Wert oder Enter: Wert eingeben${menu.hint}`;
   const angle = -135 + normalized * 270;
   return (
-    <div className={`knob-control ${locked ? "locked" : ""}`} data-parameter-id={parameterId}
+    <div className={`knob-control lock-dot-anchor ${locked ? "locked" : ""}`} data-parameter-id={parameterId}
       onDoubleClick={(e) => {
         // The value readout opens the numeric entry on a single click.
         if (text !== null || (e.target as Element).closest(".knob-value")) return;
@@ -424,6 +467,7 @@ export function Knob({
         aria-valuemax={max}
         aria-valuenow={Number(value.toFixed(4))}
         aria-valuetext={format(value)}
+        aria-description={lockDescription(locked)}
         tabIndex={0}
         title={title}
         onPointerDown={(e) => {
@@ -500,14 +544,12 @@ export function Knob({
         {minLabel && <small className="knob-min">{minLabel}</small>}
         {maxLabel && <small className="knob-max">{maxLabel}</small>}
       </div>
-      <span className="knob-label">
-        {label}
-        {locked && <i className="lock-dot" />}
-      </span>
+      <span className="knob-label">{label}</span>
       <div className="knob-value">
         {text === null ? <output className="knob-readout" title={`${name}: Wert eingeben`} onClick={beginEntry}>{format(value)}</output> : <span className="knob-entry">
           <input
             aria-label={unit ? `${name} (${unit})` : name}
+            aria-description={lockDescription(locked)}
             inputMode="decimal"
             value={text}
             ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
@@ -524,6 +566,7 @@ export function Knob({
           {unit && <span aria-hidden="true">{unit}</span>}
         </span>}
       </div>
+      <LockDot locked={locked} />
     </div>
   );
 }
@@ -537,8 +580,10 @@ export function EnvelopeGraph({
   kind,
   curves = { attack: 0, decay: 0, release: 0 },
   hold = 0,
+  parameterIds,
 }: {
   env: Envelope;
+  parameterIds?: Partial<Record<keyof Envelope | "hold", Param | readonly Param[]>>;
   kind: "amp" | "filter";
   curves?: { attack: number; decay: number; release: number };
   /** Amplifier hold in seconds (its lowest setting, up to 1.1 ms, is off). */
@@ -572,7 +617,11 @@ export function EnvelopeGraph({
       <path d={points.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
     </svg>
     <div className="adsr-envelope-values">
-      <span>A {formatTime(env.attack)}</span>{held > 0 && <span>H {formatTime(held)}</span>}<span>D {formatTime(env.decay)}</span><span>S {percent(env.sustain)}</span><span>R {formatTime(env.release)}</span>
+      <LockValueLabel parameterId={parameterIds?.attack}>A {formatTime(env.attack)}</LockValueLabel>
+      {held > 0 && <LockValueLabel parameterId={parameterIds?.hold}>H {formatTime(held)}</LockValueLabel>}
+      <LockValueLabel parameterId={parameterIds?.decay}>D {formatTime(env.decay)}</LockValueLabel>
+      <LockValueLabel parameterId={parameterIds?.sustain}>S {percent(env.sustain)}</LockValueLabel>
+      <LockValueLabel parameterId={parameterIds?.release}>R {formatTime(env.release)}</LockValueLabel>
     </div>
   </div>;
 }

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { LockValueLabel } from "./components";
 import { filterResponse } from "./filters";
 import { FILTER_KEYS, filterLevels, needsAdvancedFilter } from "./filter-config";
 import { clamp } from "./model";
@@ -74,7 +75,11 @@ export default function FilterResponse({ patch: p, sampleRate = 48000 }: { patch
         strokeWidth={channel || comb && stage ? "1" : "1.5"} strokeDasharray={channel ? "2 2" : stage === 1 && !comb ? "4 2" : undefined}
         opacity={channel ? .55 : comb && stage ? .45 : 1} vectorEffect="non-scaling-stroke" />)}
     </svg>
-    <div className="display-meta filter-response-legend"><span className="filter-curve-0">BASE</span><span className="filter-curve-1">PEAK</span><span className="filter-curve-2">SUSTAIN</span></div>
+    <div className="display-meta filter-response-legend">
+      <LockValueLabel className="filter-curve-0" parameterId="cutoff">BASE</LockValueLabel>
+      <LockValueLabel className="filter-curve-1" parameterId="filterAmount">PEAK</LockValueLabel>
+      <LockValueLabel className="filter-curve-2" parameterId="filterSustain">SUSTAIN</LockValueLabel>
+    </div>
     <div className="display-meta"><span>20 Hz</span><span>{comb ? `${formatDb(top)} … ${formatDb(bottom)} dB · 0 dB ···` : "0 dB ···"}</span><span>{Math.min(20, sampleRate * .000499).toFixed(1)} kHz</span></div>
   </div>;
 }

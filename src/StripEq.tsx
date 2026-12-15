@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
-import { formatHz } from "./components";
+import { ParameterButton, formatHz } from "./components";
 import { MasterScope, StripSpectrum } from "./MasterScopes";
 import { clamp } from "./model";
 import type { Param } from "./model";
@@ -97,10 +97,10 @@ export function StripEq({ value, mixEnabled, sampleRate, strip, locks, onEdit, o
   const handleClass = (on: boolean, locked: boolean) => `mix-eq-handle${on && mixEnabled ? "" : " off"}${locked ? " locked" : ""}`;
   const filterHandle = ({ title, label, on, freq, slope }: (typeof STRIP_FILTERS)[number]) => {
     const hz = value(freq), name = `${title} · Cutoff`, handle = pointers({ freq });
-    return <button key={freq} type="button" className={handleClass(value(on) >= .5, freq in locks)} {...handle}
+    return <ParameterButton key={freq} locked={freq in locks} type="button" className={handleClass(value(on) >= .5, freq in locks)} {...handle}
       role="slider" aria-label={name} aria-valuemin={PARAMETER_REGISTRY[freq].min} aria-valuemax={PARAMETER_REGISTRY[freq].max}
       aria-valuenow={Math.round(hz)} aria-valuetext={formatHz(hz)} title={`${name}: ${formatHz(hz)} · ←/→ Frequenz`}
-      style={{ ...handle.style, top: `${dbToY(stripFilterCutoffDb(value(slope) >= .5)) * 100}%` }}>{label}</button>;
+      style={{ ...handle.style, top: `${dbToY(stripFilterCutoffDb(value(slope) >= .5)) * 100}%` }}>{label}</ParameterButton>;
   };
 
   return <MasterScope title="Frequenzgang · Filter + EQ" note={<>
@@ -126,11 +126,12 @@ export function StripEq({ value, mixEnabled, sampleRate, strip, locks, onEdit, o
         {STRIP_EQ_BANDS.map((band, i) => {
           const hz = value(band.freq), db = value(band.gain), label = `EQ-Band ${i + 1} · ${band.title}`;
           const handle = pointers(band);
-          return <button key={band.freq} type="button" className={handleClass(eqOn, band.freq in locks || band.gain in locks)} {...handle}
+          const locked = band.freq in locks || band.gain in locks;
+          return <ParameterButton key={band.freq} locked={locked} type="button" className={handleClass(eqOn, locked)} {...handle}
             role="slider" aria-label={label} aria-valuemin={-18} aria-valuemax={18} aria-valuenow={Number(db.toFixed(1))}
             aria-valuetext={`${formatHz(hz)}, ${signedDb(db)}`}
             title={`${label}: ${formatHz(hz)} · ${signedDb(db)} · ←/→ Frequenz · ↑/↓ Gain`}
-            style={{ ...handle.style, top: `${dbToY(db) * 100}%` }}>{i + 1}</button>;
+            style={{ ...handle.style, top: `${dbToY(db) * 100}%` }}>{i + 1}</ParameterButton>;
         })}
         {filterHandle(STRIP_FILTERS[1])}
       </div>

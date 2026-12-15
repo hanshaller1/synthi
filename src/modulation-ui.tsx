@@ -9,7 +9,16 @@ import type { ModulationReadings, ControlModulation, ModulationPoint } from "./m
 import { parameterPosition } from "./parameter-scale";
 import type { ControlScale } from "./parameter-scale";
 const Context=createContext<{store:ModulationDisplayStore;patch:Patch}|null>(null);
-const NO_LOCKS:Partial<Record<Param,number>>={};
+type StepLocks = Partial<Record<Param, number>>;
+const NO_LOCKS: StepLocks = {};
+const StepLocksContext = createContext<StepLocks>(NO_LOCKS);
+
+export function useParameterLocked(id?: Param | readonly Param[], override?: boolean): boolean {
+  const locks = useContext(StepLocksContext);
+  if (override !== undefined) return override;
+  if (typeof id === "string") return Object.hasOwn(locks, id);
+  return id?.some((key) => Object.hasOwn(locks, key)) ?? false;
+}
 const noSubscribe=()=>()=>{};
 const noFx=()=>undefined;
 /** Live displays refresh 15 times per second; the worklets report at that rate. */
@@ -37,14 +46,22 @@ export function ModulationProvider({patch,locks=NO_LOCKS,track,read,release,chil
     document.addEventListener("visibilitychange",visibility);frame=requestAnimationFrame(tick);
     return()=>{cancelAnimationFrame(frame);document.removeEventListener("visibilitychange",visibility);suspend();};
   },[store]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <Context.Provider value={value}>
+    <StepLocksContext.Provider value={locks}>{children}</StepLocksContext.Provider>
+  </Context.Provider>;
 }
 /** Override only the range preview for a selected parameter-lock edit. Live
  * points keep their own voice/FX bases and are never moved to the selected step. */
 export function ModulationPatchScope({patch,locks,children}:{patch:Patch;locks:Partial<Record<Param,number>>;children:ReactNode}){
   const context=useContext(Context),effective=useMemo(()=>setParameters(patch,locks),[patch,locks]);
   const value=useMemo(()=>context?{store:context.store,patch:effective}:null,[context,effective]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  const selectedLocks = useContext(StepLocksContext);
+  // A note or a step opened independently in the lock list has its own preview.
+  return <Context.Provider value={value}>
+    <StepLocksContext.Provider value={locks === selectedLocks ? selectedLocks : NO_LOCKS}>
+      {children}
+    </StepLocksContext.Provider>
+  </Context.Provider>;
 }
 const visibilityListeners=new Map<Element,(visible:boolean)=>void>();
 let visibilityObserver:IntersectionObserver|undefined;

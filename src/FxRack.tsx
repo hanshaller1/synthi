@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { useEffectiveFxValues } from "./modulation-ui";
 import { ArrowLeft, ArrowRight, ExternalLink, Power, Sparkles } from "lucide-react";
-import { Knob, Select, formatHz } from "./components";
+import { Knob, ParameterButton, Select, formatHz } from "./components";
 import { FX_OPTIONS } from "./model";
 import type { FxSlot, Param, Patch } from "./model";
 import { fxValues } from "./fx-spec";
@@ -482,6 +482,7 @@ function FxModule({
         (c.param ? locks[c.param] : undefined) ??
         getParameter(p, id);
     const format = plugin ? formatFx(c) : fxControlFormat(mode, c);
+    const locked = id in locks || (c.param !== undefined && c.param in locks);
     if (c.button)
       return (
         <FxToggle
@@ -489,7 +490,7 @@ function FxModule({
           id={id}
           label={c.label}
           value={value}
-          locked={id in locks}
+          locked={locked}
           onLearn={() => onLearn(id)}
           onToggle={() => {
             onCheckpoint();
@@ -503,6 +504,7 @@ function FxModule({
         <Select
           label={`${plugin ? plugin.manifest.name : mode} ${c.label}`}
           parameterId={id}
+          locked={locked}
           value={value}
           onLearn={() => onLearn(id)}
           onChange={(v) => {
@@ -549,7 +551,7 @@ function FxModule({
         step={c.unit === "bits" ? 1 : c.step}
         defaultValue={PARAMETER_REGISTRY[id].default}
         format={format}
-        locked={id in locks || (!!c.param && c.param in locks)}
+        locked={locked}
         onEdit={onCheckpoint}
         onLearn={() => onLearn(id)}
         onChange={(v) => onParam(id, v)}
@@ -563,7 +565,8 @@ function FxModule({
     >
       <div className="module-title fx-slot-header">
         <h3><Sparkles size={12} aria-hidden="true" />{FX_SLOT_TITLES[slot]}</h3>
-        <button
+        <ParameterButton
+          parameterId={`fx.${slot}.bypass`}
           className={`fx-power ${enabled ? "on" : ""}`}
           aria-label={`${FX_SLOT_TITLES[slot]} Basis-Bypass`}
           aria-pressed={enabled}
@@ -579,7 +582,7 @@ function FxModule({
         >
           <Power size={13} />
           <span>{enabled ? "ON" : "BYPASS"}</span>
-        </button>
+        </ParameterButton>
         <button
           disabled={!index}
           onClick={() => move(index, -1)}
@@ -598,6 +601,7 @@ function FxModule({
       <Select
         label={`${FX_SLOT_TITLES[slot]} Basis-Variante`}
         parameterId={`fx.${slot}.mode`}
+        locked={choice ? false : undefined}
         value={choice ? `plugin:${choice.id}` : FX_OPTIONS[slot].findIndex((o) => o.id === mode)}
         onLearn={() => onLearn(`fx.${slot}.mode`)}
         onChange={choose}
@@ -698,7 +702,9 @@ function FxToggle({ id, label, value, locked, onLearn, onToggle }: {
   return (
     <div className="fx-choice fx-toggle" data-parameter-id={id}>
       <span>{label}</span>
-      <button
+      <ParameterButton
+        parameterId={id}
+        locked={locked}
         type="button"
         className={`small-button ${on ? "on" : ""} ${locked ? "locked" : ""}`}
         aria-pressed={on}
@@ -708,7 +714,7 @@ function FxToggle({ id, label, value, locked, onLearn, onToggle }: {
         onContextMenu={menu.onContextMenu}
       >
         <Power size={11} aria-hidden="true" /> {on ? "ON" : "OFF"}
-      </button>
+      </ParameterButton>
     </div>
   );
 }

@@ -1375,14 +1375,22 @@ h1 > i {
 .knob-control.locked .knob-progress {
   stroke: #f0b485;
 }
+:where(.lock-dot-anchor) {
+  position: relative;
+}
 .lock-dot {
-  display: inline-block;
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
   width: 3px;
   height: 3px;
-  vertical-align: middle;
-  margin-left: 4px;
+  pointer-events: none;
   border-radius: 50%;
   background: var(--accent);
+}
+.lock-number {
+  display: grid;
 }
 .osc-knobs {
   margin-top: 8px;

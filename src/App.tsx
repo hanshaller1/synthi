@@ -1516,6 +1516,7 @@ export default function App() {
     patch = current.patch,
     currentPattern = current.patterns[project.activePattern],
     currentStep = playedPattern(currentPattern).steps[selectedStep];
+  const stepLocks = lockMode && current.mode === "step" ? currentStep.locks : undefined;
   // The Sequencer view has the steps already, a piano track has none: the
   // keyboard keeps its keys there.
   const stepsHint = view === "sequencer" ? "Die Steps stehen hier schon im Sequencer. Der Umschalter gilt für Synthesizer und Master FX."
@@ -2238,7 +2239,7 @@ export default function App() {
     />
   );
   return (
-    <ModulationProvider track={track} patch={patch} locks={lockMode&&current.mode==="step"?currentStep.locks:undefined}
+    <ModulationProvider track={track} patch={patch} locks={stepLocks}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
     <ParameterMenuProvider track={track} mods={patch.mods} onCheckpoint={checkpoint} onRoute={(target, source, amount) => {
       const mods = appendModulation(projectRef.current.tracks[track].patch.mods, target, source, amount);
@@ -2712,7 +2713,7 @@ export default function App() {
               onOpenPlugin={(slot) => setPluginWindow({ trackId: current.id, slot })}
               onParam={setParam}
               onParams={setParams}
-              locks={lockMode && current.mode === "step" ? currentStep.locks : {}}
+              locks={stepLocks ?? {}}
               onLearn={(param) => {
                 setMidiLearn({ track, param });
                 notify(
@@ -3407,7 +3408,7 @@ export default function App() {
       {windowPlugin && trackWindow && windowTrack && (() => {
         // The values as the slot's panel shows them: in P-Lock mode with the
         // selected step's locks. The window writes like a panel knob.
-        const shown = setParameters(windowTrack.patch, lockMode && windowTrack.mode === "step" ? currentStep.locks : {});
+        const shown = setParameters(windowTrack.patch, stepLocks ?? {});
         const id = windowPlugin.manifest.id;
         const values = Object.fromEntries(windowPlugin.manifest.parameters.map((c) => [c.key, getParameter(shown, pluginParameterId(id, c.key))]));
         const slot = trackWindow.slot;
@@ -3416,6 +3417,7 @@ export default function App() {
             key={`track:${trackWindow.trackId}:${slot}:${id}:${windowPlugin.serial}`}
             plugin={windowPlugin}
             placement="insert"
+            stepLocks={stepLocks}
             location={`T${track + 1} · ${FX_SLOT_TITLES[slot]}`}
             state={undefined}
             values={values}

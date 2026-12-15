@@ -1,9 +1,12 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { Columns2, Maximize2, X } from "lucide-react";
 import type { PhasePluginHost, PluginMonitor, PluginPlacement } from "./plugin-api";
 import { subscribePluginInstances } from "./plugin-host";
 import type { LoadedPlugin } from "./plugin-host";
+import type { Param } from "./model";
+import { pluginParameterId } from "./plugin-parameters";
+import { paintPluginLocks } from "./plugin-lock-dots";
 
 type Point = { x: number; y: number };
 export const PatternShortcutContext = createContext<((event: KeyboardEvent) => void) | undefined>(undefined);
@@ -31,7 +34,9 @@ function sampleBounds(ui: { width: number; height: number }, beside: boolean) {
  * also listen inside the frame. The interface reaches PHASE through `host`
  * (`window.phasefxHost` in the frame).
  */
-export function PluginWindow({ plugin, host, toolbar, onClose }: { plugin: LoadedPlugin; host: PhasePluginHost; toolbar?: ReactNode; onClose: () => void }) {
+export function PluginWindow({ plugin, host, toolbar, lockedKeys, onClose }: {
+  plugin: LoadedPlugin; host: PhasePluginHost; toolbar?: ReactNode; lockedKeys: string; onClose: () => void;
+}) {
   const title = `${plugin.manifest.name} ${plugin.manifest.version} · ${host.location}`;
   const ui = plugin.module.ui!;
   const frame = useRef<HTMLIFrameElement>(null);
@@ -89,6 +94,23 @@ export function PluginWindow({ plugin, host, toolbar, onClose }: { plugin: Loade
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element || !lockedKeys) return;
+    const keys = new Set(lockedKeys.split(" "));
+    const parameters = plugin.manifest.parameters.filter(({ key }) => keys.has(key));
+    let clear: (() => void) | undefined;
+    const paint = () => {
+      clear?.();
+      clear = paintPluginLocks(element, plugin.manifest.id, parameters);
+    };
+    element.addEventListener("load", paint);
+    paint();
+    return () => {
+      element.removeEventListener("load", paint);
+      clear?.();
+    };
+  }, [lockedKeys, plugin]);
   const drag = useRef<Point | null>(null);
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -261,7 +283,7 @@ export function createPluginHost(binding: PluginHostBinding) {
 /** The window of a plugin's own interface with its host: a Track FX slot,
  * Send 1/2 or the resonator slot. Kept by the App, so it stays open across
  * the workspaces. */
-export function HostedPluginWindow({ plugin, placement, location, toolbar, state, values, tempo, readState, store, readValues, storeValues, write, checkpoint, slot, onClose }: {
+export function HostedPluginWindow({ plugin, placement, location, toolbar, state, values, stepLocks, tempo, readState, store, readValues, storeValues, write, checkpoint, slot, onClose }: {
   plugin: LoadedPlugin;
   placement: PluginPlacement;
   location: string;
@@ -271,6 +293,7 @@ export function HostedPluginWindow({ plugin, placement, location, toolbar, state
    * changes). */
   state: unknown;
   values?: Record<string, number>;
+  stepLocks?: Partial<Record<Param, number>>;
   readValues?: () => Record<string, number> | undefined;
   storeValues?: (values: Record<string, number>) => void;
   write?: (key: string, value: number) => void;
@@ -307,5 +330,8 @@ export function HostedPluginWindow({ plugin, placement, location, toolbar, state
     const stop = subscribePluginInstances(() => bridge.monitorChanged());
     return () => { stop(); bridge.dispose(); };
   }, [bridge]);
-  return <PluginWindow plugin={plugin} host={bridge.host} toolbar={toolbar} onClose={onClose} />;
+  const lockedKeys = useMemo(() => stepLocks ? plugin.manifest.parameters
+    .filter(({ key }) => Object.hasOwn(stepLocks, pluginParameterId(plugin.manifest.id, key)))
+    .map(({ key }) => key).join(" ") : "", [plugin, stepLocks]);
+  return <PluginWindow plugin={plugin} host={bridge.host} toolbar={toolbar} lockedKeys={lockedKeys} onClose={onClose} />;
 }
