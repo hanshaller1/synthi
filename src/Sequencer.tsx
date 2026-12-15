@@ -24,9 +24,11 @@ import { lengthChoice } from "./engine-config";
 import { LengthField } from "./LengthField";
 import {
   CHAIN_MAX,
+  PATTERN_COUNT,
   MAX_STEPS,
   STEP_DIVISIONS,
   noteValueLabel,
+  patternLabel,
   makeStep,
   playedPattern,
   stepEditable,
@@ -1200,7 +1202,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                 </button>
               ))}
             </div>
-            <span className="tag">PATTERN A0{project.activePattern + 1}</span>
+            <span className="tag">PATTERN {patternLabel(project.activePattern)}</span>
             {p.recording && (
               <span className="record-tag">
                 <i /> LIVE REC
@@ -1243,11 +1245,11 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
             >
               {p.fill ? "FILL ON" : "FILL"}
             </button>
-            <IconButton label={`Pattern A0${project.activePattern + 1} aller Tracks kopieren`} onClick={p.onCopy}>
+            <IconButton label={`Pattern ${patternLabel(project.activePattern)} aller Tracks kopieren`} onClick={p.onCopy}>
               <Copy size={14} />
             </IconButton>
             <IconButton
-              label={`Pattern in A0${(p.cuedPattern ?? project.activePattern) + 1} einfügen · ${editor === "step" ? "Step" : "Piano-Roll"}-Tracks`}
+              label={`Pattern in ${patternLabel(p.cuedPattern ?? project.activePattern)} einfügen · ${editor === "step" ? "Step" : "Piano-Roll"}-Tracks`}
               disabled={!p.hasClipboard || !project.tracks.some((t) => t.mode === editor)}
               onClick={() => p.onPaste(editor)}
             >
@@ -1273,64 +1275,73 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
       {modeMatches && (
         <>
           <div className="pattern-toolbar">
-            <div className="pattern-bank" aria-label="Pattern-Speicher">
-              {Array.from({ length: 8 }, (_, i) => (
-                <button
-                  key={i}
-                  className={`${project.activePattern === i ? "selected" : ""} ${p.cuedPattern === i ? "cued" : ""}`}
-                  title={p.playing
-                    ? `A0${i + 1} nach dem laufenden Pattern spielen. Shift + Klick wechselt sofort.`
-                    : `Pattern A0${i + 1} wählen`}
-                  onClick={(e) => p.onSelectPattern(i, e.shiftKey)}
-                >
-                  A0{i + 1}
-                </button>
-              ))}
-              <IconButton
-                label="Pattern aller Tracks duplizieren und den nächsten Slot überschreiben"
-                onClick={p.onDuplicatePattern}
-              >
-                <CopyPlus size={14} />
-              </IconButton>
-              <div className="pattern-chain" role="group" aria-label="Pattern-Kette">
-                <button
-                  type="button"
-                  className={project.chainEnabled ? "selected" : ""}
-                  aria-pressed={project.chainEnabled}
-                  title="Pattern-Kette: Play spielt die Patterns der Kette nacheinander und wiederholt sie; gewechselt wird jeweils am Ende eines Patterns."
-                  onClick={() => p.onChain({ chainEnabled: !project.chainEnabled })}
-                >
-                  CHAIN
-                </button>
-                {project.chain.length > 0 && (
-                  <ol>
-                    {project.chain.map((entry, i) => (
-                      <li key={i}>
-                        <button
-                          type="button"
-                          className={i === p.chainPosition && entry === project.activePattern ? "playing" : ""}
-                          title={`Position ${i + 1}: A0${entry + 1}. Klicken entfernt den Eintrag.`}
-                          aria-label={`Position ${i + 1}, A0${entry + 1} entfernen`}
-                          onClick={() => p.onChain({ chain: project.chain.filter((_, j) => j !== i) })}
-                        >
-                          {entry + 1}
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
-                )}
+            <div className="pattern-picker">
+              <div className="pattern-bank" role="group" aria-label="Pattern-Speicher">
+                {Array.from({ length: PATTERN_COUNT }, (_, i) => {
+                  const label = patternLabel(i);
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      className={`${project.activePattern === i ? "selected" : ""} ${p.cuedPattern === i ? "cued" : ""}`}
+                      aria-pressed={project.activePattern === i}
+                      title={p.playing
+                        ? `${label} nach dem laufenden Pattern spielen. Shift + Klick wechselt sofort.`
+                        : `Pattern ${label} wählen`}
+                      onClick={(e) => p.onSelectPattern(i, e.shiftKey)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="pattern-bank-actions">
                 <IconButton
-                  label={`A0${(p.cuedPattern ?? project.activePattern) + 1} an die Kette anhängen`}
-                  disabled={project.chain.length >= CHAIN_MAX}
-                  onClick={() => p.onChain({ chain: [...project.chain, p.cuedPattern ?? project.activePattern] })}
+                  label="Pattern aller Tracks duplizieren und den nächsten Slot überschreiben"
+                  onClick={p.onDuplicatePattern}
                 >
-                  <ListPlus size={14} />
+                  <CopyPlus size={14} />
                 </IconButton>
-                {project.chain.length > 0 && (
-                  <IconButton label="Kette leeren" onClick={() => p.onChain({ chain: [] })}>
-                    <X size={14} />
+                <div className="pattern-chain" role="group" aria-label="Pattern-Kette">
+                  <button
+                    type="button"
+                    className={project.chainEnabled ? "selected" : ""}
+                    aria-pressed={project.chainEnabled}
+                    title="Pattern-Kette: Play spielt die Patterns der Kette nacheinander und wiederholt sie; gewechselt wird jeweils am Ende eines Patterns."
+                    onClick={() => p.onChain({ chainEnabled: !project.chainEnabled })}
+                  >
+                    CHAIN
+                  </button>
+                  {project.chain.length > 0 && (
+                    <ol>
+                      {project.chain.map((entry, i) => (
+                        <li key={i}>
+                          <button
+                            type="button"
+                            className={i === p.chainPosition && entry === project.activePattern ? "playing" : ""}
+                            title={`Position ${i + 1}: ${patternLabel(entry)}. Klicken entfernt den Eintrag.`}
+                            aria-label={`Position ${i + 1}, ${patternLabel(entry)} entfernen`}
+                            onClick={() => p.onChain({ chain: project.chain.filter((_, j) => j !== i) })}
+                          >
+                            {patternLabel(entry)}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  <IconButton
+                    label={`${patternLabel(p.cuedPattern ?? project.activePattern)} an die Kette anhängen`}
+                    disabled={project.chain.length >= CHAIN_MAX}
+                    onClick={() => p.onChain({ chain: [...project.chain, p.cuedPattern ?? project.activePattern] })}
+                  >
+                    <ListPlus size={14} />
                   </IconButton>
-                )}
+                  {project.chain.length > 0 && (
+                    <IconButton label="Kette leeren" onClick={() => p.onChain({ chain: [] })}>
+                      <X size={14} />
+                    </IconButton>
+                  )}
+                </div>
               </div>
             </div>
             {editor === "piano" && (

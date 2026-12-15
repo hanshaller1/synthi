@@ -105,6 +105,7 @@ import {
   ENGINES,
   LOCK_PARAMS,
   PARAMS,
+  PATTERN_COUNT,
   PRESETS,
   PROJECT_VERSIONS,
   clamp,
@@ -112,6 +113,7 @@ import {
   encodeWav,
   makeProject,
   makeStep,
+  patternLabel,
   stepAtPosition,
   sanitizePatch,
   sanitizeProject,
@@ -125,7 +127,7 @@ import type { SampleChanges, SamplesRequest } from "./sample-actions";
 import { sampleEngine, samplePatch } from "./sample-patch";
 import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
 import { AudioRecording } from "./audio-recording";
-import { AUDIO_RECORDING_HELP } from "./help-content";
+import { AUDIO_RECORDING_HELP, PATTERN_BANK_HELP } from "./help-content";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
 import { SampleSettings } from "./SampleSettings";
@@ -1801,19 +1803,23 @@ export default function App() {
     notify(`${message} ${exported ? "Vorheriges Projekt als JSON exportiert." : "Vorheriges Projekt ist per Undo wiederherstellbar."}`);
   };
   const duplicatePattern = () => {
-    const target = (project.activePattern + 1) % 8;
+    const source = projectRef.current.activePattern;
+    const target = (source + 1) % PATTERN_COUNT;
     checkpoint();
     updateProject((p) => ({
       ...p,
       activePattern: target,
+      patternSettings: p.patternSettings.map((settings, i) =>
+        i === target ? { ...p.patternSettings[source] } : settings,
+      ),
       tracks: p.tracks.map((t) => ({
         ...t,
         patterns: t.patterns.map((pat, i) =>
-          i === target ? clone(t.patterns[p.activePattern]) : pat,
+          i === target ? clone(t.patterns[source]) : pat,
         ),
       })),
     }));
-    notify(`Pattern nach A0${target + 1} dupliziert.`);
+    notify(`Pattern nach ${patternLabel(target)} dupliziert.`);
   };
   const changeMode = (which: number, mode: EditorMode) => {
     if (projectRef.current.tracks[which].mode === mode) return;
@@ -1823,7 +1829,7 @@ export default function App() {
     const converted = mode === "piano" ? source.patterns.map((pat) => ({ ...pat, notes: stepsToNotes(playedPattern(pat)) })) : undefined;
     const full = converted ? converted.findIndex((pat) => pat.notes.length > MAX_PIANO_NOTES) : -1;
     if (converted && full >= 0) {
-      notify(`Track ${which + 1}: Pattern A0${full + 1} ergäbe ${converted[full].notes.length} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Akkorde oder Retrigs reduzieren.`);
+      notify(`Track ${which + 1}: Pattern ${patternLabel(full)} ergäbe ${converted[full].notes.length} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Akkorde oder Retrigs reduzieren.`);
       return;
     }
     stop(); setLockMode(false); setRecording(false); recordRef.current = false;
@@ -1846,15 +1852,18 @@ export default function App() {
   /** A copied pattern for a track: same mode as copied, steps shown as
    * notes on a piano-roll track, and piano notes turned into steps on a
    * step track by the same migration as a track-mode change. */
-  const adoptPattern = (target: Track, copied: CopiedPattern): { pattern: Pattern; report?: MigrationReport; tooMany?: number } => {
-    if (target.mode === copied.mode) return { pattern: clone(copied.pattern) };
+  const adoptPattern = (target: Track, copied: CopiedPattern, index: number): { pattern: Pattern; report?: MigrationReport; tooMany?: number } => {
+    const project = projectRef.current;
+    const pattern = clone(copied.pattern);
+    if (project.patternSettings[index].mode === "pattern") pattern.length = target.patterns[index].length;
+    if (target.mode === copied.mode) return { pattern };
     if (target.mode === "piano") {
       const notes = stepsToNotes(playedPattern(copied.pattern));
       // `tooMany`: more notes than a piano-roll pattern holds; not pasted.
-      return { pattern: { ...clone(copied.pattern), notes }, ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
+      return { pattern: { ...pattern, notes }, ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
     }
-    const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, projectRef.current));
-    return { pattern: { ...clone(copied.pattern), steps: result.steps, ...(copied.pattern.euclid ? { euclid: { ...copied.pattern.euclid, enabled: false, pressed: [], originals: [] } } : {}) }, report: result.report };
+    const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, project));
+    return { pattern: { ...pattern, steps: result.steps, ...(pattern.euclid ? { euclid: { ...pattern.euclid, enabled: false, pressed: [], originals: [] } } : {}) }, report: result.report };
   };
   const migrationNote = (reports: MigrationReport[]) => {
     const total = reports.reduce((sum, r) => ({ dropped: sum.dropped + r.dropped, timing: sum.timing + r.timing, lengths: sum.lengths + r.lengths, expression: sum.expression + r.expression }), { dropped: 0, timing: 0, lengths: 0, expression: 0 });
@@ -1888,13 +1897,13 @@ export default function App() {
   const copySequence = (which: number) => {
     const p = projectRef.current, t = p.tracks[which];
     setSequenceClipboard({ pattern: clone(t.patterns[p.activePattern]), mode: t.mode, track: which, source: p.activePattern, engine: t.patch.engine });
-    notify(`Sequenz von Track ${which + 1} (A0${p.activePattern + 1}) kopiert.`);
+    notify(`Sequenz von Track ${which + 1} (${patternLabel(p.activePattern)}) kopiert.`);
   };
   const pasteSequence = (which: number) => {
     const copied = sequenceClipboard;
     if (!copied) return;
     const target = pasteTarget(), t = projectRef.current.tracks[which];
-    const adopted = adoptPattern(t, copied);
+    const adopted = adoptPattern(t, copied, target);
     if (adopted.tooMany) {
       notify(`Die Sequenz ergäbe ${adopted.tooMany} Noten, die Piano Roll fasst höchstens ${MAX_PIANO_NOTES}. Nichts eingefügt.`);
       return;
@@ -1904,7 +1913,7 @@ export default function App() {
     // Locks of an engine's own parameters may do nothing on another engine.
     const locked = adopted.pattern.steps.some((step) => Object.keys(step.locks).length > 0) ||
       adopted.pattern.notes.some((n) => Object.keys(n.locks ?? {}).length > 0);
-    notify(`Sequenz von Track ${copied.track + 1} (A0${copied.source + 1}) in Track ${which + 1} (A0${target + 1}) eingefügt.` +
+    notify(`Sequenz von Track ${copied.track + 1} (${patternLabel(copied.source)}) in Track ${which + 1} (${patternLabel(target)}) eingefügt.` +
       (target !== projectRef.current.activePattern ? " Sie spielt nach dem laufenden Pattern." : "") +
       (adopted.report ? ` ${migrationNote([adopted.report])}` : "") +
       (locked && copied.engine !== t.patch.engine ? " Parameter-Locks einer anderen Engine wirken hier teils nicht." : ""));
@@ -2039,13 +2048,13 @@ export default function App() {
             ({ pattern: clone(t.patterns[project.activePattern]), mode: t.mode }),
           ),
         });
-        notify(`Pattern A0${project.activePattern + 1} aller zwölf Tracks kopiert.`);
+        notify(`Pattern ${patternLabel(project.activePattern)} aller zwölf Tracks kopiert.`);
       }}
       onPaste={(editor) => {
         if (!clipboard) return;
         const target = pasteTarget();
         const adopted = projectRef.current.tracks.map((t, i) =>
-          t.mode === editor ? adoptPattern(t, clipboard.tracks[i]) : null);
+          t.mode === editor ? adoptPattern(t, clipboard.tracks[i], target) : null);
         if (!adopted.some(Boolean)) return;
         const full = adopted.findIndex((a) => a?.tooMany);
         if (full >= 0) {
@@ -2064,7 +2073,7 @@ export default function App() {
           }),
         }));
         const reports = adopted.flatMap((a) => (a?.report ? [a.report] : []));
-        notify(`Pattern A0${clipboard.source + 1} in A0${target + 1} eingefügt (${editor === "step" ? "Step" : "Piano-Roll"}-Tracks).` +
+        notify(`Pattern ${patternLabel(clipboard.source)} in ${patternLabel(target)} eingefügt (${editor === "step" ? "Step" : "Piano-Roll"}-Tracks).` +
           (target !== project.activePattern ? " Es spielt nach dem laufenden Pattern." : "") +
           (reports.length ? ` ${migrationNote(reports)}` : ""));
       }}
@@ -2139,10 +2148,10 @@ export default function App() {
       changePatch({ mods: mods.filter((_, i) => i !== index) }, track);
     }}>
     <div className="app-shell studio-viewport">
-      {migration && <Modal title={`Track ${migration.track + 1} in Step-Sequencer migrieren?`} subtitle="Vorschau für alle acht Patterns dieses Tracks" onClose={closeMigration}>
+      {migration && <Modal title={`Track ${migration.track + 1} in Step-Sequencer migrieren?`} subtitle={`Vorschau für alle ${PATTERN_COUNT} Patterns dieses Tracks`} onClose={closeMigration}>
         <div className="migration-details">
           <p>Die Step-Ansicht unterstützt pro Position eine Note oder einen festen Akkord mit gemeinsamer Länge, Velocity und Trigger-Einstellungen. Nicht darstellbare Teile können beim Migrieren verloren gehen.</p>
-          <ul>{migration.reports.map((r, i) => <li key={i}><b>A0{i + 1}:</b> {r.dropped + r.timing + r.lengths + r.expression === 0 ? "Verlustfrei übertragbar." : `${r.dropped} Noten entfallen · ${r.timing} Zeitpunkte/Richtungsabläufe angepasst · ${r.lengths} Längen angepasst · ${r.expression} Ausdrucks-/Trigger-Einstellungen vereinheitlicht.`}</li>)}</ul>
+          <ul>{migration.reports.map((r, i) => <li key={i}><b>{patternLabel(i)}:</b> {r.dropped + r.timing + r.lengths + r.expression === 0 ? "Verlustfrei übertragbar." : `${r.dropped} Noten entfallen · ${r.timing} Zeitpunkte/Richtungsabläufe angepasst · ${r.lengths} Längen angepasst · ${r.expression} Ausdrucks-/Trigger-Einstellungen vereinheitlicht.`}</li>)}</ul>
           <p>Die Zuordnung behält möglichst viele passende Akkordtöne. Bei Konflikten bestimmen die stärksten Noten die gemeinsamen Werte. Es werden keine zusätzlichen Akkordtöne erzeugt.</p>
           <p>Deine ursprünglichen Piano-Roll-Noten bleiben im Projekt gespeichert und lassen sich über „Original-Piano-Roll wiederherstellen“ zurückholen.</p>
         </div>
@@ -2174,7 +2183,7 @@ export default function App() {
             <i className={saveState === "error" || saveState === "conflict" ? "error" : ""} />
             {project.name}
           </span>
-          <small>STUDIO SESSION / A0{project.activePattern + 1}</small>
+          <small>STUDIO SESSION / {patternLabel(project.activePattern)}</small>
           <ChevronDown size={13} />
         </button>
         <div className="transport">
@@ -2360,7 +2369,7 @@ export default function App() {
           <InstrumentRack tracks={project.tracks} activePattern={project.activePattern} selected={track}
             clipboard={{
               sound: soundClipboard && `T${String(soundClipboard.track + 1).padStart(2, "0")} · ${soundClipboard.name}`,
-              sequence: sequenceClipboard && `T${String(sequenceClipboard.track + 1).padStart(2, "0")} · A0${sequenceClipboard.source + 1}`,
+              sequence: sequenceClipboard && `T${String(sequenceClipboard.track + 1).padStart(2, "0")} · ${patternLabel(sequenceClipboard.source)}`,
             }}
             onCopySound={copySound} onPasteSound={pasteSound}
             onCopySequence={copySequence} onPasteSequence={pasteSequence} engine={audioReady ? engineRef.current : undefined}
@@ -3376,8 +3385,7 @@ export default function App() {
               <p><b>Bedingungen:</b> <code>1ST</code> nur im ersten Durchlauf, <code>A:B</code> im Durchlauf A von je B (1:2 bis 8:8), <code>PRE</code> wenn die letzte ausgewertete Bedingung des Tracks wahr war, <code>NEI</code> dasselbe für den Track davor; <code>!</code> kehrt um.</p>
               <p>
                 Jeder Track hat eigene Länge (1–128), Geschwindigkeit und
-                Richtung. Acht Pattern-Speicher enthalten jeweils alle zwölf
-                Tracks.
+                Richtung. {PATTERN_BANK_HELP}
               </p>
               <p>
                 <b>Live Rec:</b> Im Step-Modus werden Trigs eingetragen. In der

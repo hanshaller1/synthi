@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, Layers, Scissors, TrendingDown } from "lucide-react";
 import type { SynthEngine } from "./audio";
-import { ENGINES, FADER_MAX, FADER_MIN, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, relationSources, relationTargets, trackTitle, noteValueLabel } from "./model";
+import { ENGINES, FADER_MAX, FADER_MIN, RELATION_KINDS, TRACK_COUNT, TRACK_LABEL_MAX, audibleTracks, isFreeTrack, patternLabel, relationSources, relationTargets, trackTitle, noteValueLabel } from "./model";
 import { Slider } from "./components";
 import type { RelationKind, Track } from "./model";
 
@@ -206,7 +206,7 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
     { label: "Sound einfügen", detail: clipboard.sound ? `aus ${clipboard.sound}` : "Zwischenablage leer", disabled: !clipboard.sound,
       title: "Ersetzt den Sound. Name, Track Relations, Mute/Solo und Patterns bleiben; Undo ist möglich.", run: () => onPasteSound(index) },
     "separator",
-    { label: "Sequenz kopieren", detail: `Pattern A0${activePattern + 1}`, title: "Steps bzw. Noten des aktiven Patterns samt Länge, Auflösung, Richtung, Swing und Skala kopieren", run: () => onCopySequence(index) },
+    { label: "Sequenz kopieren", detail: `Pattern ${patternLabel(activePattern)}`, title: "Steps bzw. Noten des aktiven Patterns samt Länge, Auflösung, Richtung, Swing und Skala kopieren", run: () => onCopySequence(index) },
     { label: "Sequenz einfügen", detail: clipboard.sequence ? `aus ${clipboard.sequence}` : "Zwischenablage leer", disabled: !clipboard.sequence,
       title: "Ersetzt das gewählte Pattern dieses Tracks; Piano-Roll-Noten werden für Step-Tracks in Steps umgewandelt. Undo ist möglich.", run: () => onPasteSequence(index) },
     "separator",
@@ -231,7 +231,7 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
       const dimmed = !audible[i];
       const pattern = track.patterns[activePattern];
       const measures = pattern.length / pattern.division;
-      const lengthTip = `Pattern A0${activePattern + 1}: ${pattern.length} Steps · ${noteValueLabel(pattern.division)} · ${+measures.toFixed(2)} ${measures === 1 ? "Takt" : "Takte"}`;
+      const lengthTip = `Pattern ${patternLabel(activePattern)}: ${pattern.length} Steps · ${noteValueLabel(pattern.division)} · ${+measures.toFixed(2)} ${measures === 1 ? "Takt" : "Takte"}`;
       return <div key={track.id} className={`rack-track ${selected === i ? "selected" : ""} ${dimmed ? "is-muted" : ""} ${track.mute ? "has-mute" : ""} ${free[i] ? "is-free" : ""} ${menu?.index === i ? "has-menu" : ""}`}
         style={{ "--track-color": track.color } as CSSProperties}
         onContextMenu={(event) => {

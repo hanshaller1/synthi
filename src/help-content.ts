@@ -826,6 +826,7 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
 
 /* ------------------------------------------------------------ filter */
 export type HelpItem = { name: string; text: string; detail?: string };
+export const PATTERN_BANK_HELP = "Die Pattern-Bank zeigt 16 Speicherplätze von A01 bis A16 in zwei Reihen. Jeder enthält alle zwölf Tracks.";
 export const AUDIO_RECORDING_HELP: readonly HelpItem[] = [
   { name: "AUDIO REC", text: "Frei per Klick starten und stoppen. Für die Kopplung zuerst AUDIO REC und dann Play drücken. Stop und Pause schließen die WAV ab. Die Leuchttaste zeigt Zeit und Größe; Live Rec erfasst Noten. Sampling speichert kurze Takes für den Sampler in der PHASE-Ablage oder im Browser." },
   { name: "Echtzeit", text: "Die WAV verwendet die Abtastrate der Audio-Engine. Aussetzer durch Überlast können mit aufgenommen werden. Bei 4 GiB endet die Aufnahme automatisch." },

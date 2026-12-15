@@ -31,6 +31,9 @@ import { sanitizeProjectSamples } from "./project-samples";
 import type { ProjectSample } from "./project-samples";
 import type { VoiceBank } from "./voice-model";
 export const TRACK_COUNT = 12;
+export const PATTERN_COUNT = 16;
+export const MASTER_LENGTH_MAX = 1024;
+export const patternLabel = (index: number) => `A${String(index + 1).padStart(2, "0")}`;
 export const KEYBOARD_OCTAVES = 4;
 /** The octave the computer keys start on (A = C of it): from 2 up to the
  * highest octave the on-screen keyboard shows. Up to KEYBOARD_VIEW_MAX the
@@ -1336,11 +1339,19 @@ export function endlessLength(pattern: Pattern, position: number, fill = false):
   }
   return 8 * cycleLength;
 }
-/** Project versions this PHASE reads. 3 keeps the audio of imported samples
- * apart (sample-store.ts); older builds refuse it instead of losing it. */
-export const PROJECT_VERSIONS: readonly unknown[] = [1, 2, 3];
+/** Version 3 separates sample audio. Version 4 adds A09–A16 and per-slot settings. */
+export const PROJECT_VERSIONS: readonly unknown[] = [1, 2, 3, 4];
+const LEGACY_PATTERN_COUNT = 8;
+export type PatternSettings = {
+  mode: "pattern" | "track";
+  masterLength: number | "inf";
+  changeLength: number | "off" | "longest";
+};
+const DEFAULT_PATTERN_SETTINGS: PatternSettings = { mode: "pattern", masterLength: 16, changeLength: "off" };
+const LEGACY_PATTERN_SETTINGS: PatternSettings = { mode: "track", masterLength: "inf", changeLength: "longest" };
+
 export type Project = {
-  version: 3;
+  version: 4;
   name: string;
   tempo: number;
   swing: number;
@@ -1348,6 +1359,7 @@ export type Project = {
   swingResolution: 8 | 16;
   masterFx: MasterFx;
   activePattern: number;
+  patternSettings: PatternSettings[];
   /** Pattern chain: pattern indices played one after another, repeating, while
    * `chainEnabled` is on. */
   chain: number[];
@@ -1865,7 +1877,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
         mute: false,
         solo: false,
         mode: "step",
-        patterns: Array.from({ length: 8 }, makePattern),
+        patterns: Array.from({ length: PATTERN_COUNT }, makePattern),
         relations: makeRelations(),
         label: "",
         pristine: template === "empty",
@@ -1899,7 +1911,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     );
   }
   return {
-    version: 3,
+    version: 4,
     name: template === "demo" ? "Midnight circuit" : "Untitled idea",
     tempo: 118,
     swing: 0.12,
@@ -1907,6 +1919,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     master: 0.7,
     masterFx: makeMasterFx(),
     activePattern: 0,
+    patternSettings: Array.from({ length: PATTERN_COUNT }, () => ({ ...DEFAULT_PATTERN_SETTINGS })),
     chain: [],
     chainEnabled: false,
     tracks,
@@ -2243,6 +2256,21 @@ function sanitizeRelations(value: unknown, track: number, count: number): TrackR
   }
   return relations;
 }
+const isMasterLengthValue = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MASTER_LENGTH_MAX;
+
+function sanitizePatternSettings(value: unknown): PatternSettings {
+  if (isRecord(value)) {
+    const { mode, masterLength, changeLength } = value;
+    if (
+      (mode === "pattern" || mode === "track") &&
+      (masterLength === "inf" || isMasterLengthValue(masterLength)) &&
+      (changeLength === "off" || changeLength === "longest" || isMasterLengthValue(changeLength))
+    ) return { mode, masterLength, changeLength };
+  }
+  return { ...LEGACY_PATTERN_SETTINGS };
+}
+
 export function sanitizeProject(value: unknown): Project {
   if (
     !isRecord(value) ||
@@ -2251,8 +2279,11 @@ export function sanitizeProject(value: unknown): Project {
     ![4, 8, TRACK_COUNT].includes(value.tracks.length)
   )
     throw new Error(
-      "Keine gültige PHASE-Projektdatei (Version 1 bis 3, vier, acht oder zwölf Tracks).",
+      "Keine gültige PHASE-Projektdatei (Version 1 bis 4, vier, acht oder zwölf Tracks).",
     );
+  const legacyPatterns = Number(value.version) < 4;
+  const storedPatternCount = legacyPatterns ? LEGACY_PATTERN_COUNT : PATTERN_COUNT;
+  const storedSettings = Array.isArray(value.patternSettings) ? value.patternSettings : [];
   const p = makeProject();
   p.name = typeof value.name === "string" ? value.name.slice(0, 80) : p.name;
   p.tempo = num(value.tempo, 40, 240, 118);
@@ -2352,9 +2383,12 @@ export function sanitizeProject(value: unknown): Project {
           num((m[key] as unknown[])[i], -18, 18, v),
         );
   }
-  p.activePattern = Math.round(num(value.activePattern, 0, 7, 0));
+  p.activePattern = Math.round(num(value.activePattern, 0, storedPatternCount - 1, 0));
+  p.patternSettings = p.patternSettings.map((settings, i) => legacyPatterns
+    ? (i < storedPatternCount ? { ...LEGACY_PATTERN_SETTINGS } : settings)
+    : sanitizePatternSettings(storedSettings[i]));
   p.chain = Array.isArray(value.chain)
-    ? value.chain.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 8).slice(0, CHAIN_MAX) : [];
+    ? value.chain.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < storedPatternCount).slice(0, CHAIN_MAX) : [];
   p.chainEnabled = value.chainEnabled === true;
   p.samples = sanitizeProjectSamples(value.samples);
   p.tracks = p.tracks.map((base, i) => {
@@ -2388,6 +2422,7 @@ export function sanitizeProject(value: unknown): Project {
       : base.name === INIT_PRESET.name && base.patch.name === INIT_PRESET.name && base.patch.engine === INIT_PRESET.engine;
     if (Array.isArray(v.patterns))
       base.patterns = base.patterns.map((pat, j) => {
+        if (j >= storedPatternCount) return pat;
         const item = (v.patterns as unknown[])[j];
         if (!isRecord(item)) return pat;
         pat.swingMode = item.swingMode === "custom" || item.swingMode === "off" ? item.swingMode : "global";
@@ -2450,6 +2485,11 @@ export function sanitizeProject(value: unknown): Project {
         return pat;
       });
     return normalizeTrackSampleLocks(base);
+  });
+  p.patternSettings.forEach(({ mode }, i) => {
+    if (mode !== "pattern") return;
+    const length = Math.max(...p.tracks.map((track) => track.patterns[i].length));
+    for (const track of p.tracks) track.patterns[i].length = length;
   });
   if (sendAll.delay || sendAll.reverb)
     for (const track of p.tracks)
