@@ -187,6 +187,10 @@ body, #root { overflow: hidden; }
 .sequencer-actions > label { display: flex; align-items: center; gap: 8px; margin-right: 6px; font: 9px var(--mono); color: var(--muted); }
 .sequencer-actions > label select { height: 28px; padding: 3px 23px 3px 6px; font-size: 11px; }
 .studio-viewport .pattern-toolbar { display: flex; gap: 10px; padding: 8px 12px; min-height: 48px; flex: 0 0 auto; }
+@media (min-width: 1191px) {
+  .studio-viewport .pattern-bank { row-gap: 2px; }
+  .studio-viewport .pattern-bank > button { padding-block: 2px; }
+}
 .studio-viewport .pattern-bank-actions > .icon-button {
   width: 28px;
   height: 24px;

@@ -23,7 +23,7 @@ import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLO
 import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
 import { FmSource } from "./fm-worklet";
 import { FM_KEYS, FM_TARGETS, migrateFmLocks } from "./fm-config";
-import { activeChain, earlyLocks, NOTE_SLIDE_OVERLAP, patternTiming, playbackSegments, sequenceFrame } from "./sequence";
+import { activeChain, earlyLocks, nextCyclePosition, NOTE_SLIDE_OVERLAP, patternTiming, playbackSegments, sequenceFrame } from "./sequence";
 import type { ChanceState } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
@@ -3532,7 +3532,7 @@ export class Transport {
   external = false;
   private clockPulses = 0;
   private clockAnchor?: { wall: number; audio: number };
-  private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0 }));
+  private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0, phaseOffset: 0 }));
   private chances: ChanceState[] = Array.from({ length: TRACK_COUNT }, () => new Map());
   /** Condition outcomes for PRE and NEI; they carry over pattern changes. */
   private conditions = new ConditionState(64);
@@ -3553,7 +3553,7 @@ export class Transport {
   private patternStart = 0;
   /** Tick at which the current pattern's pass ends: the next switch point. */
   private boundary = 0;
-  /** Track cursors count from the last common restart, or the pattern start. */
+  /** Tick at which the last common restart or pattern start occurred. */
   private phaseStart = 0;
   private masterBoundary = Infinity;
   /** External clock: the next tick not yet planned ahead of the clock. */
@@ -3642,7 +3642,7 @@ export class Transport {
     this.cursors = Array.from({ length: TRACK_COUNT }, (_, i) => {
       const pattern = project.tracks[i]?.patterns[index], every = 32 / (pattern?.division ?? 16);
       const position = Math.max(0, Math.ceil((tick - phaseStart) / every - 1e-9));
-      return { next: phaseStart + position * every, position };
+      return { next: phaseStart + position * every, position, phaseOffset: 0 };
     });
     this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
     this.conditions = new ConditionState(64);
@@ -3654,10 +3654,14 @@ export class Transport {
   private currentPass(): PlaybackPass {
     return { patternStart: this.patternStart, phaseStart: this.phaseStart, pattern: this.patternIndex, chainPosition: this.chainPosition };
   }
-  /** At a switch or master restart, keep already planned events and PRE/NEI. */
-  private restartPhase(tick: number) {
+  /** Keep already planned events and PRE/NEI. A master restart advances
+   * each track to a cycle boundary; a pattern switch starts at cycle zero. */
+  private restartPhase(tick: number, project: Project, resetPosition = false) {
     this.phaseStart = tick;
-    this.cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: tick, position: 0 }));
+    this.cursors = project.tracks.map((track) => {
+      const position = resetPosition ? 0 : nextCyclePosition(track.patterns[this.patternIndex], this.cursors[track.id].position);
+      return { next: tick, position, phaseOffset: position };
+    });
     this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
   }
   private announce(event: PatternEvent) {
@@ -3717,7 +3721,7 @@ export class Transport {
     this.chainPosition = next.chainPosition;
     this.cued = null;
     this.patternStart = at;
-    this.restartPhase(at);
+    this.restartPhase(at, project, true);
     this.uiQueue.push({ kind: "pattern", event: { ...next, time: switchTime }, tick: at });
     const { changeTicks, masterTicks } = patternTiming(project, this.patternIndex);
     this.boundary = at + changeTicks;
@@ -3843,18 +3847,18 @@ export class Transport {
     if (!switched && tick >= this.masterBoundary) {
       const at = this.masterBoundary;
       this.previousPasses.push({ pass: this.currentPass(), until: time + (at - tick) * quantum });
-      this.restartPhase(at);
+      this.restartPhase(at, project);
       this.masterBoundary += patternTiming(project, this.patternIndex).masterTicks;
     }
     for (const track of project.tracks) {
       const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];
       this.engine.setTrackScale(track.id, pattern?.scale, time);
       while (cursor.next < tick + 1 - 0.00001) {
-        const position = cursor.position;
+        const { next: frameTick, position, phaseOffset } = cursor;
         const frame = sequenceFrame(track, pattern, position, effectiveSwing(pattern, project), this.fill, this.chances[track.id],
-          { state: this.conditions, tick: cursor.next });
+          { state: this.conditions, tick: frameTick }, position - phaseOffset);
         const duration = quantum * 32 / pattern.division;
-        const baseTime = time + (cursor.next - tick) * quantum;
+        const baseTime = time + (frameTick - tick) * quantum;
         cursor.position += frame.advance;
         cursor.next += 32 / pattern.division * frame.advance;
         // The playhead follows the grid; microtiming belongs to notes, not the clock.
@@ -3865,7 +3869,7 @@ export class Transport {
         frames.push({ step: track.mode === "piano" && pattern.direction !== "random" ? stepIndex(position, pattern.length, pattern.direction) : frame.index,
           index: frame.index, pattern: this.patternIndex,
           // Recording a held piano note measures across master restarts.
-          absolute: position + (this.phaseStart - this.patternStart) * pattern.division / 32,
+          absolute: (frameTick - this.patternStart) * pattern.division / 32,
           masterPhase: this.phaseStart !== this.patternStart ? this.phaseStart : undefined,
           time: baseTime, duration, advance: frame.advance,
           reverse: pattern.length > 1 && (pattern.direction === "reverse" || (pattern.direction === "pingpong" && position % Math.max(1, pattern.length * 2 - 2) >= pattern.length - 1)) });
@@ -4092,14 +4096,18 @@ export async function renderProject(
       const pat = track.patterns[segment.pattern], masterTicks = masterTicksByPattern[segment.pattern];
       const ticksPerStep = 32 / pat.division, unit = quarter * 4 / pat.division;
       scales.push({ track: track.id, scale: pat.scale, at: segment.start * quarter / 8 });
-      // Restarts reset the cursor and grouped chances. Frames that start
-      // before a boundary retain their full timing and duration, as live.
+      // Start a new count for each segment. Master restarts preserve the
+      // count but clear grouped chances, and earlier frames keep their duration.
+      let position = 0;
       for (let phaseStart = segment.start; phaseStart < segment.end; phaseStart += masterTicks) {
         const phaseEnd = Math.min(segment.end, phaseStart + masterTicks);
         const chance: ChanceState = new Map();
-        let tick = phaseStart, position = 0;
+        position = nextCyclePosition(pat, position);
+        const phaseOffset = position;
+        let tick = phaseStart;
         while (tick < phaseEnd) {
-          const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance, { state: conditions, tick });
+          const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance,
+            { state: conditions, tick }, position - phaseOffset);
           const baseTime = tick * quarter / 8;
           position += frame.advance;
           tick += ticksPerStep * frame.advance;

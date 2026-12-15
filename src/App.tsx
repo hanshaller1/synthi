@@ -71,9 +71,9 @@ import {
 import Instrument from "./Instrument";
 import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
-import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePattern, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
-import type { MigrationReport, PatternLengthEdit } from "./sequence";
+import type { MigrationReport } from "./sequence";
 import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
 import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput } from "./chords";
 import type { ChordInput } from "./chords";
@@ -115,11 +115,12 @@ import {
   makeProject,
   makeStep,
   patternLabel,
+  resizePattern,
   stepAtPosition,
   sanitizePatch,
   sanitizeProject,
 } from "./model";
-import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PatternSettings, PianoNote, Project, Step, Track } from "./model";
+import type { EditorMode, FxSlot, MasterFx, MidiTarget, Param, Patch, Pattern, PatternLengthEdit, PatternSettings, PianoNote, Project, Step, Track } from "./model";
 import { download, fileData, readStored, readStoredMany, writeRevisioned, writeStored } from "./storage";
 import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
@@ -1900,15 +1901,21 @@ export default function App() {
   const adoptPattern = (target: Track, copied: CopiedPattern, index: number): { pattern: Pattern; report?: MigrationReport; tooMany?: number } => {
     const project = projectRef.current;
     const pattern = clone(copied.pattern);
-    if (project.patternSettings[index].mode === "pattern") pattern.length = target.patterns[index].length;
-    if (target.mode === copied.mode) return { pattern };
+    const fitLength = (p: Pattern) => project.patternSettings[index].mode === "pattern"
+      ? resizePattern(p, target.mode, target.patterns[index].length) : p;
+    if (target.mode === copied.mode) return { pattern: fitLength(pattern) };
     if (target.mode === "piano") {
       const notes = stepsToNotes(playedPattern(copied.pattern));
       // `tooMany`: more notes than a piano-roll pattern holds; not pasted.
-      return { pattern: { ...pattern, notes }, ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
+      return { pattern: fitLength({ ...pattern, notes }), ...(notes.length > MAX_PIANO_NOTES ? { tooMany: notes.length } : {}) };
     }
     const result = migrateToSteps(copied.pattern, effectiveSwing(copied.pattern, project));
-    return { pattern: { ...pattern, steps: result.steps, ...(pattern.euclid ? { euclid: { ...pattern.euclid, enabled: false, pressed: [], originals: [] } } : {}) }, report: result.report };
+    const converted = {
+      ...pattern,
+      steps: result.steps,
+      ...(pattern.euclid ? { euclid: { ...pattern.euclid, enabled: false, pressed: [], originals: [] } } : {}),
+    };
+    return { pattern: fitLength(converted), report: result.report };
   };
   const migrationNote = (reports: MigrationReport[]) => {
     const total = reports.reduce((sum, r) => ({ dropped: sum.dropped + r.dropped, timing: sum.timing + r.timing, lengths: sum.lengths + r.lengths, expression: sum.expression + r.expression }), { dropped: 0, timing: 0, lengths: 0, expression: 0 });

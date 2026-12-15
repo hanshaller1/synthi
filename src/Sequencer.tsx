@@ -20,7 +20,6 @@ import {
 import { IconButton, Select, Modal, NumberInput, PanelHeader, SettingsSegments } from "./components";
 import { RetrigEditor, retrigRateLabel } from "./RetrigEditor";
 import { patternTiming, stepHits } from "./sequence";
-import type { PatternLengthEdit } from "./sequence";
 import { lengthChoice } from "./engine-config";
 import { LengthField } from "./LengthField";
 import { PATTERN_LENGTH_HELP } from "./help-content";
@@ -53,6 +52,7 @@ import type {
   EditorMode,
   Param,
   Pattern,
+  PatternLengthEdit,
   PatternSettings,
   PatternStep,
   PianoNote,

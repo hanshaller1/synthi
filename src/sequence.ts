@@ -1,5 +1,5 @@
-import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_LENGTHS, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, patternLabel, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
-import type { Numbers, Pattern, PianoNote, Project, Step, StepNote, Track } from "./model";
+import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, patternCycleLength, patternLabel, playedPattern, playedStepNotes, resizePattern, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import type { Numbers, Pattern, PatternLengthEdit, PianoNote, Project, Step, StepNote, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
 
@@ -11,29 +11,6 @@ export const makeNote = (start = 0, note = 60, duration = 1): PianoNote => ({
 export const NOTE_SLIDE_OVERLAP = .003;
 // Converted notes are stored in grid units without a tempo dependency.
 const PIANO_SLIDE_OVERLAP = .025;
-
-/** Lengthening a step pattern repeats its steps (trigs, notes, conditions,
- * locks) into the new ones: 1, 5, 9, 13 of 16 steps become also 17, 21, 25,
- * 29 at 32. If a trig is still stored there from an earlier, longer length,
- * those steps come back unchanged instead. */
-export function lengthenSteps(steps: Step[], from: number, to: number, before = steps): Step[] {
-  // `before`: the steps behind `from` as they were when the length still was
-  // `from`; a change in several moves (arrow keys) ends like a single one.
-  if (from < 1 || before.slice(from, to).some((s) => s.on)) return steps.map((s, i) => (i < from ? s : before[i]));
-  // A step reaching over the old end was cut there; it stays cut, or it
-  // would cover the first repeat (only to a length a step can have).
-  const source = steps.slice(0, from).map((s, i) => (s.span > from - i && STEP_LENGTHS.includes(from - i) ? { ...s, span: from - i } : s));
-  return steps.map((_, i) => (i < from ? source[i] : i < to ? clone(source[i % from]) : before[i]));
-}
-
-export type PatternLengthEdit = Pick<Pattern, "length" | "steps">;
-export function resizePattern(pattern: Pattern, mode: Track["mode"], length: number, before: PatternLengthEdit = pattern): Pattern {
-  if (length === pattern.length) return pattern;
-  // Euclidean trigs are regenerated for the new length. Piano notes and
-  // their playback range keep their stored positions.
-  if (mode !== "step" || pattern.euclid?.enabled) return { ...pattern, length };
-  return { ...pattern, length, steps: lengthenSteps(pattern.steps, before.length, length, before.steps) };
-}
 
 export function resizePatternSlot(project: Project, index: number, length: number, edit?: readonly PatternLengthEdit[]): Project {
   return { ...project, tracks: project.tracks.map((track, i) => {
@@ -285,14 +262,17 @@ export function earlyLocks(notes: readonly { offset: number; nominalOffset: numb
     if (n.offset < 0 && (!last || n.offset > last.offset || n.offset === last.offset && n.nominalOffset >= last.nominalOffset)) last = n;
   return last && Object.keys(last.locks).length ? last.locks : undefined;
 }
-/** Offsets and durations use the track's grid unit; both playback paths use this. */
+/** Offsets and durations use the track's grid unit. Swing starts from the
+ * master phase, while trig conditions count from the pattern start. */
 export function sequenceFrame(track: Track, raw: Pattern, position: number, swing: Swing, fill: boolean, chance: ChanceState,
-  conditions?: { state: ConditionState; tick: number }): SequenceFrame {
+  conditions?: { state: ConditionState; tick: number }, phasePosition = position): SequenceFrame {
   // A step track plays its Euclidean sequence while that is on.
   const pattern = track.mode === "step" ? playedPattern(raw) : raw;
   if (track.mode === "step" || matchesSteps(pattern)) {
-    const { index, span, advance, cycle, trigger } = playbackStep(pattern, position);
-    const s = pattern.steps[index], offset = swingOffset(position + s.micro * span, pattern.division, swing) + s.micro * span;
+    const { index, span, advance, cycle, trigger: entersStep } = playbackStep(pattern, position);
+    // At a master restart even a ping-pong step spanning the turnaround re-enters.
+    const trigger = entersStep || phasePosition === 0;
+    const s = pattern.steps[index], offset = swingOffset(phasePosition + s.micro * span, pattern.division, swing) + s.micro * span;
     const notes: SequenceNote[] = [];
     if (trigger && s.trigless) {
       const locks = Object.keys(s.locks).length && evaluateTrig(track.id, s, cycle, fill, conditions) ? s.locks : undefined;
@@ -305,7 +285,7 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
       for (let r = 0; r < Math.max(0, ...hits.map((h) => h.length)); r++) played.forEach((n, c) => {
         const hit = hits[c][r];
         if (hit) notes.push({ note: n.note, velocity: hit.velocity, nominalOffset: hit.at,
-          offset: swingOffset(position + hit.at, pattern.division, swing) + hit.at,
+          offset: swingOffset(phasePosition + hit.at, pattern.division, swing) + hit.at,
           duration: hit.duration, locks: s.locks, accent: s.accent });
       });
       if (s.noteSlide && notes.length) {
@@ -316,10 +296,10 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
     }
     return { index, cycle, advance, offset, notes, trigger };
   }
-  const cycleLength = pattern.direction === "pingpong" ? Math.max(1, pattern.length * 2 - 2) : pattern.length;
+  const cycleLength = patternCycleLength(pattern);
   const cycle = Math.floor(position / cycleLength);
   const index = stepIndex(position, pattern.length, pattern.direction);
-  const offset = swingOffset(position, pattern.division, swing);
+  const offset = swingOffset(phasePosition, pattern.division, swing);
   const notes: SequenceNote[] = [];
   for (const n of pattern.notes) {
     if (n.start < index || n.start >= index + 1 || n.start >= pattern.length) continue;
@@ -330,11 +310,16 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
       if (n.group) chance.set(key, { cycle, trigger });
     }
     if (trigger) notes.push({ note: n.note, velocity: n.velocity, accent: n.accent,
-      nominalOffset:n.start-index+n.micro,offset: swingOffset(position + n.start - index + n.micro, pattern.division, swing) + n.start - index + n.micro, duration: n.duration, locks: n.locks });
+      nominalOffset:n.start-index+n.micro,offset: swingOffset(phasePosition + n.start - index + n.micro, pattern.division, swing) + n.start - index + n.micro, duration: n.duration, locks: n.locks });
   }
   // A mono track plays the highest of notes starting together, see monoSilentNotes().
   const played = track.patch.voiceMode === "mono" ? notes.filter((n) => !notes.some((o) => o !== n && sameMoment(o.nominalOffset, n.nominalOffset) && (o.note > n.note || o.note === n.note && notes.indexOf(o) < notes.indexOf(n)))) : notes;
   return { index, cycle, advance: 1, offset, notes: played, trigger: true };
+}
+
+export function nextCyclePosition(pattern: Pattern, position: number): number {
+  const length = patternCycleLength(pattern);
+  return Math.ceil(position / length) * length;
 }
 
 /** Ticks (1/32 notes) of the longest track loop in a pattern, including
@@ -342,7 +327,7 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
 export function patternTicks(project: Project, index: number) {
   return Math.max(1, ...project.tracks.map((track) => {
     const p = track.patterns[index];
-    return (p.direction === "pingpong" ? Math.max(1, p.length * 2 - 2) : p.length) * 32 / p.division;
+    return patternCycleLength(p) * 32 / p.division;
   }));
 }
 export function patternTiming(project: Project, index: number): { masterTicks: number; changeTicks: number } {

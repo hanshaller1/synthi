@@ -1282,12 +1282,13 @@ export function stepAtPosition(pattern: Pattern, position: number): PatternStep 
   const timeline = patternTimeline(pattern, true);
   return timeline.find((s) => position >= s.index && position < s.index + s.slots) ?? timeline[0];
 }
+export function patternCycleLength(pattern: Pattern): number {
+  return pattern.direction === "pingpong" ? Math.max(1, pattern.length * 2 - 2) : pattern.length;
+}
 /** Shared clock-grid traversal for realtime audio, MIDI and offline rendering. */
 export function playbackStep(pattern: Pattern, position: number, random = Math.random) {
   const timeline = patternTimeline(pattern);
-  const cycleLength = pattern.direction === "pingpong"
-    ? Math.max(1, pattern.length * 2 - 2)
-    : pattern.length;
+  const cycleLength = patternCycleLength(pattern);
   const phase = position % cycleLength;
   const cycle = Math.floor(position / cycleLength);
   if (pattern.direction === "random") {
@@ -1323,7 +1324,7 @@ export function playbackStep(pattern: Pattern, position: number, random = Math.r
 export function endlessLength(pattern: Pattern, position: number, fill = false): number | undefined {
   if (pattern.direction === "random") return undefined;
   const length = pattern.length, pingpong = pattern.direction === "pingpong";
-  const cycleLength = pingpong ? Math.max(1, length * 2 - 2) : length;
+  const cycleLength = patternCycleLength(pattern);
   const timeline = patternTimeline(pattern), owner = new Array<number>(length);
   for (const entry of timeline) owner.fill(entry.index, entry.index, entry.index + entry.slots);
   let previous = owner[stepIndex(position, length, pattern.direction)];
@@ -1493,6 +1494,29 @@ export const midiHz = (note: number) => 440 * 2 ** ((note - 69) / 12);
 export const clamp = (n: number, min: number, max: number) =>
   Math.min(max, Math.max(min, n));
 export const clone = <T>(value: T): T => structuredClone(value);
+
+/** Lengthening a step pattern repeats its steps (trigs, notes, conditions,
+ * locks) into the new ones: 1, 5, 9, 13 of 16 steps become also 17, 21, 25,
+ * 29 at 32. If a trig is still stored there from an earlier, longer length,
+ * those steps come back unchanged instead. */
+function lengthenSteps(steps: Step[], from: number, to: number, before = steps): Step[] {
+  // `before`: the steps behind `from` as they were when the length still was
+  // `from`; a change in several moves (arrow keys) ends like a single one.
+  if (from < 1 || before.slice(from, to).some((s) => s.on)) return steps.map((s, i) => (i < from ? s : before[i]));
+  // A step reaching over the old end was cut there; it stays cut, or it
+  // would cover the first repeat (only to a length a step can have).
+  const source = steps.slice(0, from).map((s, i) => (s.span > from - i && STEP_LENGTHS.includes(from - i) ? { ...s, span: from - i } : s));
+  return steps.map((_, i) => (i < from ? source[i] : i < to ? clone(source[i % from]) : before[i]));
+}
+
+export type PatternLengthEdit = Pick<Pattern, "length" | "steps">;
+export function resizePattern(pattern: Pattern, mode: Track["mode"], length: number, before: PatternLengthEdit = pattern): Pattern {
+  if (length === pattern.length) return pattern;
+  // Euclidean trigs are regenerated for the new length. Piano notes and
+  // their playback range keep their stored positions.
+  if (mode !== "step" || pattern.euclid?.enabled) return { ...pattern, length };
+  return { ...pattern, length, steps: lengthenSteps(pattern.steps, before.length, length, before.steps) };
+}
 export const makeStep = (): Step => ({
   on: false,
   note: 48,
@@ -2489,7 +2513,7 @@ export function sanitizeProject(value: unknown): Project {
   p.patternSettings.forEach(({ mode }, i) => {
     if (mode !== "pattern") return;
     const length = Math.max(...p.tracks.map((track) => track.patterns[i].length));
-    for (const track of p.tracks) track.patterns[i].length = length;
+    for (const track of p.tracks) track.patterns[i] = resizePattern(track.patterns[i], track.mode, length);
   });
   if (sendAll.delay || sendAll.reverb)
     for (const track of p.tracks)
