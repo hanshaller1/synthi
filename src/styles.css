@@ -10,7 +10,8 @@
   --text: #dedfda;
   --muted: #828582;
   --accent: #e5ac86;
-  --lock: #86b8b2;
+  --lock: #4fe3d2;
+  --lock-glow: 0 0 6px rgba(79, 227, 210, .55);
   --green: #aab4a3;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --track-color: var(--accent);
@@ -1378,6 +1379,7 @@ h1 > i {
 button.lock-label.locked,
 .select-wrap > select.lock-label.locked {
   color: var(--lock);
+  text-shadow: var(--lock-glow);
 }
 .osc-knobs {
   margin-top: 8px;

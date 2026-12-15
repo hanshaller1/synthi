@@ -406,6 +406,7 @@
 .fx-slot-header:has(> .fx-power.locked) > h3 > span,
 .fx-slot-header > h3.lock-label.locked {
   color: var(--lock);
+  text-shadow: var(--lock-glow);
 }
 @container (max-width: 220px) {
   .fx-slot-header .fx-power > span {
@@ -1611,6 +1612,7 @@
 }
 .mix-band-title:has(> .select-wrap.locked) > .eyebrow {
   color: var(--lock);
+  text-shadow: var(--lock-glow);
 }
 .fx-bypassed .mix-band-title {
   opacity: .55;
@@ -1692,6 +1694,7 @@
 }
 .mix-eq-handle.locked {
   color: var(--lock);
+  text-shadow: var(--lock-glow);
 }
 .mix-unity {
   stroke: var(--muted);

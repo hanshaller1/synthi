@@ -554,7 +554,7 @@ body, #root { overflow: hidden; }
 .modal .lock-editor { display: flex; flex-wrap: wrap; gap: 12px; max-height: 260px; overflow: auto; padding: 14px 0; margin-top: 16px; background: transparent; font-size: 10px; }
 .modal .lock-chip { gap: 8px; padding: 8px; border-color: var(--panel-line); }
 .modal .lock-chip label { display: flex; flex-direction: column; gap: 8px; min-width: 145px; font: 10px var(--mono); color: var(--muted); }
-.lock-chip > label.lock-label.locked { color: var(--lock); }
+.lock-chip > label.lock-label.locked { color: var(--lock); text-shadow: var(--lock-glow); }
 .modal .lock-chip input[type=range] { width: 145px; height: 4px; padding: 0; border: 0; }
 .modal .lock-chip input[type=number] { width: 75px; font-size: 11px; padding: 6px; }
 .modal .lock-add { display: flex; gap: 8px; align-items: center; }
@@ -648,7 +648,7 @@ body, #root { overflow: hidden; }
 .fx-toggle > .small-button { width: 100%; min-height: 28px; font-size: 10px; }
 .fx-toggle > .small-button.on { color: var(--accent); background: #e5ac8628; border-color: #b68c63; }
 :is(.engine-choice, .mod-field, .fx-choice):has(> .select-wrap.locked) > span:first-child,
-.fx-toggle:has(> .small-button.locked) > span:first-child { color: var(--lock); }
+.fx-toggle:has(> .small-button.locked) > span:first-child { color: var(--lock); text-shadow: var(--lock-glow); }
 .mod-curve-grid { margin-top: 9px; }
 .mod-envelope .adsr-envelope-graph { height: 100px; }
 .expanded-modulation { --matrix-columns: minmax(100px, .75fr) 16px minmax(145px, 1fr) minmax(125px, 1.15fr) minmax(85px, .6fr) minmax(110px, .75fr) 28px; }
