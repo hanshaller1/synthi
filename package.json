@@ -10,6 +10,7 @@
     "benchmark:render": "node scripts/benchmark-render.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
+    "plugins:sync": "node scripts/sync-plugins.mjs",
     "build:portable": "npm run build && node scripts/portable.mjs",
     "build:pages": "npm run build:portable && node scripts/pages.mjs"
   },

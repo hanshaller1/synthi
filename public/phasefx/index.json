@@ -1,0 +1,276 @@
+{
+  "files": [
+    {
+      "file": "da-console.phasefx.js",
+      "project": "da_console"
+    },
+    {
+      "file": "da-hall.phasefx.js",
+      "project": "da_hall"
+    },
+    {
+      "file": "da-mercury.phasefx.js",
+      "project": "da_mercury"
+    },
+    {
+      "file": "da-orbit.phasefx.js",
+      "project": "da_orbit"
+    },
+    {
+      "file": "da-resonator.phasefx.js",
+      "project": "da_resonator"
+    },
+    {
+      "file": "da-sky.phasefx.js",
+      "project": "da_sky"
+    },
+    {
+      "file": "fiasco-arc.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-autopan.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-chipglitch.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-chorus.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-clip.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-cloud.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-codec.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-combs.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-contrast.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-crush.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-disperse.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-doppler.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-echotape.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-ensemble.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-eq.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-flanger.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-folder.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-formshift.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-fragment.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-freqshift.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-fwarp.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-gate.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-graindelay.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-grainverb.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-halo.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-harmony.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-harp.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-howl.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-lab.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-magnet.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-mauler.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-memory.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-mirror.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-multifilter.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-multihead.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-oxide.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-phaser.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-pitch.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-plate.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-radio.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-resonate.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-ringmod.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-scanfreeze.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-separate.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-shaper.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-sheen.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-sieve.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-slicer.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-smear.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-snapshot.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-specdelay.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-spectra.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-spring.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-squeeze.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-strike.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-subdiv.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-swirl.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-time.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-tremolo.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "fiasco-vowel.phasefx.js",
+      "project": "da_fiasco"
+    },
+    {
+      "file": "locate-echo.phasefx.js",
+      "project": "locate-echo"
+    },
+    {
+      "file": "verb-night.phasefx.js",
+      "project": "verb-night"
+    }
+  ]
+}

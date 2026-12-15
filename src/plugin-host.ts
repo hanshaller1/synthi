@@ -5,17 +5,15 @@ import { registerPluginParameters } from "./plugin-parameters";
 import { readStored, writeStored } from "./storage";
 
 /**
- * Effect plugins (PLUGINS.md): the folder the user picked, the plugins loaded
- * from it and where each is offered (Track FX, sends, sample editor). The folder
- * may hold the plugin files itself or be a folder of projects (such as
- * C:\Projekte): then every project's `phasefx` folder is read. Plugins stay
- * in the browser: the folder handle and the assignments are kept in
- * IndexedDB, the files are read locally, nothing is uploaded.
+ * Effect plugins (PLUGINS.md): modules shipped with the app and modules read
+ * from a local folder, with assignments for Track FX, sends and the sample
+ * editor. The folder handle and assignments are kept in IndexedDB.
  */
 type Context = BaseAudioContext;
 export type PluginFileStatus = {
-  /** Path inside the chosen folder, e.g. `locate-echo/phasefx/x.phasefx.js`. */
+  /** Path relative to the app or the chosen folder. */
   file: string;
+  source: "bundled" | "folder";
   /** The project whose `phasefx` folder holds it; none for files directly
    * in the chosen folder. */
   project?: string;
@@ -45,6 +43,7 @@ export type PluginHostState = {
   /** none: no folder chosen; prompt: the browser asks again (button). */
   permission: "none" | "granted" | "prompt" | "denied";
   loading: boolean;
+  loadingBundled: boolean;
   files: PluginFileStatus[];
   /** The `phasefx` folders found, with the chosen folder itself first when
    * it holds plugin files. */
@@ -67,7 +66,7 @@ const FOLDER_KEY = "pluginFolder", ASSIGNMENTS_KEY = "pluginAssignments";
 const OFFERED_USES = PLUGIN_USES.filter((use): use is PluginAssignment => use !== "master");
 const supported = typeof window !== "undefined" && typeof (window as PickerWindow).showDirectoryPicker === "function" && window.isSecureContext;
 
-let state: PluginHostState = { supported, permission: "none", loading: false, files: [], folders: [], plugins: {}, assignments: {} };
+let state: PluginHostState = { supported, permission: "none", loading: false, loadingBundled: false, files: [], folders: [], plugins: {}, assignments: {} };
 let handle: DirectoryHandle | undefined;
 let serial = 0;
 const listeners = new Set<() => void>();
@@ -82,7 +81,7 @@ export function subscribePlugins(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 export const usePluginHost = () => useSyncExternalStore(subscribePlugins, pluginHostState);
-export const loadedPlugin = (id: string): LoadedPlugin | undefined => state.plugins[id];
+export const loadedPlugin = (id: string): LoadedPlugin | undefined => Object.hasOwn(state.plugins, id) ? state.plugins[id] : undefined;
 /** Only declared sample tools know how to play a source. Ordinary effects
  * remain freely assignable across Track FX and sends. */
 export function canAssignPlugin(manifest: PluginManifest, place: PluginAssignment) {
@@ -100,23 +99,40 @@ function readAssignments(stored: unknown): Record<string, PluginAssignment[]> {
 }
 
 let started: Promise<void> | undefined;
-/** Restores the folder at start. Loads only if the browser still grants
- * access; otherwise the settings offer a button (user gesture). */
+let starting = true;
+let assignmentsReady: Promise<void> | undefined;
+let savedAssignments: Record<string, PluginAssignment[]> = {};
+
+function restoreAssignments() {
+  assignmentsReady ??= readStored<unknown>(ASSIGNMENTS_KEY).catch(() => undefined).then((stored) => {
+    savedAssignments = readAssignments(stored);
+    update({ assignments: savedAssignments });
+  });
+  return assignmentsReady;
+}
+
+/** Starts both sources once. The remembered folder still needs permission. */
 export function startPluginHost() {
-  started ??= (async () => {
-    try {
-      const [stored, assignments] = await Promise.all([readStored<DirectoryHandle>(FOLDER_KEY), readStored<unknown>(ASSIGNMENTS_KEY)]);
-      update({ assignments: readAssignments(assignments) });
-      if (!stored || !supported) return;
-      handle = stored;
-      const permission = await stored.queryPermission?.({ mode: "read" }) ?? "prompt";
-      update({ folder: stored.name, permission: permission === "granted" ? "granted" : permission === "denied" ? "denied" : "prompt" });
-      if (permission === "granted") await reloadPlugins();
-    } catch (error) {
-      update({ message: `Plugin-Ordner konnte nicht geöffnet werden: ${(error as Error).message}` });
-    }
-  })();
+  started ??= Promise.all([loadBundledPlugins(), restorePluginFolder()]).then(() => {
+    starting = false;
+    if (!state.loading && Object.keys(state.plugins).length) saveAssignments(state.assignments);
+  });
   return started;
+}
+
+async function restorePluginFolder() {
+  if (!supported || handle) return;
+  try {
+    const stored = await readStored<DirectoryHandle>(FOLDER_KEY);
+    if (!stored || handle) return;
+    const permission = await stored.queryPermission?.({ mode: "read" }) ?? "prompt";
+    if (handle) return;
+    handle = stored;
+    update({ folder: stored.name, permission });
+    if (permission === "granted") await reloadPlugins();
+  } catch (error) {
+    update({ message: `Plugin-Ordner konnte nicht geöffnet werden: ${(error as Error).message}` });
+  }
 }
 
 /** Folder dialog of the browser (user gesture). */
@@ -128,8 +144,11 @@ export async function choosePluginFolder() {
     handle = chosen;
     update({ folder: chosen.name, permission: "granted", message: undefined });
     await reloadPlugins();
+    if (handle !== chosen) return;
     // Without storage the folder still loads now; only the next start asks again.
-    await writeStored(FOLDER_KEY, chosen).catch(() => update({ message: "Der Ordner konnte nicht im Browser gemerkt werden; beim nächsten Start erneut wählen." }));
+    await writeStored(FOLDER_KEY, chosen).catch(() => {
+      if (handle === chosen) update({ message: "Der Ordner konnte nicht im Browser gemerkt werden; beim nächsten Start erneut wählen." });
+    });
   } catch (error) {
     if ((error as Error).name !== "AbortError") update({ message: `Ordnerwahl fehlgeschlagen: ${(error as Error).message}` });
   }
@@ -137,9 +156,11 @@ export async function choosePluginFolder() {
 
 /** Asks the browser again for the remembered folder (user gesture). */
 export async function grantPluginFolder() {
-  if (!handle) return;
-  const permission = await handle.requestPermission?.({ mode: "read" }) ?? "granted";
-  update({ permission: permission === "granted" ? "granted" : permission === "denied" ? "denied" : "prompt" });
+  const folder = handle;
+  if (!folder) return;
+  const permission = await folder.requestPermission?.({ mode: "read" }) ?? "granted";
+  if (handle !== folder) return;
+  update({ permission });
   if (permission === "granted") await reloadPlugins();
 }
 
@@ -179,45 +200,87 @@ async function findPluginFiles(root: DirectoryHandle) {
   return { entries, folders };
 }
 
-/** Reads every `*.phasefx.js` of `folder` (and of its projects). */
-async function scanPluginFolder(folder: DirectoryHandle) {
-  const files: PluginFileStatus[] = [], plugins: Record<string, LoadedPlugin> = {};
-  let folders: PluginFolder[] = [];
+type PluginEntry = { status: PluginFileStatus; plugin?: LoadedPlugin };
+type FolderScan = { entries: PluginEntry[]; folders: PluginFolder[] };
+let folderScan: FolderScan = { entries: [], folders: [] };
+let bundledEntries: PluginEntry[] = [];
+
+async function loadPlugin(file: Omit<PluginFileStatus, "state">, readText: () => Promise<string>): Promise<PluginEntry> {
+  const status: PluginFileStatus = { ...file, state: "error" };
+  try {
+    const text = await readText();
+    const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+    let loaded: unknown;
+    try { loaded = await import(/* @vite-ignore */ url); } finally { URL.revokeObjectURL(url); }
+    const result = validatePluginModule(loaded);
+    if (!result.ok) {
+      const { id, name, version } = result.manifest ?? {};
+      return { status: { ...status, state: result.incompatible ? "incompatible" : "error", error: result.error, id, name, version } };
+    }
+    const { manifest } = result.module;
+    const number = ++serial;
+    const plugin: LoadedPlugin = {
+      module: result.module, manifest, serial: number, file: status.file,
+      processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}`,
+    };
+    return { status: { ...status, state: "loaded", id: manifest.id, name: manifest.name, version: manifest.version }, plugin };
+  } catch (error) {
+    return { status: { ...status, error: (error as Error)?.message || String(error) } };
+  }
+}
+
+async function scanPluginFolder(folder: DirectoryHandle): Promise<FolderScan> {
   const found = await findPluginFiles(folder);
-  folders = found.folders;
-  for (const { file: entry, path, project } of found.entries) {
-    const status: PluginFileStatus = { file: path, project, state: "error" };
-    files.push(status);
-    try {
-      const text = await (await entry.getFile()).text();
-      const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
-      let loaded: unknown;
-      try { loaded = await import(/* @vite-ignore */ url); } finally { URL.revokeObjectURL(url); }
-      const result = validatePluginModule(loaded);
-      if (!result.ok) {
-        Object.assign(status, { state: result.incompatible ? "incompatible" : "error", error: result.error, id: result.manifest?.id, name: result.manifest?.name, version: result.manifest?.version });
-        continue;
-      }
-      const { manifest } = result.module;
-      Object.assign(status, { id: manifest.id, name: manifest.name, version: manifest.version });
-      const other = plugins[manifest.id];
-      if (other && compareVersions(other.manifest.version, manifest.version) >= 0) {
-        Object.assign(status, { state: "duplicate", error: `ID schon geladen aus ${other.file} (v${other.manifest.version}).` });
-        continue;
-      }
-      if (other) {
-        const previous = files.find((f) => f.file === other.file);
-        if (previous) Object.assign(previous, { state: "duplicate", error: `Neuere Version in ${path}.` });
-      }
-      const number = ++serial;
-      plugins[manifest.id] = { module: result.module, manifest, serial: number, file: path, processor: `phasefx-${manifest.id}-${manifest.version.replace(/[^\w]/g, "_")}-${number}` };
-      status.state = "loaded";
-    } catch (error) {
-      status.error = (error as Error).message || String(error);
+  const entries: PluginEntry[] = [];
+  for (const { file, path, project } of found.entries) {
+    entries.push(await loadPlugin({ file: path, project, source: "folder" }, async () => (await file.getFile()).text()));
+  }
+  return { entries, folders: found.folders };
+}
+
+type BundledFile = { file: string; project: string };
+function isBundledFile(entry: unknown): entry is BundledFile {
+  return !!entry && typeof entry === "object" && "file" in entry && typeof entry.file === "string"
+    && PLUGIN_FILE.test(entry.file) && !/[\\/]/.test(entry.file) && "project" in entry && typeof entry.project === "string";
+}
+
+async function scanBundledPlugins(): Promise<PluginEntry[]> {
+  const indexUrl = new URL("phasefx/index.json", document.baseURI);
+  if (indexUrl.protocol === "file:") return [];
+  let files: BundledFile[];
+  try {
+    const response = await fetch(indexUrl, { mode: "same-origin" });
+    if (!response.ok) return [];
+    const index = await response.json() as { files?: unknown } | null;
+    files = Array.isArray(index?.files) ? index.files.filter(isBundledFile) : [];
+  } catch {
+    return [];
+  }
+
+  const entries: PluginEntry[] = [];
+  let next = 0;
+  async function loadFiles() {
+    while (next < files.length) {
+      const position = next++;
+      const { file, project } = files[position];
+      entries[position] = await loadPlugin({ file: `phasefx/${file}`, project, source: "bundled" }, async () => {
+        const response = await fetch(new URL(encodeURIComponent(file), indexUrl), { mode: "same-origin" });
+        if (!response.ok) throw new Error(`Plugin-Datei konnte nicht geladen werden (HTTP ${response.status}).`);
+        return response.text();
+      });
     }
   }
-  return { files, folders, plugins };
+  await Promise.all(Array.from({ length: Math.min(6, files.length) }, loadFiles));
+  return entries;
 }
+
+async function loadBundledPlugins() {
+  update({ loadingBundled: true });
+  [bundledEntries] = await Promise.all([scanBundledPlugins(), restoreAssignments()]);
+  if (bundledEntries.length) publishPlugins({ loadingBundled: false });
+  else update({ loadingBundled: false });
+}
+
 /** A reload asked for while one runs (another folder chosen): it runs once
  * the current scan ends, and that scan's result is dropped. */
 let reloadAgain = false;
@@ -226,34 +289,61 @@ export async function reloadPlugins() {
   if (!handle) return;
   if (state.loading) { reloadAgain = true; return; }
   update({ loading: true, message: undefined });
+  await restoreAssignments();
   for (;;) {
     reloadAgain = false;
     const folder: DirectoryHandle | undefined = handle;
     if (!folder) { update({ loading: false }); return; }
-    let scanned: Awaited<ReturnType<typeof scanPluginFolder>> | undefined, failure: unknown;
+    let scanned: FolderScan | undefined, failure: unknown;
     try { scanned = await scanPluginFolder(folder); } catch (error) { failure = error; }
     // Another folder was chosen meanwhile: its plugins, not these.
     if (reloadAgain || handle !== folder) continue;
     if (!scanned) {
-      update({ loading: false, message: `Plugin-Ordner konnte nicht gelesen werden: ${(failure as Error).message}` });
+      publishPlugins({ loading: false, message: `Plugin-Ordner konnte nicht gelesen werden: ${(failure as Error).message}` });
       return;
     }
-    publishPlugins(scanned);
+    folderScan = scanned;
+    publishPlugins({ loading: false });
     return;
   }
 }
-function publishPlugins({ files, folders, plugins }: Awaited<ReturnType<typeof scanPluginFolder>>) {
-  const assignments = { ...state.assignments };
-  for (const { manifest } of Object.values(plugins)) {
-    registerPluginParameters(manifest);
-    // The resonator has its fixed slot in the master, not in Track FX.
+function publishPlugins(next: Partial<Pick<PluginHostState, "loading" | "loadingBundled" | "message">>) {
+  // The folder comes first, so an equal version keeps the local copy.
+  const entries = [...folderScan.entries, ...bundledEntries];
+  const winners = new Map<string, { plugin: LoadedPlugin; status: PluginFileStatus }>();
+  for (const { status, plugin } of entries) {
+    if (!plugin) continue;
+    const { id, version } = plugin.manifest;
+    const other = winners.get(id);
+    if (!other || compareVersions(version, other.plugin.manifest.version) > 0) winners.set(id, { plugin, status });
+  }
+  const files = entries.flatMap(({ status, plugin }): PluginFileStatus[] => {
+    const winner = plugin && winners.get(plugin.manifest.id);
+    if (!winner || winner.plugin === plugin) return [status];
+    // The same version in the chosen folder: the shipped copy is no news.
+    if (status.source === "bundled" && winner.status.source === "folder"
+      && compareVersions(plugin.manifest.version, winner.plugin.manifest.version) === 0) return [];
+    const source = winner.status.source === "folder" ? "gewählter Ordner" : "mitgeliefert";
+    return [{ ...status, state: "duplicate", error: `ID schon geladen aus ${winner.status.file} (${source}, v${winner.plugin.manifest.version}).` }];
+  });
+  const plugins = Object.fromEntries([...winners].map(([id, { plugin }]) => [id, plugin]));
+  const assignments = { ...savedAssignments };
+  delete assignments[MASTER_RESONATOR_ID];
+  for (const plugin of Object.values(plugins)) {
+    const { manifest } = plugin;
+    if (loadedPlugin(manifest.id) !== plugin) registerPluginParameters(manifest);
     if (manifest.id === MASTER_RESONATOR_ID) continue;
-    // Keep user choices across reloads, even an empty list. A different
-    // version of the same plugin may no longer support a placement.
-    const places = assignments[manifest.id] ?? manifest.uses.filter(offeredUse);
+    const places = Object.hasOwn(assignments, manifest.id) ? assignments[manifest.id] : manifest.uses.filter(offeredUse);
     assignments[manifest.id] = places.filter(place => canAssignPlugin(manifest, place));
   }
-  update({ loading: false, files, folders, plugins, assignments });
+  update({ ...next, files, folders: folderScan.folders, plugins, assignments });
+  // A provisional winner must not set defaults or discard saved places
+  // before the other startup source has had a chance to supply its version.
+  if (!starting && !state.loading) saveAssignments(assignments);
+}
+
+function saveAssignments(assignments: Record<string, PluginAssignment[]>) {
+  savedAssignments = assignments;
   void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
 }
 
@@ -269,12 +359,12 @@ export function subscribePluginInstances(listener: () => void) {
 /** Offers a plugin in a place, or no longer. */
 export function setPluginAssignment(id: string, use: PluginAssignment, offered: boolean) {
   const plugin = loadedPlugin(id);
-  if (!plugin || !canAssignPlugin(plugin.manifest, use)) return;
-  const current = state.assignments[id] ?? [];
+  if (!plugin || id === MASTER_RESONATOR_ID || !canAssignPlugin(plugin.manifest, use)) return;
+  const current = Object.hasOwn(savedAssignments, id) ? savedAssignments[id] : state.assignments[id] ?? [];
   const uses = OFFERED_USES.filter((u) => u === use ? offered : current.includes(u));
-  const assignments = { ...state.assignments, [id]: uses };
+  const assignments = { ...state.assignments, [id]: uses.filter(place => canAssignPlugin(plugin.manifest, place)) };
   update({ assignments });
-  void writeStored(ASSIGNMENTS_KEY, assignments).catch(() => {});
+  saveAssignments({ ...savedAssignments, [id]: uses });
 }
 
 // Worklet code per audio context: registered once per plugin load, also in

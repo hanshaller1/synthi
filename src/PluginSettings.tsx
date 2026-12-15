@@ -57,24 +57,24 @@ function PluginSendHint({ id }: { id?: string }) {
   );
 }
 
-/** Studio settings · Effekt-Plugins: the folder of `*.phasefx.js` files or
- * of projects with a `phasefx` folder each, the plugins found with status,
- * and the places each is offered in. */
+/** Studio settings · Effekt-Plugins: both sources, their status and assignments. */
 export function PluginSettings() {
   const host = usePluginHost();
+  const folderFiles = host.files.filter(file => file.source === "folder");
+  const bundledCount = host.files.length - folderFiles.length;
   const hint = !host.supported
-    ? "Dieser Browser bietet keinen Ordnerzugriff (File System Access API). Plugins laden nur Chrome oder Edge am Desktop, über HTTPS, localhost oder als lokale Datei."
+    ? "Dieser Browser bietet keinen Ordnerzugriff (File System Access API). Mitgelieferte Plugins funktionieren auch ohne Ordnerzugriff."
     : host.permission === "none"
       ? "Projektordner wählen, z. B. C:\\Projekte: PHASE durchsucht dann bei jedem Start jedes Projekt darin nach einem Ordner „phasefx“ mit Effekt-Plugins (*.phasefx.js). Ein Ordner mit den Plugin-Dateien selbst geht auch. Die Wahl bleibt im Browser gespeichert."
       : host.permission === "granted"
-        ? `Ordner „${host.folder}“ · ${host.folders.length} phasefx-Ordner · ${Object.keys(host.plugins).length} Plugin(s) geladen.`
+        ? `Ordner „${host.folder}“ · ${host.folders.length} phasefx-Ordner · ${folderFiles.filter(file => file.state === "loaded").length} Plugin(s) geladen.`
         : `Ordner „${host.folder}“ · Der Browser braucht die Freigabe erneut. Wählt man dabei „Bei jedem Besuch zulassen“, liest PHASE den Ordner künftig beim Start ohne Klick.`;
   return (
     <div className="plugin-settings">
       <div className="toggle-row plugin-row">
         <span>
           <strong>Effekt-Plugins</strong>
-          <small>{hint}</small>
+          <small>{host.supported && !host.loadingBundled && bundledCount > 0 ?`${hint.slice(0, -1)} · ${bundledCount} mitgeliefert.` : hint}</small>
         </span>
         {host.supported && (
           <div className="output-options">
@@ -95,6 +95,7 @@ export function PluginSettings() {
         )}
       </div>
       {host.message && <p className="plugin-message" role="alert">{host.message}</p>}
+      {host.loadingBundled && <p className="plugin-message" role="status">Mitgelieferte Plugins werden geladen …</p>}
       {host.permission === "granted" && host.folder?.toLowerCase() === "phasefx" && (
         <p className="plugin-message">
           Gewählt ist ein einzelner Ordner „phasefx“ eines Projekts. Um die Plugins aller Projekte zu laden, mit „Anderer Ordner“ den Projektordner darüber wählen, z. B. C:\Projekte.
@@ -127,7 +128,7 @@ export function PluginSettings() {
           </thead>
           <tbody>
             {host.files.map((file) => (
-              <tr key={file.file} className={`plugin-${file.state}`}>
+              <tr key={`${file.source}:${file.file}`} className={`plugin-${file.state}`}>
                 <td>
                   <strong className="plugin-name">
                     {file.name ?? file.file}
@@ -135,7 +136,14 @@ export function PluginSettings() {
                   </strong>
                   <small>{file.file}</small>
                 </td>
-                <td>{file.project ?? "–"}</td>
+                <td>
+                  {file.source === "bundled" ? (
+                    <>
+                      <strong className="plugin-name">{file.project}</strong>
+                      <small>mitgeliefert</small>
+                    </>
+                  ) : file.project ?? "–"}
+                </td>
                 <td>{file.version ?? "–"}</td>
                 <td title={file.error}>
                   {STATES[file.state]}
@@ -165,12 +173,12 @@ export function PluginSettings() {
           </tbody>
         </table>
       )}
-      {host.permission === "granted" && !host.loading && host.files.length === 0 && (
+      {host.permission === "granted" && !host.loading && folderFiles.length === 0 && (
         <p className="plugin-message">Keine *.phasefx.js im Ordner gefunden.</p>
       )}
       <p className="plugin-warning">
         Plugins sind ausführbarer Code und laufen mit denselben Rechten wie PHASE. Nur Plugins aus vertrauenswürdiger Quelle in den Ordner legen.
-        PHASE lädt sie nur aus dem gewählten Ordner, nichts wird hochgeladen. Plugin-API v{PHASE_PLUGIN_API_VERSION}.
+        PHASE lädt Plugins aus dem gewählten Ordner und mitgelieferte Plugins von derselben Adresse wie die App. Nichts wird hochgeladen. Plugin-API v{PHASE_PLUGIN_API_VERSION}.
       </p>
     </div>
   );
