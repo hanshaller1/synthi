@@ -71,7 +71,7 @@ import {
 import Instrument from "./Instrument";
 import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
-import { activeChain, makeNote, migrateToSteps, patternTicks, resizePattern, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePattern, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport, PatternLengthEdit } from "./sequence";
 import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
@@ -128,7 +128,7 @@ import type { SampleChanges, SamplesRequest } from "./sample-actions";
 import { sampleEngine, samplePatch } from "./sample-patch";
 import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
 import { AudioRecording } from "./audio-recording";
-import { AUDIO_RECORDING_HELP, PATTERN_BANK_HELP } from "./help-content";
+import { AUDIO_RECORDING_HELP, PATTERN_BANK_HELP, PATTERN_LENGTH_HELP } from "./help-content";
 import { AudioOutputSetting, applyAudioOutput, createAudioContext, playsOn } from "./AudioOutput";
 import { PluginSettings } from "./PluginSettings";
 import { SampleSettings } from "./SampleSettings";
@@ -1809,10 +1809,14 @@ export default function App() {
       notify(`Import fehlgeschlagen: ${errorMessage(e)}`);
     }
   };
+  const exportChain = modal === "export" ? activeChain(project) : undefined;
+  const blockingExportPattern = exportChain?.find((index) => !Number.isFinite(patternTiming(project, index).changeTicks));
+  const canExportChainOnce = !!exportChain && blockingExportPattern === undefined;
+  const wavBars = exportBars === 0 && !canExportChainOnce ? 4 : exportBars;
   const renderWav = async () => {
     setRendering(true);
     try {
-      const chain = !!activeChain(project), bars = exportBars === 0 && !chain ? 4 : exportBars;
+      const chain = !!exportChain, bars = wavBars;
       const missing: string[] = [];
       const rendered = await renderProject(clone(project), bars, fill, chain, missing);
       download(
@@ -3140,17 +3144,17 @@ export default function App() {
               <span className="eyebrow">OFFLINE AUDIO RENDER</span>
               <h3>Stereo WAV</h3>
               <p>
-                {activeChain(project) ? "Pattern-Kette ab dem ersten Eintrag" : "Aktuelles Pattern"}, hörbare Tracks und Effekte.
+                {exportChain ? "Pattern-Kette ab dem ersten Eintrag" : "Aktuelles Pattern"}, hörbare Tracks und Effekte.
                 <br />
                 44,1 kHz · 16 Bit · mit Effekt-Ausklang.
               </p>
             </div>
             <Select
               label="WAV export bars"
-              value={exportBars === 0 && !activeChain(project) ? 4 : exportBars}
+              value={wavBars}
               onChange={(v) => setExportBars(+v)}
             >
-              {activeChain(project) && <option value={0}>Kette 1×</option>}
+              {canExportChainOnce && <option value={0}>Kette 1×</option>}
               {[1, 2, 4, 8, 16].map((n) => (
                 <option value={n} key={n}>
                   {n} {n === 1 ? "bar" : "bars"}
@@ -3158,6 +3162,11 @@ export default function App() {
               ))}
             </Select>
           </div>
+          {blockingExportPattern !== undefined && (
+            <p className="info-note" role="status">
+              „Kette 1×“ entfällt, weil Pattern {patternLabel(blockingExportPattern)} keine Wechselgrenze hat. Wähle eine feste Taktzahl.
+            </p>
+          )}
           <button
             className="primary-button full-width"
             onClick={() => void renderWav()}
@@ -3432,6 +3441,7 @@ export default function App() {
                 Jeder Track hat eigene Länge (1–128), Geschwindigkeit und
                 Richtung. {PATTERN_BANK_HELP}
               </p>
+              <p><b>Pattern-Länge.</b> {PATTERN_LENGTH_HELP[0].text} {PATTERN_LENGTH_HELP[1].text} {PATTERN_LENGTH_HELP[5].text}</p>
               <p>
                 <b>Live Rec:</b> Im Step-Modus werden Trigs eingetragen. In der
                 Piano Roll werden polyphone Noten mit Anschlagstärke und gemessener

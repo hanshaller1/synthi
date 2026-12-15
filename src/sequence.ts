@@ -1,4 +1,4 @@
-import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_LENGTHS, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_LENGTHS, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, patternLabel, playedPattern, playedStepNotes, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PianoNote, Project, Step, StepNote, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -337,8 +337,8 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
   return { index, cycle, advance: 1, offset, notes: played, trigger: true };
 }
 
-/** Ticks (1/32 notes) of one pass of a pattern: the longest loop among its
- * tracks, empty and muted ones included. Shorter loops repeat within it. */
+/** Ticks (1/32 notes) of the longest track loop in a pattern, including
+ * empty and muted tracks. */
 export function patternTicks(project: Project, index: number) {
   return Math.max(1, ...project.tracks.map((track) => {
     const p = track.patterns[index];
@@ -358,15 +358,24 @@ export function patternTiming(project: Project, index: number): { masterTicks: n
 }
 /** The pattern chain, if it is switched on and holds a pattern. */
 export const activeChain = (project: Project) => project.chainEnabled && project.chain.length ? project.chain : undefined;
-/** The patterns an export plays from tick 0: the active pattern, or the
- * chain from its first entry, for `ticks` or, with `ticks` 0, one pass. */
+/** The patterns an export plays from tick 0: the active pattern or the
+ * chain from its first entry. With `ticks` 0, play one finite chain pass. */
 export function playbackSegments(project: Project, ticks: number, chain: boolean) {
   const entries = chain ? activeChain(project) : undefined;
-  if (!entries) return [{ pattern: project.activePattern, start: 0, end: Math.max(1, ticks) }];
-  const total = ticks > 0 ? ticks : entries.reduce((sum, pattern) => sum + patternTicks(project, pattern), 0);
+  if (!entries) {
+    if (ticks === 0) throw new Error("Kette 1× braucht eine aktive Pattern-Kette.");
+    return [{ pattern: project.activePattern, start: 0, end: Math.max(1, ticks) }];
+  }
+  const passes = entries.map((pattern) => ({ pattern, changeTicks: patternTiming(project, pattern).changeTicks }));
+  let total = ticks;
+  if (ticks <= 0) {
+    const blocking = passes.find(({ changeTicks }) => !Number.isFinite(changeTicks));
+    if (blocking) throw new Error(`Kette 1× ist nicht möglich: Pattern ${patternLabel(blocking.pattern)} hat keine Wechselgrenze. Wähle eine feste Taktzahl.`);
+    total = passes.reduce((sum, { changeTicks }) => sum + changeTicks, 0);
+  }
   const segments: { pattern: number; start: number; end: number }[] = [];
   for (let at = 0, i = 0; at < total; i++) {
-    const pattern = entries[i % entries.length], end = Math.min(total, at + patternTicks(project, pattern));
+    const { pattern, changeTicks } = passes[i % passes.length], end = Math.min(total, at + changeTicks);
     segments.push({ pattern, start: at, end });
     at = end;
   }

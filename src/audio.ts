@@ -4043,7 +4043,7 @@ export function exportPlugins(project: Project) {
   return ids;
 }
 /** Renders the active pattern for `bars` bars, or with `chain` the pattern
- * chain from its first entry: for `bars` bars or, with `bars` 0, one pass.
+ * chain from its first entry: for `bars` bars or, with `bars` 0, one finite pass.
  * `missing` receives the names of plugins the mix plays that are missing or
  * failed to load: their slots stay on bypass, as live. */
 export async function renderProject(
@@ -4058,6 +4058,7 @@ export async function renderProject(
     seconds = segments[segments.length - 1].end * quarter / 8;
   // Checked before any decoding, planning or allocation.
   if (seconds > MAX_RENDER_SECONDS) throw renderTooLong(seconds);
+  const masterTicksByPattern = project.patternSettings.map((_, index) => patternTiming(project, index).masterTicks);
   const samples = new Map<string,AudioBuffer>();
   const imported = [...new Set(project.tracks.flatMap(({patch})=>patchSamplePayloads(patch)))];
   if(imported.length){
@@ -4087,36 +4088,38 @@ export async function renderProject(
     // Muted tracks have no trigs; tracks silenced by solo still layer and
     // choke. Their conditions are still evaluated, as in the live sequencer.
     const muted = track.mute;
-    // Each pattern of a chain starts with every track at its first step.
     for (const segment of segments) {
-      const pat = track.patterns[segment.pattern], chance: ChanceState = new Map();
+      const pat = track.patterns[segment.pattern], masterTicks = masterTicksByPattern[segment.pattern];
+      const ticksPerStep = 32 / pat.division, unit = quarter * 4 / pat.division;
       scales.push({ track: track.id, scale: pat.scale, at: segment.start * quarter / 8 });
-      let tick = segment.start, position = 0;
-      while (tick < segment.end) {
-        const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance, { state: conditions, tick });
-        const unit = quarter * 4 / pat.division, baseTime = tick * quarter / 8;
-        if (muted) {
+      // Restarts reset the cursor and grouped chances. Frames that start
+      // before a boundary retain their full timing and duration, as live.
+      for (let phaseStart = segment.start; phaseStart < segment.end; phaseStart += masterTicks) {
+        const phaseEnd = Math.min(segment.end, phaseStart + masterTicks);
+        const chance: ChanceState = new Map();
+        let tick = phaseStart, position = 0;
+        while (tick < phaseEnd) {
+          const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance, { state: conditions, tick });
+          const baseTime = tick * quarter / 8;
           position += frame.advance;
-          tick += 32 / pat.division * frame.advance;
-          continue;
-        }
-        if (frame.trigger) {
-          const locks = frame.locks ?? earlyLocks(frame.notes);
-          events.push({ at: baseTime, track: track.id, patch: locks ? locked(track, locks) : track.patch, grid: true, locks,
-            lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
-        }
-        position += frame.advance;
-        tick += 32 / pat.division * frame.advance;
-        for (const n of frame.notes) {
-          const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
-          // The trig also plays the tracks it layers, each with its own sound.
-          const layers = layeredTracks(project.tracks, track.id).map((id) => ({ track: id, patch: id === track.id ? sound : project.tracks[id].patch }));
-          for (const { track: id, patch } of layers) {
-            events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
-              note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate, accent: n.accent, noteSlide: n.noteSlide, layers } });
+          tick += ticksPerStep * frame.advance;
+          if (muted) continue;
+          if (frame.trigger) {
+            const locks = frame.locks ?? earlyLocks(frame.notes);
+            events.push({ at: baseTime, track: track.id, patch: locks ? locked(track, locks) : track.patch, grid: true, locks,
+              lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
           }
+          for (const n of frame.notes) {
+            const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
+            // The trig also plays the tracks it layers, each with its own sound.
+            const layers = layeredTracks(project.tracks, track.id).map((id) => ({ track: id, patch: id === track.id ? sound : project.tracks[id].patch }));
+            for (const { track: id, patch } of layers) {
+              events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
+                note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate, accent: n.accent, noteSlide: n.noteSlide, layers } });
+            }
+          }
+          if (events.length > MAX_RENDER_EVENTS) throw renderTooDense();
         }
-        if (events.length > MAX_RENDER_EVENTS) throw renderTooDense();
       }
     }
   }

@@ -827,6 +827,14 @@ export const VOICE_TERMS: readonly { name: string; text: string }[] = [
 /* ------------------------------------------------------------ filter */
 export type HelpItem = { name: string; text: string; detail?: string };
 export const PATTERN_BANK_HELP = "Die Pattern-Bank zeigt 16 Speicherplätze von A01 bis A16 in zwei Reihen. Jeder enthält alle zwölf Tracks.";
+export const PATTERN_LENGTH_HELP: readonly HelpItem[] = [
+  { name: "Modus Pattern", text: "Im Modus Pattern gilt LENGTH für alle Spuren, jeweils in ihrer eigenen Auflösung." },
+  { name: "Modus Spur", text: "Im Modus Spur hat jede Spur ihre eigene Länge. MASTER LENGTH steuert gemeinsame Neustarts und CHANGE LENGTH den Patternwechsel." },
+  { name: "MASTER LENGTH", text: "Alle Spuren starten nach der eingestellten Zahl von Sechzehnteln (1/16) gemeinsam neu. INF lässt die Spuren frei laufen." },
+  { name: "CHANGE LENGTH", text: "Für vorgemerkte Wechsel und Ketteneinträge zählt der kleinere Wert aus Master und Change. Zahlenwerte zählen Sechzehntel. OFF folgt Master. Bei INF und OFF gibt es keinen automatischen Wechsel." },
+  { name: "Längste Spur", text: "Längste Spur nutzt die Dauer der längsten Spurschleife als Change-Wert. Mit Master INF ist das das Verhalten älterer Projekte." },
+  { name: "WAV-Export", text: "Kette 1× ist nur verfügbar, wenn jeder Ketteneintrag eine endliche Wechselgrenze hat." },
+];
 export const AUDIO_RECORDING_HELP: readonly HelpItem[] = [
   { name: "AUDIO REC", text: "Frei per Klick starten und stoppen. Für die Kopplung zuerst AUDIO REC und dann Play drücken. Stop und Pause schließen die WAV ab. Die Leuchttaste zeigt Zeit und Größe; Live Rec erfasst Noten. Sampling speichert kurze Takes für den Sampler in der PHASE-Ablage oder im Browser." },
   { name: "Echtzeit", text: "Die WAV verwendet die Abtastrate der Audio-Engine. Aussetzer durch Überlast können mit aufgenommen werden. Bei 4 GiB endet die Aufnahme automatisch." },

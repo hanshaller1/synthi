@@ -23,6 +23,7 @@ import { patternTiming, stepHits } from "./sequence";
 import type { PatternLengthEdit } from "./sequence";
 import { lengthChoice } from "./engine-config";
 import { LengthField } from "./LengthField";
+import { PATTERN_LENGTH_HELP } from "./help-content";
 import {
   CHAIN_MAX,
   PATTERN_COUNT,
@@ -291,7 +292,7 @@ export default function Sequencer(p: Props) {
         ) : (
           <>
             <div className="toggle-row output-row">
-              <span><strong>MASTER LENGTH</strong><small>Nach so vielen Sechzehnteln starten alle Spuren neu. INF: nie.</small></span>
+              <span><strong>MASTER LENGTH</strong><small>{PATTERN_LENGTH_HELP[2].text}</small></span>
               <div className="pattern-length-controls">
                 <Select label="Master Length" value={masterSteps ? "steps" : "inf"} onChange={(value) => setTiming({ masterLength: value === "inf" ? "inf" : 16 })}>
                   <option value="inf">INF</option>
@@ -303,7 +304,7 @@ export default function Sequencer(p: Props) {
               </div>
             </div>
             <div className="toggle-row output-row">
-              <span><strong>CHANGE LENGTH</strong><small>Wann ein vorgemerkter oder verketteter Wechsel greift. OFF wartet auf Master Length. Bei Master INF und Change OFF bleibt das Pattern aktiv. Ein kürzerer Change-Wert hat Vorrang.</small></span>
+              <span><strong>CHANGE LENGTH</strong><small>{PATTERN_LENGTH_HELP[3].text} {PATTERN_LENGTH_HELP[4].text}</small></span>
               <div className="pattern-length-controls">
                 <Select label="Change Length" value={changeSteps ? "steps" : changeLength} onChange={(value) =>
                   setTiming({ changeLength: value === "steps" ? 16 : value === "longest" ? "longest" : "off" })}>
