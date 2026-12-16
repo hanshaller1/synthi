@@ -1,3 +1,38 @@
+# Aussetzer beim Reglerziehen im da_resonator vom 16.12.2026
+
+Ein Nutzerprojekt (12 Tracks, 7 mit Steps, da_resonator auf dem Master, 7,4 MB Projektdaten) setzte beim Ziehen an Resonator-Reglern aus, auch mit „Groß“. Gemessen in Chrome headless mit dem Projekt, je Phase 10 s, drei Läufe im Wechsel.
+
+## Ursachen
+
+- Die Audio-Thread-Last lag schon ohne Bedienung bei 70–88 %. Der Resonator hat daran rund 9 %. Gut die Hälfte sind native Knoten: auch mit allen Tracks stumm laufen rund 615 GainNodes pro Quantum mit (Busketten aller 12 Tracks).
+- Beim Ziehen klonte jeder Reglergriff das ganze Projekt für den Undo-Schritt (`structuredClone`, 7,4 MB), jede Bewegung schickte das Projekt durch `engine.update()` und baute die Master-FX-Ansicht samt Kurven neu auf. Heap-Umsatz 58 MB/s, Long Tasks bis 74 ms.
+- Ein naives Auslassen gleicher AudioParam-Werte spart 83 % der Aufrufe, aber nur rund 2 Punkte Audio-Last. Nicht umgesetzt.
+
+## Umsetzung
+
+- Undo-Einträge teilen die unveränderlichen Projektdaten statt sie zu kopieren. Plugin-Instanzen bekommen eine Kopie ihres Zustands.
+- Ändert sich nur der Zustand eines Master-Plugins (Resonator, Send-Plugins), geht er direkt an die laufende Instanz.
+- Master-FX: Defaults einmal erzeugt, Kurven nur bei geänderten Eingaben, `memo`.
+- Der Freigabetimer eines ausgeschalteten Master-Plugins startet einmal und wird bei Reaktivierung abgebrochen.
+- Vier echte Pufferstufen: `interactive`, 0.04, 0.1, 0.2 (hier 10 / 40 / 100 / 180 ms). Vorher lieferten „Niedrig“ und „Ausgewogen“ beide 10 ms, „Stabil“ 20 ms.
+
+Gebaut von Codex (gpt-6.2-sol), geprüft und gemessen von Claude.
+
+## Messung (Ziehen im Resonator-Fenster, „Groß“, Mittel aus 3 Läufen)
+
+| | vorher | nachher |
+|---|---:|---:|
+| Heap-Umsatz Hauptthread | 58,8 MB/s | 46,3 MB/s |
+| GC-Einbrüche je 10 s | 30 | 21 |
+| Long Tasks je 10 s (max) | 11 (74 ms) | 0 |
+| Eventloop-Verzögerung max | 112 ms | 76 ms |
+| Hauptthread ausgelastet | 74,8 % | 67,6 % |
+| AudioParam-Aufrufe/s | 6.880 | 5.750 |
+
+Audio-Last und Aussetzer im Leerlauf unverändert, ebenso Undo/Redo nach Resonator-Griffen (zwei Schritte vor und zurück, gespeicherter Zustand gleich). Die Grundlast der Busketten ist die nächste Etappe.
+
+---
+
 # Code-Review der Änderungen vom 12. bis 16.12.2026
 
 Geprüft: die 38 Commits `79e83bd..604bc14` (Kanalzug, Sample-Werkzeuge und -Ordner, Effekt-Lebenszyklus, Latenz „Groß“, Portamento/Slide/Accent, 16 Pattern mit Master/Change Length, T.Save/Reload, P-Lock-Markierung, mitgelieferte Plugins), jeweils im Zusammenspiel mit der übrigen App. Review und Fixes von Codex, jeder Befund und jeder Fix von Claude nachvollzogen und nachgemessen.

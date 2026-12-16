@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   Flame,
   Power,
@@ -38,6 +38,10 @@ const SEND_GROUPS = [
   ["saturationMode", "Saturation"],
 ] as const;
 const PLUGIN_CHOICE = "plugin:";
+const MASTER_DEFAULTS = makeMasterFx();
+const SEND_CONTROL_DEFAULTS = Object.fromEntries(Object.entries(FX_CONTROLS).map(([mode, controls]) =>
+  [mode, Object.fromEntries(controls.map((c) => [c.key, c.default]))],
+));
 
 /** A row of controls: choices (menus, Off/On buttons) and knobs. */
 function ControlSet({ name, controls, values, set, format, label = (c) => c.label, disabled, extra }: {
@@ -150,7 +154,7 @@ function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra
       </p>
     );
   } else {
-    const mode = send.mode, values = { ...Object.fromEntries(FX_CONTROLS[mode].map((c) => [c.key, c.default])), ...send.settings[mode] };
+    const mode = send.mode, values = { ...SEND_CONTROL_DEFAULTS[mode], ...send.settings[mode] };
     const delay = sendSlotOf(mode) === "delayMode";
     body = <>
       <EffectVisual mode={mode} values={{ ...values, __tempo: tempo }} />
@@ -244,7 +248,7 @@ function MasterCompressorCurve({ p, taps }: { p: MasterFx; taps?: MasterTaps }) 
   );
 }
 
-export default function MasterFX({
+export default memo(function MasterFX({
   value: p,
   onChange,
   engine,
@@ -315,7 +319,7 @@ export default function MasterFX({
     <Knob
       modulation={false}
       key={key}
-      defaultValue={makeMasterFx()[key] as number}
+      defaultValue={MASTER_DEFAULTS[key] as number}
       label={label}
       value={p[key] as number}
       min={min}
@@ -327,6 +331,21 @@ export default function MasterFX({
   );
   const eqKey = p.eqBands === 2 ? "eq2" : p.eqBands === 3 ? "eq3" : "eq8",
     gains = p[eqKey];
+  const { driveMode, drive, bias, eqBands } = p;
+  const heatPath = useMemo(() => Array.from({ length: 301 }, (_, i) =>
+    `${i ? "L" : "M"}${i * 2},${60 - heatTransfer(i / 150 - 1, driveMode, drive, bias) * 48}`,
+  ).join(" "), [driveMode, drive, bias]);
+  const eqPath = useMemo(() => Array.from({ length: 241 }, (_, i) => {
+    const freq = 20 * 1000 ** (i / 240);
+    const gain = EQ_FREQUENCIES[eqBands].reduce((sum, f, j) =>
+      sum + gains[j] * (eqBands < 8 && j === 0
+        ? 1 / (1 + (freq / f) ** 2)
+        : eqBands < 8 && j === eqBands - 1
+          ? 1 / (1 + (f / freq) ** 2)
+          : Math.exp(-(Math.log2(freq / f) ** 2) / (eqBands === 8 ? 0.7 : 1.5))),
+    0);
+    return `${i ? "L" : "M"}${i * 2.5},${70 - gain * 2.5}`;
+  }).join(" "), [eqBands, gains]);
   const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
   // As the audio chain sets the sidechain filter (see MasterProcessor).
   const sidechainFilter = (v: number) => v === 0 ? "Off"
@@ -386,11 +405,7 @@ export default function MasterFX({
                 d="M0 30H600M0 60H600M0 90H600M150 0V120M300 0V120M450 0V120"
               />
               <path
-                d={Array.from(
-                  { length: 301 },
-                  (_, i) =>
-                    `${i ? "L" : "M"}${i * 2},${60 - heatTransfer(i / 150 - 1, p.driveMode, p.drive, p.bias) * 48}`,
-                ).join(" ")}
+                d={heatPath}
               />
             </svg>
             <div className="master-knobs">
@@ -450,24 +465,7 @@ export default function MasterFX({
                 d="M0 35H600M0 70H600M0 105H600M150 0V140M300 0V140M450 0V140"
               />
               <path
-                d={Array.from({ length: 241 }, (_, i) => {
-                  const freq = 20 * 1000 ** (i / 240),
-                    gain = EQ_FREQUENCIES[p.eqBands].reduce(
-                      (sum, f, j) =>
-                        sum +
-                        gains[j] *
-                          (p.eqBands < 8 && j === 0
-                            ? 1 / (1 + (freq / f) ** 2)
-                            : p.eqBands < 8 && j === p.eqBands - 1
-                              ? 1 / (1 + (f / freq) ** 2)
-                              : Math.exp(
-                                  -(Math.log2(freq / f) ** 2) /
-                                    (p.eqBands === 8 ? 0.7 : 1.5),
-                                )),
-                      0,
-                    );
-                  return `${i ? "L" : "M"}${i * 2.5},${70 - gain * 2.5}`;
-                }).join(" ")}
+                d={eqPath}
               />
             </svg>
             <div className="eq-faders">
@@ -644,4 +642,4 @@ export default function MasterFX({
       </footer>
     </section>
   );
-}
+});

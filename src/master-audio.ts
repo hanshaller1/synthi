@@ -315,6 +315,12 @@ export class MasterProcessor {
     this.updateSpace(p, time);
     this.resonator.update(p, tempo, this.immediate);
   }
+  /** Keep the latest state for a plugin that has yet to load or be enabled. */
+  updatePluginStates(p: MasterFx) {
+    this.settings = p;
+    this.resonator.setState(p.resonator?.state);
+    this.returns.forEach((send, i) => send.setPluginState(p.sends[i].plugin?.state));
+  }
   /** The send effects: switching one off closes its feed and return at once,
    * as an insert's bypass did; a track turning its send down lets the tail
    * ring out. Without its stage (no AudioWorklet) a return stays silent. */

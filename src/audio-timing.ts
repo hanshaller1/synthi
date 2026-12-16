@@ -1,21 +1,29 @@
-const bufferHints = new WeakMap<AudioContext, number>();
+export type AudioLatencyHint = AudioContextLatencyCategory | number;
+const latencies = new WeakMap<AudioContext, { mode: string; hint: AudioLatencyHint; buffered: boolean }>();
 const midiClocks = new WeakMap<AudioContext, { offset: number; observedAt: number }>();
 const MIDI_CLOCK_SMOOTHING_MS = 5000;
 const MIDI_CLOCK_MAX_SLEW = .002;
 
-export function rememberAudioBufferHint(context: AudioContext, hint: AudioContextLatencyCategory | number) {
-  if (typeof hint !== "number") return;
-  bufferHints.set(context, hint);
+export function rememberAudioLatency(context: AudioContext, mode: string, hint: AudioLatencyHint, buffered: boolean) {
+  latencies.set(context, { mode, hint, buffered });
+  if (!buffered) return;
   context.addEventListener("statechange", () => {
     if (context.state !== "running") midiClocks.delete(context);
   });
 }
 
-/** Numeric hints opt into scheduling past one whole output callback.
- * The browser may round the hint to a different buffer size. */
+export const audioLatency = (context: AudioContext) => latencies.get(context);
+
+export function audioBaseLatency(context: AudioContext) {
+  const latency = context.baseLatency;
+  return Number.isFinite(latency) && latency > 0 ? latency : 0;
+}
+
+/** Buffered modes add the measured callback length, including after a
+ * categorical fallback. Without a measurement, keep the base lookahead. */
 export function audioBufferLead(context: BaseAudioContext) {
-  const hint = bufferHints.get(context as AudioContext);
-  return hint === undefined ? 0 : (context as AudioContext).baseLatency || hint;
+  const live = context as AudioContext;
+  return audioLatency(live)?.buffered ? audioBaseLatency(live) : 0;
 }
 
 export function audioLookahead(context: BaseAudioContext) {

@@ -1,6 +1,6 @@
 import type { FxSlot, Patch } from "./model";
 import { IdleWatch } from "./fx-share";
-import { audioBufferLead } from "./audio-timing";
+import { audioBaseLatency, audioBufferLead } from "./audio-timing";
 import { WorkletFxStage } from "./fx-worklet";
 import type { TransportBeat } from "./fx-worklet";
 
@@ -23,7 +23,7 @@ export const FX_SLOT_KEEP = 10;
 export function fxSlotLead(context: Context) {
   if (!(context instanceof AudioContext)) return 0;
   const lead = audioBufferLead(context);
-  return lead ? lead + LEAD : Math.max(LEAD, context.baseLatency * 2);
+  return lead ? lead + LEAD : Math.max(LEAD, audioBaseLatency(context) * 2);
 }
 
 /**

@@ -166,10 +166,10 @@ type MidiHeld = { track: number; note: number; port: string; channel: number };
 const midiKey = (port: string, channel: number, note?: number) => JSON.stringify(note === undefined ? [port, channel] : [port, channel, note]);
 /** Audio buffer size, chosen via the AudioContext latency hint. */
 const LATENCY_MODES = [
-  { id: "interactive", latencyHint: "interactive", label: "Niedrig", hint: "Kleinster Puffer, direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
-  { id: "balanced", latencyHint: "balanced", label: "Ausgewogen", hint: "Größerer Puffer: robuster bei Lastspitzen, minimal verzögertes Spielgefühl." },
-  { id: "playback", latencyHint: "playback", label: "Stabil", hint: "Mehr Puffer gegen Knistern und Aussetzer. Live-Spiel reagiert spürbar später." },
-  { id: "large", latencyHint: 0.2, label: "Groß", hint: "Großer Puffer für dichte Projekte. Live-Spiel reagiert deutlich später." },
+  { id: "interactive", latencyHint: "interactive", label: "Niedrig", hint: "Rund 10 ms Puffer für direktes Spielgefühl. Bei hoher Last sind Aussetzer möglich." },
+  { id: "balanced", latencyHint: 0.04, fallback: "balanced", label: "Ausgewogen", hint: "Rund 40 ms Puffer für mehr Spielraum bei Lastspitzen." },
+  { id: "playback", latencyHint: 0.1, fallback: "playback", label: "Stabil", hint: "Rund 100 ms Puffer gegen Knistern und Aussetzer. Live-Spiel reagiert spürbar später." },
+  { id: "large", latencyHint: 0.2, fallback: "playback", label: "Groß", hint: "Rund 180 ms Puffer für dichte Projekte. Live-Spiel reagiert deutlich später." },
 ] as const;
 type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
 /** The computer piano by key position (KeyboardEvent.code), so it plays the
@@ -389,12 +389,11 @@ export default function App() {
     closeSamples();
   };
   const newProjectSession = () => switchProjectSession(++sessionCounter.current);
-  /** A copy of the open project for the undo or redo stack, with its session. */
+  /** A history entry shares immutable project data and owns its session key. */
   const snapshot = () => {
     const { tempSaves: _, ...project } = projectRef.current;
-    const copy = clone(project);
-    snapshotSession.current.set(copy, projectSession.current);
-    return copy;
+    snapshotSession.current.set(project, projectSession.current);
+    return project;
   };
   /** Opens an undo or redo snapshot: its project and its session. */
   const restoreSnapshot = (p: Project) => {
@@ -433,13 +432,14 @@ export default function App() {
   const updateProject = useCallback(
     (fn: (p: Project) => Project, patternSlot?: number) => {
       const previous = projectRef.current, proposed = fn(previous);
-      const next = { ...proposed, tracks: proposed.tracks.map((track, i) => {
+      const tracks = proposed.tracks === previous.tracks ? previous.tracks : proposed.tracks.map((track, i) => {
         if (track === previous.tracks[i]) return track;
         const normalized = normalizeTrackSampleLocks(track, previous.tracks[i], patternSlot);
         // Any edit of the sound ends a slot's untouched state, see isFreeTrack().
         return normalized.pristine && normalized.patch !== previous.tracks[i]?.patch
           ? { ...normalized, pristine: false } : normalized;
-      }) };
+      });
+      const next = { ...proposed, tracks };
       projectRef.current = next;
       setProject(next);
       redoRef.current = [];
@@ -512,6 +512,9 @@ export default function App() {
       const sends = p.masterFx.sends.map((send, i) => i === target ? { ...send, plugin: { ...plugin, version: pluginVersion(plugin.id) ?? plugin.version, state } } : send) as MasterFx["sends"];
       return { ...p, masterFx: { ...p.masterFx, sends } };
     });
+  }, [updateProject]);
+  const changeMasterFx = useCallback((masterFx: MasterFx) => {
+    updateProject((p) => ({ ...p, masterFx }));
   }, [updateProject]);
   const editedPatch = useCallback(
     (previous: Patch, partial: Partial<Patch>) => {
@@ -747,7 +750,7 @@ export default function App() {
         // The chosen output plays from the start, see createAudioContext().
         const output = outputRef.current;
         const mode = LATENCY_MODES.find(({ id }) => id === latencyRef.current) ?? LATENCY_MODES[0];
-        const context = createAudioContext(mode.latencyHint, output),
+        const context = createAudioContext(mode, output),
           engine = new SynthEngine(context),
           transport = new Transport(engine, () => projectRef.current);
         engineRef.current = engine;
@@ -1278,7 +1281,7 @@ export default function App() {
   }, [project, loaded, savePaused, storeProject, notify]);
   useEffect(() => {
     const engine = engineRef.current;
-    if (engine) {
+    if (engine && !engine.updateMasterPluginState(project)) {
       engine.update(project);
       void engine
         .prepare(project)
@@ -2096,7 +2099,7 @@ export default function App() {
   // into its export, so a report says what played.
   const debugOn = useSyncExternalStore(debugMonitor.subscribe, () => debugMonitor.getState().enabled);
   useEffect(() => {
-    debugMonitor.connect(audioReady ? engineRef.current : null, latencyRef.current, () => {
+    debugMonitor.connect(audioReady ? engineRef.current : null, () => {
       const p = projectRef.current;
       return {
         tempo: p.tempo, swing: p.swing, master: p.master, activePattern: p.activePattern,
@@ -2796,9 +2799,7 @@ export default function App() {
               value={project.masterFx}
               tracks={project.tracks}
               tempo={project.tempo}
-              onChange={(masterFx) =>
-                updateProject((p) => ({ ...p, masterFx }))
-              }
+              onChange={changeMasterFx}
               onPluginState={storeMasterPlugin}
               onOpenPlugin={setPluginWindow}
             />

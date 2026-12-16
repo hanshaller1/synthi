@@ -3,6 +3,7 @@ import type { PluginCreateOptions, PluginInstance, PluginMonitor } from "./plugi
 import { notifyPluginInstances, readyPlugin } from "./plugin-host";
 import { attachPluginClock } from "./plugin-clock";
 import type { LoadedPlugin } from "./plugin-host";
+import { clone } from "./model";
 import type { MasterFx } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -19,7 +20,7 @@ export type PluginTarget = { monitor(): PluginMonitor | undefined; command(name:
  *   input → feed → plugin → back → output
  */
 export class PluginRunner implements PluginTarget {
-  private running?: { plugin: LoadedPlugin; instance: PluginInstance; state: unknown; values: Record<string, number>; feed: GainNode; back: GainNode; detachClock: () => void };
+  private running?: { plugin: LoadedPlugin; instance: PluginInstance; active: boolean; state: unknown; values: Record<string, number>; feed: GainNode; back: GainNode; detachClock: () => void };
   private releaseTimer?: number;
   /** Why the last create() failed. */
   failure?: unknown;
@@ -35,13 +36,20 @@ export class PluginRunner implements PluginTarget {
     const running = this.running, active = o.active && !!o.plugin && !!running;
     const time = this.c.currentTime;
     if (running) {
+      const wasActive = running.active;
+      running.active = active;
+      if (active) this.cancelRelease();
+      // Start the fade-out deadline once, even if updates keep coming in.
+      else if (wasActive && this.c instanceof AudioContext) {
+        const timer = window.setTimeout(() => {
+          if (this.releaseTimer === timer && this.running === running && !running.active) this.release();
+        }, 500);
+        this.releaseTimer = timer;
+      }
       const set = (param: AudioParam, value: number) => o.immediate ? param.setValueAtTime(value, time) : param.setTargetAtTime(value, time, 0.02);
       set(running.feed.gain, active ? 1 : 0);
       set(running.back.gain, active ? 1 : 0);
-      if (o.state !== running.state) {
-        running.state = o.state;
-        running.instance.setState?.(o.state);
-      }
+      this.setState(o.state);
       // Manifest parameters (AudioParams) at their stored values. A send
       // stores only the values set so far: a missing one is the manifest's
       // default, as its panel shows (also when a project or undo drops it
@@ -57,17 +65,21 @@ export class PluginRunner implements PluginTarget {
       }
       running.instance.setTempo(o.tempo, time);
     }
-    // Switched off: the instance goes once it has faded out; switching on
-    // again creates it with the stored state.
-    if (this.releaseTimer !== undefined) { window.clearTimeout(this.releaseTimer); this.releaseTimer = undefined; }
-    if (running && !active && this.c instanceof AudioContext) this.releaseTimer = window.setTimeout(() => this.release(), 500);
     return active;
+  }
+  setState(state: unknown) {
+    const running = this.running;
+    if (running && !Object.is(state, running.state)) {
+      running.state = state;
+      running.instance.setState?.(clone(state));
+    }
   }
   private create(plugin: LoadedPlugin, state: unknown, tempo: number, source?: PluginCreateOptions["source"]) {
     let instance: PluginInstance;
     try {
       instance = plugin.module.create(this.c, {
-        wet: this.wet, processor: plugin.processor, state, tempo, ...(source && { source, playing: false }),
+        // Plugin code can retain or mutate its input. The project keeps its own state.
+        wet: this.wet, processor: plugin.processor, state: clone(state), tempo, ...(source && { source, playing: false }),
       });
     } catch (error) {
       console.error(`Plugin ${plugin.manifest.id}: create() fehlgeschlagen`, error);
@@ -76,7 +88,7 @@ export class PluginRunner implements PluginTarget {
     }
     const feed = this.c.createGain(), back = this.c.createGain();
     feed.gain.value = back.gain.value = 0;
-    this.running = { plugin, instance, state, values: {}, feed, back, detachClock: attachPluginClock(this.c, instance) };
+    this.running = { plugin, instance, active: false, state, values: {}, feed, back, detachClock: attachPluginClock(this.c, instance) };
     try {
       this.input.connect(feed).connect(instance.input);
       instance.output.connect(back).connect(this.output);
@@ -86,8 +98,11 @@ export class PluginRunner implements PluginTarget {
     }
     notifyPluginInstances();
   }
-  private release() {
+  private cancelRelease() {
     if (this.releaseTimer !== undefined) { window.clearTimeout(this.releaseTimer); this.releaseTimer = undefined; }
+  }
+  private release() {
+    this.cancelRelease();
     const running = this.running;
     if (!running) return;
     this.running = undefined;
@@ -139,6 +154,7 @@ export class MasterPluginSlot implements PluginTarget {
     if (immediate) this.dry.gain.setValueAtTime(active ? 0 : 1, time);
     else this.dry.gain.setTargetAtTime(active ? 0 : 1, time, 0.02);
   }
+  setState(state: unknown) { this.runner.setState(state); }
   align(at: number) { this.runner.align(at); }
   monitor() { return this.runner.monitor(); }
   command(name: string, data?: unknown) { this.runner.command(name, data); }

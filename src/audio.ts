@@ -57,7 +57,7 @@ import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
 import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn, sendWet } from "./model";
-import type { Envelope, FxSlot, Lfo, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
+import type { Envelope, FxSlot, Lfo, MasterFx, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
 import { resolveVoicePlay, voiceFitStretch, voiceLongestSeconds, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
@@ -507,6 +507,31 @@ function builtInSample(ctx: Context) {
   return b;
 }
 
+function sameFieldsExcept<T extends object>(before: T, after: T, ...ignored: (keyof T)[]) {
+  if (before === after) return true;
+  const keys = (value: T) => (Object.keys(value) as (keyof T)[]).filter(key => !ignored.includes(key));
+  const beforeKeys = keys(before), afterKeys = keys(after);
+  return beforeKeys.length === afterKeys.length &&
+    beforeKeys.every(key => Object.hasOwn(after, key) && Object.is(before[key], after[key]));
+}
+
+/** Match only state edits. Version metadata may follow a state edit in the
+ * same slot, while a new plugin or changed manifest values need full sync. */
+function onlyMasterPluginStateChanged(before: MasterFx, after: MasterFx) {
+  if (!sameFieldsExcept(before, after, "resonator", "sends")) return false;
+  let changed = !Object.is(before.resonator?.state, after.resonator?.state);
+  if (!changed && before.resonator?.version !== after.resonator?.version) return false;
+  for (const [index, send] of before.sends.entries()) {
+    const next = after.sends[index];
+    if (!sameFieldsExcept(send, next, "plugin")) return false;
+    if (send.plugin === next.plugin) continue;
+    if (!send.plugin || !next.plugin || !sameFieldsExcept(send.plugin, next.plugin, "state", "version")) return false;
+    if (!Object.is(send.plugin.state, next.plugin.state)) changed = true;
+    else if (send.plugin.version !== next.plugin.version) return false;
+  }
+  return changed;
+}
+
 export class SynthEngine {
   private observedModulationTrack:number|null=null;
   private lfoClocks=new Map<number,Modulator>();
@@ -845,6 +870,17 @@ export class SynthEngine {
       stripNodes: this.buses.reduce((sum, bus) => sum + bus.strip.nodeCount, 0),
       stripAnalysers: this.buses.filter((bus) => bus.strip.spectrumAnalyser).length,
     };
+  }
+  /** Applies a state-only edit and keeps the latest project for later restores. */
+  updateMasterPluginState(project: Project) {
+    const previous = this.project;
+    if (!previous || previous.masterFx === project.masterFx || !sameFieldsExcept(previous, project, "masterFx") ||
+      !onlyMasterPluginStateChanged(previous.masterFx, project.masterFx)) return false;
+    this.project = project;
+    // Sample and worklet preparation depends on the same tracks and plugin IDs.
+    if (this.preparation?.project === previous) this.preparation.project = project;
+    this.masterProcessor.updatePluginStates(project.masterFx);
+    return true;
   }
   update(project: Project) {
     this.project = project;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Select } from "./components";
-import { rememberAudioBufferHint } from "./audio-timing";
+import { rememberAudioLatency } from "./audio-timing";
+import type { AudioLatencyHint } from "./audio-timing";
 
 /** The audio output device. Chromium browsers route an AudioContext to any
  * output with setSinkId ("" is the system default); the DOM typings do not
@@ -15,19 +16,26 @@ export const canChooseOutput = () =>
  * out (Bluetooth in particular). A device the browser cannot open leaves
  * the system default: the constructor throws or, as the specification has
  * it, the context's sinkId later turns "" (see playsOn()). */
-export function createAudioContext(latencyHint: AudioContextLatencyCategory | number, id: string) {
-  const create = (options: AudioContextOptions) => {
-    const context = new AudioContext(options);
-    rememberAudioBufferHint(context, latencyHint);
-    return context;
+export function createAudioContext(mode: { id: string; latencyHint: AudioLatencyHint; fallback?: AudioContextLatencyCategory }, output: string) {
+  const create = (latencyHint: AudioLatencyHint) => {
+    if (output && canChooseOutput())
+      try {
+        return new AudioContext({ latencyHint, sinkId: output } as AudioContextOptions);
+      } catch {
+        /* Retry on the system default before giving up on the hint. */
+      }
+    return new AudioContext({ latencyHint });
   };
-  if (id && canChooseOutput())
-    try {
-      return create({ latencyHint, sinkId: id } as AudioContextOptions);
-    } catch {
-      /* Unknown or unavailable device: the system default plays. */
-    }
-  return create({ latencyHint });
+  let context: AudioContext, hint = mode.latencyHint;
+  try {
+    context = create(hint);
+  } catch (error) {
+    if (!mode.fallback) throw error;
+    hint = mode.fallback;
+    context = create(hint);
+  }
+  rememberAudioLatency(context, mode.id, hint, typeof mode.latencyHint === "number");
+  return context;
 }
 /** Whether the context already plays on the output `id`. */
 export const playsOn = (context: AudioContext, id: string) => (context as SinkContext).sinkId === id;

@@ -87,6 +87,7 @@ export class SendReturn implements PluginTarget {
       entry.stage.update({ ...patch, fxEnabled: { ...patch.fxEnabled, [slot]: true } }, time, tempo, true);
     }
   }
+  setPluginState(state: unknown) { this.plugin.setState(state); }
   align(at: number) {
     this.plugin.align(at);
     this.stages.get("modulationMode")?.stage.align(at);

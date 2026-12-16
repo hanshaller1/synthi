@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { Copy, Download, RotateCcw, X } from "lucide-react";
 import { IconButton } from "./components";
-import { debugMonitor } from "./debug-monitor";
+import { debugMonitor, latencyHintText } from "./debug-monitor";
 import type { DebugEvent, MeterReading, MeterTotals } from "./debug-monitor";
 
 /* Debug window (debug-monitor.ts): a floating panel, so playing goes on
@@ -64,7 +64,8 @@ export default function DebugPanel({ onClose }: { onClose: () => void }) {
         <section>
           <h4>Audio-Thread</h4>
           <Row name="Zustand" value={`${snap?.audio.state ?? "–"} · ${snap?.audio.sampleRate ?? "–"} Hz`} alert={snap?.audio.state !== "running"} />
-          <Row name="Latenz-Modus" value={snap?.audio.latencyHint || "–"} />
+          <Row name="Latenz-Modus" value={snap?.audio.latencyMode ?? "–"} />
+          <Row name="Latenz-Hint" value={latencyHintText(snap?.audio.latencyHint)} />
           <Row name="Basis / Ausgang" value={`${num(snap?.audio.baseLatencyMs)} / ${num(snap?.audio.outputLatencyMs)} ms`} title="Puffer des Audio-Threads und der Ausgabe" />
           <Row name="Aussetzer" value={snap?.audio.underruns === null ? "nicht gemeldet" : `${t.underruns} (${num(snap?.audio.underrunMs)} ms ges.)`} alert={t.underruns > 0} />
           <Row name="Ø / max Latenz" value={`${num(snap?.audio.averageLatencyMs)} / ${num(snap?.audio.maximumLatencyMs)} ms`} />

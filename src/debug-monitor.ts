@@ -1,5 +1,6 @@
 import type { SynthEngine } from "./audio";
-import { audioBufferLead } from "./audio-timing";
+import { audioBufferLead, audioLatency } from "./audio-timing";
+import type { AudioLatencyHint } from "./audio-timing";
 import { prepareFilterWorklet } from "./filter-worklet";
 
 /* Debug monitor: collects what can make the audio crackle or click while
@@ -25,7 +26,8 @@ export type DebugEvent = { time: number; clock: string; level: "info" | "warn" |
 export type DebugSnapshot = {
   time: number;
   audio: {
-    state: string; sampleRate: number; latencyHint: string; baseLatencyMs: number; outputLatencyMs: number; renderQuantum: number;
+    state: string; sampleRate: number; latencyMode: string | null; latencyHint: AudioLatencyHint | null;
+    baseLatencyMs: number; outputLatencyMs: number; renderQuantum: number;
     underruns: number | null; underrunMs: number | null; averageLatencyMs: number | null; maximumLatencyMs: number | null;
     renderLoad: number | null; renderPeak: number | null; renderUnderrunRatio: number | null; clockDriftMs: number; clockToleranceMs: number;
   };
@@ -51,6 +53,8 @@ const POLL_MS = 250, HISTORY = 600, EVENTS = 1000;
 const emptyTotals = (): MeterTotals => ({ overs: 0, jumps: 0, nan: 0, peak: 0 });
 const db = (value: number) => value > 0 ? 20 * Math.log10(value) : -Infinity;
 const ms = (seconds: number | undefined) => seconds === undefined ? NaN : seconds * 1000;
+const latencyMsText = (value: number) => Number.isFinite(value) ? `${value.toFixed(1)} ms` : "–";
+export const latencyHintText = (hint?: AudioLatencyHint | null) => typeof hint === "number" ? `${hint} s` : hint ?? "–";
 type PlaybackStats = { underrunEvents: number; underrunDuration: number; averageLatency: number; maximumLatency: number };
 type RenderCapacity = EventTarget & { start(options?: { updateInterval: number }): void; stop(): void };
 type CapacityEvent = Event & { averageLoad: number; peakLoad: number; underrunRatio: number };
@@ -59,7 +63,6 @@ class DebugMonitor {
   private state: DebugState = this.initial(false);
   private listeners = new Set<() => void>();
   private engine: SynthEngine | null = null;
-  private latencyHint = "";
   private context: DebugContext = () => ({});
   private teardown: (() => void)[] = [];
   private meters = { masterIn: null as MeterReading | null, masterOut: null as MeterReading | null, tracks: [] as (MeterReading | null)[] };
@@ -82,10 +85,9 @@ class DebugMonitor {
   private emit() { for (const listener of this.listeners) listener(); }
   private set(next: Partial<DebugState>) { this.state = { ...this.state, ...next }; this.emit(); }
 
-  /** Called by the app with the running engine (or null) and its latency setting. */
-  connect(engine: SynthEngine | null, latencyHint: string, context: DebugContext) {
+  /** Called by the app with the running engine (or null). */
+  connect(engine: SynthEngine | null, context: DebugContext) {
     this.context = context;
-    this.latencyHint = latencyHint;
     if (engine === this.engine) return;
     this.detach();
     this.engine = engine;
@@ -128,7 +130,8 @@ class DebugMonitor {
     if (!engine || this.state.attached) return;
     const ctx = engine.context as AudioContext;
     this.set({ attached: true });
-    this.log("info", "audio", `Angebunden: ${ctx.sampleRate} Hz, Latenz-Modus ${this.latencyHint || "–"}, Basislatenz ${ms(ctx.baseLatency).toFixed(1)} ms, Ausgangslatenz ${ms(ctx.outputLatency).toFixed(1)} ms.`);
+    const latency = audioLatency(ctx);
+    this.log("info", "audio", `Angebunden: ${ctx.sampleRate} Hz, Latenz-Modus ${latency?.mode ?? "–"}, Hint ${latencyHintText(latency?.hint)}, Basislatenz ${latencyMsText(ms(ctx.baseLatency))}, Ausgangslatenz ${latencyMsText(ms(ctx.outputLatency))}.`);
     const stats = (ctx as AudioContext & { playbackStats?: PlaybackStats }).playbackStats;
     this.last.underruns = stats?.underrunEvents ?? 0;
     this.last.underrunMs = ms(stats?.underrunDuration ?? 0);
@@ -321,10 +324,11 @@ class DebugMonitor {
     if (engineStats.limiterReduction < -6) this.log("warn", "limiter", `Master-Limiter regelt ${engineStats.limiterReduction.toFixed(1)} dB herunter – starke Begrenzung kann zerren.`, 2000);
 
     // A snapshot per second for the course.
+    const latency = audioLatency(ctx);
     const snapshot: DebugSnapshot = {
       time: (now - this.state.startedAt) / 1000,
       audio: {
-        state: ctx.state, sampleRate: ctx.sampleRate, latencyHint: this.latencyHint, renderQuantum: 128,
+        state: ctx.state, sampleRate: ctx.sampleRate, latencyMode: latency?.mode ?? null, latencyHint: latency?.hint ?? null, renderQuantum: 128,
         baseLatencyMs: ms(ctx.baseLatency), outputLatencyMs: ms(ctx.outputLatency),
         underruns: stats ? stats.underrunEvents : null, underrunMs: stats ? ms(stats.underrunDuration) : null,
         averageLatencyMs: stats ? ms(stats.averageLatency) : null, maximumLatencyMs: stats ? ms(stats.maximumLatency) : null,
@@ -370,7 +374,7 @@ class DebugMonitor {
     const s = this.state, snap = s.snapshot, t = s.totals;
     const lines = [
       `PHASE Debug · ${new Date().toLocaleString("de-DE")} · ${((performance.now() - s.startedAt) / 1000).toFixed(0)} s erfasst`,
-      snap ? `Audio: ${snap.audio.sampleRate} Hz, ${snap.audio.latencyHint}, Basis ${snap.audio.baseLatencyMs.toFixed(1)} ms, Ausgang ${snap.audio.outputLatencyMs.toFixed(1)} ms` : "Audio: nicht angebunden",
+      snap ? `Audio: ${snap.audio.sampleRate} Hz, Modus ${snap.audio.latencyMode ?? "–"}, Hint ${latencyHintText(snap.audio.latencyHint)}, Basis ${latencyMsText(snap.audio.baseLatencyMs)}, Ausgang ${latencyMsText(snap.audio.outputLatencyMs)}` : "Audio: nicht angebunden",
       `Aussetzer ${t.underruns} · Long Tasks ${t.longTasks} · GC ${t.gcDrops} · späte Noten ${t.lateNotes} · abgeschnittene Stimmen ${t.cuts}`,
       `Master aus: ${t.masterOut.overs} Overs, ${t.masterOut.jumps} Sprünge, ${t.masterOut.nan} NaN, Spitze ${db(t.masterOut.peak).toFixed(1)} dBFS`,
       ...t.tracks.map((tr, i) => tr.overs || tr.jumps || tr.nan ? `Track ${i + 1}: ${tr.overs} Overs, ${tr.jumps} Sprünge, ${tr.nan} NaN, Spitze ${db(tr.peak).toFixed(1)} dBFS` : "").filter(Boolean),
