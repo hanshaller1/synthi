@@ -349,7 +349,7 @@ Das Register **Mix** ist ein Kanalzug für die gewählte Spur. Er wird mit dem P
 
 16 Pattern-Speicher in zwei Reihen, **A01–A08** und **A09–A16**, jeder mit zwölf Tracks.
 
-**Save (T) / Reload (R)** in der Kopfzeile sichern und laden pro Slot die Sequenzen, Sounds, Track-Modi und -Beziehungen, Slot-Einstellungen, globalen Swing und Master FX samt Plugin-Einstellungen. Tempo, Master-Lautstärke, Mute, Solo, Fader, Track-Namen, Kette, Sample-Liste und die übrigen Pattern-Slots bleiben erhalten. Reload wirkt mitten im Takt, die Wiedergabe läuft weiter. **Ctrl/Cmd+Z** holt den Stand davor zurück. Das Projekt speichert je Slot die letzte temporäre Sicherung.
+**T.Save (T) / Reload (R)** in der Kopfzeile sichern und laden pro Slot die Sequenzen, Sounds, Track-Modi und -Beziehungen, Slot-Einstellungen, globalen Swing und Master FX samt Plugin-Einstellungen. Tempo, Master-Lautstärke, Mute, Solo, Fader, Track-Namen, Kette, Sample-Liste und die übrigen Pattern-Slots bleiben erhalten. Reload wirkt mitten im Takt, die Wiedergabe läuft weiter. **Ctrl/Cmd+Z** holt den Stand davor zurück. Das Projekt speichert je Slot die letzte temporäre Sicherung.
 
 Pro Track unabhängig:
 

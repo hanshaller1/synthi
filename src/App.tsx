@@ -2630,26 +2630,28 @@ export default function App() {
                   <ChevronRight size={11} aria-hidden="true" />
                 </button>
               )}
-              <button
-                type="button"
-                className="heading-action"
-                title="Pattern temporär sichern (T)"
-                aria-label="Pattern temporär sichern (T)"
-                disabled={!!migration}
-                onClick={savePattern}
-              >
-                <Save size={14} aria-hidden="true" /> <span>Save</span>
-              </button>
-              <button
-                type="button"
-                className="heading-action"
-                title="Gesicherten Pattern-Zustand neu laden (R)"
-                aria-label="Gesicherten Pattern-Zustand neu laden (R)"
-                disabled={!!migration || !project.tempSaves?.[project.activePattern]}
-                onClick={reloadPattern}
-              >
-                <RotateCcw size={14} aria-hidden="true" /> <span>Reload</span>
-              </button>
+              <div className="temp-save-actions">
+                <button
+                  type="button"
+                  className="heading-action"
+                  title="Pattern temporär sichern (T)"
+                  aria-label="Pattern temporär sichern (T)"
+                  disabled={!!migration}
+                  onClick={savePattern}
+                >
+                  <Save size={14} aria-hidden="true" /> <span>T.Save</span>
+                </button>
+                <button
+                  type="button"
+                  className="heading-action"
+                  title="Gesicherten Pattern-Zustand neu laden (R)"
+                  aria-label="Gesicherten Pattern-Zustand neu laden (R)"
+                  disabled={!!migration || !project.tempSaves?.[project.activePattern]}
+                  onClick={reloadPattern}
+                >
+                  <RotateCcw size={14} aria-hidden="true" /> <span>Reload</span>
+                </button>
+              </div>
               <button
                 onClick={() => setKeyboardVisible((v) => !v)}
                 className={`heading-action ${keyboardVisible ? "active" : ""}`}

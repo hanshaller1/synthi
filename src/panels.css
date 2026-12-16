@@ -166,7 +166,17 @@
   margin-bottom: 0;
 }
 .studio-viewport .main-heading > .workspace-tabs { justify-self: start; }
-.studio-viewport .main-heading > .main-heading-actions { justify-self: end; }
+.studio-viewport .main-heading > .main-heading-actions { justify-self: stretch; justify-content: flex-end; }
+/* Save and Reload sit midway between Swing and Keyboard: the group takes the
+   free space and reaches over the gaps on both sides. */
+.studio-viewport .temp-save-actions {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: 12px;
+  margin-right: -12px;
+}
+.studio-viewport .temp-save-actions:first-child { margin-left: -14px; }
 .studio-viewport .main-heading > .workspace-tabs,
 .studio-viewport .main-heading-actions {
   flex-shrink: 0;
@@ -221,6 +231,10 @@
   }
   .studio-viewport .main-heading-actions {
     gap: 6px;
+  }
+  .studio-viewport .temp-save-actions {
+    gap: 6px;
+    margin-right: -6px;
   }
   .heading-action {
     width: 28px;
