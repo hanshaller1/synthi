@@ -399,8 +399,12 @@ export function StripSpectrum({ source }: { source?: ChannelStrip }) {
   return <canvas ref={ref} aria-hidden="true" />;
 }
 
+/** Anything that reports the compressor's detected input and resulting
+ * output level (linear peaks), see the Mix strip and the master. */
+export type CompressorLevels = { readonly compressorLevels?: { input: number; output: number } };
+
 export function CompressorPoint({ source, x, y }: {
-  source?: ChannelStrip;
+  source?: CompressorLevels;
   x: (db: number) => number;
   y: (db: number) => number;
 }) {

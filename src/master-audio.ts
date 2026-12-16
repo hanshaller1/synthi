@@ -4,6 +4,7 @@ import type { PluginTarget } from "./master-plugin";
 import { SendReturn } from "./master-sends";
 import { subscribePlugins } from "./plugin-host";
 import type { MasterFx } from "./model";
+import type { CompressorMeter } from "./master-taps";
 type Context = AudioContext | OfflineAudioContext;
 /** What a plugin window in the master belongs to. */
 export type MasterPluginTarget = "resonator" | 0 | 1;
@@ -61,6 +62,8 @@ export class MasterProcessor {
   private sidechainFilter: BiquadFilterNode;
   private detector?: AudioWorkletNode;
   private detectorReduction = 0;
+  /** Peak of the detector's input over its last report, linear. */
+  private detectorInput = 0;
   /** The sidechain track's bus, see setSidechain(). */
   private sidechainTrack?: AudioNode;
   /** What feeds the sidechain filter now. */
@@ -90,7 +93,7 @@ export class MasterProcessor {
   private tempo = 118;
   private curveKey = "";
   /** Where the Master FX displays listen, in signal order. */
-  readonly points: { drive: AudioNode; eq: AudioNode; stereo: AudioNode; compressor: { readonly reduction: number } };
+  readonly points: { drive: AudioNode; eq: AudioNode; compressorInput: AudioNode; stereo: AudioNode; compressor: CompressorMeter };
   /** The drive chain (oversampled WaveShaper and filters) only receives the
    * mix while the drive is switched on. */
   private driving = false;
@@ -172,8 +175,9 @@ export class MasterProcessor {
     this.matrix[2].connect(merge, 0, 1);
     this.matrix[3].connect(merge, 0, 1);
     const processor = this;
-    this.points = { drive: this.trim, eq: this.eq[7], stereo: merge, compressor: {
+    this.points = { drive: this.trim, eq: this.eq[7], compressorInput: this.sum, stereo: merge, compressor: {
       get reduction() { return processor.vcaActive ? processor.detectorReduction : processor.compressor.reduction; },
+      get keyLevel() { return processor.vcaActive ? processor.detectorInput : undefined; },
     } };
     // Mono bass after the send returns, so their low end is centred as well:
     // a Linkwitz-Riley crossover (two Butterworth sections each),
@@ -222,7 +226,10 @@ export class MasterProcessor {
         channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
         processorOptions: { report: !("startRendering" in this.c) },
       });
-      this.detector.port.onmessage = ({ data }) => { this.detectorReduction = data; };
+      this.detector.port.onmessage = ({ data }: MessageEvent<{ reduction: number; input: number }>) => {
+        this.detectorReduction = data.reduction;
+        this.detectorInput = data.input;
+      };
       this.sidechainFilter.connect(this.detector).connect(this.vca.gain);
       changed = true;
     } catch { /* The native compressor keeps playing. */ }
@@ -355,7 +362,7 @@ export class MasterProcessor {
       this.sidechainFeed = feed;
     }
     this.vcaActive = vca;
-    if (!vca) this.detectorReduction = 0;
+    if (!vca) { this.detectorReduction = 0; this.detectorInput = 0; }
     set(this.nativeWet.gain, vca ? 0 : 1);
     set(this.vcaWet.gain, vca ? 1 : 0);
     set(this.mixWet.gain, vca ? p.compressorMix : 1);

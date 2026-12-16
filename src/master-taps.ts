@@ -11,16 +11,21 @@ export type MasterTapPoints = {
   drive: AudioNode;
   /** After the last EQ band. */
   eq: AudioNode;
+  /** The compressor's input: EQ output and send returns. */
+  compressorInput: AudioNode;
   /** After compressor, makeup and stereo width. */
   stereo: AudioNode;
   /** After the output limiter: what is heard. */
   output: AudioNode;
   /** The master compressor, native or sidechain detector (see MasterProcessor). */
-  compressor: GainReduction;
+  compressor: CompressorMeter;
   limiter: GainReduction;
 };
 /** Anything that reports its current gain reduction in dB (0 or below). */
 export type GainReduction = { readonly reduction: number };
+/** The master compressor. With a sidechain detector it also reports the
+ * peak the detector hears (linear); the native compressor reports none. */
+export type CompressorMeter = GainReduction & { readonly keyLevel?: number };
 export class MasterTaps {
   readonly input: StereoTap;
   readonly drive: StereoTap;
@@ -28,15 +33,17 @@ export class MasterTaps {
   readonly output: StereoTap;
   readonly preEq: SpectrumTap;
   readonly postEq: SpectrumTap;
-  readonly compressor: GainReduction;
+  readonly compressorInput: StereoTap;
+  readonly compressor: CompressorMeter;
   readonly limiter: GainReduction;
   private connected = false;
+  private peakBuffer = new Float32Array(1024);
   constructor(readonly context: BaseAudioContext, points: MasterTapPoints) {
-    const stereo = (source: AudioNode): StereoTap => {
+    const stereo = (source: AudioNode, size = 2048): StereoTap => {
       const splitter = context.createChannelSplitter(2);
       const channels: [AnalyserNode, AnalyserNode] = [context.createAnalyser(), context.createAnalyser()];
       channels.forEach((channel, index) => {
-        channel.fftSize = 2048;
+        channel.fftSize = size;
         splitter.connect(channel, index);
       });
       return { source, splitter, channels };
@@ -52,15 +59,29 @@ export class MasterTaps {
     this.input = stereo(points.input);
     this.drive = stereo(points.drive);
     this.stereo = stereo(points.stereo);
+    this.compressorInput = stereo(points.compressorInput, 1024);
     this.output = stereo(points.output);
     this.preEq = spectrum(points.drive);
     this.postEq = spectrum(points.eq);
     this.compressor = points.compressor;
     this.limiter = points.limiter;
   }
+  /** What the compressor's detector hears now, as a linear peak: the
+   * sidechain detector's report, otherwise the peak of both channels at the
+   * native compressor's input. */
+  get compressorKey() {
+    const key = this.compressor.keyLevel;
+    if (key !== undefined) return key;
+    let peak = 0;
+    for (const channel of this.compressorInput.channels) {
+      channel.getFloatTimeDomainData(this.peakBuffer);
+      for (const sample of this.peakBuffer) peak = Math.max(peak, Math.abs(sample));
+    }
+    return peak;
+  }
   private get links(): [AudioNode, AudioNode][] {
     return [
-      ...[this.input, this.drive, this.stereo, this.output].map((tap): [AudioNode, AudioNode] => [tap.source, tap.splitter]),
+      ...[this.input, this.drive, this.compressorInput, this.stereo, this.output].map((tap): [AudioNode, AudioNode] => [tap.source, tap.splitter]),
       ...[this.preEq, this.postEq].map((tap): [AudioNode, AudioNode] => [tap.source, tap.analyser]),
     ];
   }
@@ -76,7 +97,7 @@ export class MasterTaps {
   }
   dispose() {
     this.disconnect();
-    for (const tap of [this.input, this.drive, this.stereo, this.output]) {
+    for (const tap of [this.input, this.drive, this.compressorInput, this.stereo, this.output]) {
       tap.splitter.disconnect();
       tap.channels.forEach((channel) => channel.disconnect());
     }

@@ -21,7 +21,9 @@ import { fxControlFormat, visibleFxControls } from "./fx-format";
 import { EffectVisual } from "./FxRack";
 import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
-import { LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
+import { CompressorPoint, LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
+import type { MasterTaps } from "./master-taps";
+import { compressorGainDb, gainDbToLinear } from "./strip-worklet";
 import { MASTER_RESONATOR_ID, visiblePanelParameters } from "./plugin-api";
 import type { PluginParameter } from "./plugin-api";
 import { pluginsFor, usePluginHost } from "./plugin-host";
@@ -202,6 +204,45 @@ function SendPanel({ index, p, tempo, change, onPluginState, onOpenPlugin, extra
     </section>
   );
 }
+/** The master compressor's curve with knee (10 dB, as both compressor paths),
+ * makeup and mix, and a live point: across the level the detector hears
+ * (the mix or the sidechain after SC filter), up that level with the
+ * current reduction, makeup and mix applied. */
+function MasterCompressorCurve({ p, taps }: { p: MasterFx; taps?: MasterTaps }) {
+  const x = (db: number) => (db + 60) / 60;
+  const y = (db: number) => (12 - db) / 72;
+  const out = (db: number, reduction: number) =>
+    db + 20 * Math.log10(Math.max(1e-6, 1 - p.compressorMix + p.compressorMix * gainDbToLinear(reduction + p.makeup)));
+  const curve = Array.from({ length: 121 }, (_, i) => {
+    const db = i / 2 - 60;
+    return `${i ? "L" : "M"}${x(db) * 400},${y(out(db, compressorGainDb(db, p.threshold, p.ratio, 10))) * 130}`;
+  }).join(" ");
+  const active = p.enabled && p.compressorEnabled;
+  const source = taps && active ? {
+    get compressorLevels() {
+      if (taps.context.state !== "running") return undefined;
+      const input = taps.compressorKey;
+      return input > 0 ? { input, output: gainDbToLinear(out(20 * Math.log10(input), taps.compressor.reduction)) } : undefined;
+    },
+  } : undefined;
+  return (
+    <div className="compressor-art">
+      <div className="mix-plot">
+        <svg viewBox="0 0 400 130" preserveAspectRatio="none" role="img"
+          aria-label="Kompressor-Kennlinie mit Knee, Makeup und Mix sowie Live-Punkt">
+          <path className="fx-grid" d={[
+            ...[-45, -30, -15].map((db) => `M${x(db) * 400} 0V130`),
+            ...[-48, -24, 0].map((db) => `M0 ${y(db) * 130}H400`),
+          ].join(" ")} />
+          <path className="mix-unity" d={`M0 ${y(-60) * 130}L400 ${y(0) * 130}`} />
+          <path d={curve} />
+        </svg>
+        <CompressorPoint source={source} x={x} y={y} />
+      </div>
+    </div>
+  );
+}
+
 export default function MasterFX({
   value: p,
   onChange,
@@ -507,28 +548,7 @@ export default function MasterFX({
                 </Select>
               </div>
             </div>
-            <div className="compressor-art">
-              <svg
-                viewBox="0 0 400 130"
-                role="img"
-                aria-label="Kompressor-Kennlinie"
-              >
-                <path
-                  className="fx-grid"
-                  d="M0 100H400M0 60H400M100 0V130M200 0V130M300 0V130"
-                />
-                <path
-                  d={Array.from({ length: 121 }, (_, i) => {
-                    const dbIn = i / 2 - 60,
-                      dbOut =
-                        dbIn < p.threshold
-                          ? dbIn
-                          : p.threshold + (dbIn - p.threshold) / p.ratio;
-                    return `${i ? "L" : "M"}${(i / 120) * 400},${120 - (dbOut + 60) * 1.8}`;
-                  }).join(" ")}
-                />
-              </svg>
-            </div>
+            <MasterCompressorCurve p={p} taps={taps} />
             <div className="master-knobs master-knobs-four">
               {knob("threshold", "Threshold", -60, 0, db)}
               {knob("ratio", "Ratio", 1, 12, (v) => `${v.toFixed(1)}:1`)}
