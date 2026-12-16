@@ -180,6 +180,13 @@ Vorhanden und wiederzuverwenden: 16 Pattern A01–A16 mit Vormerken auf Pattern-
 
 **Gestrichen gegenüber dem Vorschlag:** Pattern-Feld A01–A08 (jetzt A01–A16) und das Makro-Beispiel STRIP, weil es dasselbe tut wie die Szene STRIP.
 
+## Audio-Last (optional, offen)
+
+Vom Nutzer am 16. Dezember 2026 als optional aufgenommen: nur angehen, falls bei dichten Projekten wieder Aussetzer auftreten; erst auf ausdrückliche Aufforderung umsetzen. Messungen und bereits Umgesetztes in `REVIEW.md` (Aussetzer beim Reglerziehen im da_resonator, 16.12.2026).
+
+- [ ] **PERF-01 – Ein Worklet pro Track statt pro Stimme:** Heute bekommt jede Note eigene Knoten: ein Sampler-Anschlag einen eigenen `phase-sample-player`, eine Subtraktiv-Note rund 20 native Knoten, dazu oft ein eigenes `phase-modulation`-Worklet. Gleichzeitig laufen 60–165 Worklet-Knoten, jeder kostet pro Block Grundaufwand; auf dem Hauptthread kostet das Anlegen und Aufräumen Allokationen und GC. Ziel: ein Prozessor je Track, der alle Stimmen des Tracks rechnet. Großer Umbau der Engines; Timing, Steal-/Release-Verhalten und Klang müssen gleich bleiben (Offline-Nullvergleich, Planung im laufenden `AudioContext` prüfen).
+- [ ] **PERF-02 – Gemeinsamer Hall-Send statt Insert-Hall je Track:** Jeder eingebaute oder Plugin-Hall als Insert rechnet für sich (im Projekt „Deschno“ drei eingebaute Hallräume plus da-mercury, zusammen grob 5–10 Punkte Audio-Last). Prüfen, wie PHASE Inserts häufiger automatisch als geteilten Send rechnen kann (heute nur ohne Locks auf dem Effekt) oder wie die Oberfläche den Umzug auf einen Master-Send nahelegt. Pro wegfallendem Hall geschätzt 1,5–3 Punkte.
+
 ## Weiter geltende Projektvorgaben
 
 - Keine Tests anlegen, schreiben oder ausführen; keine Test-Abhängigkeiten hinzufügen.
