@@ -419,7 +419,7 @@ export default function App() {
   const notify = useCallback((message: string) => {
     setToast(message);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 1500);
+    toastTimer.current = window.setTimeout(() => setToast(""), 750);
   }, []);
   const [audioRecording] = useState(() => new AudioRecording(notify));
   useEffect(() => audioRecording.load(), [audioRecording]);
