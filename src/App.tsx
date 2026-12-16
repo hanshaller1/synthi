@@ -173,16 +173,20 @@ const LATENCY_MODES = [
 ] as const;
 type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
 /** The computer piano by key position (KeyboardEvent.code), so it plays the
- * same on any layout: the middle letter row from A is C to E an octave
- * higher, the row above the black keys. On a German keyboard "KeyY" is Z
- * and "Semicolon" Ö. F-sharp is left empty for the Pattern Save shortcut. */
+ * same on any layout, like a tracker: the lower letter row from Y is C to E
+ * an octave higher (Y X C V B N M , . -), the middle row holds the black
+ * keys (S D G H J L Ö). On a German keyboard "KeyZ" is Y, "Semicolon" Ö and
+ * "Slash" the minus key. The upper letter row stays free (T and R are the
+ * pattern save and reload shortcuts). */
 const KEYBOARD_KEYS = [
-  "KeyA", "KeyW", "KeyS", "KeyE", "KeyD", "KeyF", null, "KeyG", "KeyY",
-  "KeyH", "KeyU", "KeyJ", "KeyK", "KeyO", "KeyL", "KeyP", "Semicolon",
+  "KeyZ", "KeyS", "KeyX", "KeyD", "KeyC", "KeyV", "KeyG", "KeyB", "KeyH",
+  "KeyN", "KeyJ", "KeyM", "Comma", "KeyL", "Period", "Semicolon", "Slash",
 ];
-/** Octave down and up: the two keys left of C (Y and X on a German
- * keyboard, Z and X on an English one). */
-const OCTAVE_DOWN = "KeyZ", OCTAVE_UP = "KeyX";
+/** Octave down and up: the free keys at both ends of the black key row (A
+ * and Ä on a German keyboard, A and ' on an English one). */
+const OCTAVE_DOWN = "KeyA", OCTAVE_UP = "Quote";
+/** Previous and next trig in P-LOCK (Shift: any step). */
+const STEP_BACK = "KeyQ", STEP_NEXT = "KeyW";
 const WORKSPACES = [
   { id: "synthesizer", label: "Synthesizer", icon: AudioLines },
   { id: "sequencer", label: "Sequencer", icon: Layers3 },
@@ -1447,9 +1451,9 @@ export default function App() {
       const key = e.code;
       const noteIndex = KEYBOARD_KEYS.indexOf(key), octaveKey = key === OCTAVE_DOWN || key === OCTAVE_UP;
       // Also from a focused slider: turn, next step, turn.
-      if ((key === "Comma" || key === "Period") && jumpStepRef.current) {
+      if ((key === STEP_BACK || key === STEP_NEXT) && jumpStepRef.current) {
         e.preventDefault();
-        jumpStepRef.current(key === "Comma" ? -1 : 1, e.shiftKey);
+        jumpStepRef.current(key === STEP_BACK ? -1 : 1, e.shiftKey);
         return;
       }
       // The focused slider keeps its own keys while the computer piano (and
@@ -2615,7 +2619,7 @@ export default function App() {
                 <button
                   type="button"
                   className="lock-context"
-                  title="Vorheriger Trig (Komma) · mit Shift: vorheriger Step, auch ein leerer"
+                  title="Vorheriger Trig (Q) · mit Shift: vorheriger Step, auch ein leerer"
                   aria-label="P-LOCK: vorheriger Trig"
                   onClick={(e) => jumpStep(-1, e.shiftKey)}
                 >
@@ -2642,7 +2646,7 @@ export default function App() {
                 <button
                   type="button"
                   className="lock-context"
-                  title="Nächster Trig (Punkt) · mit Shift: nächster Step, auch ein leerer"
+                  title="Nächster Trig (W) · mit Shift: nächster Step, auch ein leerer"
                   aria-label="P-LOCK: nächster Trig"
                   onClick={(e) => jumpStep(1, e.shiftKey)}
                 >
@@ -3494,13 +3498,13 @@ export default function App() {
                 <kbd>Space</kbd> Sequencer starten / stoppen
               </p>
               <p>
-                <kbd>A W S E D F G Z H U J K O L P Ö</kbd> Keyboard (deutsche Tastatur, ohne Fis)
+                <kbd>Y S X D C V G B H N J M , L . Ö -</kbd> Keyboard (deutsche Tastatur)
               </p>
               <p>
                 <kbd>T</kbd> Pattern temporär sichern · <kbd>R</kbd> gesichertes Pattern neu laden
               </p>
               <p>
-                <kbd>Y</kbd> / <kbd>X</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
+                <kbd>A</kbd> / <kbd>Ä</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
               </p>
               <p>
                 <kbd>Esc</kbd> Alle Noten stoppen

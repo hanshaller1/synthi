@@ -920,7 +920,7 @@ export function Keyboard({
           >
             <span>{i === 0 || note % 12 === 0 ? noteName(note) : ""}</span>
             {i >= keysFrom && i < keysFrom + 8 && (
-              <small>{["A", "S", "D", "F", "G", "H", "J", "K"][i - keysFrom]}</small>
+              <small>{["Y", "X", "C", "V", "B", "N", "M", ","][i - keysFrom]}</small>
             )}
           </button>
         ))}
