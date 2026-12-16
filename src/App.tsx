@@ -182,11 +182,12 @@ const KEYBOARD_KEYS = [
   "KeyZ", "KeyS", "KeyX", "KeyD", "KeyC", "KeyV", "KeyG", "KeyB", "KeyH",
   "KeyN", "KeyJ", "KeyM", "Comma", "KeyL", "Period", "Semicolon", "Slash",
 ];
-/** Octave down and up: the free keys at both ends of the black key row (A
- * and Ä on a German keyboard, A and ' on an English one). */
-const OCTAVE_DOWN = "KeyA", OCTAVE_UP = "Quote";
-/** Previous and next trig in P-LOCK (Shift: any step). */
-const STEP_BACK = "KeyQ", STEP_NEXT = "KeyW";
+/** Octave down and up: Q and W. */
+const OCTAVE_DOWN = "KeyQ", OCTAVE_UP = "KeyW";
+/** Previous and next trig in P-LOCK (Shift: any step): the free keys at both
+ * ends of the black key row (A and Ä on a German keyboard, A and ' on an
+ * English one). */
+const STEP_BACK = "KeyA", STEP_NEXT = "Quote";
 const WORKSPACES = [
   { id: "synthesizer", label: "Synthesizer", icon: AudioLines },
   { id: "sequencer", label: "Sequencer", icon: Layers3 },
@@ -2619,7 +2620,7 @@ export default function App() {
                 <button
                   type="button"
                   className="lock-context"
-                  title="Vorheriger Trig (Q) · mit Shift: vorheriger Step, auch ein leerer"
+                  title="Vorheriger Trig (A) · mit Shift: vorheriger Step, auch ein leerer"
                   aria-label="P-LOCK: vorheriger Trig"
                   onClick={(e) => jumpStep(-1, e.shiftKey)}
                 >
@@ -2646,7 +2647,7 @@ export default function App() {
                 <button
                   type="button"
                   className="lock-context"
-                  title="Nächster Trig (W) · mit Shift: nächster Step, auch ein leerer"
+                  title="Nächster Trig (Ä) · mit Shift: nächster Step, auch ein leerer"
                   aria-label="P-LOCK: nächster Trig"
                   onClick={(e) => jumpStep(1, e.shiftKey)}
                 >
@@ -3504,7 +3505,7 @@ export default function App() {
                 <kbd>T</kbd> Pattern temporär sichern · <kbd>R</kbd> gesichertes Pattern neu laden
               </p>
               <p>
-                <kbd>A</kbd> / <kbd>Ä</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
+                <kbd>Q</kbd> / <kbd>W</kbd> Oktave wechseln; über dem höchsten Bereich der Tastatur wandern die Computertasten weiter
               </p>
               <p>
                 <kbd>Esc</kbd> Alle Noten stoppen
