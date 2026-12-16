@@ -71,6 +71,7 @@ import {
 import Instrument from "./Instrument";
 import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
+import type { StepRecordAdvance, StepRecordLength } from "./PianoRoll";
 import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
 import { generateNotes } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
@@ -306,6 +307,11 @@ export default function App() {
   const [presetName, setPresetName] = useState("");
   const [redoAvailable, setRedoAvailable] = useState(false);
   const [noteClipboard, setNoteClipboard] = useState<PianoNote[]>([]);
+  const [pianoLength, setPianoLength] = useState(1);
+  const [stepRecordLength, setStepRecordLength] = useState<StepRecordLength>("length");
+  const [stepRecordAdvance, setStepRecordAdvance] = useState<StepRecordAdvance>("step");
+  const pianoEntryRef = useRef({ pianoLength, stepRecordLength, stepRecordAdvance });
+  pianoEntryRef.current = { pianoLength, stepRecordLength, stepRecordAdvance };
   // Step-sequencer view and step clipboard: kept while switching tabs, never
   // saved with the project.
   const [stepZoom, setStepZoom] = useState(1);
@@ -322,7 +328,7 @@ export default function App() {
   /** Jumps to another step (, and . keys) while P-LOCK is on. */
   const jumpStepRef = useRef<((direction: 1 | -1, every: boolean) => void) | null>(null);
   const redoRef = useRef<Project[]>([]);
-  const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean }>());
+  const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean; fixed: boolean }>());
   /** Step recording of a chord: notes played together go onto one step. The
    * step the first note set stays open while any of them is held (live: for
    * that step or 80 ms). */
@@ -658,18 +664,24 @@ export default function App() {
     const take = recordedNotes.current.get(key);
     if (!take) return;
     recordedNotes.current.delete(key);
-    const context = engineRef.current?.context, now = releaseAt.current ?? context?.currentTime ?? take.time;
-    const position = (previewRef.current?.state === "playing" ? previewRef.current.position(take.track, now) : null) ?? transportRef.current?.position(take.track, now);
-    const pattern = context && audioBufferLead(context) ? position?.pattern : projectRef.current.activePattern;
-    const elapsed = take.live && position && pattern === take.pattern
-      ? position.absolute - take.absolute
-      : (now - take.time) / take.unit;
-    const duration = clamp(elapsed, .01, 256);
-    updateProject((p) => ({ ...p, tracks: p.tracks.map((t) => t.id === take.track ? { ...t, patterns: t.patterns.map((pat, i) => i === take.pattern ? { ...pat,
-      notes: pat.notes.map((n) => n.id === take.id ? { ...n, duration } : n),
-    } : pat) } : t) }));
-    if (!take.live && ![...recordedNotes.current.values()].some((n) => n.track === take.track))
-      setSelectedStep((selectedPosition + 1) % projectRef.current.tracks[take.track].patterns[take.pattern].length);
+    if (!take.fixed) {
+      const context = engineRef.current?.context, now = releaseAt.current ?? context?.currentTime ?? take.time;
+      const position = (previewRef.current?.state === "playing" ? previewRef.current.position(take.track, now) : null) ?? transportRef.current?.position(take.track, now);
+      const pattern = context && audioBufferLead(context) ? position?.pattern : projectRef.current.activePattern;
+      const elapsed = take.live && position && pattern === take.pattern
+        ? position.absolute - take.absolute
+        : (now - take.time) / take.unit;
+      const duration = clamp(elapsed, .01, 256);
+      updateProject((p) => ({ ...p, tracks: p.tracks.map((t) => t.id === take.track ? { ...t, patterns: t.patterns.map((pat, i) => i === take.pattern ? { ...pat,
+        notes: pat.notes.map((n) => n.id === take.id ? { ...n, duration } : n),
+      } : pat) } : t) }));
+    }
+    if (!take.live && ![...recordedNotes.current.values()].some((n) => n.track === take.track)) {
+      const { pianoLength, stepRecordAdvance } = pianoEntryRef.current;
+      const advance = stepRecordAdvance === "length" ? Math.max(1, Math.ceil(pianoLength)) : 1;
+      const length = projectRef.current.tracks[take.track].patterns[take.pattern].length;
+      setSelectedStep((selectedPosition + advance) % length);
+    }
   }, [updateProject, selectedPosition]);
   const finishRecordingRef = useRef(finishRecording);
   finishRecordingRef.current = finishRecording;
@@ -952,10 +964,12 @@ export default function App() {
             const step = position && transport?.masterPhase !== undefined && position === transport
               ? position.step : position ? position.step % pat.length : selectedStep;
             const start = clamp(step, 0, pat.length - .001);
-            const n = { ...makeNote(start, note), velocity };
+            const { pianoLength, stepRecordLength } = pianoEntryRef.current;
+            const fixed = !position && stepRecordLength === "length";
+            const n = { ...makeNote(start, note, fixed ? clamp(pianoLength, .01, 256) : 1), velocity };
             recordedNotes.current.set(key, { id: n.id, track: which, pattern: patternIndex,
               absolute: position?.absolute ?? start, time: at ?? engine.context.currentTime,
-              unit: 240 / p.tempo / pat.division, live: !!position });
+              unit: 240 / p.tempo / pat.division, live: !!position, fixed });
             updateProject((q) => ({ ...q, tracks: q.tracks.map((x) => x.id === which ? { ...x, patterns: x.patterns.map((pattern, i) => i === patternIndex ? { ...pattern, notes: [...pattern.notes, n] } : pattern) } : x) }));
           } else {
             // A master restart can already be audible before its timer-driven
@@ -2138,6 +2152,7 @@ export default function App() {
       onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
       onUndo={undo} onRedo={redo}
       noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
+      pianoEntry={{ pianoLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance }}
       getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
       preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()} onStopTrack={stop}
       track={track}
@@ -3570,6 +3585,7 @@ export default function App() {
             <section>
               <h3>Piano Roll</h3>
               <p>Den Editortyp pro Track im Sequencer wählen. Das Step-Register zeigt Piano-Tracks als schreibgeschützte Notenübersicht; Mute und Solo bleiben bedienbar.</p>
+              <p>Bei Step-Record ohne laufende Wiedergabe wählt <b>Rec-Länge</b> zwischen eingestellter Länge und Haltedauer, und <b>Weiter</b> setzt den Aufnahmecursor nach dem Loslassen um einen Step oder die aufgerundete eingestellte Länge vor.</p>
               <p><b>Track-Wiedergabe:</b> Play spielt nur diesen Track ab der Startmarkierung, Pause hält die Position, Stop beendet die Wiedergabe. Die Solo-Einstellungen bleiben erhalten; Mute wird berücksichtigt. Der Bereich spielt vorwärts, unabhängig von der Richtung des gemeinsamen Transports.</p>
               <p><b>Bereich:</b> Die beiden Marker oben im Lineal ziehen. Shift+Klick setzt den Anfang, Alt+Klick das Ende. Fokussierte Marker mit Links/Rechts verschieben (Shift: vier Steps); Home/End setzt an die jeweilige Grenze. Loop wiederholt den Bereich; ausgeschaltet endet die Wiedergabe am Endmarker.</p>
               <p><b>Follow:</b> Die Ansicht scrollt während der Wiedergabe automatisch mit dem Abspielkopf.</p>

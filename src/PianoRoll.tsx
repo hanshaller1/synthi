@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
-import { Disclosure, IconButton, NumberInput, Select } from "./components";
+import { Disclosure, IconButton, NumberInput, Select, SettingsSegments } from "./components";
 import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
@@ -10,8 +10,23 @@ import PianoTools from "./PianoTools";
 import { LockControls } from "./ParameterLocks";
 import { ConditionSelect } from "./ConditionSelect";
 
+export type StepRecordLength = "length" | "held";
+export type StepRecordAdvance = "step" | "length";
+export type PianoEntryControls = {
+  pianoLength: number;
+  setPianoLength: (length: number) => void;
+  stepRecordLength: StepRecordLength;
+  setStepRecordLength: (mode: StepRecordLength) => void;
+  stepRecordAdvance: StepRecordAdvance;
+  setStepRecordAdvance: (mode: StepRecordAdvance) => void;
+};
+
+const STEP_RECORD_LENGTH_OPTIONS = [{ id: "length", label: "Länge" }, { id: "held", label: "Gehalten" }] as const;
+const STEP_RECORD_ADVANCE_OPTIONS = [{ id: "step", label: "1 Step" }, { id: "length", label: "Länge" }] as const;
+
 type Props = {
   pattern: Pattern; patch: Patch; color: string; playing: boolean;
+  entry: PianoEntryControls;
   /** The step the sequencer reports, where the position is not known (see playheads.ts). */
   playhead: () => number;
   playbackState: "stopped" | "playing" | "paused";
@@ -81,7 +96,8 @@ export default function PianoRoll(p: Props) {
   const [snap, setSnap] = useState(1);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [tool, setTool] = useState<"draw" | "select" | "erase" | "pan">("draw");
-  const [defaultLength, setDefaultLength] = useState(1), [cursor, setCursor] = useState(0);
+  const { pianoLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance } = p.entry;
+  const [cursor, setCursor] = useState(0);
   const [draft, setDraft] = useState<PianoNote[] | null>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [follow, setFollow] = useState(true), [message, setMessage] = useState("");
@@ -237,7 +253,7 @@ export default function PianoRoll(p: Props) {
       setBox({ x, y, w: 0, h: 0 }); return;
     }
     if (x / zoom >= p.pattern.length) { setMessage("Dieser Bereich liegt außerhalb der Pattern-Länge. Länge oben erweitern, um hier Noten zu zeichnen."); return; }
-    const n = makeNote(start, pitchAt(y), defaultLength);
+    const n = makeNote(start, pitchAt(y), pianoLength);
     const ids = new Set([n.id]); setSelected(ids);
     p.onAudition(n.note, n.velocity);
     startGesture(e, "draw", ids, [...notes, n]);
@@ -320,11 +336,15 @@ export default function PianoRoll(p: Props) {
       const changed = new Map(result.filter((n) => g.ids.has(n.id)).map((n) => [n.id, n]));
       commit([...current.map((n) => changed.get(n.id) ?? n), ...result.filter((n) => g.ids.has(n.id) && !currentIds.has(n.id))]);
       const last = result.find((n) => g.ids.has(n.id));
-      if (last && ["draw", "left", "right"].includes(g.kind)) setDefaultLength(last.duration);
+      if (last && ["draw", "left", "right"].includes(g.kind)) setPianoLength(last.duration);
     }
     gesture.current = null; previewDraft(null); setBox(null);
   };
   const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('[role="radio"]')) {
+      if (e.code === "Space") e.stopPropagation();
+      return;
+    }
     if ((e.target as HTMLElement).closest("input,select,[role=dialog],[role=slider]")) return;
     const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
     if (key === "delete" || key === "backspace") { e.preventDefault(); e.stopPropagation(); remove(); }
@@ -392,12 +412,20 @@ export default function PianoRoll(p: Props) {
       <div className="roll-tools" aria-label="Piano-Roll-Werkzeug">
         {([{ id: "draw", label: "Zeichnen", icon: Pencil }, { id: "select", label: "Auswahl", icon: MousePointer2 }, { id: "erase", label: "Radieren", icon: Eraser }, { id: "pan", label: "Hand · Ausschnitt verschieben", icon: Hand }] as const).map((t) => <IconButton key={t.id} label={t.label} active={tool === t.id} onClick={() => setTool(t.id)}><t.icon size={15} /></IconButton>)}
       </div>
-      <div className="roll-toolbar-group roll-entry-controls" role="group" aria-label="Raster und neue Noten">
+      <div className="roll-entry-controls roll-note-fields" role="group" aria-label="Raster und neue Noten">
         <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? noteValueLabel(p.pattern.division / v) : "Frei"}</option>)}</Select></label>
         <label title="Länge der nächsten Note in Steps. Enter übernimmt die Eingabe.">
-          Länge <StepValueInput label="Neue Notenlänge in Steps" min={MIN_NOTE_LENGTH} max={256} value={defaultLength} onCommit={setDefaultLength} />
+          Länge <StepValueInput label="Neue Notenlänge in Steps" min={MIN_NOTE_LENGTH} max={256} value={pianoLength} onCommit={setPianoLength} />
         </label>
-        <button className="small-button" onClick={() => { const n = makeNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale), defaultLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
+        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: eingestellte Notenlänge oder Haltedauer.">
+          <span>Rec-Länge</span>
+          <SettingsSegments label="Rec-Länge" options={STEP_RECORD_LENGTH_OPTIONS} value={stepRecordLength} onChange={setStepRecordLength} />
+        </div>
+        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: nach dem Loslassen einen Step oder die eingestellte Länge (aufgerundet) vorrücken.">
+          <span>Weiter</span>
+          <SettingsSegments label="Weiter" options={STEP_RECORD_ADVANCE_OPTIONS} value={stepRecordAdvance} onChange={setStepRecordAdvance} />
+        </div>
+        <button className="small-button" onClick={() => { const n = makeNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale), pianoLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
       </div>
       <div className="roll-toolbar-group" role="group" aria-label="Auswahl bearbeiten">
         <IconButton label="Noten kopieren (Ctrl+C)" disabled={!selection.length} onClick={copy}><Copy size={14} /></IconButton>

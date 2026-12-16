@@ -64,6 +64,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
+import type { PianoEntryControls } from "./PianoRoll";
 import { ConditionSelect } from "./ConditionSelect";
 import { StepNotes } from "./StepNotes";
 import { EuclidPanel } from "./EuclidPanel";
@@ -146,6 +147,7 @@ type Props = {
   onRedo: () => void;
   noteClipboard: PianoNote[];
   onNoteClipboard: (notes: PianoNote[]) => void;
+  pianoEntry: PianoEntryControls;
   getPosition: (track: number) => number | null;
   onRestorePiano: (track: number) => void;
   track: number;
@@ -1593,6 +1595,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
               <PianoRoll
                 key={`${track}:${project.activePattern}`}
                 pattern={pattern}
+                entry={p.pianoEntry}
                 patch={project.tracks[track].patch}
                 color={project.tracks[track].color}
                 playing={

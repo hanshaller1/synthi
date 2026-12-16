@@ -8,7 +8,7 @@
 .sequencer:has(.piano-roll) { display:flex; flex-direction:column; min-height:0; }
 .piano-roll { display:flex; flex-direction:column; flex:1; min-height:300px; overflow:hidden; font-size:12px; --roll-color:var(--accent); }
 .roll-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); flex-shrink:0; }
-.roll-toolbar label { display:flex; align-items:center; gap:6px; font-size:10px; color:#a4ad9d; }
+.roll-toolbar label, .roll-entry-controls > .roll-toolbar-group { display:flex; align-items:center; gap:6px; font-size:10px; color:#a4ad9d; }
 .roll-toolbar .icon-button { width:27px; height:27px; }
 .roll-toolbar .small-button { font-size:10px; padding:6px 8px; }
 .roll-tools { display:flex; gap:2px; padding:3px; border-radius:5px; background:#131714; }
@@ -66,7 +66,7 @@
 /* Shared editor surfaces; the grid receives the remaining panel height. */
 .piano-roll { position: relative; }
 .roll-toolbar { background: var(--surface); border-color: var(--panel-line); padding: 7px 12px; }
-.roll-toolbar label, .roll-inspector label { color: var(--muted); }
+.roll-toolbar label, .roll-entry-controls > .roll-toolbar-group, .roll-inspector label { color: var(--muted); }
 .roll-toolbar input, .roll-toolbar select, .roll-inspector input, .roll-inspector select { background: var(--surface-low); border-color: var(--panel-line); }
 .roll-tools { background: var(--surface-low); border: 1px solid var(--panel-line); padding: 2px; }
 .roll-tools button { padding: 5px 7px; }
@@ -79,7 +79,7 @@
   border-color: #a87e5e;
   background: #e5ac8624;
 }
-.roll-entry-controls label { gap: 4px; }
+.roll-entry-controls label, .roll-entry-controls > .roll-toolbar-group { gap: 4px; }
 .roll-entry-controls select { inline-size: 66px; }
 .roll-entry-controls input { inline-size: 52px; }
 .roll-ruler, .roll-ruler > button { cursor: ew-resize; user-select: none; }
