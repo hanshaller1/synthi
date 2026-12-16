@@ -31,6 +31,12 @@ Gebaut von Codex (gpt-6.2-sol), geprüft und gemessen von Claude.
 
 Audio-Last und Aussetzer im Leerlauf unverändert, ebenso Undo/Redo nach Resonator-Griffen (zwei Schritte vor und zurück, gespeicherter Zustand gleich).
 
+## Worklets ohne Klangänderung schneller (Etappe 3)
+
+- Track-FX (Reverb-Koeffizienten und Delay-Reads, Sättigung, Wrapper): Offline-Nullvergleich alt/neu in 84 Renderings ohne Abweichung (alle Modi, Automation, Bypass, Moduswechsel). `PhaseTrackEffect` 49 → 45 µs je Aufruf, Audio-Last rund −2 Punkte (5 Paare).
+- da_resonator (Caches, ruhende Glättungen, EF-Taps nur bei Bedarf, Anzeige-Frames nur bei offenem Fenster): 16 Renderings bitgleich, Anzeige-Frames bei offenem Fenster identisch. `process` 222 → 198 µs pro Quantum im Leerlauf, beim Ziehen 263 → 254 µs; Audio-Last rund −1 bis −2 Punkte.
+- Der Resonator kostet im Projekt des Nutzers rund 10,5 Punkte (5 Paare an/aus).
+
 ## Nicht umgesetzt
 
 - **Busketten abkoppeln:** Trockene Tracks über einen Direktweg statt durch die Legacy-Kette und unbenutzte Busse ganz vom Graphen getrennt. Das sparte rund 250 GainNodes pro Quantum (stumm 612 → 361), aber in vier Paaren im Wechsel (stumm, je 10 s) keine messbare Audio-Last (Differenzen −3 bis +4 Punkte, Rauschen). Nur rund 100 der verbleibenden Gains rechnen überhaupt, der Rest hat stillen Eingang. Der Trace mit `webaudio.audionode` bläht die Zeit pro Knoten stark auf und überschätzt solche Knoten. Verworfen, weil der Umbau die erste Note auf freien Tracks und Effektfahnen berührt.
