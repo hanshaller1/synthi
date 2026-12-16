@@ -123,6 +123,19 @@ export default function PianoRoll(p: Props) {
   const notes = draft ?? p.pattern.notes;
   // Monophonic track: notes that start together with another and stay silent.
   const mono = p.patch.voiceMode === "mono";
+  /** Notes of the same pitch that overlap others: easy to miss under one bar. */
+  const stacked = useMemo(() => {
+    const byPitch = new Map<number, PianoNote[]>(), counts = new Map<string, number>();
+    for (const n of notes) { const list = byPitch.get(n.note); if (list) list.push(n); else byPitch.set(n.note, [n]); }
+    for (const list of byPitch.values()) {
+      if (list.length < 2) continue;
+      for (const a of list) {
+        const count = list.filter((b) => b === a || b.start < a.start + a.duration && a.start < b.start + b.duration).length;
+        if (count > 1) counts.set(a.id, count);
+      }
+    }
+    return counts;
+  }, [notes]);
   const monoSilent = useMemo(() => mono ? monoSilentNotes(draft ? { ...p.pattern, notes: draft } : p.pattern) : new Set<string>(), [mono, draft, p.pattern]);
   const scale = p.pattern.scale;
   const scaleFold = fold && scale.enabled;
@@ -534,9 +547,9 @@ export default function PianoRoll(p: Props) {
             className={`roll-note ${selected.has(n.id) ? "selected" : ""} ${n.start >= p.pattern.length ? "outside" : ""} ${monoSilent.has(n.id) ? "mono-silent" : ""}`}
             style={{ left: n.start * zoom, top: rowIndex(n.note) * rowHeight + 1, width: Math.max(5, Math.min(n.duration, units - n.start) * zoom), height: rowHeight - 2, opacity: .5 + n.velocity * .5 }}
             onPointerDown={(e) => noteDown(e, n)} onDoubleClick={() => commit(notes.filter((x) => x.id !== n.id))}
-            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.endless ? `∞ · ${INFINITE_LENGTH_HINT}` : `${n.duration.toFixed(2)} Steps`} · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}`}>
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.endless ? `∞ · ${INFINITE_LENGTH_HINT}` : `${n.duration.toFixed(2)} Steps`} · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}${stacked.has(n.id) ? ` · Überlappt ${stacked.get(n.id)! - 1} weitere ${noteName(n.note)}-Note${stacked.get(n.id)! > 2 ? "n" : ""}` : ""}`}>
             <span className="roll-resize left" title="Notenanfang ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "left")} />
-            <span className="roll-note-name">{noteName(n.note)}{n.endless ? " ∞" : ""}{n.accent && <span title="Accent"> !</span>}{Object.keys(n.locks).length ? " •" : ""}</span>
+            <span className="roll-note-name">{noteName(n.note)}{n.endless ? " ∞" : ""}{stacked.has(n.id) && <span title="Überlappende Noten gleicher Tonhöhe"> ×{stacked.get(n.id)}</span>}{n.accent && <span title="Accent"> !</span>}{Object.keys(n.locks).length ? " •" : ""}</span>
             <span className="roll-resize right" title="Notenende ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "right")} />
           </div>)}
           {box && <div className="roll-marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
