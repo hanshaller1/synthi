@@ -399,6 +399,30 @@ export function StripSpectrum({ source }: { source?: ChannelStrip }) {
   return <canvas ref={ref} aria-hidden="true" />;
 }
 
+/** Gain reduction inside a compressor curve: a bar along the right edge
+ * that grows downwards from 0 to −24 dB, with the value beside it. */
+export function CurveReduction({ source }: { source?: GainReduction }) {
+  const state = useRef({ drawn: false, gr: 0 });
+  const ref = useCanvas(({ g, w, h, dpr }) => {
+    const s = state.current;
+    if (s.drawn) g.clearRect(0, 0, w, h);
+    if (!source) { s.drawn = false; s.gr = 0; return; }
+    s.drawn = true;
+    s.gr = Math.min(0, s.gr * .6 + source.reduction * .4);
+    const range = 24, barW = 6 * dpr, x = w - barW - 2 * dpr, top = 2 * dpr, height = h - 4 * dpr;
+    g.fillStyle = COLORS.track;
+    g.fillRect(x, top, barW, height);
+    g.fillStyle = COLORS.gold;
+    g.fillRect(x, top, barW, height * Math.min(1, -s.gr / range));
+    font(g, 9, dpr);
+    g.fillStyle = COLORS.label;
+    g.textAlign = "right";
+    g.textBaseline = "top";
+    g.fillText(`GR ${dbText(s.gr > -.05 ? 0 : s.gr)} dB`, x - 4 * dpr, top);
+  });
+  return <canvas ref={ref} aria-hidden="true" />;
+}
+
 /** Anything that reports the compressor's detected input and resulting
  * output level (linear peaks), see the Mix strip and the master. */
 export type CompressorLevels = { readonly compressorLevels?: { input: number; output: number } };

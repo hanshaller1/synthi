@@ -21,7 +21,7 @@ import { fxControlFormat, visibleFxControls } from "./fx-format";
 import { EffectVisual } from "./FxRack";
 import { delayDivisionSupported, FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import type { SynthEngine } from "./audio";
-import { CompressorPoint, LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
+import { CompressorPoint, CurveReduction, LevelMeters, MasterScope, Spectrum, StereoDynamics, useMasterTaps } from "./MasterScopes";
 import type { MasterTaps } from "./master-taps";
 import { compressorGainDb, gainDbToLinear } from "./strip-worklet";
 import { MASTER_RESONATOR_ID, visiblePanelParameters } from "./plugin-api";
@@ -238,6 +238,7 @@ function MasterCompressorCurve({ p, taps }: { p: MasterFx; taps?: MasterTaps }) 
           <path d={curve} />
         </svg>
         <CompressorPoint source={source} x={x} y={y} />
+        <CurveReduction source={taps && active ? { get reduction() { return taps.context.state === "running" ? taps.compressor.reduction : 0; } } : undefined} />
       </div>
     </div>
   );
