@@ -875,7 +875,7 @@ export class SynthEngine {
    * or reloading a preset then finds them still decoded. Sounding voices
    * keep their own buffers. */
   private pruneSamples(project: Project) {
-    const used = new Set(project.tracks.flatMap(({ patch }) => patchSamplePayloads(patch)));
+    const used = new Set(this.preparedTrackSounds(project).flatMap(({ patch }) => patchSamplePayloads(patch)));
     let spare = 0;
     for (const [data, buffer] of [...this.sampleCache].reverse()) {
       if (used.has(data)) continue;
@@ -1045,6 +1045,15 @@ export class SynthEngine {
     }
     this.trackPatches[track.id] = p;
     this.trackTempos[track.id] = this.tempo;
+    // An ordinary parameter edit must leave slides started by a step lock alone.
+    if (previous && previous !== p && (previous.voiceMode !== p.voiceMode ||
+      !supportsSequenceLegato(p) && (previous.engine !== p.engine || supportsSequenceLegato(previous)))) {
+      const slides = this.voices.filter(voice => voice.track === track.id && voice.sequenced &&
+        voice.slideOut && !voice.released && !voice.stolen);
+      // Future parameter slide steps still belong to the transport's look-ahead.
+      if (slides.length) this.flushSlides(t, track.id);
+      for (const voice of slides) voice.release(Math.max(t, voice.gateEnd ?? t));
+    }
   }
   scheduleTrack(track: number, patch: Patch, when: number) {
     this.busPatches.set(track, patch);
@@ -1185,7 +1194,7 @@ export class SynthEngine {
     }
   }
   scheduleLfoParameters(track:number,patch:Patch,when:number){this.lfoClocks.get(track)?.update(patch,when,true);}
-  private builtin(id: string) {
+  private builtin(id: string, limit = TRACK_COUNT + (this.activeTempSave(this.project)?.tracks.length ?? 0)) {
     const cached = this.builtins.get(id);
     if (cached) return cached;
     const descriptor = SAMPLE_LIBRARY.find((s) => s.id === id);
@@ -1198,7 +1207,7 @@ export class SynthEngine {
     );
     buffer.copyToChannel(data, 0);
     this.builtins.set(id, buffer);
-    if (this.builtins.size > 12)
+    while (this.builtins.size > limit)
       this.builtins.delete(this.builtins.keys().next().value!);
     return buffer;
   }
@@ -1367,7 +1376,15 @@ export class SynthEngine {
     }, clear);
     return promise;
   }
+  private activeTempSave(project?: Project) {
+    // Reload is immediate in the live engine. An offline render plays the current patches.
+    return project && this.context instanceof AudioContext ? project.tempSaves?.[project.activePattern] : undefined;
+  }
+  private preparedTrackSounds(project: Project) {
+    return [...project.tracks, ...(this.activeTempSave(project)?.tracks ?? [])];
+  }
   private async prepareProject(project: Project) {
+    const sounds = this.preparedTrackSounds(project);
     let workletError: unknown;
     try {
       await prepareFilterWorklet(this.context);
@@ -1376,7 +1393,7 @@ export class SynthEngine {
       // one leaves its slot on bypass); also in an export's offline context.
       // The sends' plugins too: an export's master never hears of a worklet
       // that is ready only after its last update (see MasterChain).
-      const failed = await preparePluginWorklets(this.context, new Set([...project.tracks.flatMap((t) => Object.values(t.patch.fxPlugins ?? {}).map((choice) => choice!.id)),
+      const failed = await preparePluginWorklets(this.context, new Set([...sounds.flatMap(({ patch }) => Object.values(patch.fxPlugins ?? {}).map((choice) => choice!.id)),
         ...project.masterFx.sends.flatMap((send) => send.plugin ? [send.plugin.id] : []), ...(project.masterFx.resonatorEnabled ? [MASTER_RESONATOR_ID] : [])]));
       for (const id of failed) this.failedPlugins.add(id);
     } catch (error) {
@@ -1425,17 +1442,18 @@ export class SynthEngine {
       this.filtersReady = true;
       this.restore(this.project ?? project);
     }
-    for (const { patch } of project.tracks)
+    for (const { patch } of sounds)
       if (patch.engine === "techKick") this.techSampleBuffer(patch);
-    for (const { patch } of project.tracks)
+    for (const { patch } of sounds)
       if (
         !patch.sample &&
         (patch.engine === "sampler" || patch.engine === "granular")
       )
         this.builtin(
           patch.engine === "granular" ? patch.grainSampleId : patch.sampleId,
+          Math.max(TRACK_COUNT, sounds.length),
         );
-    await Promise.all([...new Set(project.tracks.flatMap(({ patch }) => patchSamplePayloads(patch)))]
+    await Promise.all([...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))]
       .map((data) => this.loadSample(data)));
   }
   /** The priority voice of a paraphonic track modulates the shared filter:
@@ -3494,7 +3512,7 @@ export type StepEvent = {
  * (-1 without chain). */
 export type PatternEvent = { pattern: number; chainPosition: number; time: number };
 /** `song`: set by a Song Position Pointer, which may lie in another chain entry. */
-type PlaybackPass = { patternStart: number; phaseStart: number; pattern: number; chainPosition: number };
+type PlaybackPass = { patternStart: number; phaseStart: number; pattern: number; chainPosition: number; phaseOffsets: number[] };
 type ResumePoint = PlaybackPass & { tick: number; song: boolean };
 type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent; tick: number };
 /** First boundary at or after tick, at least one full interval after start. */
@@ -3553,9 +3571,11 @@ export class Transport {
   private patternStart = 0;
   /** Tick at which the current pattern's pass ends: the next switch point. */
   private boundary = 0;
+  private changeTicks = Infinity;
   /** Tick at which the last common restart or pattern start occurred. */
   private phaseStart = 0;
   private masterBoundary = Infinity;
+  private masterTicks = Infinity;
   /** External clock: the next tick not yet planned ahead of the clock. */
   private plannedTick = 0;
   /** Where a paused transport, MIDI Continue or a Song Position Pointer resumes. */
@@ -3607,7 +3627,7 @@ export class Transport {
     this.patternIndex = pattern;
     this.chainPosition = position;
     this.cued = null;
-    this.resetCursors(this.tick, point?.patternStart, point?.phaseStart);
+    this.resetCursors(this.tick, point?.patternStart, point?.phaseStart, point?.phaseOffsets);
     const context = this.engine.context;
     this.next = context.currentTime + 0.07 + audioBufferLead(context);
     this.clockNext = this.next;
@@ -3632,17 +3652,20 @@ export class Transport {
   }
   /** Places every track at its first step boundary at or after `tick`,
    * counted from the last common restart. */
-  private resetCursors(tick: number, patternStart = tick, phaseStart = patternStart) {
+  private resetCursors(tick: number, patternStart = tick, phaseStart = patternStart, phaseOffsets?: readonly number[]) {
     const project = this.getProject(), index = this.patternIndex < 0 ? project.activePattern : this.patternIndex;
     const { changeTicks, masterTicks } = patternTiming(project, index);
     this.patternStart = patternStart;
     this.phaseStart = phaseStart;
+    this.changeTicks = changeTicks;
+    this.masterTicks = masterTicks;
     this.boundary = nextBoundary(patternStart, changeTicks, tick);
     this.masterBoundary = nextBoundary(phaseStart, masterTicks, tick);
     this.cursors = Array.from({ length: TRACK_COUNT }, (_, i) => {
       const pattern = project.tracks[i]?.patterns[index], every = 32 / (pattern?.division ?? 16);
-      const position = Math.max(0, Math.ceil((tick - phaseStart) / every - 1e-9));
-      return { next: phaseStart + position * every, position, phaseOffset: 0 };
+      const step = Math.max(0, Math.ceil((tick - phaseStart) / every - 1e-9));
+      const phaseOffset = phaseOffsets?.[i] ?? 0;
+      return { next: phaseStart + step * every, position: phaseOffset + step, phaseOffset };
     });
     this.chances = Array.from({ length: TRACK_COUNT }, () => new Map());
     this.conditions = new ConditionState(64);
@@ -3652,7 +3675,8 @@ export class Transport {
     this.previousPasses = [];
   }
   private currentPass(): PlaybackPass {
-    return { patternStart: this.patternStart, phaseStart: this.phaseStart, pattern: this.patternIndex, chainPosition: this.chainPosition };
+    return { patternStart: this.patternStart, phaseStart: this.phaseStart, pattern: this.patternIndex,
+      chainPosition: this.chainPosition, phaseOffsets: this.cursors.map(({ phaseOffset }) => phaseOffset) };
   }
   /** Keep already planned events and PRE/NEI. A master restart advances
    * each track to a cycle boundary; a pattern switch starts at cycle zero. */
@@ -3712,7 +3736,7 @@ export class Transport {
   private passEnds(project: Project, tick: number, time: number, quantum: number) {
     const next = this.upcoming(project);
     if (!next) {
-      this.boundary += patternTiming(project, this.patternIndex).changeTicks;
+      this.boundary += this.changeTicks;
       return false;
     }
     const at = this.boundary, switchTime = time + (at - tick) * quantum;
@@ -3724,6 +3748,8 @@ export class Transport {
     this.restartPhase(at, project, true);
     this.uiQueue.push({ kind: "pattern", event: { ...next, time: switchTime }, tick: at });
     const { changeTicks, masterTicks } = patternTiming(project, this.patternIndex);
+    this.changeTicks = changeTicks;
+    this.masterTicks = masterTicks;
     this.boundary = at + changeTicks;
     this.masterBoundary = at + masterTicks;
     return true;
@@ -3823,10 +3849,16 @@ export class Transport {
       pattern = chain[chainPosition];
     }
     const { masterTicks } = patternTiming(project, pattern);
-    const phaseStart = Number.isFinite(masterTicks)
-      ? patternStart + Math.floor((tick - patternStart) / masterTicks) * masterTicks
-      : patternStart;
-    this.resumePoint = { tick, patternStart, phaseStart, pattern, chainPosition, song: !!chain };
+    const phases = Number.isFinite(masterTicks) ? Math.floor((tick - patternStart) / masterTicks) : 0;
+    const phaseStart = phases ? patternStart + phases * masterTicks : patternStart;
+    const phaseOffsets = project.tracks.map(track => {
+      if (!phases) return 0;
+      const pat = track.patterns[pattern], every = 32 / pat.division;
+      // A restart rounds up to the next cycle. Ignore spans that cross the phase boundary.
+      const steps = Math.ceil(masterTicks / every - 1e-9);
+      return phases * nextCyclePosition(pat, steps);
+    });
+    this.resumePoint = { tick, patternStart, phaseStart, pattern, chainPosition, phaseOffsets, song: !!chain };
     if (waiting) {
       // Nothing has been planned yet: start over at the new position.
       window.clearInterval(this.timer);
@@ -3838,17 +3870,21 @@ export class Transport {
   private scheduleTick(tick: number, time: number) {
     const project = this.getProject(), quantum = 60 / project.tempo / 8;
     if (this.shown !== project.activePattern) this.jump(project, tick);
-    if (this.boundary === Infinity || this.masterBoundary === Infinity) {
-      const { changeTicks, masterTicks } = patternTiming(project, this.patternIndex);
-      if (this.boundary === Infinity) this.boundary = nextBoundary(this.patternStart, changeTicks, tick);
-      if (this.masterBoundary === Infinity) this.masterBoundary = nextBoundary(this.phaseStart, masterTicks, tick);
+    const { changeTicks, masterTicks } = patternTiming(project, this.patternIndex);
+    if (this.changeTicks !== changeTicks) {
+      this.changeTicks = changeTicks;
+      this.boundary = nextBoundary(this.patternStart, changeTicks, tick);
+    }
+    if (this.masterTicks !== masterTicks) {
+      this.masterTicks = masterTicks;
+      this.masterBoundary = nextBoundary(this.phaseStart, masterTicks, tick);
     }
     const switched = tick >= this.boundary && this.passEnds(project, tick, time, quantum);
     if (!switched && tick >= this.masterBoundary) {
       const at = this.masterBoundary;
       this.previousPasses.push({ pass: this.currentPass(), until: time + (at - tick) * quantum });
       this.restartPhase(at, project);
-      this.masterBoundary += patternTiming(project, this.patternIndex).masterTicks;
+      this.masterBoundary = at + this.masterTicks;
     }
     for (const track of project.tracks) {
       const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];

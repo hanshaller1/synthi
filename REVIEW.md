@@ -1,3 +1,39 @@
+# Code-Review der Änderungen vom 12. bis 16.12.2026
+
+Geprüft: die 38 Commits `79e83bd..604bc14` (Kanalzug, Sample-Werkzeuge und -Ordner, Effekt-Lebenszyklus, Latenz „Groß“, Portamento/Slide/Accent, 16 Pattern mit Master/Change Length, T.Save/Reload, P-Lock-Markierung, mitgelieferte Plugins), jeweils im Zusammenspiel mit der übrigen App. Review und Fixes von Codex, jeder Befund und jeder Fix von Claude nachvollzogen und nachgemessen.
+
+## Behoben
+
+| Befund | Ursache | Korrektur |
+| --- | --- | --- |
+| Undo über einen Projektwechsel verlor die T.Saves des Projekts oder setzte die des anderen ein; der Autosave schrieb das fest (`484920f`). | `restoreSnapshot()` übernahm immer die Temp-Bank des gerade offenen Projekts. | Jede Projektsitzung behält ihre Bank, solange Undo oder Redo sie erreichen kann. |
+| Eine Mono-Slide-Note hing bis Stop, wenn R (oder ein anderer Patchwechsel ohne Panic) die Spur auf Poly/Para stellte; ebenso ihr MIDI-Note-on (`163d5e8`). | Nur der Mono-Zweig von `noteOn()` beendet gehaltene Stimmen. | `updateTrack()` beendet offene Slide-Stimmen, wenn der neue Patch sie nicht fortsetzen kann, frühestens an ihrem Gate-Ende. |
+| Live geänderte Längen griffen erst nach der alten Grenze: Im Modus Pattern sprang eine verlängerte Spur einmal auf Step 1 zurück, Master INF hielt eine Kette erst nach der alten Wechselgrenze an (`8a8c51d`). | Endliche Grenzen wurden nur bei `Infinity` neu berechnet. | Ändert sich das wirksame Intervall, wird die nächste Grenze neu bestimmt. |
+| Nach Pause/Continue und MIDI Song Position zählten 1ST und A:B wieder ab dem ersten Durchlauf (`1731bf6`). | `resetCursors()` begann ohne die Zyklus-Offsets der Phase. | Pause trägt die Offsets mit, Song Position berechnet sie (Spans über eine Phasengrenze als Näherung). |
+| Nach R konnte ein Sampler bis zum Ende der Decodierung das Factory-Sample spielen (`484920f`). | Nur Samples der aktuellen Track-Patches wurden vorbereitet. | Die Live-Engine bereitet auch den T.Save des aktiven Slots vor und behält seine Samples. |
+| Eine ZIP-Wiederherstellung brachte von zwei Einträgen mit gleichem Audio und anderen Metadaten nur einen zurück (`7cfe449`). | Vorhanden hieß: gleiches Audio. | Vorhanden heißt: gleiches Audio bei gleicher ID oder gleichen Metadaten. |
+| Ein älterer Sample-Editor in einem zweiten Tab überschrieb die neuere Fassung (`553d6c1`). | Ersetzen ohne Vergleich mit dem gespeicherten Eintrag. | Vergleich in derselben Transaktion; bei Abweichung Meldung mit Hinweis auf ALS NEUES SPEICHERN. |
+| Ein verspäteter Datei-Import konnte ein inzwischen neues Projekt ersetzen, ein Preset auf der inzwischen gewählten Spur landen (vorbestehend). | Keine Bindung an Auftrag und Projektsitzung. | Auftragsnummer und Sitzung nach jedem `await` geprüft; das Preset geht an die Startspur. |
+| Die Hilfe nannte die Höhe des Kompressor-Livepunkts „gemessenen Ausgangspegel“ (`5478e7d`). | Der Punkt zeigt den erkannten Pegel mit der aktuellen Verstärkung und liegt so auf der Kennlinie. | Hilfetext korrigiert; README nennt, dass die Einzeldatei ohne die mitgelieferten Plugins läuft. |
+
+## Nicht geändert
+
+- **Legato-Übernahme bei alten Mono-Sequenzen mit überlappenden Noten:** gewollt, gemessen und in README und `163d5e8` beschrieben.
+- **Mitgelieferte Plugins in der Einzeldatei:** 9,4 MB würden `release/PHASE.html` auf rund 14 MB bringen; dokumentiert statt eingebettet.
+- **Abbau-Timer bei angehaltenem Audio:** Sie warten auf die stehende Audio-Uhr und prüfen nur gelegentlich erneut; nichts bleibt hängen, nach dem Fortsetzen geben sie wie vorgesehen frei.
+- **Offen, PHASE-Ablage:** Scheitert nach dem Überschreiben einer eigenen WAV das Schreiben von `phase-samples.json`, passt die WAV nicht mehr zu ihren Metadaten. PHASE meldet das. Ein neuer Dateiname je Speichern würde die IDs `phase:<datei>` in Projekten brechen und Dateien anhäufen.
+- **Offen, externe Clock:** Schaltet ein Lock eine eingebaute Effekt-Stufe auf einer Spur ein, deren Rack auf den nativen Weg zurückgefallen ist, plant die externe Clock den Step nur 25 ms voraus; die Stufe setzt dann einige Millisekunden zu spät ein. Interner Transport nicht betroffen.
+
+## Nachprüfung
+
+- Transport mit Schein-Engine, alter gegen neuen Stand: vier unveränderte Projekte (Spur/INF/Längste Spur mit Kette, Pattern-Modus mit Kette und Bedingungen, Master 4 mit Spans, Master 64 mit Kette) planen exakt dieselben Ereignisse (1.534 bis 2.430 je Lauf). Verlängern im Pattern-Modus, Master 64 → INF und Pause nach einem Neustart verhalten sich wie oben beschrieben.
+- Laufender `AudioContext` (Chrome headless): Slide-Stimme nach Wechsel auf Poly vorher hängend, jetzt beendet; ohne Wechsel und bei einer Cutoff-Änderung unverändert.
+- Gebaute App: T.Save in A, neues Projekt, Undo, R: vorher war A01 danach leer (17 → 0 Trigs, gespeichert), jetzt bleiben 17.
+- IndexedDB: Wiederherstellung und Zwei-Tab-Ersetzen wie beschrieben, zweiter Import fügt nichts hinzu.
+- Offline-Rendering des Demo-Projekts: neu gegen alt so nah wie alt gegen alt (−132 dB). TypeScript und `npm run build:pages` ohne Fehler. Keine Testdateien angelegt.
+
+---
+
 # Audio-Last: Aussetzer mit Effekt-Plugins vom 14.12.2026
 
 Basis: `4ae1671`. Meldung: Aussetzer, Knacken und Verzögerung, seit Fiasco-Plugins in den Track-FX laufen.

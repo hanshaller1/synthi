@@ -463,7 +463,7 @@ export default function Sampling(props: Props) {
         const written = await savePhaseSample(sample, wav, original?.id, original);
         item = phaseFolderState().samples.find(({ id }) => id === written.id) ?? written;
       } else {
-        const list = await saveCustomSample(sample, await fileData(wav));
+        const list = await saveCustomSample(sample, await fileData(wav), replaced);
         item = list.find(({ id }) => id === sample.id)!;
         onLibrary(list);
       }

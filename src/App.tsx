@@ -368,12 +368,22 @@ export default function App() {
    * opened project counts as a switch, an ordinary undo does not. */
   const projectSession = useRef(0),
     sessionCounter = useRef(0),
-    snapshotSession = useRef(new WeakMap<Project, number>());
-  const newProjectSession = () => {
-    projectSession.current = ++sessionCounter.current;
+    snapshotSession = useRef(new WeakMap<Project, number>()),
+    sessionTempSaves = useRef(new Map<number, Project["tempSaves"]>()),
+    importRequest = useRef(0);
+  const switchProjectSession = (next: number) => {
+    sessionTempSaves.current.set(projectSession.current, projectRef.current.tempSaves);
+    // Keep banks only as long as a history entry can reopen their session.
+    const retained = new Set([next, ...undoRef.current.map(p => snapshotSession.current.get(p)),
+      ...redoRef.current.map(p => snapshotSession.current.get(p))]);
+    for (const session of sessionTempSaves.current.keys())
+      if (!retained.has(session)) sessionTempSaves.current.delete(session);
+    projectSession.current = next;
+    importRequest.current++;
     samplePicks.current.clear();
     closeSamples();
   };
+  const newProjectSession = () => switchProjectSession(++sessionCounter.current);
   /** A copy of the open project for the undo or redo stack, with its session. */
   const snapshot = () => {
     const { tempSaves: _, ...project } = projectRef.current;
@@ -384,10 +394,10 @@ export default function App() {
   /** Opens an undo or redo snapshot: its project and its session. */
   const restoreSnapshot = (p: Project) => {
     const restored = snapshotSession.current.get(p) ?? projectSession.current;
-    if (restored !== projectSession.current) closeSamples();
-    projectSession.current = restored;
-    samplePicks.current.clear();
-    const next = { ...p, tempSaves: projectRef.current.tempSaves };
+    const sameSession = restored === projectSession.current;
+    if (sameSession) samplePicks.current.clear();
+    else switchProjectSession(restored);
+    const next = { ...p, tempSaves: sameSession ? projectRef.current.tempSaves : sessionTempSaves.current.get(restored) };
     projectRef.current = next;
     setProject(next);
   };
@@ -1543,7 +1553,7 @@ export default function App() {
     setTrack(i);
     setLockMode(false);
   };
-  const loadPreset = (preset: Patch) => {
+  const loadPreset = (preset: Patch, which = trackRef.current) => {
     if (
       (preset.filterType === "comb" || needsAdvancedFilter(preset) || needsEngineWorklet(preset)) &&
       engineRef.current &&
@@ -1555,9 +1565,9 @@ export default function App() {
       return;
     }
     checkpoint();
-    engineRef.current?.panic(track);
-    changeTrack(track, { patch: clone(preset), name: preset.name });
-    setLockMode(false);
+    engineRef.current?.panic(which);
+    changeTrack(which, { patch: clone(preset), name: preset.name });
+    if (which === trackRef.current) setLockMode(false);
     notify(`${preset.name} geladen.`);
   };
   // The arrows step through the presets of the track's engine only, so a
@@ -1831,12 +1841,16 @@ export default function App() {
     }
   };
   const importFile = async (file: File) => {
+    const request = ++importRequest.current, session = projectSession.current, which = trackRef.current;
+    const current = () => importRequest.current === request && projectSession.current === session;
     if (file.size > MAX_PROJECT_FILE_MB * 1024 * 1024) {
       notify(`Die Projektdatei ist zu groß (maximal ${MAX_PROJECT_FILE_MB} MB).`);
       return;
     }
     try {
-      const raw = JSON.parse(await file.text());
+      const source = await file.text();
+      if (!current()) return;
+      const raw = JSON.parse(source);
       // A project is recognised by its tracks, whatever its version: one this
       // version cannot read is refused, not taken for a preset.
       if (raw && typeof raw === "object" && "tracks" in raw) {
@@ -1844,8 +1858,10 @@ export default function App() {
           throw new Error(`Projektdatei der Version ${typeof raw.version === "number" || typeof raw.version === "string" ? raw.version : "?"} wird von dieser PHASE-Version nicht unterstützt`);
         const sanitized = sanitizeProject(raw);
         const { map, missing } = await adoptAudio(projectAudio(sanitized), raw.audio);
+        if (!current()) return;
         const imported = replaceProjectAudio(sanitized, map), names = missingNames(imported, missing);
         if (engineRef.current) await engineRef.current.prepare(imported);
+        if (!current()) return;
         checkpoint();
         stop();
         newProjectSession();
@@ -1855,14 +1871,17 @@ export default function App() {
         notify(names.length ? `Projekt importiert. ${missingAudioMessage(names)}` : "Projekt importiert.");
       } else {
         const sanitized = sanitizePatch(raw);
-        const imported = replacePatchAudio(sanitized, (await adoptAudio(patchAudio(sanitized))).map);
+        const { map } = await adoptAudio(patchAudio(sanitized));
+        if (!current()) return;
+        const imported = replacePatchAudio(sanitized, map);
         const engine = engineRef.current;
         if (engine) await Promise.all(patchSamplePayloads(imported).map((data) => engine.loadSample(data)));
-        loadPreset(imported);
+        if (!current()) return;
+        loadPreset(imported, which);
         setModal(null);
       }
     } catch (e) {
-      notify(`Import fehlgeschlagen: ${errorMessage(e)}`);
+      if (current()) notify(`Import fehlgeschlagen: ${errorMessage(e)}`);
     }
   };
   const exportChain = modal === "export" ? activeChain(project) : undefined;

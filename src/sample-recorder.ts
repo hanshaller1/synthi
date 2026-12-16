@@ -311,6 +311,9 @@ const isCustomSample = (value: unknown): value is CustomSample => {
     typeof q.loopEnd === "number" && typeof q.crossfade === "number";
 };
 const libraryOf = (list: unknown) => Array.isArray(list) ? list.filter(isCustomSample) : [];
+const sameSampleMetadata = (a: CustomSample, b: CustomSample) =>
+  a.name === b.name && a.loop === b.loop && a.loopStart === b.loopStart && a.loopEnd === b.loopEnd &&
+  a.crossfade === b.crossfade && a.root === b.root;
 export async function listCustomSamples(): Promise<CustomSample[]> {
   return libraryOf(await readStored<unknown>(LIBRARY_KEY));
 }
@@ -328,10 +331,30 @@ export async function readBrowserSample(item: CustomSample): Promise<Blob> {
  * list in one transaction, so the list never names audio that is missing or
  * the wrong one, and a save or delete running at the same time keeps its
  * entry (see updateStored). */
-export async function saveCustomSample(sample: CustomSample, data: string): Promise<CustomSample[]> {
+export async function saveCustomSample(sample: CustomSample, data: string, expected?: CustomSample): Promise<CustomSample[]> {
   const entry = { ...sample, audio: await audioRef(data) };
-  return updateStored(LIBRARY_KEY, (list) => [...libraryOf(list).filter((item) => item.id !== entry.id), entry].sort((a, b) => a.created - b.created),
-    { [audioKey(entry.id)]: data });
+  const withEntry = (list: CustomSample[]) => [...list.filter((item) => item.id !== entry.id), entry].sort((a, b) => a.created - b.created);
+  if (!expected)
+    return updateStored(LIBRARY_KEY, (list) => withEntry(libraryOf(list)), { [audioKey(entry.id)]: data });
+
+  // The audio write must wait for the comparison, in the same transaction.
+  const saved = await transactStored<CustomSample[] | undefined>((store, done) => {
+    const request = store.get(LIBRARY_KEY);
+    request.onsuccess = () => {
+      const list = libraryOf(request.result), current = list.find((item) => item.id === entry.id);
+      if (!current || current.id !== expected.id || current.audio !== expected.audio ||
+        current.seconds !== expected.seconds || !sameSampleMetadata(current, expected)) {
+        done(undefined);
+        return;
+      }
+      const next = withEntry(list);
+      store.put(data, audioKey(entry.id));
+      store.put(next, LIBRARY_KEY);
+      done(next);
+    };
+  });
+  if (!saved) throw new Error("Das Sample wurde inzwischen geändert oder gelöscht. Wähle ALS NEUES SPEICHERN, um deine Fassung zu behalten.");
+  return saved;
 }
 /** Removes an entry and its audio, in one transaction. */
 export function deleteCustomSample(id: string): Promise<CustomSample[]> {
@@ -348,8 +371,9 @@ export async function restoreCustomSample(sample: CustomSample, data: string): P
     const request = store.get(LIBRARY_KEY);
     request.onsuccess = () => {
       const list = libraryOf(request.result);
-      if (list.some(item => item.audio === entry.audio)) { done(false); return; }
-      const legacy = list.filter(item => !item.audio);
+      const candidates = list.filter(item => item.id === entry.id || sameSampleMetadata(item, entry));
+      if (candidates.some(item => item.audio === entry.audio)) { done(false); return; }
+      const legacy = candidates.filter(item => !item.audio);
       const insert = (id: string) => {
         const key = store.getKey(audioKey(id));
         key.onsuccess = () => {
