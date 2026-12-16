@@ -5,16 +5,19 @@ import { Disclosure, IconButton, NumberInput, Select, SettingsSegments } from ".
 import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
-import { inScale, scalePitch } from "./piano-tools";
+import { inScale, resolvePianoLength, scalePitch } from "./piano-tools";
+import type { PianoLength } from "./piano-tools";
 import PianoTools from "./PianoTools";
 import { LockControls } from "./ParameterLocks";
 import { ConditionSelect } from "./ConditionSelect";
 
+export type { PianoLength } from "./piano-tools";
 export type StepRecordLength = "length" | "held";
 export type StepRecordAdvance = "step" | "length";
 export type PianoEntryControls = {
-  pianoLength: number;
-  setPianoLength: (length: number) => void;
+  pianoLength: PianoLength;
+  lastNumericLength: number;
+  setPianoLength: (length: PianoLength) => void;
   stepRecordLength: StepRecordLength;
   setStepRecordLength: (mode: StepRecordLength) => void;
   stepRecordAdvance: StepRecordAdvance;
@@ -43,23 +46,27 @@ type Gesture = {
   kind: "draw" | "move" | "left" | "right" | "select" | "velocity" | "pan";
   x: number; y: number; base: PianoNote[]; ids: Set<string>; changed: boolean;
   originals: PianoNote[]; pointer: number; scrollLeft?: number; scrollTop?: number; preview?: string; velocityNote?: string;
+  drawResizing?: boolean;
 };
 const KEY = 58, TOP = 42;
 const MIN_ZOOM = 1, MAX_MANUAL_ZOOM = 240;
 const MIN_NOTE_LENGTH = .01;
+const INFINITE_LENGTH_HINT = "Note reicht bis zur nächsten Note, sonst bis zum Patternende";
 const MIDI_PITCHES = Array.from({ length: 128 }, (_, i) => 127 - i);
 const black = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
 
-function StepValueInput({ label, value, min, max, onCommit }: {
+function StepValueInput({ label, min, max, ...length }: {
   label: string;
-  value: number;
   min: number;
   max: number;
-  onCommit: (value: number) => void;
-}) {
+} & (
+  | { allowInfinity?: false; value: number; onCommit: (value: number) => void }
+  | { allowInfinity: true; value: PianoLength; onCommit: (value: PianoLength) => void }
+)) {
+  const { value } = length;
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
-  const display = String(Math.round(value * 1000) / 1000).replace(".", ",");
+  const display = value === "inf" ? "∞" : String(Math.round(value * 1000) / 1000).replace(".", ",");
   return <input
     type="text"
     inputMode="decimal"
@@ -70,11 +77,16 @@ function StepValueInput({ label, value, min, max, onCommit }: {
       const text = cancelled.current ? "" : draft?.trim() ?? "";
       cancelled.current = false;
       setDraft(null);
-      if (text === display || !/^[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$/.test(text)) return;
+      if (text === display) return;
+      if (length.allowInfinity && /^(inf|∞|max)$/i.test(text)) {
+        if (value !== "inf") length.onCommit("inf");
+        return;
+      }
+      if (!/^[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$/.test(text)) return;
       const parsed = Number(text.replace(",", "."));
       if (!Number.isFinite(parsed)) return;
       const next = clamp(parsed, min, max);
-      if (next !== value) onCommit(next);
+      if (next !== value) length.onCommit(next);
     }}
     onKeyDown={(e) => {
       if (e.key !== "Enter" && e.key !== "Escape") return;
@@ -96,7 +108,7 @@ export default function PianoRoll(p: Props) {
   const [snap, setSnap] = useState(1);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [tool, setTool] = useState<"draw" | "select" | "erase" | "pan">("draw");
-  const { pianoLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance } = p.entry;
+  const { pianoLength, lastNumericLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance } = p.entry;
   const [cursor, setCursor] = useState(0);
   const [draft, setDraft] = useState<PianoNote[] | null>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -182,6 +194,8 @@ export default function PianoRoll(p: Props) {
   const minimum = snap || MIN_NOTE_LENGTH;
   const snapStart = (position: number) => clamp(quantize(position), 0,
     snap ? (Math.ceil(p.pattern.length / snap) - 1) * snap : p.pattern.length - .001);
+  const makeEntryNote = (start: number, pitch: number) =>
+    makeNote(start, pitch, resolvePianoLength(pianoLength, notes, start, p.pattern.length));
   const velocityNote = gesture.current?.velocityNote;
   const liveVelocity = velocityNote ? notes.find((note) => note.id === velocityNote)?.velocity : undefined;
   const previewDraft = (value: PianoNote[] | null) => { draftRef.current = value; setDraft(value); };
@@ -253,7 +267,7 @@ export default function PianoRoll(p: Props) {
       setBox({ x, y, w: 0, h: 0 }); return;
     }
     if (x / zoom >= p.pattern.length) { setMessage("Dieser Bereich liegt außerhalb der Pattern-Länge. Länge oben erweitern, um hier Noten zu zeichnen."); return; }
-    const n = makeNote(start, pitchAt(y), pianoLength);
+    const n = makeEntryNote(start, pitchAt(y));
     const ids = new Set([n.id]); setSelected(ids);
     p.onAudition(n.note, n.velocity);
     startGesture(e, "draw", ids, [...notes, n]);
@@ -300,6 +314,10 @@ export default function PianoRoll(p: Props) {
     }
     const dx = x - g.x, dy = y - g.y;
     if (Math.abs(dx) + Math.abs(dy) < 3 && !g.changed) return;
+    if (g.kind === "draw" && pianoLength === "inf" && !g.drawResizing) {
+      if (Math.abs(dx) < 3) return;
+      g.drawResizing = true;
+    }
     g.changed = true;
     const freeResize = e.altKey && (g.kind === "left" || g.kind === "right");
     let delta = quantize(dx / zoom, freeResize ? 0 : snap), pitch = Math.round(-dy / rowHeight);
@@ -336,7 +354,10 @@ export default function PianoRoll(p: Props) {
       const changed = new Map(result.filter((n) => g.ids.has(n.id)).map((n) => [n.id, n]));
       commit([...current.map((n) => changed.get(n.id) ?? n), ...result.filter((n) => g.ids.has(n.id) && !currentIds.has(n.id))]);
       const last = result.find((n) => g.ids.has(n.id));
-      if (last && ["draw", "left", "right"].includes(g.kind)) setPianoLength(last.duration);
+      if (last && (g.kind === "draw" || g.kind === "left" || g.kind === "right")) {
+        if (pianoLength !== "inf" || g.originals.some((n) => changed.get(n.id)?.duration !== n.duration))
+          setPianoLength(last.duration);
+      }
     }
     gesture.current = null; previewDraft(null); setBox(null);
   };
@@ -414,18 +435,22 @@ export default function PianoRoll(p: Props) {
       </div>
       <div className="roll-entry-controls roll-note-fields" role="group" aria-label="Raster und neue Noten">
         <label>Raster <Select label="Piano-Roll-Raster" value={snap} onChange={(v) => setSnap(+v)}>{[0, .125, .25, .5, 1, 2, 4].map((v) => <option key={v} value={v}>{v ? noteValueLabel(p.pattern.division / v) : "Frei"}</option>)}</Select></label>
-        <label title="Länge der nächsten Note in Steps. Enter übernimmt die Eingabe.">
-          Länge <StepValueInput label="Neue Notenlänge in Steps" min={MIN_NOTE_LENGTH} max={256} value={pianoLength} onCommit={setPianoLength} />
-        </label>
+        <div className="roll-toolbar-group">
+          <label title={`Länge der nächsten Note in Steps oder ∞. Enter übernimmt die Eingabe. ${INFINITE_LENGTH_HINT}.`}>
+            Länge <StepValueInput label="Neue Notenlänge in Steps oder ∞" min={MIN_NOTE_LENGTH} max={256} allowInfinity value={pianoLength} onCommit={setPianoLength} />
+          </label>
+          <IconButton label={INFINITE_LENGTH_HINT} active={pianoLength === "inf"}
+            onClick={() => setPianoLength(pianoLength === "inf" ? lastNumericLength : "inf")}>∞</IconButton>
+        </div>
         <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: eingestellte Notenlänge oder Haltedauer.">
           <span>Rec-Länge</span>
           <SettingsSegments label="Rec-Länge" options={STEP_RECORD_LENGTH_OPTIONS} value={stepRecordLength} onChange={setStepRecordLength} />
         </div>
-        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: nach dem Loslassen einen Step oder die eingestellte Länge (aufgerundet) vorrücken.">
+        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: nach dem Loslassen einen Step oder die eingestellte Länge (aufgerundet) vorrücken. Bei ∞ und Rec-Länge „Länge“ geht es einen Step weiter, da erst die nächste Note die Länge festlegt. Bei „Gehalten“ gilt die letzte Zahlenlänge.">
           <span>Weiter</span>
           <SettingsSegments label="Weiter" options={STEP_RECORD_ADVANCE_OPTIONS} value={stepRecordAdvance} onChange={setStepRecordAdvance} />
         </div>
-        <button className="small-button" onClick={() => { const n = makeNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale), pianoLength); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
+        <button className="small-button" onClick={() => { const n = makeEntryNote(snapStart(cursor), scalePitch(first?.note ?? 60, scale)); commit([...notes, n]); setSelected(new Set([n.id])); p.onAudition(n.note, n.velocity); }}>+ Note</button>
       </div>
       <div className="roll-toolbar-group" role="group" aria-label="Auswahl bearbeiten">
         <IconButton label="Noten kopieren (Ctrl+C)" disabled={!selection.length} onClick={copy}><Copy size={14} /></IconButton>

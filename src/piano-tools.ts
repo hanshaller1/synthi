@@ -2,6 +2,17 @@ import { MAX_STEPS, SCALES, clamp, clone } from "./model";
 import type { PianoNote, ScaleConfig } from "./model";
 import { makeNote } from "./sequence";
 
+export type PianoLength = number | "inf";
+
+export function resolvePianoLength(length: PianoLength, notes: readonly PianoNote[], start: number, patternLength: number): number {
+  if (length !== "inf") return clamp(length, .01, 256);
+  let next = Infinity;
+  for (const note of notes) {
+    if (note.start > start && note.start < next) next = note.start;
+  }
+  return clamp((next === Infinity ? patternLength : next) - start, .01, 256);
+}
+
 export const inScale = (pitch: number, scale: ScaleConfig) => SCALES[scale.name].intervals.includes((pitch - scale.root + 120) % 12);
 export function scalePitch(pitch: number, scale: ScaleConfig) {
   const value = clamp(Math.round(pitch), 0, 127);
