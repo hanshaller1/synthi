@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
 import { Disclosure, IconButton, NumberInput, Select, SettingsSegments } from "./components";
-import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel } from "./model";
+import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel, refreshEndlessLengths } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
 import { inScale, resolvePianoLength, scalePitch } from "./piano-tools";
@@ -46,12 +46,11 @@ type Gesture = {
   kind: "draw" | "move" | "left" | "right" | "select" | "velocity" | "pan";
   x: number; y: number; base: PianoNote[]; ids: Set<string>; changed: boolean;
   originals: PianoNote[]; pointer: number; scrollLeft?: number; scrollTop?: number; preview?: string; velocityNote?: string;
-  drawResizing?: boolean;
 };
 const KEY = 58, TOP = 42;
 const MIN_ZOOM = 1, MAX_MANUAL_ZOOM = 240;
 const MIN_NOTE_LENGTH = .01;
-const INFINITE_LENGTH_HINT = "Note reicht bis zur nächsten Note, sonst bis zum Patternende";
+const INFINITE_LENGTH_HINT = "Note hält bis zur nächsten spielenden Note oder bis Stop";
 const MIDI_PITCHES = Array.from({ length: 128 }, (_, i) => 127 - i);
 const black = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
 
@@ -188,17 +187,22 @@ export default function PianoRoll(p: Props) {
   }, [zoom, rowHeight, maxZoom]);
   const selection = visibleNotes.filter((n) => selectedIds.has(n.id)), first = selection[0];
   const selected = new Set(selection.map((n) => n.id));
-  const units = Math.max(p.pattern.length, Math.ceil(Math.max(0, ...visibleNotes.map((n) => n.start + Math.min(n.duration, MAX_STEPS - n.start)))));
+  const units = Math.max(p.pattern.length, Math.ceil(Math.max(0, ...visibleNotes.map((n) => n.start + Math.min(n.duration, 256)))));
   const width = units * zoom;
   const quantize = (value: number, gridSize = snap) => gridSize ? Math.round(value / gridSize) * gridSize : Math.round(value * 1000) / 1000;
   const minimum = snap || MIN_NOTE_LENGTH;
   const snapStart = (position: number) => clamp(quantize(position), 0,
     snap ? (Math.ceil(p.pattern.length / snap) - 1) * snap : p.pattern.length - .001);
-  const makeEntryNote = (start: number, pitch: number) =>
-    makeNote(start, pitch, resolvePianoLength(pianoLength, notes, start, p.pattern.length));
+  const makeEntryNote = (start: number, pitch: number): PianoNote => ({
+    ...makeNote(start, pitch, resolvePianoLength(pianoLength, notes, start, p.pattern.length)),
+    ...(pianoLength === "inf" ? { endless: true } : {}),
+  });
   const velocityNote = gesture.current?.velocityNote;
   const liveVelocity = velocityNote ? notes.find((note) => note.id === velocityNote)?.velocity : undefined;
-  const previewDraft = (value: PianoNote[] | null) => { draftRef.current = value; setDraft(value); };
+  const previewDraft = (value: PianoNote[] | null) => {
+    const adjusted = value && refreshEndlessLengths(value, p.pattern.length);
+    draftRef.current = adjusted; setDraft(adjusted);
+  };
   const commit = (value: PianoNote[]) => {
     if (value.length > MAX_PIANO_NOTES) { setMessage(`Maximal ${MAX_PIANO_NOTES} Noten pro Pattern.`); return; }
     p.onChange(value); setMessage("");
@@ -207,6 +211,10 @@ export default function PianoRoll(p: Props) {
     const value = notes.map((n) => selected.has(n.id) ? { ...n, ...partial } : n);
     if (partial.note !== undefined || partial.start !== undefined) audition(value.filter((n) => selected.has(n.id)));
     commit(value);
+  };
+  const setSelectedLength = (length: PianoLength) => {
+    if (length === "inf") editSelected({ endless: true });
+    else editSelected({ duration: length, endless: undefined });
   };
   const moveSelectedStart = (offset: number) => {
     const delta = clamp(offset, -Math.min(...selection.map((n) => n.start)), (MAX_STEPS - .001) - Math.max(...selection.map((n) => n.start)));
@@ -244,7 +252,8 @@ export default function PianoRoll(p: Props) {
   };
   const point = (e: PointerEvent<HTMLElement>) => {
     const rect = grid.current!.getBoundingClientRect();
-    return { x: clamp(e.clientX - rect.left, 0, width), y: clamp(e.clientY - rect.top, 0, rows.length * rowHeight - 1) };
+    // Beyond the grid while drawing or resizing: notes may reach 256 steps.
+    return { x: clamp(e.clientX - rect.left, 0, Math.max(width, (MAX_STEPS + 256) * zoom)), y: clamp(e.clientY - rect.top, 0, rows.length * rowHeight - 1) };
   };
   const startGesture = (e: PointerEvent<HTMLElement>, kind: Gesture["kind"], ids: Set<string>, base = notes) => {
     e.preventDefault(); e.stopPropagation();
@@ -314,10 +323,7 @@ export default function PianoRoll(p: Props) {
     }
     const dx = x - g.x, dy = y - g.y;
     if (Math.abs(dx) + Math.abs(dy) < 3 && !g.changed) return;
-    if (g.kind === "draw" && pianoLength === "inf" && !g.drawResizing) {
-      if (Math.abs(dx) < 3) return;
-      g.drawResizing = true;
-    }
+    if (g.kind === "draw" && g.originals[0]?.endless) return;
     g.changed = true;
     const freeResize = e.altKey && (g.kind === "left" || g.kind === "right");
     let delta = quantize(dx / zoom, freeResize ? 0 : snap), pitch = Math.round(-dy / rowHeight);
@@ -331,9 +337,9 @@ export default function PianoRoll(p: Props) {
     const value = g.base.map((n) => {
       if (!g.ids.has(n.id)) return n;
       if (g.kind === "move") return { ...n, start: n.start + delta, note: pitch ? scalePitch(rows[rowIndex(n.note) - pitch], scale) : n.note };
-      if (g.kind === "left") return { ...n, start: n.start + delta, duration: n.duration - delta };
-      if (g.kind === "right") return { ...n, duration: clamp(n.duration + delta, resizeMinimum, 256) };
-      if (g.kind === "draw") return { ...n, duration: clamp(quantize(x / zoom - n.start), minimum, MAX_STEPS - n.start) };
+      if (g.kind === "left") return { ...n, start: n.start + delta, duration: n.duration - delta, endless: undefined };
+      if (g.kind === "right") return { ...n, duration: clamp(n.duration + delta, resizeMinimum, 256), endless: undefined };
+      if (g.kind === "draw") return { ...n, duration: clamp(quantize(x / zoom - n.start), minimum, 256) };
       if (g.kind === "velocity") return { ...n, velocity: clamp(n.velocity - (e.clientY - g.y) / 100, 0.01, 1) };
       return n;
     });
@@ -446,7 +452,7 @@ export default function PianoRoll(p: Props) {
           <span>Rec-Länge</span>
           <SettingsSegments label="Rec-Länge" options={STEP_RECORD_LENGTH_OPTIONS} value={stepRecordLength} onChange={setStepRecordLength} />
         </div>
-        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: nach dem Loslassen einen Step oder die eingestellte Länge (aufgerundet) vorrücken. Bei ∞ und Rec-Länge „Länge“ geht es einen Step weiter, da erst die nächste Note die Länge festlegt. Bei „Gehalten“ gilt die letzte Zahlenlänge.">
+        <div className="roll-toolbar-group" title="Nur bei Step-Record ohne laufende Wiedergabe: nach dem Loslassen einen Step oder die eingestellte Länge (aufgerundet) vorrücken. Bei ∞ und Rec-Länge „Länge“ geht es einen Step weiter. Bei „Gehalten“ gilt die letzte Zahlenlänge.">
           <span>Weiter</span>
           <SettingsSegments label="Weiter" options={STEP_RECORD_ADVANCE_OPTIONS} value={stepRecordAdvance} onChange={setStepRecordAdvance} />
         </div>
@@ -524,13 +530,13 @@ export default function PianoRoll(p: Props) {
           {rows.map((n, i) => <div key={n} className={`roll-row ${black(n) ? "black" : ""} ${n % 12 === 0 ? "c-row" : ""} ${scale.enabled && inScale(n, scale) ? "in-scale" : ""} ${scale.enabled && n % 12 === scale.root ? "scale-root" : ""}`} style={{ top: i * rowHeight, height: rowHeight }} />)}
           <div className="roll-outside" style={{ left: p.pattern.length * zoom, width: Math.max(0, width - p.pattern.length * zoom) }} />
           <div className="roll-cursor" style={{ left: cursor * zoom }} />
-          {visibleNotes.map((n) => <div key={n.id} role="button" tabIndex={-1} aria-label={`${noteName(n.note)}, Step ${(n.start + 1).toFixed(2)}, Länge ${n.duration.toFixed(2)}, Velocity ${Math.round(n.velocity * 100)}%`} aria-pressed={selected.has(n.id)}
+          {visibleNotes.map((n) => <div key={n.id} role="button" tabIndex={-1} aria-label={`${noteName(n.note)}, Step ${(n.start + 1).toFixed(2)}, Länge ${n.endless ? "∞" : n.duration.toFixed(2)}, Velocity ${Math.round(n.velocity * 100)}%`} aria-pressed={selected.has(n.id)}
             className={`roll-note ${selected.has(n.id) ? "selected" : ""} ${n.start >= p.pattern.length ? "outside" : ""} ${monoSilent.has(n.id) ? "mono-silent" : ""}`}
             style={{ left: n.start * zoom, top: rowIndex(n.note) * rowHeight + 1, width: Math.max(5, Math.min(n.duration, units - n.start) * zoom), height: rowHeight - 2, opacity: .5 + n.velocity * .5 }}
             onPointerDown={(e) => noteDown(e, n)} onDoubleClick={() => commit(notes.filter((x) => x.id !== n.id))}
-            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.duration.toFixed(2)} Steps · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}`}>
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); commit(notes.filter((x) => x.id !== n.id)); }} title={`${noteName(n.note)} · ${n.endless ? `∞ · ${INFINITE_LENGTH_HINT}` : `${n.duration.toFixed(2)} Steps`} · ${Math.round(n.velocity * 100)}%${n.micro ? ` · Micro ${n.micro.toFixed(2)}` : ""}${monoSilent.has(n.id) ? " · Monophonic: startet zugleich mit einer anderen Note und spielt nicht" : ""}`}>
             <span className="roll-resize left" title="Notenanfang ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "left")} />
-            <span className="roll-note-name">{noteName(n.note)}{n.accent && <span title="Accent"> !</span>}{Object.keys(n.locks).length ? " •" : ""}</span>
+            <span className="roll-note-name">{noteName(n.note)}{n.endless ? " ∞" : ""}{n.accent && <span title="Accent"> !</span>}{Object.keys(n.locks).length ? " •" : ""}</span>
             <span className="roll-resize right" title="Notenende ziehen · Alt löst das Raster" onPointerDown={(e) => noteDown(e, n, "right")} />
           </div>)}
           {box && <div className="roll-marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
@@ -560,9 +566,14 @@ export default function PianoRoll(p: Props) {
           <label>
             Start <StepValueInput key={first.id} label="Notenstart in Steps (ab 1)" min={1} max={MAX_STEPS + .999} value={first.start + 1} onCommit={(value) => moveSelectedStart(value - 1 - first.start)} />
           </label>
-          <label>
-            Länge <StepValueInput key={first.id} label="Notendauer in Steps" min={MIN_NOTE_LENGTH} max={256} value={first.duration} onCommit={(duration) => editSelected({ duration })} />
-          </label>
+          <div className="roll-toolbar-group">
+            <label>
+              Länge <StepValueInput key={first.id} label="Notendauer in Steps oder ∞" min={MIN_NOTE_LENGTH} max={256} allowInfinity
+                value={first.endless ? "inf" : first.duration} onCommit={setSelectedLength} />
+            </label>
+            <IconButton label={INFINITE_LENGTH_HINT} active={!!first.endless}
+              onClick={() => setSelectedLength(first.endless ? first.duration : "inf")}>∞</IconButton>
+          </div>
           <label>Velocity <NumberInput aria-label="Noten-Velocity" min={1} max={100} value={Math.round(first.velocity * 100)} onChange={(v) => editSelected({ velocity: clamp(v / 100, .01, 1) })} /></label>
           <button type="button" className={`small-button ${selection.every((n) => n.accent) ? "on" : ""}`}
             aria-pressed={selection.every((n) => n.accent)} title="Betont den Anschlag mit mehr Pegel, stärkerer Filterhüllkurve und kürzerem Filter-Decay."

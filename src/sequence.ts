@@ -1,4 +1,4 @@
-import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, patternCycleLength, patternLabel, playedPattern, playedStepNotes, resizePattern, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
+import { MAX_RETRIGS, MAX_STEPS, MAX_STEP_NOTES, MICRO_LIMIT, RETRIG_INF, STEP_SPANS, clamp, clone, conditionEvaluated, endlessLength, makeStep, monoSilenced, patternCycleLength, patternLabel, playedPattern, playedStepNotes, possibleNoteTrig, refreshEndlessLengths, resizePattern, stepNotes, patternTimeline, playbackStep, shouldTrigger, stepIndex } from "./model";
 import type { Numbers, Pattern, PatternLengthEdit, PianoNote, Project, Step, StepNote, Track } from "./model";
 import { swingOffset } from "./swing";
 import type { Swing } from "./swing";
@@ -21,15 +21,14 @@ export function resizePatternSlot(project: Project, index: number, length: numbe
 }
 
 /** A step's note length in grid positions. An ∞ step holds until the grid
- * point of the next note trig (`hold`, from endlessLength); without one it
- * plays one full step. */
+ * point of the next possible note trig (`hold`, from endlessLength). */
 export function stepNoteLength(s: Step, span: number, hold: number | undefined) {
   if (!s.endless) return span * s.gate;
   return Math.max(.05 * span, (hold ?? span) - s.micro * span);
 }
 /** One time a step note sounds: `at` grid positions after the step's grid
  * point (with the note's micro timing), for `duration` grid positions. */
-export type StepHit = { at: number; duration: number; velocity: number };
+export type StepHit = { at: number; duration: number; velocity: number; endless?: true };
 /** The velocity factor of a retrig `time` grid positions into it, `length`
  * the curve's length (see Step.retrigVelocity): −128 fades out to silence
  * over it, −64 to half, 64 fades in from half, 127 from silence. After the
@@ -48,20 +47,21 @@ export function retrigCurve(velocity: number, time: number, length: number) {
  * LEN in steps or, with INF, the whole retrig. */
 export function stepHits(s: Step, n: StepNote, span: number, division: number, hold: number | undefined, notes = 1): StepHit[] {
   const start = n.micro * span, length = stepNoteLength({ ...s, gate: n.gate, micro: n.micro }, span, hold);
-  if (!s.retrig) return [{ at: start, duration: length, velocity: n.velocity }];
-  const interval = division / s.retrigRate, run = s.endless ? length : span;
+  if (!s.retrig) return [{ at: start, duration: length, velocity: n.velocity, ...(s.endless ? { endless: true } : {}) }];
+  const interval = division / s.retrigRate, run = s.endless && Number.isFinite(length) ? length : span;
   const count = clamp(s.endless && s.retrigCount ? s.retrigCount : Math.ceil(run / interval - 1e-9), 1, Math.max(1, Math.floor(MAX_RETRIGS / notes)));
   const curve = s.retrigLength === RETRIG_INF ? run : s.retrigLength;
   return Array.from({ length: count }, (_, k) => ({
     at: start + k * interval,
     duration: s.endless ? (k < count - 1 ? interval : Math.max(.05 * interval, run - k * interval)) : interval * n.gate,
+    ...(s.endless && k === count - 1 ? { endless: true } : {}),
     velocity: Math.max(.01, n.velocity * retrigCurve(s.retrigVelocity, k * interval, curve)),
   }));
 }
 
 /** Keep the original steps intact, including disabled and covered steps. */
 export function stepsToNotes(pattern: Pattern): PianoNote[] {
-  return stepPianoNotes(pattern).map(({ note }) => note);
+  return refreshEndlessLengths(stepPianoNotes(pattern).map(({ note }) => note), pattern.length);
 }
 /** The notes of stepsToNotes(); `monoSilent`: silent on a mono track, see monoSilenced(). */
 function stepPianoNotes(pattern: Pattern) {
@@ -89,9 +89,10 @@ function stepPianoNotes(pattern: Pattern) {
       return hit ? [{ monoSilent: monoSilenced(s, n), note: {
         id: `step-${index}-${r}-${c}`, group: `step-${index}`,
         start: index + hit.at - n.micro * span,
-        duration: hit === last && nextStart !== undefined
+        duration: hit.endless ? span : hit === last && nextStart !== undefined
           ? Math.max(hit.duration, nextStart - index - hit.at + PIANO_SLIDE_OVERLAP)
           : hit.duration,
+        ...(hit.endless ? { endless: true } : {}),
         note: n.note, velocity: hit.velocity,
         ...(s.accent ? { accent: true } : {}),
         probability: s.probability, condition: s.condition,
@@ -141,7 +142,7 @@ export function monoSilentNote(pattern: Pattern, n: PianoNote, plays: (other: Pi
 const rounded = (n: number) => Math.round(n * 1e8) / 1e8;
 const lockKey = (locks: Partial<Numbers>) => JSON.stringify(Object.entries(locks).sort());
 function musicalKey(n: PianoNote) {
-  return JSON.stringify([rounded(n.start), rounded(n.duration), n.note, rounded(n.velocity),
+  return JSON.stringify([rounded(n.start), n.endless ? "inf" : rounded(n.duration), n.note, rounded(n.velocity),
     rounded(n.probability), n.condition, rounded(n.micro), lockKey(n.locks), n.group ?? "", !!n.accent]);
 }
 const equivalence = new WeakMap<Pattern, boolean>();
@@ -163,7 +164,7 @@ export function notesToSteps(pattern: Pattern): { steps?: Step[]; reason?: strin
   for (const n of pattern.notes) {
     if (Math.abs(n.start - Math.round(n.start)) > 1e-8)
       return { reason: "Mindestens eine Note beginnt zwischen zwei Steps. Eine Rückwandlung würde ihren Zeitpunkt verändern." };
-    if (n.duration < 0.05 || n.duration > 4 || Math.abs(n.micro) > MICRO_LIMIT)
+    if ((!n.endless && (n.duration < 0.05 || n.duration > 4)) || Math.abs(n.micro) > MICRO_LIMIT)
       return { reason: "Notenlänge oder Microtiming überschreiten den darstellbaren Step-Bereich." };
     const bucket = groups.get(n.start) ?? [];
     bucket.push(n); groups.set(n.start, bucket);
@@ -184,11 +185,13 @@ export function notesToSteps(pattern: Pattern): { steps?: Step[]; reason?: strin
     // Note 1 is the lowest note; the others keep their own values.
     if (notes.some((n) => !!n.accent !== !!root.accent))
       return { reason: "Ein Step kann nur den ganzen Akkord betonen." };
+    if (notes.some((n) => n.endless !== root.endless))
+      return { reason: "Ein Step kann nur den ganzen Akkord auf ∞ halten." };
     const chord = notes.slice(1).map((n) => ({ offset: n.note - root.note,
       ...(n.velocity !== root.velocity ? { velocity: n.velocity } : {}),
-      ...(n.duration !== root.duration ? { gate: n.duration } : {}),
+      ...(!n.endless && n.duration !== root.duration ? { gate: n.duration } : {}),
       ...(n.micro !== root.micro ? { micro: n.micro } : {}) }));
-    steps[index] = { ...makeStep(), on: true, note: root.note, chord, gate: root.duration,
+    steps[index] = { ...makeStep(), on: true, note: root.note, chord, gate: root.endless ? 1 : root.duration, endless: !!root.endless,
       velocity: root.velocity, accent: !!root.accent, probability: root.probability, condition: root.condition,
       micro: root.micro, locks: clone(root.locks) };
   }
@@ -197,6 +200,8 @@ export function notesToSteps(pattern: Pattern): { steps?: Step[]; reason?: strin
 
 export type SequenceNote = {
   nominalOffset: number;
+  startOffset?: number;
+  endless?: true;
   note: number; velocity: number; offset: number; duration: number;
   locks: Partial<Numbers>;
   noteSlide?: "step" | "piano";
@@ -204,7 +209,7 @@ export type SequenceNote = {
 };
 /** `locks`: the locks of a lock trig (trigless step) that passed its
  * condition, applied at the grid point; `slide`: they glide over the step. */
-export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean; locks?: Partial<Numbers>; slide?: boolean };
+export type SequenceFrame = { index: number; cycle: number; advance: number; offset: number; notes: SequenceNote[]; trigger: boolean; locks?: Partial<Numbers>; slide?: boolean; possibleEndlessCut?: true };
 export type ChanceState = Map<string, { cycle: number; trigger: boolean }>;
 /** Counted condition outcomes per track (see conditionEvaluated), shared by
  * all tracks of one playback so PRE reads its own track and NEI the track
@@ -286,13 +291,19 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
         const hit = hits[c][r];
         if (hit) notes.push({ note: n.note, velocity: hit.velocity, nominalOffset: hit.at,
           offset: swingOffset(phasePosition + hit.at, pattern.division, swing) + hit.at,
-          duration: hit.duration, locks: s.locks, accent: s.accent });
+          duration: hit.duration, endless: hit.endless,
+          ...(track.mode === "piano" ? { startOffset: hit.at - n.micro * span } : {}), locks: s.locks, accent: s.accent });
       });
       if (s.noteSlide && notes.length) {
         // Swing is monotonic. Nominal time breaks ties at maximum swing.
         const last = notes.reduce((a, b) => b.nominalOffset >= a.nominalOffset ? b : a);
         last.noteSlide = track.mode;
       }
+    } else if (trigger && track.mode === "step" && pattern.direction !== "random" && possibleNoteTrig(s, cycle, fill) &&
+      pattern.steps.some((step) => step.on && !step.trigless && step.endless)) {
+      // Step INF has always counted possible Chance and PRE/NEI trigs.
+      // A sounding trig ends the gate itself, at its scheduled sample.
+      return { index, cycle, advance, offset, notes, trigger, possibleEndlessCut: true };
     }
     return { index, cycle, advance, offset, notes, trigger };
   }
@@ -309,7 +320,7 @@ export function sequenceFrame(track: Track, raw: Pattern, position: number, swin
       trigger = evaluateTrig(track.id, { ...makeStep(), on: true, probability: n.probability, condition: n.condition }, cycle, fill, conditions);
       if (n.group) chance.set(key, { cycle, trigger });
     }
-    if (trigger) notes.push({ note: n.note, velocity: n.velocity, accent: n.accent,
+    if (trigger) notes.push({ note: n.note, velocity: n.velocity, accent: n.accent, endless: n.endless, startOffset: n.start - index,
       nominalOffset:n.start-index+n.micro,offset: swingOffset(phasePosition + n.start - index + n.micro, pattern.division, swing) + n.start - index + n.micro, duration: n.duration, locks: n.locks });
   }
   // A mono track plays the highest of notes starting together, see monoSilentNotes().
@@ -392,11 +403,11 @@ export function migrateToSteps(pattern: Pattern, swing: Swing = {amount:0,resolu
     const available = Math.min(next - slot, boundary - slot);
     const placed = (n: PianoNote, span: number) => {
       const micro = clamp((n.start + n.micro - slot) / span, -MICRO_LIMIT / span, MICRO_LIMIT / span);
-      return { micro, gate: clamp(n.duration / span, .05, 4), offset: swingOffset(slot + micro * span, pattern.division, swing) };
+      return { micro, gate: n.endless ? 1 : clamp(n.duration / span, .05, 4), offset: swingOffset(slot + micro * span, pattern.division, swing) };
     };
     const options = STEP_SPANS.filter((span) => Math.ceil(span) <= available).map((span) => {
       const { micro, gate, offset } = placed(lead, span);
-      const error = Math.abs(slot + offset + micro * span - heardStart(lead)) * 4 + Math.abs(gate * span - lead.duration);
+      const error = Math.abs(slot + offset + micro * span - heardStart(lead)) * 4 + (lead.endless ? 0 : Math.abs(gate * span - lead.duration));
       return { span, error };
     }).sort((a, b) => a.error - b.error || Math.abs(a.span - 1) - Math.abs(b.span - 1));
     const { span } = options[0], base = placed(root, span);
@@ -404,7 +415,7 @@ export function migrateToSteps(pattern: Pattern, swing: Swing = {amount:0,resolu
     for (const n of chosen) {
       const { micro, gate, offset } = placed(n, span);
       if (Math.abs(slot + offset + micro * span - heardStart(n)) > 1e-8) report.timing++;
-      if (Math.abs(gate * span - n.duration) > 1e-8) report.lengths++;
+      if (n.endless !== lead.endless || !n.endless && !lead.endless && Math.abs(gate * span - n.duration) > 1e-8) report.lengths++;
       if (!!n.accent !== !!lead.accent || n.probability !== lead.probability || n.condition !== lead.condition || lockKey(n.locks) !== lockKey(lead.locks) || (lead.probability < 1 && (chosen.length > 1 || pattern.notes.some((m) => m.id !== n.id && m.group && m.group === n.group)))) report.expression++;
     }
     const chord = chosen.slice(1).map((n) => {
@@ -412,7 +423,7 @@ export function migrateToSteps(pattern: Pattern, swing: Swing = {amount:0,resolu
       return { offset: n.note - root.note, ...(n.velocity !== root.velocity ? { velocity: n.velocity } : {}),
         ...(gate !== base.gate ? { gate } : {}), ...(micro !== base.micro ? { micro } : {}) };
     });
-    steps[slot] = { ...makeStep(), on: true, note: root.note, chord, span, gate: base.gate, micro: base.micro,
+    steps[slot] = { ...makeStep(), on: true, note: root.note, chord, span, gate: base.gate, endless: !!lead.endless, micro: base.micro,
       velocity: root.velocity, accent: !!lead.accent, probability: lead.probability, condition: lead.condition, locks: clone(lead.locks) };
   }
   // Reverse/ping-pong traversal of a newly flattened grid can differ at span boundaries.

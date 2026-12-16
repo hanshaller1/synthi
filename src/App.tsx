@@ -100,6 +100,7 @@ import {
   setEuclid,
   stepEditable,
   endlessLength,
+  refreshEndlessLengths,
   playedStepNotes,
   KEYBOARD_OCTAVE_MAX,
   KEYBOARD_OCTAVE_MIN,
@@ -338,8 +339,6 @@ export default function App() {
   const jumpStepRef = useRef<((direction: 1 | -1, every: boolean) => void) | null>(null);
   const redoRef = useRef<Project[]>([]);
   const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean; fixed: boolean }>());
-  // IDs entered with ∞ during step recording, keyed by track and pattern slot.
-  const infiniteStepNotes = useRef(new Map<string, Set<string>>());
   /** Step recording of a chord: notes played together go onto one step. The
    * step the first note set stays open while any of them is held (live: for
    * that step or 80 ms). */
@@ -394,7 +393,6 @@ export default function App() {
     sessionTempSaves = useRef(new Map<number, Project["tempSaves"]>()),
     importRequest = useRef(0);
   const switchProjectSession = (next: number) => {
-    infiniteStepNotes.current.clear();
     sessionTempSaves.current.set(projectSession.current, projectRef.current.tempSaves);
     // Keep banks only as long as a history entry can reopen their session.
     const retained = new Set([next, ...undoRef.current.map(p => snapshotSession.current.get(p)),
@@ -415,7 +413,6 @@ export default function App() {
   };
   /** Opens an undo or redo snapshot: its project and its session. */
   const restoreSnapshot = (p: Project) => {
-    infiniteStepNotes.current.clear();
     const restored = snapshotSession.current.get(p) ?? projectSession.current;
     const sameSession = restored === projectSession.current;
     if (sameSession) samplePicks.current.clear();
@@ -451,10 +448,17 @@ export default function App() {
   const updateProject = useCallback(
     (fn: (p: Project) => Project, patternSlot?: number) => {
       const previous = projectRef.current, proposed = fn(previous);
-      if (proposed.activePattern !== previous.activePattern) infiniteStepNotes.current.clear();
       const tracks = proposed.tracks === previous.tracks ? previous.tracks : proposed.tracks.map((track, i) => {
-        if (track === previous.tracks[i]) return track;
-        const normalized = normalizeTrackSampleLocks(track, previous.tracks[i], patternSlot);
+        const before = previous.tracks[i];
+        if (track === before) return track;
+        const patterns = track.patterns === before.patterns ? track.patterns : track.patterns.map((pattern, j) => {
+          const old = before.patterns[j];
+          if (pattern.notes === old.notes && pattern.length === old.length) return pattern;
+          const notes = refreshEndlessLengths(pattern.notes, pattern.length);
+          return notes === pattern.notes ? pattern : { ...pattern, notes };
+        });
+        const adjusted = patterns.every((pattern, j) => pattern === track.patterns[j]) ? track : { ...track, patterns };
+        const normalized = normalizeTrackSampleLocks(adjusted, before, patternSlot);
         // Any edit of the sound ends a slot's untouched state, see isFreeTrack().
         return normalized.pristine && normalized.patch !== previous.tracks[i]?.patch
           ? { ...normalized, pristine: false } : normalized;
@@ -492,8 +496,8 @@ export default function App() {
     }
     const { tracks, settings, swing, swingResolution, masterFx } = clone(saved);
     checkpoint();
-    // Apply as a live edit. The transport owns its cursors and already
-    // scheduled events, and the engine keeps its sounding voices.
+    transportRef.current?.reloadEndless();
+    // Apply as a live edit. The transport keeps its cursors and queued finite notes.
     updateProject((p) => ({
       ...p, swing, swingResolution, masterFx,
       patternSettings: p.patternSettings.map((current, i) => i === slot ? settings : current),
@@ -800,7 +804,6 @@ export default function App() {
           setChainPosition(e.chainPosition);
           setCuedPattern((cued) => (cued === e.pattern ? null : cued));
           if (projectRef.current.activePattern === e.pattern) return;
-          infiniteStepNotes.current.clear();
           const next = { ...projectRef.current, activePattern: e.pattern };
           projectRef.current = next;
           setProject(next);
@@ -983,9 +986,8 @@ export default function App() {
             const { pianoLength, stepRecordLength } = pianoEntryRef.current;
             const fixed = !position && stepRecordLength === "length";
             const duration = fixed ? resolvePianoLength(pianoLength, pat.notes, start, pat.length) : 1;
-            const n = { ...makeNote(start, note, duration), velocity };
-            const slot = `${which}:${patternIndex}`;
-            const infinite = position ? undefined : infiniteStepNotes.current.get(slot);
+            const n: PianoNote = { ...makeNote(start, note, duration), velocity,
+              ...(fixed && pianoLength === "inf" ? { endless: true } : {}) };
             recordedNotes.current.set(key, { id: n.id, track: which, pattern: patternIndex,
               absolute: position?.absolute ?? start, time: at ?? engine.context.currentTime,
               unit: 240 / p.tempo / pat.division, live: !!position, fixed });
@@ -993,18 +995,9 @@ export default function App() {
               if (x.id !== which) return x;
               return { ...x, patterns: x.patterns.map((pattern, i) => {
                 if (i !== patternIndex) return pattern;
-                const notes = infinite ? pattern.notes.map((previous) => {
-                  if (infinite.has(previous.id) && previous.start < start && start < previous.start + previous.duration)
-                    return { ...previous, duration: clamp(start - previous.start, .01, previous.duration) };
-                  return previous;
-                }) : pattern.notes;
-                return { ...pattern, notes: [...notes, n] };
+                return { ...pattern, notes: [...pattern.notes, n] };
               }) };
             }) }));
-            if (fixed && pianoLength === "inf") {
-              if (infinite) infinite.add(n.id);
-              else infiniteStepNotes.current.set(slot, new Set([n.id]));
-            }
           } else {
             // A master restart can already be audible before its timer-driven
             // step highlight has caught up.
@@ -1158,7 +1151,8 @@ export default function App() {
         const hit = hits[c][r];
         if (!hit) return;
         const when = at + (hit.at - first) * unit;
-        const gate = Math.max(0.02, hit.duration * unit);
+        // A step audition has no running sequencer to close its gate.
+        const gate = Math.max(0.02, (Number.isFinite(hit.duration) ? hit.duration : span) * unit);
         const chord = notes.filter((_, i) => hits[i][r]?.at === hit.at).map((tone) => tone.note).sort((a, b) => a - b);
         engine.play(which, n.note, hit.velocity, patch, when, gate, {
           configure: true, scheduledAt: when, chord, sequence: { accent: step.accent }, audition: true,
@@ -1194,7 +1188,6 @@ export default function App() {
   redoRef2.current = redo;
   useEffect(() => {
     if (!recording) {
-      infiniteStepNotes.current.clear();
       for (const key of [...recordedNotes.current.keys()]) finishRecordingRef.current(key);
     }
   }, [recording]);
@@ -1609,7 +1602,6 @@ export default function App() {
   };
   jumpStepRef.current = lockMode && current.mode === "step" ? jumpStep : null;
   const selectTrack = (i: number) => {
-    if (i !== trackRef.current) infiniteStepNotes.current.clear();
     setTrack(i);
     setLockMode(false);
   };
@@ -2192,7 +2184,8 @@ export default function App() {
       noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
       pianoEntry={{ pianoLength, lastNumericLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance }}
       getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
-      preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()} onStopTrack={stop}
+      preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()}
+      onStopTrack={() => { playRequest.current++; previewRef.current?.stop(); }}
       track={track}
       selectTrack={selectTrack}
       selectedStep={selectedStep}
@@ -3599,7 +3592,7 @@ export default function App() {
               </p>
               <p>
                 Wahrscheinlichkeit, Gate, Microtiming, Retrig und Bedingungen im
-                Trig-Editor bearbeiten.
+                Trig-Editor bearbeiten. <b>LENGTH ∞</b> hält bis zum nächsten spielenden Trig oder bis Stop.
               </p>
               <p><b>SLIDE und ACCENT</b> (Trig-Editor, für markierte Steps auch in der Leiste): Bei einem Noten-Trig auf einem Mono-Track gleitet SLIDE ohne neuen Anschlag in die nächste gespielte Note, wie bei einer Acid-Bassline; die Glide-Zeit kommt aus dem Sound. ACCENT betont den Anschlag mit der Stärke des Accent-Reglers. Im Raster: <b>↗</b> Slide, <b>!</b> Accent. Bei Lock-Trigs gleitet SLIDE die gelockten Werte.</p>
               <p><b>Fill:</b> Schaltet Noten mit Bedingung <code>fill</code> frei und unterdrückt <code>!fill</code>. Always-Noten spielen weiter. FILL ON zeigt den aktiven Zustand.</p>
@@ -3624,7 +3617,7 @@ export default function App() {
               <h3>Piano Roll</h3>
               <p>Den Editortyp pro Track im Sequencer wählen. Das Step-Register zeigt Piano-Tracks als schreibgeschützte Notenübersicht; Mute und Solo bleiben bedienbar.</p>
               <p>Bei Step-Record ohne laufende Wiedergabe wählt <b>Rec-Länge</b> zwischen eingestellter Länge und Haltedauer, und <b>Weiter</b> setzt den Aufnahmecursor nach dem Loslassen um einen Step oder die aufgerundete eingestellte Länge vor.</p>
-              <p>Mit <b>∞</b> reicht eine neue Note bis zum nächsten Notenstart oder bis zum Patternende. Beim Step-Record mit Rec-Länge „Länge“ beendet der nächste eingespielte Einsatz überlappende ∞-Noten, und der Cursor rückt um einen Step vor.</p>
+              <p>Mit <b>∞</b> hält die Note bis zur nächsten spielenden Note auf dem Track oder bis Stop. Gleichzeitige Noten können als Akkord halten. Beim Step-Record mit Rec-Länge „Länge“ rückt der Cursor um einen Step vor.</p>
               <p><b>Track-Wiedergabe:</b> Play spielt nur diesen Track ab der Startmarkierung, Pause hält die Position, Stop beendet die Wiedergabe. Die Solo-Einstellungen bleiben erhalten; Mute wird berücksichtigt. Der Bereich spielt vorwärts, unabhängig von der Richtung des gemeinsamen Transports.</p>
               <p><b>Bereich:</b> Die beiden Marker oben im Lineal ziehen. Shift+Klick setzt den Anfang, Alt+Klick das Ende. Fokussierte Marker mit Links/Rechts verschieben (Shift: vier Steps); Home/End setzt an die jeweilige Grenze. Loop wiederholt den Bereich; ausgeschaltet endet die Wiedergabe am Endmarker.</p>
               <p><b>Follow:</b> Die Ansicht scrollt während der Wiedergabe automatisch mit dem Abspielkopf.</p>

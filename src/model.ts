@@ -746,6 +746,7 @@ export type ScaleConfig = { enabled: boolean; root: number; name: keyof typeof S
 export type EditorMode = "step" | "piano";
 export type PianoNote = {
   accent?: boolean;
+  endless?: true;
   id: string;
   start: number;
   duration: number;
@@ -758,6 +759,26 @@ export type PianoNote = {
   // Converted chords and ratchets share one probability decision per cycle.
   group?: string;
 };
+
+export function pianoEndlessDuration(start: number, next: number, patternLength: number) {
+  return clamp(Math.min(next, patternLength) - start, .01, 256);
+}
+
+/** Stored durations of ∞ notes describe their bars in the editor. */
+export function refreshEndlessLengths(notes: PianoNote[], length: number): PianoNote[] {
+  if (!notes.some((note) => note.endless)) return notes;
+  const starts = [...new Set(notes.map((note) => note.start))].sort((a, b) => a - b);
+  const durations = new Map(starts.map((start, i) => [start, pianoEndlessDuration(start, starts[i + 1] ?? Infinity, length)]));
+  let changed = false;
+  const updated = notes.map((note) => {
+    const duration = durations.get(note.start)!;
+    if (!note.endless || note.duration === duration) return note;
+    changed = true;
+    return { ...note, duration };
+  });
+  return changed ? updated : notes;
+}
+
 export type Pattern = {
   swingMode: "global" | "custom" | "off";
   swing: number;
@@ -1315,11 +1336,17 @@ export function playbackStep(pattern: Pattern, position: number, random = Math.r
       (phase === 0 && (pattern.direction !== "pingpong" || timeline.length === 1)),
   };
 }
-/** How long an ∞ step at `position` holds, in grid positions: until the
+export function possibleNoteTrig(step: Step, cycle: number, fill: boolean) {
+  if (!step.on || step.trigless || step.probability <= 0) return false;
+  const base = conditionBase(step.condition);
+  return base === "pre" || base === "nei" || shouldTrigger({ ...step, probability: 1 }, cycle, fill, () => 0);
+}
+
+/** How far an ∞ step at `position` can reach, in grid positions: until the
  * next note trig starts in playback order. Trigs that cannot play there are
  * skipped: chance 0, or a Fill, 1ST or A : B condition (with "is not") that
  * fails on that pass. A trig with a chance or a PRE / NEI condition may play
- * and ends the note even if it then stays silent. At most eight passes.
+ * and counts as a destination. Infinity means none was found in eight passes.
  * Random order has no known next step: undefined. */
 export function endlessLength(pattern: Pattern, position: number, fill = false): number | undefined {
   if (pattern.direction === "random") return undefined;
@@ -1333,12 +1360,9 @@ export function endlessLength(pattern: Pattern, position: number, fill = false):
     // The same trigger rule as playbackStep.
     const trigger = index !== previous || (at % cycleLength === 0 && (!pingpong || timeline.length === 1));
     previous = index;
-    const s = pattern.steps[index];
-    if (!trigger || !s.on || s.trigless || s.probability <= 0) continue;
-    const base = conditionBase(s.condition);
-    if (base === "pre" || base === "nei" || shouldTrigger({ ...s, probability: 1 }, Math.floor(at / cycleLength), fill, () => 0)) return k;
+    if (trigger && possibleNoteTrig(pattern.steps[index], Math.floor(at / cycleLength), fill)) return k;
   }
-  return 8 * cycleLength;
+  return Infinity;
 }
 /** Version 3 separates sample audio. Version 4 adds A09–A16 and per-slot settings. */
 export const PROJECT_VERSIONS: readonly unknown[] = [1, 2, 3, 4];
@@ -1524,7 +1548,7 @@ export function resizePattern(pattern: Pattern, mode: Track["mode"], length: num
   if (length === pattern.length) return pattern;
   // Euclidean trigs are regenerated for the new length. Piano notes and
   // their playback range keep their stored positions.
-  if (mode !== "step" || pattern.euclid?.enabled) return { ...pattern, length };
+  if (mode !== "step" || pattern.euclid?.enabled) return { ...pattern, length, notes: refreshEndlessLengths(pattern.notes, length) };
   return { ...pattern, length, steps: lengthenSteps(pattern.steps, before.length, length, before.steps) };
 }
 export const makeStep = (): Step => ({
@@ -2238,6 +2262,7 @@ function sanitizeNotes(value: unknown, migrateLocks: (locks: unknown) => unknown
       note: Math.round(num(n.note, 0, 127, 60)),
       velocity: num(n.velocity, 0.01, 1, 0.8),
       ...(n.accent === true ? { accent: true as const } : {}),
+      ...(n.endless === true ? { endless: true as const } : {}),
       probability: num(n.probability, 0, 1, 1),
       condition: isCondition(n.condition) ? n.condition : "always",
       micro: num(n.micro, -3.6, 3.6, 0),
@@ -2437,7 +2462,7 @@ function sanitizeTrackSound(value: unknown, swing: number) {
       )
         pat.direction = item.direction as Pattern["direction"];
       pat.steps = sanitizeSteps(item.steps,migrateLocks,pat.division,pat.length);
-      pat.notes = sanitizeNotes(item.notes,migrateLocks);
+      pat.notes = refreshEndlessLengths(sanitizeNotes(item.notes,migrateLocks), pat.length);
       if (isRecord(item.scale)) pat.scale = {
         enabled: item.scale.enabled === true,
         root: Math.round(num(item.scale.root, 0, 11, 0)),
@@ -2454,11 +2479,12 @@ function sanitizeTrackSound(value: unknown, swing: number) {
       if (isRecord(item.pianoBackup)) {
         const saved = item.pianoBackup;
         const savedDivision = isStepDivision(saved.division) ? Number(saved.division) : pat.division;
+        const savedLength = Math.round(num(saved.length, 1, MAX_STEPS, pat.length));
         pat.pianoBackup = {
           swingMode:saved.swingMode === "custom" || saved.swingMode === "off" || saved.swingMode === "global"?saved.swingMode:pat.swingMode,
           swing:num(saved.swing,0,1,pat.swing),swingResolution:saved.swingResolution === 8?8:saved.swingResolution === 16?16:pat.swingResolution,
-          notes: sanitizeNotes(saved.notes,migrateLocks), steps: sanitizeSteps(saved.steps,migrateLocks,savedDivision,Math.round(num(saved.length, 1, MAX_STEPS, pat.length))),
-          length: Math.round(num(saved.length, 1, MAX_STEPS, pat.length)),
+          notes: refreshEndlessLengths(sanitizeNotes(saved.notes,migrateLocks), savedLength), steps: sanitizeSteps(saved.steps,migrateLocks,savedDivision,savedLength),
+          length: savedLength,
           division: savedDivision,
           direction: ["forward", "reverse", "pingpong", "random"].includes(String(saved.direction)) ? saved.direction as Pattern["direction"] : pat.direction,
         };

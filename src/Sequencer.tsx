@@ -940,8 +940,8 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
   );
   const retrigEditor = step.retrig && !step.trigless && editable && (
     <RetrigEditor step={step} span={selectedSpan} division={shownPattern.division} onChange={change}
-      hold={step.endless && selectedStep < shownPattern.length
-        ? endlessLength(shownPattern.direction === "forward" ? shownPattern : { ...shownPattern, direction: "forward" }, selectedStep) : undefined} />
+      hold={step.endless && selectedStep < shownPattern.length && shownPattern.direction !== "random"
+        ? endlessLength(shownPattern.direction === "forward" ? shownPattern : { ...shownPattern, direction: "forward" }, selectedStep, p.fill) : undefined} />
   );
   /** The retrig settings hang from the RETRIG button like a register tab:
    * the button's tab reaches down to the panel (--tab-drop, in CSS pixels
@@ -1024,7 +1024,7 @@ ${instructions}` : s.on ? `${s.chord.length ? `${chordName(stepNotes(s).map((n) 
         <input
           aria-label="Step gate"
           disabled={step.endless && !step.trigless}
-          title={step.endless && !step.trigless ? "Bei Länge MAX ∞ hält die Note bis zum nächsten Noten-Trig; Gate wirkt nicht." : `Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.gate * 100)} %`}
+          title={step.endless && !step.trigless ? "Bei Länge MAX ∞ hält die Note bis zum nächsten spielenden Trig oder bis Stop." : `Doppelklick: Standardwert ${Math.round(STEP_DEFAULTS.gate * 100)} %`}
           onDoubleClick={() => change({ gate: STEP_DEFAULTS.gate })}
           type="range"
           min=".05"

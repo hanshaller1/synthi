@@ -77,7 +77,10 @@ const playableSample = (context: Context, data: string) => decodeSample(context,
   return context.createBuffer(1, Math.ceil(context.sampleRate * .01), context.sampleRate);
 });
 type Source = OscillatorNode | AudioBufferSourceNode | ConstantSourceNode | SpectralSource | FmSource | EngineSource;
-type SequenceArticulation = { accent?: boolean; noteSlide?: "step" | "piano" };
+/** Filled in when a pattern pass is replaced, even if the new pattern is empty. */
+type SequencePass = { end: number };
+type SequenceStart = { source: number; at: number; mode: Track["mode"]; pass?: SequencePass };
+type SequenceArticulation = { accent?: boolean; noteSlide?: "step" | "piano"; endless?: true; start?: SequenceStart };
 type LayerSound = { track: number; patch: Patch };
 type TriggerOptions = {
   configure?: boolean;
@@ -97,6 +100,7 @@ type Voice = {
   retunable: boolean;
   paraGlide?: number;
   sequenced?: boolean;
+  endless?: SequenceStart;
   slideOut?: SequenceArticulation["noteSlide"];
   gateEnd?: number;
   endMidiSlide?: (at: number) => void;
@@ -883,6 +887,7 @@ export class SynthEngine {
     return true;
   }
   update(project: Project) {
+    const previous = this.project;
     this.project = project;
     if (this.tempo !== project.tempo) {
       // Voices that count in beats follow the new tempo: a Siren & Riser
@@ -904,6 +909,14 @@ export class SynthEngine {
       0.015,
     );
     const audible = audibleTracks(project.tracks, this.previewTrack);
+    for (const track of project.tracks) {
+      const before = previous?.tracks[track.id];
+      if (before && (track.mute && !before.mute || !audible[track.id] && this.audible[track.id] ||
+        before.mode !== track.mode || before.patch.engine !== track.patch.engine || before.patch.engineVersion !== track.patch.engineVersion ||
+        before.patch.voiceMode !== track.patch.voiceMode || before.patch.sample !== track.patch.sample || before.patch.sampleId !== track.patch.sampleId ||
+        before.patch.grainSampleId !== track.patch.grainSampleId || before.patch.voiceBank !== track.patch.voiceBank))
+        this.releaseEndlessTrack(track.id);
+    }
     project.tracks.forEach((t) => this.updateTrack(t, audible[t.id]));
     if (this.context instanceof AudioContext) this.pruneSamples(project);
   }
@@ -1089,7 +1102,7 @@ export class SynthEngine {
         voice.slideOut && !voice.released && !voice.stolen);
       // Future parameter slide steps still belong to the transport's look-ahead.
       if (slides.length) this.flushSlides(t, track.id);
-      for (const voice of slides) voice.release(Math.max(t, voice.gateEnd ?? t));
+      for (const voice of slides) voice.release(voice.endless ? t : Math.max(t, voice.gateEnd ?? t));
     }
   }
   scheduleTrack(track: number, patch: Patch, when: number) {
@@ -1692,6 +1705,8 @@ export class SynthEngine {
    * audible. `configure` also applies the trig's track-level values. */
   trigger(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number, options: TriggerOptions = {}) {
     const start = this.startTime(when);
+    const origin = options.sequence?.endless && options.sequence.start;
+    if (origin && (!this.audible[origin.source] || start >= (origin.pass?.end ?? Infinity))) return undefined;
     this.choke(track, start, options.sequence && !options.audition ? options.layers : undefined);
     if (!this.audible[track]) return undefined;
     this.duck(track, start);
@@ -1708,7 +1723,7 @@ export class SynthEngine {
    * its choke targets. Without `duration` the note is held until release().
    * `played` reports every track that sounded. */
   play(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number,
-    options: TriggerOptions & { chords?: ReadonlyMap<number, readonly number[]>; played?: (track: number, slideOut: boolean) => void | ((at: number) => void); scheduledAt?: number } = {}) {
+    options: TriggerOptions & { chords?: ReadonlyMap<number, readonly number[]>; played?: (track: number, held: boolean) => void | ((at: number) => void); scheduledAt?: number } = {}) {
     if (options.scheduledAt !== undefined && audioBufferLead(this.context))
       this.reportLateNote(track, note, options.scheduledAt);
     const tracks = this.project?.tracks;
@@ -1724,8 +1739,8 @@ export class SynthEngine {
         const voice = this.trigger(id, note, velocity, sound, when, duration, { ...options, layers, chord: options.chords?.get(id) ?? options.chord });
         if (voice) {
           if (id !== track) held.push(voice);
-          const endSlide = options.played?.(id, !!voice.slideOut && !voice.stolen);
-          if (endSlide) voice.endMidiSlide = endSlide;
+          const endGate = options.played?.(id, !!(voice.slideOut || voice.endless) && !voice.stolen);
+          if (endGate) voice.endMidiSlide = endGate;
         }
       } catch (error) {
         // A layer that cannot play must not silence the others.
@@ -1801,7 +1816,9 @@ export class SynthEngine {
     const ready: { voice: Voice; deadline: number }[] = [];
     for (const voice of this.voices) {
       if (!voice.sequenced || voice.released) continue;
-      const deadline = endSlides && voice.slideOut ? Math.max(until, voice.gateEnd ?? until) : voice.releaseAt;
+      const deadline = voice.endless
+        ? Math.min(voice.endless.pass?.end ?? Infinity, endSlides ? until : Infinity)
+        : endSlides && voice.slideOut ? Math.max(until, voice.gateEnd ?? until) : voice.releaseAt;
       if (Number.isFinite(deadline) && (deadline <= until || endSlides && voice.slideOut))
         ready.push({ voice, deadline });
     }
@@ -1811,11 +1828,31 @@ export class SynthEngine {
       voice.release(at);
     }
   }
-  private sequenceCarry(track: number, patch: Patch, at: number) {
+  /** A failed Chance or PRE/NEI Step still counts as a possible INF destination. */
+  releasePossibleEndless(source: number, at: number, pass: SequencePass) {
+    const time = this.startTime(at);
+    for (const voice of this.voices)
+      if (voice.endless?.mode === "step" && voice.endless.source === source && voice.endless.pass === pass &&
+        voice.endless.at < at - 1e-9 && voice.releaseAt > time)
+        voice.release(time);
+  }
+  /** Sound and mode changes can also invalidate attacks already handed to Web Audio. */
+  releaseEndlessTrack(track?: number) {
+    const now = this.context.currentTime;
+    for (const voice of [...this.voices]) {
+      if (!voice.endless || track !== undefined && voice.track !== track && voice.endless.source !== track || voice.releaseAt <= now) continue;
+      if (voice.time > now) {
+        voice.release(voice.time);
+        this.cleanupVoice(voice);
+      } else voice.release(now);
+    }
+  }
+  private sequenceCarry(track: number, patch: Patch, at: number, incoming?: SequenceStart) {
     if (!this.audible[track] || !supportsSequenceLegato(patch)) return undefined;
     const voice = this.voices.filter((v) =>
       v.track === track && v.time <= at && v.noteAt < at && v.end > at && v.releaseAt > at &&
-      !v.stolen && !v.released && v.retunable && (v.sequenced || v.releaseAt === Infinity)).at(-1);
+      !v.stolen && !v.released && v.retunable && (v.sequenced || v.releaseAt === Infinity) &&
+      (!v.endless || !incoming || v.endless.source !== incoming.source || v.endless.at < incoming.at - 1e-9)).at(-1);
     if (!voice || !patch.legato && voice.slideOut !== "step") return undefined;
     const keys = patchDifferences(voice.basePatch, patch);
     if (sameVoiceGraph(voice.basePatch, patch, keys)) return { voice, keys };
@@ -1843,7 +1880,23 @@ export class SynthEngine {
     const sounding = this.voices.filter((v) => v.time <= start && v.end > start && !v.stolen);
     const held = sounding.filter((v) => v.track === track && v.releaseAt > start);
     const attackSeed = triggerLfo ? ++this.attackSerial[track] : this.attackSerial[track];
-    const carry = sequence && !options.audition && duration !== undefined ? this.sequenceCarry(track, patch, start) : undefined;
+    const incoming = !options.audition ? sequence?.start : undefined;
+    const endless = sequence?.endless ? incoming : undefined;
+    if (endless) duration = Infinity;
+    const carry = sequence && !options.audition && duration !== undefined ? this.sequenceCarry(track, patch, start, incoming) : undefined;
+    const glideHeld = held.some((voice) => voice.noteAt < start);
+    if (incoming) {
+      for (let i = held.length - 1; i >= 0; i--) {
+        const voice = held[i];
+        if (voice === carry?.voice || !voice.endless || voice.released ||
+          (voice.endless.source === incoming.source ? voice.endless.at >= incoming.at - 1e-9 : voice.noteAt >= start)) continue;
+        // Mono's existing retrigger path fades the old voice. Poly and para
+        // commit the gate here, before the next note writes its automation.
+        if (patch.voiceMode === "mono") continue;
+        voice.release(start);
+        held.splice(i, 1);
+      }
+    }
     if (carry && duration !== undefined) {
       const { voice: previousVoice, keys } = carry;
       let glide = patch.glide;
@@ -1866,8 +1919,9 @@ export class SynthEngine {
       previousVoice.endMidiSlide?.(start + NOTE_SLIDE_OVERLAP);
       previousVoice.endMidiSlide = undefined;
       previousVoice.slideOut = sequence?.noteSlide;
-      previousVoice.gateEnd = start + Math.max(1 / c.sampleRate, duration);
-      previousVoice.releaseAt = previousVoice.slideOut ? Infinity : previousVoice.gateEnd;
+      previousVoice.endless = endless;
+      previousVoice.gateEnd = endless ? undefined : start + Math.max(1 / c.sampleRate, duration);
+      previousVoice.releaseAt = previousVoice.slideOut || endless ? Infinity : previousVoice.gateEnd!;
       this.glideFrom(track, note, start, patch, true, options.chord);
       return previousVoice;
     }
@@ -1913,7 +1967,7 @@ export class SynthEngine {
     }
     const legato = !drums && !oneShotEngine && p.engine !== "dnTone" && p.voiceMode === "mono" && p.legato && held.length > 0;
     const livePrevious = held.at(-1);
-    const previousNote = this.glideFrom(track, note, start, p, held.some((v) => v.noteAt < start), options.chord);
+    const previousNote = this.glideFrom(track, note, start, p, glideHeld, options.chord);
     if (legato && duration === undefined && livePrevious?.releaseAt === Infinity && livePrevious.noteAt < start && !livePrevious.sequenced && livePrevious.basePatch === patch) {
       livePrevious.retune(note, start);
       if(triggerLfo)livePrevious.triggerLfo(start,attackSeed);
@@ -3357,7 +3411,11 @@ export class SynthEngine {
       }, { once: true });
     }
     const releaseAfter = oneShotDuration ?? duration;
-    if (releaseAfter !== undefined) {
+    if (endless && oneShotDuration === undefined) {
+      voice.sequenced = true;
+      voice.endless = endless;
+      if (deferRelease && voice.retunable) voice.slideOut = sequence?.noteSlide;
+    } else if (releaseAfter !== undefined) {
       const end = start + Math.max(1 / c.sampleRate, releaseAfter);
       if (deferRelease && oneShotDuration === undefined && voice.retunable) {
         voice.sequenced = true;
@@ -3471,14 +3529,16 @@ export class SynthEngine {
       track === undefined || i === track ? [] : notes,
     );
     for (const v of [...this.voices])
-      if (track === undefined || v.track === track) {
+      if (track === undefined || v.track === track || v.endless?.source === track) {
         if (v.time > now || v.end <= now) {
-          v.endMidiSlide?.(v.time);
+          if (v.endless && v.time > now) v.release(v.time);
+          else v.endMidiSlide?.(v.time);
           this.cleanupVoice(v);
           continue;
         }
         v.release(now);
         for(const timer of v.grainTimers)window.clearInterval(timer);v.grainTimers.length=0;
+        if (v.endless && !v.stolen) continue;
         holdParameter(v.amp.gain, now, v.ampAt(now));
         v.amp.gain.setTargetAtTime(EPS, now, 0.005);
         for (const s of v.sources)
@@ -3567,7 +3627,7 @@ type ScheduledNote = SequenceArticulation & {
 };
 /** `lockTrig`: the grid point's locks belong to a lock trig, `slide`: they
  * glide until this time. `grid`: a grid point in the WAV export. */
-type PendingEvent = { at: number; nominalAt?:number; track: number; patch: Patch; configure?: boolean; locks?: Partial<Numbers>; lockTrig?: boolean; slide?: number; grid?: boolean; note?: ScheduledNote; head?: StepEvent };
+type PendingEvent = { at: number; nominalAt?:number; track: number; patch: Patch; configure?: boolean; locks?: Partial<Numbers>; lockTrig?: boolean; slide?: number; grid?: boolean; note?: ScheduledNote; head?: StepEvent; possibleEndlessCut?: SequencePass };
 /** Pitch-sorted attacks per destination, including notes from layer trigs. */
 function addChordTone(chords: Map<number, number[]>, track: number, note: number) {
   const tones = chords.get(track) ?? [];
@@ -3599,6 +3659,7 @@ export class Transport {
   private knownUntil = -Infinity;
   /** The pattern being planned. A switch is planned ahead of the audio. */
   private patternIndex = -1;
+  private sequencePass: SequencePass = { end: Infinity };
   /** The pattern announced to the App (`onPattern`), which follows the audio:
    * a project whose active pattern differs from it was switched by the user. */
   private shown = -1;
@@ -3666,6 +3727,7 @@ export class Transport {
     this.patternIndex = pattern;
     this.chainPosition = position;
     this.cued = null;
+    this.sequencePass = { end: Infinity };
     this.resetCursors(this.tick, point?.patternStart, point?.phaseStart, point?.phaseOffsets);
     const context = this.engine.context;
     this.next = context.currentTime + 0.07 + audioBufferLead(context);
@@ -3742,6 +3804,7 @@ export class Transport {
    * current one at once, as before the chain. */
   private jump(project: Project, tick: number) {
     this.engine.panic();
+    this.sequencePass = { end: Infinity };
     this.patternIndex = this.shown = project.activePattern;
     this.chainPosition = activeChain(project)?.indexOf(this.patternIndex) ?? -1;
     this.cued = null;
@@ -3751,6 +3814,12 @@ export class Transport {
    * A pattern from the chain continues the chain from its entry. */
   cue(pattern: number | null) {
     this.cued = pattern;
+  }
+  /** T.Reload replaces the sound and notes while the transport keeps its count. */
+  reloadEndless() {
+    this.sequencePass.end = this.engine.context.currentTime;
+    this.sequencePass = { end: Infinity };
+    this.engine.releaseEndlessTrack();
   }
   /** The pattern after the current pass, if it changes or the chain moves on. */
   private upcoming(project: Project): { pattern: number; chainPosition: number } | undefined {
@@ -3782,6 +3851,8 @@ export class Transport {
       return false;
     }
     const at = this.boundary, switchTime = time + (at - tick) * quantum;
+    this.sequencePass.end = controlFrame(switchTime, this.engine.context.sampleRate) / this.engine.context.sampleRate;
+    this.sequencePass = { end: Infinity };
     this.previousPasses.push({ pass: this.currentPass(), until: switchTime });
     this.patternIndex = next.pattern;
     this.chainPosition = next.chainPosition;
@@ -3950,6 +4021,7 @@ export class Transport {
         cursor.next += 32 / pattern.division * frame.advance;
         // The playhead follows the grid; microtiming belongs to notes, not the clock.
         this.pending.push({ at: baseTime, track: track.id, patch: track.patch, configure: frame.trigger, locks: frame.locks ?? earlyLocks(frame.notes),
+          possibleEndlessCut: frame.possibleEndlessCut ? this.sequencePass : undefined,
           lockTrig: !!frame.locks, slide: frame.slide ? baseTime + duration * frame.advance : undefined,
           head: { track: track.id, step: frame.index, cycle: frame.cycle, time: baseTime } });
         const frames = this.positions.get(track.id) ?? [];
@@ -3965,7 +4037,9 @@ export class Transport {
         for (const n of frame.notes) {
           const at = Math.max(this.epoch, baseTime + n.offset * duration);
           this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch: track.patch,
-            note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at, gate: n.duration * duration, accent: n.accent, noteSlide: n.noteSlide } });
+            note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at,
+              gate: (Number.isFinite(n.duration) ? n.duration : 1) * duration, accent: n.accent, noteSlide: n.noteSlide, endless: n.endless,
+              start: { source: track.id, at: baseTime + (n.startOffset ?? 0) * duration, mode: track.mode, pass: this.sequencePass } } });
         }
       }
     }
@@ -3979,6 +4053,10 @@ export class Transport {
       if (event.at >= until + 1 / rate) break;
       if (!event.note || event.at < now - .1 || project.tracks[event.track].mute) continue;
       const frame = controlFrame(Math.max(now, event.at), rate);
+      const { endless, start } = event.note;
+      const current = project.tracks[event.track];
+      if (endless && (!audible[event.track] || start?.mode !== current.mode || frame / rate >= (start.pass?.end ?? Infinity) ||
+        event.note.patch.engine !== current.patch.engine || event.note.patch.voiceMode !== current.patch.voiceMode)) continue;
       const group = chords.get(frame) ?? new Map<number, number[]>();
       for (const id of layeredTracks(project.tracks, event.track))
         if (audible[id]) addChordTone(group, id, event.note.note);
@@ -3992,6 +4070,7 @@ export class Transport {
       const at = Math.max(now, event.at);
       this.engine.flushNoteReleases(controlFrame(at, rate) / rate);
       this.engine.flushSlides(Math.min(at, this.knownUntil));
+      if (event.possibleEndlessCut && !track.mute) this.engine.releasePossibleEndless(track.id, at, event.possibleEndlessCut);
       if (event.head) {
         this.uiQueue.push({ kind: "step", event: event.head });
         if (event.configure) this.engine.scheduleHead(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at,
@@ -4001,6 +4080,7 @@ export class Transport {
       // track is soloed still plays its layers and chokes, see play().
       if (!event.note || track.mute) continue;
       const n = event.note, patch = n.locks ? lockedPatch(track.patch, n.locks) : n.patch;
+      if (n.endless && (!audible[track.id] || n.start?.mode !== track.mode || n.patch.engine !== track.patch.engine || n.patch.voiceMode !== track.patch.voiceMode)) continue;
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
         configure: true, scheduledAt: event.at, sequence: n, chords: chords.get(controlFrame(at, rate)),
         played: (id, slideOut) => this.onNote(id, n.note, n.accent ? 1 : n.velocity, at, slideOut ? Infinity : n.gate) });
@@ -4185,6 +4265,7 @@ export async function renderProject(
     for (const segment of segments) {
       const pat = track.patterns[segment.pattern], masterTicks = masterTicksByPattern[segment.pattern];
       const ticksPerStep = 32 / pat.division, unit = quarter * 4 / pat.division;
+      const pass: SequencePass = { end: controlFrame(segment.end * quarter / 8, 44100) / 44100 };
       scales.push({ track: track.id, scale: pat.scale, at: segment.start * quarter / 8 });
       // Start a new count for each segment. Master restarts preserve the
       // count but clear grouped chances, and earlier frames keep their duration.
@@ -4205,15 +4286,18 @@ export async function renderProject(
           if (frame.trigger) {
             const locks = frame.locks ?? earlyLocks(frame.notes);
             events.push({ at: baseTime, track: track.id, patch: locks ? locked(track, locks) : track.patch, grid: true, locks,
+              possibleEndlessCut: frame.possibleEndlessCut ? pass : undefined,
               lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
           }
           for (const n of frame.notes) {
-            const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = n.duration * unit;
+            const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = (Number.isFinite(n.duration) ? n.duration : 1) * unit;
+            if (n.endless && (!audible[track.id] || controlFrame(at, 44100) / 44100 >= pass.end)) continue;
             // The trig also plays the tracks it layers, each with its own sound.
             const layers = layeredTracks(project.tracks, track.id).map((id) => ({ track: id, patch: id === track.id ? sound : project.tracks[id].patch }));
             for (const { track: id, patch } of layers) {
               events.push({ at, nominalAt:baseTime+n.nominalOffset*unit, track: id, patch,
-                note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate, accent: n.accent, noteSlide: n.noteSlide, layers } });
+                note: { track: id, note: n.note, velocity: n.velocity, patch, at, gate, accent: n.accent, noteSlide: n.noteSlide, layers, endless: n.endless,
+                  start: { source: track.id, at: baseTime + (n.startOffset ?? 0) * unit, mode: track.mode, pass } } });
             }
           }
           if (events.length > MAX_RENDER_EVENTS) throw renderTooDense();
@@ -4282,7 +4366,9 @@ export async function renderProject(
       try {articulation=triggerPatch(patch,at,n.note,n.velocity,0,project.tempo,true,{accent,seed,control:time=>control.snapshot(time)});}
       finally {control.dispose();}
       clock.update(articulation,at,true);clock.event({type:"note",at,id,note:n.note,velocity:n.velocity,accent,seed});
-      let audibleGate=slideGates.get(n) ?? n.gate;
+      // INF cannot extend beyond the pass, even when it has no next attack.
+      // Reserve its release and effect tails from that upper bound.
+      let audibleGate = n.endless && n.start?.pass ? n.start.pass.end - at : slideGates.get(n) ?? n.gate;
       if (!drumGate(articulation)) {
         if (articulation.engine === "kicks") audibleGate = kickDuration(articulation);
         if (articulation.engine === "snare") audibleGate = snareDuration(articulation);
@@ -4373,6 +4459,7 @@ export async function renderProject(
       }
       engine.flushNoteReleases(frame / ctx.sampleRate);
       engine.flushSlides(event.at);
+      if (event.possibleEndlessCut) engine.releasePossibleEndless(event.track, event.at, event.possibleEndlessCut);
       if (event.grid) engine.scheduleHead(event.track, event.patch, event.at, event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
       else { engine.cutSlide(event.track, event.at); engine.scheduleTrack(event.track, event.patch, event.at); }
       const n = event.note;

@@ -68,7 +68,7 @@ export function LengthField({ span, endless, division, allowEndless, disabled, o
     const next = nearestStepLength(value);
     if (infinite || next !== span) onChange(next);
   };
-  const title = `${infinite ? "∞: hält bis zum nächsten Trig" : `${label} = ${stepCountLabel(span)}`}`
+  const title = `${infinite ? "∞ hält bis zum nächsten spielenden Trig oder bis Stop" : `${label} = ${stepCountLabel(span)}`}`
     + ` · Ziehen (hoch/runter): Länge ändern · Shift: fein · ↑ ↓: nächster Wert`
     + ` · Klicken: Liste, oder eingeben, z. B. 3,5 oder 11 (Steps), 1/64, 1/8. (punktiert)${allowEndless ? " oder max" : ""}`;
   return <span className={`select-wrap length-field ${disabled ? "disabled" : ""}`} title={title}
@@ -121,7 +121,7 @@ export function LengthField({ span, endless, division, allowEndless, disabled, o
       {[...STEP_LENGTHS, ...(allowEndless ? [Infinity] : [])].map((v, i) => {
         const text = v === Infinity ? "∞" : stepLengthLabel(v, division);
         return <div key={v} role="option" aria-selected={i === index} className={text.includes("/") || v === Infinity ? "mark" : undefined}
-          title={v === Infinity ? "hält bis zum nächsten Trig" : stepCountLabel(v)}
+          title={v === Infinity ? "Hält bis zum nächsten spielenden Trig oder bis Stop" : stepCountLabel(v)}
           // Keeps the focus in the field; the click picks the length.
           onMouseDown={(e) => e.preventDefault()}
           // preventDefault: the LENGTH label would pass the click on to the field.

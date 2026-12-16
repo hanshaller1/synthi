@@ -11,6 +11,8 @@ export type TrackPlaybackState = { track: number; state: "stopped" | "playing" |
 type Segment = {
   at: number; from: number; end: number; unit: number; cycle: number; absolute: number;
   emitted: Set<string>;
+  /** One-shot preview reaches its Stop at the range end. */
+  pass?: { end: number };
   /** Per note group (or single note) of this pass: whether it plays. Chance
    * and condition are decided together, once for the whole group, as in the
    * main transport (sequenceFrame). */
@@ -41,7 +43,7 @@ export class TrackPlayback {
   onState: (state: TrackPlaybackState) => void = () => {};
   onPosition: (track: number, step: number) => void = () => {};
   onSilence: () => void = () => {};
-  onNote: (track: number, note: number, velocity: number, at: number, gate: number) => void = () => {};
+  onNote: (track: number, note: number, velocity: number, at: number, gate: number) => void | ((at: number) => void) = () => {};
 
   constructor(private engine: SynthEngine, private getProject: () => Project) {}
 
@@ -87,7 +89,9 @@ export class TrackPlayback {
   }
   private segment(from: number, at: number, cycle: number, absolute: number) {
     const p = this.getProject(), pattern = p.tracks[this.track].patterns[this.patternIndex];
-    const s: Segment = { at, from, end: pianoRange(pattern).end, unit: 240 / p.tempo / pattern.division, cycle, absolute, emitted: new Set(), decisions: new Map(), early: new Map() };
+    const range = pianoRange(pattern), unit = 240 / p.tempo / pattern.division, rate = this.engine.context.sampleRate;
+    const pass = range.loop ? undefined : { end: controlFrame(at + (range.end - from) * unit, rate) / rate };
+    const s: Segment = { at, from, end: range.end, unit, cycle, absolute, pass, emitted: new Set(), decisions: new Map(), early: new Map() };
     this.segments.push(s);
     this.events(s, pattern);
     return s;
@@ -245,8 +249,10 @@ export class TrackPlayback {
       const patch = lockedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));
       this.engine.play(this.track, n.note, n.velocity, patch, at, gate, {
-        configure: true, scheduledAt: event.at, sequence: n, chords,
-        played: (id) => this.onNote(id, n.note, n.accent ? 1 : n.velocity, at, gate) });
+        configure: true, scheduledAt: event.at, chords,
+        sequence: { accent: n.accent, endless: n.endless,
+          start: { source: this.track, at: event.segment.at + (n.start - event.segment.from) * event.segment.unit, mode: "piano", pass: event.segment.pass } },
+        played: (id, held) => this.onNote(id, n.note, n.accent ? 1 : n.velocity, at, held ? Infinity : gate) });
     }
     this.engine.flushNoteReleases((untilFrame - 1) / rate);
     this.onPosition(this.track, Math.floor(this.position(this.track)!.step));

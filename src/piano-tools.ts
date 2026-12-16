@@ -1,4 +1,4 @@
-import { MAX_STEPS, SCALES, clamp, clone } from "./model";
+import { MAX_STEPS, SCALES, clamp, clone, pianoEndlessDuration } from "./model";
 import type { PianoNote, ScaleConfig } from "./model";
 import { makeNote } from "./sequence";
 
@@ -10,7 +10,7 @@ export function resolvePianoLength(length: PianoLength, notes: readonly PianoNot
   for (const note of notes) {
     if (note.start > start && note.start < next) next = note.start;
   }
-  return clamp((next === Infinity ? patternLength : next) - start, .01, 256);
+  return pianoEndlessDuration(start, next, patternLength);
 }
 
 export const inScale = (pitch: number, scale: ScaleConfig) => SCALES[scale.name].intervals.includes((pitch - scale.root + 120) % 12);

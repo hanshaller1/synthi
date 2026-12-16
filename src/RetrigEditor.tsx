@@ -23,12 +23,12 @@ export function RetrigEditor({ step, span, division, hold, onChange }: {
 }) {
   const root = stepNotes(step)[0], start = root.micro * span;
   const hits = stepHits(step, { ...root, velocity: 1 }, span, division, hold);
-  const last = hits[hits.length - 1], total = Math.max(span, last.at + last.duration - start);
+  const last = hits[hits.length - 1], total = Math.max(span, last.at - start + (Number.isFinite(last.duration) ? last.duration : span));
   const perStep = step.retrigRate / division;
   return (
     <div className="retrig-editor" role="group" aria-label="Retrig-Einstellungen">
       <span className="eyebrow">RETRIG</span>
-      <label title="Abstand der Retrigs als Notenwert: 1/32 sind zwei Retrigs pro 1/16-Step, 1/12 und 1/24 Triolen. Die Retrigs laufen über die Länge des Steps (LENGTH), bei MAX ∞ bis zum nächsten Noten-Trig; jeder klingt für seinen Abstand × GATE.">
+      <label title="Abstand der Retrigs als Notenwert: 1/32 sind zwei Retrigs pro 1/16-Step, 1/12 und 1/24 Triolen. Bei ∞ hält der letzte Retrig bis zum nächsten spielenden Trig oder bis Stop.">
         RATE
         <Select label="Retrig rate" value={step.retrigRate} onChange={(v) => onChange({ retrigRate: +v })}>
           {withValue(RETRIG_RATES, step.retrigRate).map((rate) => (
@@ -71,7 +71,7 @@ export function RetrigEditor({ step, span, division, hold, onChange }: {
       </svg>
       <small className="retrig-summary">
         {hits.length} {hits.length === 1 ? "Trig" : "Trigs"} · {perStep >= 1 ? `${decimal(perStep)} pro Step` : `alle ${decimal(1 / perStep)} Steps`}
-        {step.endless ? " · bis zum nächsten Trig" : ""}
+        {step.endless && (hold === Infinity ? " · ∞ bis Stop" : hold === undefined ? " · ∞ bis Trig oder Stop" : " · bis zum nächsten Trig")}
       </small>
     </div>
   );
