@@ -1958,9 +1958,12 @@ button.lock-label.locked,
   padding: 0;
   list-style: none;
   max-width: 180px;
-  min-width: 3em;
   overflow-x: auto;
   scrollbar-width: thin;
+}
+/* A single entry is as wide as its chip; longer chains keep room to scroll. */
+.pattern-chain > ol:has(li + li) {
+  min-width: 3em;
 }
 .pattern-chain > ol button {
   min-width: 13px;

@@ -1419,6 +1419,13 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                   >
                     CHAIN
                   </button>
+                  <IconButton
+                    label={`${patternLabel(p.cuedPattern ?? project.activePattern)} an die Kette anhängen`}
+                    disabled={project.chain.length >= CHAIN_MAX}
+                    onClick={() => p.onChain({ chain: [...project.chain, p.cuedPattern ?? project.activePattern] })}
+                  >
+                    <ListPlus size={14} />
+                  </IconButton>
                   {project.chain.length > 0 && (
                     <ol>
                       {project.chain.map((entry, i) => (
@@ -1436,13 +1443,6 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                       ))}
                     </ol>
                   )}
-                  <IconButton
-                    label={`${patternLabel(p.cuedPattern ?? project.activePattern)} an die Kette anhängen`}
-                    disabled={project.chain.length >= CHAIN_MAX}
-                    onClick={() => p.onChain({ chain: [...project.chain, p.cuedPattern ?? project.activePattern] })}
-                  >
-                    <ListPlus size={14} />
-                  </IconButton>
                   {project.chain.length > 0 && (
                     <IconButton label="Kette leeren" onClick={() => p.onChain({ chain: [] })}>
                       <X size={14} />
