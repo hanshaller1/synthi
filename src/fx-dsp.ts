@@ -10,13 +10,31 @@ const fxDelayEnvRise=1-Math.pow(1-.01,48000/sampleRate),fxDelayEnvFall=1-Math.po
 const fxHalfband=new Float64Array(63);let fxFirSum=0;
 for(let i=0;i<63;i++){const t=i-31,w=.42-.5*Math.cos(2*Math.PI*i/62)+.08*Math.cos(4*Math.PI*i/62);fxHalfband[i]=t===0?.5:i%2?0:Math.sin(Math.PI*t/2)/(Math.PI*t)*w;fxFirSum+=fxHalfband[i];}
 for(let i=0;i<63;i++)fxHalfband[i]/=fxFirSum;
+const fxUpTaps=new Float64Array(32),fxDownTaps=new Float64Array(32),fxUpCenter=2*fxHalfband[31];
+for(let i=0;i<32;i++){fxDownTaps[i]=fxHalfband[2*i];fxUpTaps[i]=2*fxHalfband[2*i];}
+// Split each ring walk at its wrap point without changing the order of the taps.
+function fxUpsampleEven(source,pos){
+  let sum=0,i=0;
+  for(let j=pos;j>=0;j--)sum+=fxUpTaps[i++]*source[j];
+  for(let j=31;i<32;j--)sum+=fxUpTaps[i++]*source[j];
+  return sum;
+}
+function fxDownsample(output,target){
+  let sum=fxHalfband[31]*output[(target-31)&63],i=0;
+  for(let j=target;j>=0;j-=2)sum+=fxDownTaps[i++]*output[j];
+  for(let j=62;i<32;j-=2)sum+=fxDownTaps[i++]*output[j];
+  return sum;
+}
 // The buffer is allocated on the first written sample that is not silence: a
 // rack builds all four stages, and a send effect of the mix runs from the
 // audio start, but a delay that only ever hears silence keeps its 16 s lines
 // unallocated. Until then the lines read as silence (\`written\` stays 0).
 class PhaseFxLine {
   constructor(seconds){let size=1;while(size<seconds*sampleRate+8)size*=2;this.data=null;this.mask=size-1;this.at=0;this.written=0;}
+  delaySamples(seconds){return fxClamp(seconds*sampleRate,1,this.mask-3);}
+  prepareRead(seconds){const delay=this.delaySamples(seconds),n=Math.floor(delay);return [n,delay-n];}
   read(seconds){const delay=fxClamp(seconds*sampleRate,1,this.mask-3),n=Math.floor(delay),t=delay-n;if(n+1>this.written)return 0;const a=this.data[(this.at-n)&this.mask],b=this.data[(this.at-n-1)&this.mask];return a+(b-a)*t;}
+  readAt(n,t){if(n+1>this.written)return 0;const a=this.data[(this.at-n)&this.mask],b=this.data[(this.at-n-1)&this.mask];return a+(b-a)*t;}
   write(value){if(!this.data){if(value===0||!Number.isFinite(value)){this.at=(this.at+1)&this.mask;return;}this.data=new Float32Array(this.mask+1);}this.data[this.at]=Number.isFinite(value)?fxClamp(value,-16,16):0;this.at=(this.at+1)&this.mask;this.written=Math.min(this.mask+1,this.written+1);}
   reset(){this.at=0;this.written=0;}
   // Equivalent to writing n zeros: used while the effect is idle.
@@ -27,10 +45,17 @@ class PhaseFxModel {
     this.slot=slot;this.mode=mode;this.stages=stages;this.incoming=[0,0];this.alphaValues=new Float64Array(32);this.alphaHz=new Float64Array(32).fill(NaN);this.filterCoefficients=Array.from({length:16},()=>[NaN,0]);this.dry=[0,0];this.phase=0;this.age=0;this.env=0;this.gate=0;this.hold=0;this.samples=0;
     this.low=new Float64Array(16);this.high=new Float64Array(4);this.dc=new Float64Array(4);this.held=new Float64Array(2);this.crushCount=0;this.prevInput=new Float64Array(2);
     this.repeatClear();this.lines=[];this.allpass=Array.from({length:16},()=>[0,0,0,0]);this.filters=Array.from({length:4},()=>[0,0]);this.returned=[0,0];this.coef={};this.last='';this.probe=0;
-    if(slot==='saturationMode'){this.osIn=[new Float64Array(32),new Float64Array(32)];this.osOut=[new Float64Array(64),new Float64Array(64)];}
+    if(slot==='saturationMode'){this.osIn=[new Float64Array(32),new Float64Array(32)];this.osOut=[new Float64Array(64),new Float64Array(64)];this.satCoefficients={};}
     if(slot==='delayMode')this.lines=[new PhaseFxLine(fxDelayLimit),new PhaseFxLine(fxDelayLimit)];
     if(slot==='modulationMode')this.lines=[new PhaseFxLine(.12),new PhaseFxLine(.12)];
-    if(slot==='reverbMode'){this.lines=Array.from({length:8},()=>new PhaseFxLine(.3));this.pre=[new PhaseFxLine(.2),new PhaseFxLine(.2)];this.diff=Array.from({length:4},()=>new PhaseFxLine(.02));this.early=new PhaseFxLine(.15);this.network=new Float64Array(8);this.reverbTimes=new Float64Array(8);this.reverbGains=new Float64Array(8);this.earlyTaps=[.011,.019,.031,.047,.073];}
+    if(slot==='reverbMode'){
+      this.lines=Array.from({length:8},()=>new PhaseFxLine(.3));this.pre=[new PhaseFxLine(.2),new PhaseFxLine(.2)];this.diff=Array.from({length:4},()=>new PhaseFxLine(.02));this.early=new PhaseFxLine(.15);this.network=new Float64Array(8);this.reverbGains=new Float64Array(8);
+      this.reverbCount=-1;
+      // The untouched network lines used to read at zero seconds (clamped to one sample).
+      this.reverbReads=this.lines.map(line=>line.prepareRead(0));
+      this.diffReads=this.diff.map((line,j)=>line.prepareRead(.0031+j*.0027));
+      this.earlyReads=[.011,.019,.031,.047,.073].map(t=>[this.early.prepareRead(t),this.early.prepareRead(t*1.07)]);
+    }
   }
   reset(mode,stages){this.mode=mode;this.stages=stages;this.phase=0;this.age=0;this.env=0;this.gate=0;this.hold=0;this.crushCount=0;this.samples=0;
     if(this.osIn)for(const array of [...this.osIn,...this.osOut])array.fill(0);
@@ -41,33 +66,62 @@ class PhaseFxModel {
   cachedAlpha(hz,index){if(!Number.isFinite(this.alphaHz[index])||this.samples%8===0&&this.alphaHz[index]!==hz){this.alphaHz[index]=hz;this.alphaValues[index]=this.alpha(hz);}return this.alphaValues[index];}
   tone(x,index,hz){const a=this.cachedAlpha(hz,index);this.low[index]+=a*(x-this.low[index]);return this.low[index];}
   highpass(x,index,hz){const a=1-this.cachedAlpha(hz,index+16),y=a*(this.dc[index+2]+x-this.dc[index]);this.dc[index]=x;this.dc[index+2]=y;return y;}
-  saturate(x,v){const drive=1+(v.drive??.2)*35;
-    if(this.mode==='soft')return v.drive<.0001?x:Math.tanh(x*drive*(1+v.warmth*.5))/Math.tanh(drive);
-    if(this.mode==='hard'){const t=v.threshold,s=v.symmetry??0;return fxClamp(x*drive,-t*(1-Math.max(0,s)*.95),t*(1+Math.min(0,s)*.95));}
-    if(this.mode==='fold')return 2/Math.PI*Math.asin(Math.sin((x+v.bias)*v.folds*Math.PI/2*(1+v.drive*2)));
-    if(this.mode==='crush'){const levels=Math.pow(2,Math.round(v.bits));return Math.round(fxClamp(x*(1+v.drive*3),-1,1)*levels)/levels;}
+  updateSaturation(v,update){
+    const c=this.satCoefficients,mode=this.mode;
+    if(!Object.is(c.trim,v.outputTrim)||c.outputGain===undefined){c.trim=v.outputTrim;c.outputGain=Math.pow(10,v.outputTrim/20);}
+    if(mode==='crush'&&!update)return c;
+    const changedMode=c.mode!==mode,changedDrive=changedMode||!Object.is(c.drive,v.drive);
+    if(changedDrive){
+      c.mode=mode;c.drive=v.drive;c.gain=1+(v.drive??.2)*35;
+      if(mode==='soft'){c.clean=v.drive<.0001;if(!c.clean)c.norm=Math.tanh(c.gain);}
+      else if(mode==='fold')c.foldGain=1+v.drive*2;
+      else if(mode==='crush')c.crushGain=1+v.drive*3;
+    }
+    if(mode==='soft'){
+      if(changedMode||!Object.is(c.warmth,v.warmth)){c.warmth=v.warmth;c.warmthGain=1+v.warmth*.5;}
+    }else if(mode==='hard'){
+      const t=v.threshold,s=v.symmetry??0;
+      if(changedMode||!Object.is(c.threshold,t)||!Object.is(c.symmetry,s)){
+        c.threshold=t;c.symmetry=s;c.min=-t*(1-Math.max(0,s)*.95);c.max=t*(1+Math.min(0,s)*.95);
+      }
+    }else if(mode==='crush'){
+      const bits=Math.round(v.bits);
+      if(changedMode||!Object.is(c.bits,bits)){c.bits=bits;c.levels=Math.pow(2,bits);}
+    }else{
+      if(changedDrive||!Object.is(c.bias,v.bias)||!Object.is(c.asymmetry,v.asymmetry)){
+        c.bias=v.bias;c.asymmetry=v.asymmetry;c.asymmetryGain=1-v.asymmetry*.8;
+        const z=v.bias*c.gain;c.baseline=Math.tanh(z<0?z*c.asymmetryGain:z);
+      }
+    }
+    return c;
+  }
+  saturate(x,v,c){
+    if(this.mode==='soft')return c.clean?x:Math.tanh(x*c.gain*c.warmthGain)/c.norm;
+    if(this.mode==='hard')return fxClamp(x*c.gain,c.min,c.max);
+    if(this.mode==='fold')return 2/Math.PI*Math.asin(Math.sin((x+v.bias)*v.folds*Math.PI/2*c.foldGain));
+    if(this.mode==='crush')return Math.round(fxClamp(x*c.crushGain,-1,1)*c.levels)/c.levels;
     // Diode: the bias shifts the operating point; the side below it is
     // flatter (asymmetry). The curve is continuous at that point, so a quiet
     // signal stays quiet (it used to jump there at every zero crossing).
-    const bias=v.bias,k=1-v.asymmetry*.8,f=(z)=>Math.tanh(z<0?z*k:z);return (f((x+bias)*drive)-f(bias*drive))*.8;
+    const z=(x+c.bias)*c.gain;return (Math.tanh(z<0?z*c.asymmetryGain:z)-c.baseline)*.8;
   }
   sat(left,right,v){
     const input=this.incoming;input[0]=left;input[1]=right;const out=this.returned;const update=this.crushCount<=0;
     if(this.mode==='crush'&&update)this.crushCount+=Math.max(1,sampleRate/Math.min(sampleRate,v.sampleRate)*(1+(Math.random()*2-1)*v.jitter*.45));
+    const c=this.updateSaturation(v,update);
     for(let ch=0;ch<2;ch++){
       let x=input[ch];this.dry[ch]=x;if(this.mode==='diode')x=this.tone(x,ch+2,v.preTone);
       let y;
-      if(this.mode==='crush'){if(update)this.held[ch]=this.saturate(x,v);y=this.held[ch];}
+      if(this.mode==='crush'){if(update)this.held[ch]=this.saturate(x,v,c);y=this.held[ch];}
       else if(this.mode==='soft'&&this.oversampling>=.5){
         const source=this.osIn[ch],output=this.osOut[ch],pos=this.samples&31,target=(this.samples*2)&63;source[pos]=x;
-        let even=0;for(let i=0;i<32;i++)even+=2*fxHalfband[2*i]*source[(pos-i)&31];
-        const odd=2*fxHalfband[31]*source[(pos-15)&31];
-        output[target]=this.saturate(even,v);output[target+1]=this.saturate(odd,v);
-        y=fxHalfband[31]*output[(target-31)&63];for(let i=0;i<32;i++)y+=fxHalfband[2*i]*output[(target-2*i)&63];
+        const even=fxUpsampleEven(source,pos),odd=fxUpCenter*source[(pos-15)&31];
+        output[target]=this.saturate(even,v,c);output[target+1]=this.saturate(odd,v,c);
+        y=fxDownsample(output,target);
         this.dry[ch]=source[(pos-31)&31];
-      }else y=this.saturate(x,v);
+      }else y=this.saturate(x,v,c);
       y=this.tone(y,ch,this.mode==='fold'?v.postFilter:v.tone??20000);
-      out[ch]=this.highpass(y,ch,15)*Math.pow(10,v.outputTrim/20);
+      out[ch]=this.highpass(y,ch,15)*c.outputGain;
     }
     this.crushCount--;return out;
   }
@@ -175,18 +229,37 @@ class PhaseFxModel {
     else {out[0]=a*duck;out[1]=b*duck;}
     this.age+=1/sampleRate;return out;
   }
+  reverbCoefficients(count,decay,tension){
+    // Keep both the original update sample and the coefficients between updates, even after reset/idle.
+    if(this.samples%8!==1||count===this.reverbCount&&decay===this.reverbDecay&&tension===this.reverbTension)return;
+    this.reverbCount=count;this.reverbDecay=decay;this.reverbTension=tension;
+    for(let i=0;i<count;i++){
+      const seconds=(.0297+i*.00913+(i%3)*.0017)*tension;
+      this.reverbGains[i]=Math.exp(-6.9078*seconds/decay);
+      this.prepareReverbRead(i,seconds);
+    }
+  }
+  prepareReverbRead(i,seconds){
+    const delay=this.lines[i].delaySamples(seconds),n=Math.floor(delay),read=this.reverbReads[i];
+    read[0]=n;read[1]=delay-n;
+  }
   reverb(left,right,v){
     const out=this.returned;
     this.env+=(Math.max(Math.abs(left),Math.abs(right))-this.env)*.01;
-    const pre=v.predelay??0;this.pre[0].write(left);this.pre[1].write(right);let excitation=(this.pre[0].read(Math.max(1/sampleRate,pre))+this.pre[1].read(Math.max(1/sampleRate,pre)))*.5;
+    const pre=v.predelay??0;this.pre[0].write(left);this.pre[1].write(right);
+    const delay=this.pre[0].delaySamples(Math.max(1/sampleRate,pre)),n=Math.floor(delay),t=delay-n;
+    let excitation=(this.pre[0].readAt(n,t)+this.pre[1].readAt(n,t))*.5;
     // Pre-delay holds back the whole wet signal: early reflections too.
     const delayed=excitation;
     const diffusion=this.mode==='plate'?v.diffusion*.95:.65;
-    for(let j=0;j<4;j++){const d=this.diff[j].read(.0031+j*.0027),y=d-excitation*diffusion;this.diff[j].write(excitation+y*diffusion);excitation=y;}
-    this.early.write(delayed);let earlyL=0,earlyR=0;const taps=this.earlyTaps;for(let i=0;i<taps.length;i++){earlyL+=this.early.read(taps[i])/(i+2);earlyR+=this.early.read(taps[i]*1.07)/(i+2);}
+    for(let j=0;j<4;j++){const read=this.diffReads[j],d=this.diff[j].readAt(read[0],read[1]),y=d-excitation*diffusion;this.diff[j].write(excitation+y*diffusion);excitation=y;}
+    this.early.write(delayed);let earlyL=0,earlyR=0;
+    for(let i=0;i<this.earlyReads.length;i++){
+      const read=this.earlyReads[i],l=read[0],r=read[1];earlyL+=this.early.readAt(l[0],l[1])/(i+2);earlyR+=this.early.readAt(r[0],r[1])/(i+2);
+    }
     const count=this.mode==='spring'?this.springCount*2:8,decay=Math.max(.2,v.decay),tension=this.mode==='spring'?1.4-v.tension:1;
-    if(this.samples%8===1)for(let i=0;i<count;i++){const seconds=(.0297+i*.00913+(i%3)*.0017)*tension;this.reverbTimes[i]=seconds;this.reverbGains[i]=Math.exp(-6.9078*seconds/decay);}
-    let sum=0,probe=Math.max(this.probe,Math.abs(excitation),Math.abs(earlyL),Math.abs(earlyR));for(let i=0;i<count;i++){const x=this.lines[i].read(this.reverbTimes[i]),hz=this.mode==='plate'?3000+v.brightness*15000:v.damping??9000;this.low[i]+=this.cachedAlpha(hz,i)*(x-this.low[i]);this.network[i]=this.low[i];sum+=this.network[i];const m=Math.abs(x);if(m>probe)probe=m;}this.probe=probe;
+    this.reverbCoefficients(count,decay,tension);
+    let sum=0,probe=Math.max(this.probe,Math.abs(excitation),Math.abs(earlyL),Math.abs(earlyR));for(let i=0;i<count;i++){const read=this.reverbReads[i],x=this.lines[i].readAt(read[0],read[1]),hz=this.mode==='plate'?3000+v.brightness*15000:v.damping??9000;this.low[i]+=this.cachedAlpha(hz,i)*(x-this.low[i]);this.network[i]=this.low[i];sum+=this.network[i];const m=Math.abs(x);if(m>probe)probe=m;}this.probe=probe;
     for(let i=0;i<count;i++){const gain=this.reverbGains[i],mixed=sum*2/count-this.network[i];let x=excitation*.18+mixed*gain;
       if(this.mode==='spring')x=Math.tanh(x*(1+v.drive*8))/(1+v.drive*8);
       this.lines[i].write(x);
