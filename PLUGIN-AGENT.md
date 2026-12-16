@@ -172,6 +172,7 @@ function create(context, { wet = false, processor, state, tempo }) {
 - **`wet: true`** ist eine Send-Instanz: nur Effekt, Dry/Wet fest auf 100 %, kein Trockensignal.
 - **`setTempo`** kommt bei Tempowechseln und mit Sequencer-Steps. Für Sync gilt: `Sekunden = 60 / bpm × division`.
 - **`setKey`** liefert Grundton und Skala des laufenden Patterns. Nur nötig, wenn der Effekt tonal arbeitet, sonst leer lassen.
+- **`clock(status, at, beats)`** (Erweiterung 1.4, optional): Wer eine eigene Clock hat, die Stop, Start und Weiterspielen ab einer Position kennen soll, nimmt die Sequencer-Clock von PHASE. `0xf8` ist ein Puls (24 pro Viertel), `0xfa` Start, `0xfb` Weiter, `0xfc` Stop, jeweils zur Kontextzeit `at` und bis etwa 0,3 s im Voraus. Bei Start und Weiter ist `beats` die Position des nächsten Pulses in Vierteln. Nur live; beim Export folgt die Uhr `setTempo` und `align(0)`. Die Ereignisse mit Zeitstempel an den Prozessor geben und dort blockgenau einordnen, nicht per Timer. Vorbild: da_resonator (`src/plugin/instance.ts`, `src/dsp/extClock.ts`).
 - **Ressourcen:** Alle Knoten, Timer und Listener werden in `dispose()` freigegeben.
 
 ### 6.1 Wie PHASE die Parameter bedient (zum Verständnis)

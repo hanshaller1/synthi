@@ -82,6 +82,14 @@ export type PluginInstance = {
    * playing sample tool also restarts its source from the first sample; the
    * render calls it on a block boundary, where the result begins. */
   align(at: number): void;
+  /** Extension 1.4: PHASE's sequencer clock, live only, as MIDI clock:
+   * 0xf8 a pulse (24 per quarter note), 0xfa Start, 0xfb Continue, 0xfc
+   * Stop, each at `at` (context time, ahead of time). With Start and Continue
+   * `beats` is the position in quarter notes of the next pulse; an instance
+   * created while the transport runs gets a Continue before its first pulse.
+   * An export calls no clock: there setTempo and align(0) drive the plugin's
+   * own clock. Optional. */
+  clock?(status: 0xf8 | 0xfa | 0xfb | 0xfc, at: number, beats?: number): void;
   /** Extension 1.3, sample tools: frames the output lags behind the source in
    * the current state. The render cuts them off, so the result starts with
    * the source. */

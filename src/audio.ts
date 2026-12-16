@@ -52,6 +52,7 @@ import { audioBufferLead, audioLookahead } from "./audio-timing";
 import { prepareFilterWorklet } from "./filter-worklet";
 import { loadedPlugin, preparePluginWorklets } from "./plugin-host";
 import { MASTER_RESONATOR_ID } from "./plugin-api";
+import { sendPluginClock } from "./plugin-clock";
 import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
@@ -3549,6 +3550,8 @@ export class Transport {
   fill = false;
   external = false;
   private clockPulses = 0;
+  /** Clock pulses for plugins since the song start (24 per quarter note). */
+  private pluginPulses = 0;
   private clockAnchor?: { wall: number; audio: number };
   private cursors = Array.from({ length: TRACK_COUNT }, () => ({ next: 0, position: 0, phaseOffset: 0 }));
   private chances: ChanceState[] = Array.from({ length: TRACK_COUNT }, () => new Map());
@@ -3644,6 +3647,9 @@ export class Transport {
     this.announce({ pattern, chainPosition: chain ? position : -1, time: this.next });
     if (!external && point) { this.onSongPosition(this.tick / 2, this.next); this.onClock(0xfb, this.next); }
     else if (!external) this.onClock(0xfa, this.next);
+    // Plugins follow the sequencer clock; an external clock starts it with its first pulse.
+    this.pluginPulses = this.tick * 3;
+    if (!external) sendPluginClock(context, point ? 0xfb : 0xfa, this.next, this.pluginPulses / 24);
     this.timer = window.setInterval(() => {
       if (!this.external) this.schedule();
       else this.flush();
@@ -3771,6 +3777,7 @@ export class Transport {
       this.epoch = this.next;
       this.announcePlanned();
       this.resetCursors(this.tick);
+      this.pluginPulses = this.tick * 3;
     }
     const early = this.earliest(project);
     while (this.next < c.currentTime + lookahead + early + 1/c.sampleRate) {
@@ -3779,7 +3786,11 @@ export class Transport {
     }
     this.knownUntil = this.next - early;
     while (this.clockNext < c.currentTime + lookahead) {
-      if (this.clockNext >= c.currentTime - 0.03) this.onClock(0xf8, this.clockNext);
+      if (this.clockNext >= c.currentTime - 0.03) {
+        this.onClock(0xf8, this.clockNext);
+        sendPluginClock(c, 0xf8, this.clockNext, this.pluginPulses / 24);
+      }
+      this.pluginPulses++;
       this.clockNext += 60 / project.tempo / 24;
     }
     this.flush();
@@ -3822,7 +3833,11 @@ export class Transport {
         this.epoch = at;
         this.onPlaybackStart?.(at);
         this.engine.resetLfoClocks(at);
+        sendPluginClock(context, this.origin ? 0xfb : 0xfa, at, this.pluginPulses / 24);
       }
+      // Three plugin pulses per tick, spread at the planned tempo.
+      for (let pulse = 0; pulse < 3; pulse++)
+        sendPluginClock(context, 0xf8, at + pulse * quantum / 3, this.pluginPulses++ / 24);
       for (let planned = Math.max(tick, this.plannedTick); planned <= last; planned++)
         this.scheduleTick(planned, at + (planned - tick) * quantum);
       this.plannedTick = Math.max(this.plannedTick, last + 1);
@@ -3990,7 +4005,10 @@ export class Transport {
     this.resumePoint = null;
   }
   private halt() {
-    if (this.running) this.onPlaybackStop?.(this.engine.context.currentTime);
+    if (this.running) {
+      this.onPlaybackStop?.(this.engine.context.currentTime);
+      sendPluginClock(this.engine.context, 0xfc, this.engine.context.currentTime);
+    }
     if (this.timer !== undefined) window.clearInterval(this.timer);
     this.timer = undefined;
     this.external = false;

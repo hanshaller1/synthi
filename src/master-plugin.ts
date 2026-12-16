@@ -1,6 +1,7 @@
 import { MASTER_RESONATOR_ID } from "./plugin-api";
 import type { PluginCreateOptions, PluginInstance, PluginMonitor } from "./plugin-api";
 import { notifyPluginInstances, readyPlugin } from "./plugin-host";
+import { attachPluginClock } from "./plugin-clock";
 import type { LoadedPlugin } from "./plugin-host";
 import type { MasterFx } from "./model";
 
@@ -18,7 +19,7 @@ export type PluginTarget = { monitor(): PluginMonitor | undefined; command(name:
  *   input → feed → plugin → back → output
  */
 export class PluginRunner implements PluginTarget {
-  private running?: { plugin: LoadedPlugin; instance: PluginInstance; state: unknown; values: Record<string, number>; feed: GainNode; back: GainNode };
+  private running?: { plugin: LoadedPlugin; instance: PluginInstance; state: unknown; values: Record<string, number>; feed: GainNode; back: GainNode; detachClock: () => void };
   private releaseTimer?: number;
   /** Why the last create() failed. */
   failure?: unknown;
@@ -75,7 +76,7 @@ export class PluginRunner implements PluginTarget {
     }
     const feed = this.c.createGain(), back = this.c.createGain();
     feed.gain.value = back.gain.value = 0;
-    this.running = { plugin, instance, state, values: {}, feed, back };
+    this.running = { plugin, instance, state, values: {}, feed, back, detachClock: attachPluginClock(this.c, instance) };
     try {
       this.input.connect(feed).connect(instance.input);
       instance.output.connect(back).connect(this.output);
@@ -90,6 +91,7 @@ export class PluginRunner implements PluginTarget {
     const running = this.running;
     if (!running) return;
     this.running = undefined;
+    running.detachClock();
     try { running.instance.dispose(); } catch (error) { console.error(error); }
     // The input stays: only its edge to this instance goes.
     try { this.input.disconnect(running.feed); } catch { /* Already detached. */ }

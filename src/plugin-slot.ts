@@ -7,6 +7,7 @@ import type { PluginInstance, PluginMonitor } from "./plugin-api";
 import { IdleWatch } from "./fx-share";
 import type { TransportBeat } from "./fx-worklet";
 import { FX_SLOT_KEEP, fxSlotLead } from "./stage-slot";
+import { attachPluginClock } from "./plugin-clock";
 
 type Context = AudioContext | OfflineAudioContext;
 export type ScaleKey = { root: number; intervals: readonly number[] } | null;
@@ -39,6 +40,8 @@ export class KeyTimeline {
 export type RunningPlugin = {
   plugin: LoadedPlugin;
   instance: PluginInstance;
+  /** Stops the sequencer clock for the instance. */
+  detachClock?: () => void;
   input: GainNode;
   output: GainNode;
   /** Values last set by live edits (see WorkletFxStage.update). */
@@ -215,6 +218,7 @@ export class PluginSlot {
     this.values(running, p, now, live);
     instance.setTempo(tempo, now);
     this.keys.apply((key, at) => instance.setKey?.(key, at), now);
+    running.detachClock = attachPluginClock(this.context, instance);
     this.events.created(running);
     return running;
   }
@@ -260,6 +264,7 @@ export class PluginSlot {
     running.timer = undefined;
     this.retired.delete(running);
     this.events.released(running);
+    running.detachClock?.();
     try { running.instance.dispose(); } catch (error) { console.error(error); }
     try { this.entry.disconnect(running.input); } catch { /* Already detached. */ }
     running.input.disconnect();
