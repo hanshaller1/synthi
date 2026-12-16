@@ -4,7 +4,7 @@ Ein Nutzerprojekt (12 Tracks, 7 mit Steps, da_resonator auf dem Master, 7,4 MB P
 
 ## Ursachen
 
-- Die Audio-Thread-Last lag schon ohne Bedienung bei 70–88 %. Der Resonator hat daran rund 9 %. Gut die Hälfte sind native Knoten: auch mit allen Tracks stumm laufen rund 615 GainNodes pro Quantum mit (Busketten aller 12 Tracks).
+- Die Audio-Thread-Last lag schon ohne Bedienung bei 70–88 %. Der Resonator hat daran rund 9 %. Auch mit allen Tracks stumm laufen rund 615 GainNodes pro Quantum mit (Busketten aller 12 Tracks), die meisten davon mit stillem Eingang und entsprechend billig (siehe „Nicht umgesetzt“).
 - Beim Ziehen klonte jeder Reglergriff das ganze Projekt für den Undo-Schritt (`structuredClone`, 7,4 MB), jede Bewegung schickte das Projekt durch `engine.update()` und baute die Master-FX-Ansicht samt Kurven neu auf. Heap-Umsatz 58 MB/s, Long Tasks bis 74 ms.
 - Ein naives Auslassen gleicher AudioParam-Werte spart 83 % der Aufrufe, aber nur rund 2 Punkte Audio-Last. Nicht umgesetzt.
 
@@ -29,7 +29,13 @@ Gebaut von Codex (gpt-6.2-sol), geprüft und gemessen von Claude.
 | Hauptthread ausgelastet | 74,8 % | 67,6 % |
 | AudioParam-Aufrufe/s | 6.880 | 5.750 |
 
-Audio-Last und Aussetzer im Leerlauf unverändert, ebenso Undo/Redo nach Resonator-Griffen (zwei Schritte vor und zurück, gespeicherter Zustand gleich). Die Grundlast der Busketten ist die nächste Etappe.
+Audio-Last und Aussetzer im Leerlauf unverändert, ebenso Undo/Redo nach Resonator-Griffen (zwei Schritte vor und zurück, gespeicherter Zustand gleich).
+
+## Nicht umgesetzt
+
+- **Busketten abkoppeln:** Trockene Tracks über einen Direktweg statt durch die Legacy-Kette und unbenutzte Busse ganz vom Graphen getrennt. Das sparte rund 250 GainNodes pro Quantum (stumm 612 → 361), aber in vier Paaren im Wechsel (stumm, je 10 s) keine messbare Audio-Last (Differenzen −3 bis +4 Punkte, Rauschen). Nur rund 100 der verbleibenden Gains rechnen überhaupt, der Rest hat stillen Eingang. Der Trace mit `webaudio.audionode` bläht die Zeit pro Knoten stark auf und überschätzt solche Knoten. Verworfen, weil der Umbau die erste Note auf freien Tracks und Effektfahnen berührt.
+- **Gleiche AudioParam-Werte auslassen:** −83 % Aufrufe, rund −2 Punkte Last; Risiko für P-Locks und Slides.
+- Messrauschen auf dem Mess-PC: dieselbe Fassung schwankte zwischen 63 und 83 % Last je 12-s-Lauf, je nachdem, was nebenher lief. Effekte unter etwa 5 Punkten nur stumm oder mit mindestens fünf Paaren im Wechsel bewerten.
 
 ---
 
