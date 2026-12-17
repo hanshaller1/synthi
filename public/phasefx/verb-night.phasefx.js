@@ -1,10 +1,10 @@
-// Verb Night 1.1.0 · PHASE FX API v1
+// Verb Night 1.1.1 · PHASE FX API v1
 // Generiert von tools/build-plugin.mjs. Bitte nicht von Hand bearbeiten.
 // Ausführbarer Code.
 const manifest = {
   "id": "verb-night",
   "name": "Verb Night",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "apiVersion": 1,
   "description": "Stereo-Hall mit modulierter Hallfahne, Freeze, BBD-Färbung, Kompressor und Gate.",
   "channels": {
