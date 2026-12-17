@@ -785,6 +785,8 @@ export function Scope({
 }
 export function Keyboard({
   active,
+  compact,
+  onToggleCompact,
   onDown,
   onUp,
   octave,
@@ -809,12 +811,13 @@ export function Keyboard({
   /** The chord mode controls (see ChordInput). */
   chord?: ReactNode;
   active: Set<number>;
+  compact: boolean;
+  onToggleCompact: () => void;
   onDown: (note: number) => void;
   onUp: (note: number) => void;
   octave: number;
   setOctave: (n: number) => void;
 }) {
-  const [compact, setCompact] = useState(false);
   const octaveCount = KEYBOARD_OCTAVES;
   // `octave` is where the computer keys start; the keyboard shows it from
   // its first key up to KEYBOARD_VIEW_MAX, above that its highest octaves.
@@ -893,7 +896,7 @@ export function Keyboard({
         <div className="keyboard-options">
         {chord}
         <button className={`keyboard-hold small-button ${hold ? "on" : ""}`} aria-pressed={hold} title="Hold: gespielte Noten halten · Erneut drücken zum Loslassen" onClick={onHold}>HOLD</button>
-        {!steps && <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={() => setCompact(!compact)}>{compact ? "100 %" : "50 %"}</button>}
+        {!steps && <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={onToggleCompact}>{compact ? "100 %" : "50 %"}</button>}
         </div>
         {steps && pages}
       </div>

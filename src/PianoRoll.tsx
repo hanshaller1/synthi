@@ -30,6 +30,8 @@ const STEP_RECORD_ADVANCE_OPTIONS = [{ id: "step", label: "1 Step" }, { id: "len
 type Props = {
   pattern: Pattern; patch: Patch; color: string; playing: boolean;
   entry: PianoEntryControls;
+  manualZoom: number | null;
+  onZoom: (zoom: number | null) => void;
   /** The step the sequencer reports, where the position is not known (see playheads.ts). */
   playhead: () => number;
   playbackState: "stopped" | "playing" | "paused";
@@ -105,7 +107,7 @@ export default function PianoRoll(p: Props) {
   const [toolDialog, setToolDialog] = useState<"generate" | "transform" | "humanize" | null>(null);
   const closeTools = useCallback(() => setToolDialog(null), []);
   const [snap, setSnap] = useState(1);
-  const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const { manualZoom, onZoom } = p;
   const [tool, setTool] = useState<"draw" | "select" | "erase" | "pan">("draw");
   const { pianoLength, lastNumericLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance } = p.entry;
   const [cursor, setCursor] = useState(0);
@@ -160,7 +162,7 @@ export default function PianoRoll(p: Props) {
     const v = viewport.current; if (!v) return;
     const ax = x ?? (v.clientWidth - KEY) / 2, ay = y ?? (v.clientHeight - TOP) / 2;
     zoomAnchor.current = { unit: (v.scrollLeft + ax) / zoom, x: ax, row: (v.scrollTop + ay) / rowHeight, y: ay };
-    if (nextHeight === undefined) setManualZoom(clamp(next, MIN_ZOOM, maxZoom));
+    if (nextHeight === undefined) onZoom(clamp(next, MIN_ZOOM, maxZoom));
     else setManualRowHeight(clamp(nextHeight, 10, 48));
   };
   useLayoutEffect(() => {
@@ -184,7 +186,7 @@ export default function PianoRoll(p: Props) {
   }, []);
   const fit = () => {
     zoomAnchor.current = null;
-    setManualZoom(null);
+    onZoom(null);
     if (viewport.current) viewport.current.scrollLeft = 0;
   };
   useEffect(() => {
@@ -204,8 +206,10 @@ export default function PianoRoll(p: Props) {
   const width = units * zoom;
   const quantize = (value: number, gridSize = snap) => gridSize ? Math.round(value / gridSize) * gridSize : Math.round(value * 1000) / 1000;
   const minimum = snap || MIN_NOTE_LENGTH;
-  const snapStart = (position: number) => clamp(quantize(position), 0,
+  const clampStart = (position: number) => clamp(position, 0,
     snap ? (Math.ceil(p.pattern.length / snap) - 1) * snap : p.pattern.length - .001);
+  const snapStart = (position: number) => clampStart(quantize(position));
+  const clickStart = (position: number) => clampStart(snap ? Math.floor(position / snap + 1e-8) * snap : quantize(position));
   const makeEntryNote = (start: number, pitch: number): PianoNote => ({
     ...makeNote(start, pitch, resolvePianoLength(pianoLength, notes, start, p.pattern.length)),
     ...(pianoLength === "inf" ? { endless: true } : {}),
@@ -279,7 +283,7 @@ export default function PianoRoll(p: Props) {
   const backgroundDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".roll-note")) return;
     grid.current?.focus({ preventScroll: true });
-    const { x, y } = point(e), start = snapStart(x / zoom);
+    const { x, y } = point(e), start = clickStart(x / zoom);
     setCursor(start);
     if (tool === "pan") { startGesture(e, "pan", new Set()); return; }
     if (tool === "erase") return;
@@ -506,10 +510,10 @@ export default function PianoRoll(p: Props) {
             g.changed = true;
             const next = clamp(g.zoom * Math.exp((e.clientY - g.y) * .015), MIN_ZOOM, maxZoom);
             const x = e.clientX - v.getBoundingClientRect().left - KEY;
-            zoomAnchor.current = { unit: g.unit, x }; setManualZoom(next);
+            zoomAnchor.current = { unit: g.unit, x }; onZoom(next);
             v.scrollLeft = g.unit * next - x;
           }}
-          onPointerUp={() => { const g = rulerDrag.current; if (g && !g.changed) setCursor(snapStart(g.unit)); rulerDrag.current = null; }}
+          onPointerUp={() => { const g = rulerDrag.current; if (g && !g.changed) setCursor(clickStart(g.unit)); rulerDrag.current = null; }}
           onPointerCancel={() => { rulerDrag.current = null; }} onLostPointerCapture={() => { rulerDrag.current = null; }}>
           <div className={`roll-range ${range.loop ? "looping" : ""}`} style={{ left: KEY + range.start * zoom, width: (range.end - range.start) * zoom }} />
           {(["start", "end"] as const).map((side) => <button key={side} className={`roll-marker ${side}`} role="slider" tabIndex={0}

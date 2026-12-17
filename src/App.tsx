@@ -211,6 +211,8 @@ function errorMessage(error: unknown) {
 /** Largest project file "Open project" accepts: a browser reads a file as one
  * text of at most 512 MB. */
 const MAX_PROJECT_FILE_MB = 400;
+const DEFAULT_OCTAVE = 3;
+const DEFAULT_PIANO_LENGTH = { pianoLength: 1, lastNumericLength: 1 };
 /** A track's pattern on a clipboard, with the mode it was written in. */
 type CopiedPattern = { pattern: Pattern; mode: EditorMode };
 
@@ -274,9 +276,10 @@ export default function App() {
     [recording, setRecording] = useState(false),
     [lockMode, setLockMode] = useState(false),
     [fill, setFill] = useState(false);
-  const [octave, setOctave] = useState(3),
+  const [octave, setOctave] = useState(DEFAULT_OCTAVE),
     [activeNotes, setActiveNotes] = useState(new Set<number>()),
     [keyboardVisible, setKeyboardVisible] = useState(true),
+    [keyboardCompact, setKeyboardCompact] = useState(false),
     [toast, setToast] = useState(""),
     [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "conflict">("saved"),
     [loaded, setLoaded] = useState(false);
@@ -302,6 +305,7 @@ export default function App() {
     [rendering, setRendering] = useState(false),
     /** A new project waiting for the answer whether to save the current one. */
     [pendingNew, setPendingNew] = useState<"presets" | "empty" | null>(null),
+    [studioResetCount, setStudioResetCount] = useState(0),
     [audioInfo, setAudioInfo] = useState({ sampleRate: 0, latency: 0 }),
     [latencyMode, setLatencyMode] = useState<LatencyMode>("interactive"),
     [audioOutput, setAudioOutput] = useState("");
@@ -311,7 +315,7 @@ export default function App() {
   const [{ pianoLength, lastNumericLength }, setPianoEntryLength] = useState<{
     pianoLength: PianoLength;
     lastNumericLength: number;
-  }>({ pianoLength: 1, lastNumericLength: 1 });
+  }>(DEFAULT_PIANO_LENGTH);
   const setPianoLength = (length: PianoLength) => {
     setPianoEntryLength((previous) => ({
       pianoLength: length,
@@ -322,6 +326,8 @@ export default function App() {
   const [stepRecordAdvance, setStepRecordAdvance] = useState<StepRecordAdvance>("step");
   const pianoEntryRef = useRef({ pianoLength, lastNumericLength, stepRecordLength, stepRecordAdvance });
   pianoEntryRef.current = { pianoLength, lastNumericLength, stepRecordLength, stepRecordAdvance };
+  // Keep the manual Piano Roll zoom for each track and pattern across editor switches.
+  const [pianoZooms, setPianoZooms] = useState<Partial<Record<string, number | null>>>({});
   // Step-sequencer view and step clipboard: kept while switching tabs, never
   // saved with the project.
   const [stepZoom, setStepZoom] = useState(1);
@@ -401,6 +407,7 @@ export default function App() {
       if (!retained.has(session)) sessionTempSaves.current.delete(session);
     projectSession.current = next;
     importRequest.current++;
+    setPianoZooms({});
     samplePicks.current.clear();
     closeSamples();
   };
@@ -569,11 +576,12 @@ export default function App() {
    * meanwhile: the result goes to the track selected at the start, and only
    * while that track still has the bank it started from. */
   const bindVoiceBank = useCallback((): VoiceBankWriter => {
+    const session = projectSession.current;
     const which = trackRef.current, base = projectRef.current.tracks[which]?.patch.voiceBank;
     return (next) => {
       const before = projectRef.current;
       // The editor may be closed by now: a toast also tells what happened.
-      if (before.tracks[which]?.patch.voiceBank !== base) {
+      if (projectSession.current !== session || before.tracks[which]?.patch.voiceBank !== base) {
         notify("DA_VOICE: Ergebnis verworfen, die Voice-Bank wurde inzwischen geändert.");
         return false;
       }
@@ -1136,8 +1144,10 @@ export default function App() {
    * next trig of a forward pass, and the step's locks on the track effects.
    * `span`: the length the step plays with. */
   const previewStep = async (which: number, step: Step, index: number, span: number) => {
+    const request = playRequest.current;
     try {
       const engine = await ensureAudio();
+      if (request !== playRequest.current) return;
       const p = projectRef.current, t = p.tracks[which], pat = playedPattern(t.patterns[p.activePattern]);
       const unit = 240 / p.tempo / pat.division, patch = lockedPatch(t.patch, step.locks);
       const forward = pat.direction === "forward" ? pat : { ...pat, direction: "forward" as const };
@@ -1196,6 +1206,7 @@ export default function App() {
     // `keepStored`: an unreadable stored project could not be copied aside,
     // so autosave stays off and does not replace it.
     let cancelled = false, keepStored = false;
+    const initialProject = projectRef.current, initialSessionCount = sessionCounter.current;
     // First the audio store: it cleans up before this tab refers to anything.
     void openAudioStore().then(() => Promise.all([
       // The project with its revision, from the same moment.
@@ -1258,8 +1269,8 @@ export default function App() {
         }
         // What is stored (or, without a project, the demo it starts with) is
         // not written back until it changes: a tab only opened writes nothing.
-        storedRef.current = restored ?? projectRef.current;
-        if (restored) {
+        storedRef.current = restored ?? initialProject;
+        if (restored && sessionCounter.current === initialSessionCount) {
           newProjectSession();
           projectRef.current = restored;
           setProject(restored);
@@ -1961,14 +1972,58 @@ export default function App() {
     }
   };
   const newProject = (template: "presets" | "empty", exported = false) => {
-    setPendingNew(null);
-    checkpoint();
+    // Finish held notes in the old project, then keep it and its T/R bank for Undo.
     stop();
+    checkpoint();
+    void audioRecording.stopAudio();
+    voicePreview.current++;
+    const engine = engineRef.current;
+    if (engine) {
+      engine.stopRegionPreview();
+      engine.modwheel = 0;
+      for (let i = 0; i < TRACK_COUNT; i++) {
+        engine.pitchBend(i, 0);
+        engine.pressure(i, 0);
+      }
+    }
     const next = makeProject(template);
     newProjectSession();
     projectRef.current = next;
     setProject(next);
+
+    holdRef.current = false;
+    recordRef.current = false;
+    trackRef.current = 0;
+    octaveRef.current = DEFAULT_OCTAVE;
+    learnRef.current = null;
+    clockTimes.current = [];
+    setHold(false);
+    setRecording(false);
+    setLockMode(false);
+    setFill(false);
+    setTrack(0);
+    setOctave(DEFAULT_OCTAVE);
+    setMidiLearn(null);
+    setChainPosition(-1);
+    setPreview({ track: -1, state: "stopped" });
+    setPianoEntryLength(DEFAULT_PIANO_LENGTH);
+    setStepRecordLength("length");
+    setStepRecordAdvance("step");
+    setStepZoom(1);
+    setStepFold(false);
+    setTab("synth");
+    setSearch("");
+    setEngineFilter("all");
+    setPresetName("");
+    setExportBars(4);
+    setMigration(null);
+    setSampleRequest(null);
+    setPluginWindow(undefined);
+    setDebugOpen(false);
+    setPendingNew(null);
     setModal(null);
+    // Drop editor-local selections, gestures, and dialogs even on the same track.
+    setStudioResetCount((count) => count + 1);
     const message = template === "empty"
       ? "Leeres Projekt mit zwölf Subtractive-Tracks angelegt."
       : "Projekt mit zwölf Presets angelegt.";
@@ -2138,6 +2193,10 @@ export default function App() {
   const midi = midiRef.current;
   void midiVersion;
   const closeModal = useCallback(() => { setModal(null); setPendingNew(null); }, []);
+  const changeKeyboardVisibility = (visible: boolean) => {
+    setKeyboardVisible(visible);
+    if (!visible) setKeyboardCompact(false);
+  };
 
   // Debug monitor: runs while switched on and audio runs; the project goes
   // into its export, so a report says what played.
@@ -2170,6 +2229,8 @@ export default function App() {
   const windowPlugin = windowId ? pluginHost.plugins[windowId] : undefined;
   const windowGone = pluginWindow !== undefined && !windowPlugin?.module.ui;
   useEffect(() => { if (windowGone) setPluginWindow(undefined); }, [windowGone]);
+  const session = projectSession.current;
+  const pianoZoomKey = `${track}:${project.activePattern}`;
   /** The step sequencer: the whole view or, with `dock`, the selected track's
    * steps in the keyboard panel. Never both at once. */
   const sequencer = (dock: boolean) => (
@@ -2183,6 +2244,9 @@ export default function App() {
       onUndo={undo} onRedo={redo}
       noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
       pianoEntry={{ pianoLength, lastNumericLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance }}
+      pianoZoom={pianoZooms[pianoZoomKey] ?? null}
+      onPianoZoom={(zoom) => setPianoZooms((previous) => (previous[pianoZoomKey] ?? null) === zoom
+        ? previous : { ...previous, [pianoZoomKey]: zoom })}
       getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
       preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()}
       onStopTrack={() => { playRequest.current++; previewRef.current?.stop(); }}
@@ -2199,7 +2263,10 @@ export default function App() {
       fill={fill}
       setFill={setFill}
       onStep={changeStep}
-      onTrack={changeTrack}
+      onTrack={(which, partial) => {
+        // The sequencer flushes queued Shift+Mute/Solo switches on unmount.
+        if (projectSession.current === session) changeTrack(which, partial);
+      }}
       onPattern={changePattern}
       onPatternLength={changePatternLength}
       onPatternTiming={editPatternTiming}
@@ -2314,7 +2381,7 @@ export default function App() {
   return (
     <ModulationProvider track={track} patch={patch} locks={stepLocks}
       read={()=>engineRef.current?.modulationReading(track)} release={()=>engineRef.current?.releaseModulationReading(track)}>
-    <ParameterMenuProvider track={track} mods={patch.mods} onCheckpoint={checkpoint} onRoute={(target, source, amount) => {
+    <ParameterMenuProvider key={studioResetCount} track={track} mods={patch.mods} onCheckpoint={checkpoint} onRoute={(target, source, amount) => {
       const mods = appendModulation(projectRef.current.tracks[track].patch.mods, target, source, amount);
       if (!mods) return;
       checkpoint();
@@ -2726,7 +2793,7 @@ export default function App() {
                 </button>
               </div>
               <button
-                onClick={() => setKeyboardVisible((v) => !v)}
+                onClick={() => changeKeyboardVisibility(!keyboardVisible)}
                 className={`heading-action ${keyboardVisible ? "active" : ""}`}
                 aria-pressed={keyboardVisible}
                 aria-label={keyboardVisible ? "Keyboard ausblenden" : "Keyboard einblenden"}
@@ -2854,6 +2921,8 @@ export default function App() {
           {keyboardVisible && (
             <Keyboard
               active={activeNotes}
+              compact={keyboardCompact}
+              onToggleCompact={() => setKeyboardCompact((compact) => !compact)}
               hold={hold}
               onHold={toggleHold}
               onDown={(note) => keyDown(note)}
@@ -3239,7 +3308,7 @@ export default function App() {
                   </span>
                 </p>
                 <div>
-                  <button className="primary" autoFocus onClick={() => void exportJson().then((done) => { if (done) newProject(pendingNew, true); })}>
+                  <button className="primary" autoFocus onClick={() => void exportJson().then((done) => { if (done && projectSession.current === session) newProject(pendingNew, true); })}>
                     <Download size={15} /> Speichern und neu
                   </button>
                   <button onClick={() => newProject(pendingNew)}>Ohne Speichern</button>
@@ -3429,7 +3498,7 @@ export default function App() {
             <input
               type="checkbox"
               checked={keyboardVisible}
-              onChange={(e) => setKeyboardVisible(e.target.checked)}
+              onChange={(e) => changeKeyboardVisibility(e.target.checked)}
             />
           </label>
           <div className="settings-text">

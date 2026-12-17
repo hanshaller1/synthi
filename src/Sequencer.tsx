@@ -148,6 +148,8 @@ type Props = {
   noteClipboard: PianoNote[];
   onNoteClipboard: (notes: PianoNote[]) => void;
   pianoEntry: PianoEntryControls;
+  pianoZoom: number | null;
+  onPianoZoom: (zoom: number | null) => void;
   getPosition: (track: number) => number | null;
   onRestorePiano: (track: number) => void;
   track: number;
@@ -752,6 +754,8 @@ export default function Sequencer(p: Props) {
     const { index, span, slots } = entry,
       start = Math.max(index, first) * unit,
       end = Math.min(index + span, until) * unit,
+      width = end - start,
+      columnSpan = Math.ceil(width),
       continuation = index < first,
       s = pat.steps[index],
       hasLock = Object.keys(s.locks).length > 0;
@@ -773,7 +777,9 @@ export default function Sequencer(p: Props) {
       <button
         key={index}
         style={{
-          gridColumn: `${start - first * unit + 1} / span ${end - start}`,
+          gridColumn: `${start - first * unit + 1} / span ${columnSpan}`,
+          // Grid spans must be integers. Draw the fractional part inside the grid area.
+          width: width === columnSpan ? undefined : `calc(${100 * width / columnSpan}% - var(--step-gap))`,
         }}
         className={`step ${s.on ? "enabled" : ""} ${euclid && s.on && index < pat.length ? "euclid" : ""} ${marked.has(markKey(ti, index)) ? "marked" : ""} ${s.on && s.trigless ? "trigless" : ""} ${index === selectedStep && ti === track ? "inspected" : ""} ${index >= pat.length ? "outside" : ""} ${index % Math.max(1, pat.division / 4) === 0 ? "beat-start" : ""} ${index % pat.division === 0 ? "bar-start" : ""} ${dragging ? "velocity-drag" : ""}`}
         aria-label={`Track ${ti + 1} Step ${index + 1} ${s.on ? s.trigless ? "Lock-Trig" : "on" : "off"}${slots > 1 ? ` · Positionen ${index + 1}–${index + slots}` : ""}${continuation ? " · Fortsetzung" : ""}`}
@@ -1596,6 +1602,8 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                 key={`${track}:${project.activePattern}`}
                 pattern={pattern}
                 entry={p.pianoEntry}
+                manualZoom={p.pianoZoom}
+                onZoom={p.onPianoZoom}
                 patch={project.tracks[track].patch}
                 color={project.tracks[track].color}
                 playing={
