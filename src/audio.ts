@@ -447,6 +447,42 @@ function nativeMatrix(p: Patch, clock: boolean, velocity: number, accent: number
   }
   return true;
 }
+const NATIVE_V2_TARGETS: Record<string, { min: number; max: number; scale: number }> = {
+  amplitude: { min: 0, max: 2, scale: 1 },
+  pitch: { min: -1200, max: 1200, scale: 1200 },
+  pan: { min: -1, max: 1, scale: 1 },
+};
+/** v2 adds the clamped delta around the patch base. Only use direct
+ * AudioParam connections when that clamp is redundant or identical. */
+function nativeVoiceMatrix(p: Patch, clock: boolean, velocity: number, accent: number, panOffset: number) {
+  if (p.voiceMode === "para" || p.engine === "granular") return false;
+  let pitchReach = 0, ampReach = 0;
+  for (const { source, target, amount, curve } of p.mods) {
+    const meta = PARAMETER_REGISTRY[target as Param];
+    // FX routes have their own processor. The voice kernel still reads every
+    // nonzero voice route, including amounts below the v1 graph's threshold.
+    if (!amount || meta?.scope === "fx") continue;
+    if (!NATIVE_SOURCES.has(source) || source === "filterEnv" || (curve && curve !== "linear") || meta?.scope === "generator") return false;
+    const lfo = /^lfo([1-3])$/.exec(source);
+    const lfoSettings = lfo ? p.lfos[+lfo[1] - 1] : undefined;
+    if (lfoSettings && !nativeLfo(lfoSettings, clock)) return false;
+    if (MOD_TARGETS[target].trigger) continue;
+    if (target === "pan") {
+      // Voice spread is added after the kernel clamps around patch pan.
+      if (panOffset !== 0) return false;
+    } else if (target === "pitch" || target === "amplitude") {
+      const peak = lfoSettings ? Math.abs(lfoSettings.depth) : source === "velocity" ? velocity
+        : source === "accent" ? accent : source === "keytrack" ? 67 / 36 : 1;
+      if (target === "pitch") pitchReach += Math.abs(amount) * peak;
+      else ampReach += Math.abs(amount) * peak;
+    } else {
+      if (!meta || meta.scale !== "linear" || meta.evaluation === "grain") return false;
+      const base = getParameter(p, target);
+      if (!(base >= meta.min && base <= meta.max && meta.max > meta.min)) return false;
+    }
+  }
+  return pitchReach <= 1 && ampReach <= 1;
+}
 /** Waveform of a FREE LFO over the clock's phase fraction (WaveShaper input
  * 0…1; negative inputs do not occur). 4096 points per cycle. */
 function lfoCurve(l: Lfo) {
@@ -492,6 +528,72 @@ function makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
     curve[i] = amount < 0.001 ? x : Math.tanh(x * (1 + k)) / Math.tanh(1 + k);
   }
   return curve;
+}
+/** The layer budget a voice counts against when a new one starts (FM, drum
+ * and machine voices as before; worklet voices whose unison layers each run
+ * a processor of their own). Native voices have none. */
+type LayerClass = "fm" | "drums" | "elektron" | "worklet" | undefined;
+const layerClasses = new WeakMap<Patch, LayerClass>();
+function layerClass(p: Patch): LayerClass {
+  if (p.engine === "fm") return "fm";
+  if (isDrumEngine(p.engine)) return "drums";
+  if (isElektronEngine(p.engine)) return "elektron";
+  if (p.engine === "sampler") return "worklet";
+  if (!["subtractive", "wavetable", "additive", "ring", "physical"].includes(p.engine)) return undefined;
+  if (!layerClasses.has(p)) layerClasses.set(p, needsEngineWorklet(p) ? "worklet" : undefined);
+  return layerClasses.get(p);
+}
+/** Frames a WaveShaperNode with oversample "2x" delays its signal (Chromium). */
+const SHAPER_2X_LATENCY = 128;
+/** The identity curve: clips at ±1 like every drive curve. */
+const CLIP_CURVE = new Float32Array([-1, 1]);
+/**
+ * The native pre-filter drive of a voice (drive routes use the drive worklet
+ * instead). The 2× oversampled WaveShaper delays the signal by 128 frames.
+ * While its curve is the identity (Drive 0) a DelayNode of that length and a
+ * WaveShaper without oversampling, which keeps the curve's clipping at ±1,
+ * stand in for it: same timing for a fraction of the cost. Only the clipped
+ * peaks differ (not band-limited). In the post position the path is muted, so
+ * nothing runs on it until the position changes. A live edit or lock that
+ * needs the shaper on a sounding voice fades it in once its latency is filled.
+ */
+class PreDrive {
+  private shaper?: WaveShaperNode;
+  private delay?: DelayNode;
+  private delayGain?: GainNode;
+  private clip?: WaveShaperNode;
+  private readonly nodes: AudioNode[] = [];
+  constructor(private readonly context: Context, private readonly input: AudioNode, private readonly output: AudioNode) {}
+  set(sound: Patch, at: number, fresh: boolean) {
+    const c = this.context, amount = sound.drive * .2, curve = distortionCurve(amount);
+    if (this.shaper) { this.shaper.curve = curve; return; }
+    if (sound.drivePosition >= .5) return;
+    if (amount < .001) {
+      if (this.delay) return;
+      this.delay = c.createDelay(SHAPER_2X_LATENCY * 2 / c.sampleRate);
+      this.delay.delayTime.value = SHAPER_2X_LATENCY / c.sampleRate;
+      this.clip = c.createWaveShaper();
+      this.clip.curve = CLIP_CURVE;
+      this.delayGain = c.createGain();
+      this.input.connect(this.delay).connect(this.clip).connect(this.delayGain).connect(this.output);
+      this.nodes.push(this.delay, this.clip, this.delayGain);
+      return;
+    }
+    const shaper = this.shaper = c.createWaveShaper();
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    this.nodes.push(shaper);
+    if (fresh || !this.delay) { this.input.connect(shaper).connect(this.output); return; }
+    const gain = c.createGain(), from = Math.max(at, c.currentTime + .03);
+    gain.gain.value = 0;
+    gain.gain.setValueAtTime(0, from);
+    gain.gain.linearRampToValueAtTime(1, from + .01);
+    this.delayGain!.gain.setValueAtTime(1, from);
+    this.delayGain!.gain.linearRampToValueAtTime(0, from + .01);
+    this.input.connect(shaper).connect(gain).connect(this.output);
+    this.nodes.push(gain);
+  }
+  dispose() { for (const node of this.nodes) node.disconnect(); this.nodes.length = 0; }
 }
 function builtInSample(ctx: Context) {
   const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate),
@@ -622,7 +724,8 @@ export class SynthEngine {
     for(const clock of this.lfoClocks.values())clock.expression("wheel",this.wheel);
     for (const voice of this.voices)
       for (const param of voice.modwheelParams)
-        param.setTargetAtTime(this.wheel, this.context.currentTime, 0.015);
+        if (voice.basePatch.modVersion === 2) param.setValueAtTime(this.wheel, Math.max(voice.time, this.context.currentTime));
+        else param.setTargetAtTime(this.wheel, this.context.currentTime, 0.015);
   }
   bends = Array(TRACK_COUNT).fill(0) as number[];
   private attacks: PitchAttack[][] = Array.from({ length: TRACK_COUNT }, () => []);
@@ -793,9 +896,14 @@ export class SynthEngine {
     }
     return wave;
   }
-  private cachedLfoWave(shape: Lfo["shape"]) {
-    let wave = this.lfoWaves.get(shape);
-    if (!wave) this.lfoWaves.set(shape, (wave = lfoWave(this.context, shape, 0)));
+  private cachedLfoWave(shape: Lfo["shape"], phase = 0) {
+    const key = phase === 0 ? shape : `${shape}|${phase}`;
+    let wave = this.lfoWaves.get(key);
+    if (!wave) {
+      wave = lfoWave(this.context, shape, phase);
+      this.lfoWaves.set(key, wave);
+      if (this.lfoWaves.size > 64) this.lfoWaves.delete(this.lfoWaves.keys().next().value!);
+    }
     return wave;
   }
   private meterUsers = 0;
@@ -1241,6 +1349,7 @@ export class SynthEngine {
       if (voice.modulator) { voice.extendModulation?.(base, t); voice.modulator.update(base, t); }
       else voice.control?.update(base, t);
       voice.modulationPatch = base;
+      if (base.modVersion === 2) voice.updateModulationMeter(t);
     }
   }
   scheduleLfoParameters(track:number,patch:Patch,when:number){this.lfoClocks.get(track)?.update(patch,when,true);}
@@ -1982,9 +2091,9 @@ export class SynthEngine {
       tremolo = c.createGain(),
       panner = c.createStereoPanner(),
       drive = c.createGain(), preDriveGain = c.createGain(), driveBypass = c.createGain(),
-      driveProcessor = this.combAvailable && p.mods.some((m) => m.target === "drive" && m.amount !== 0)
+      driveWorklet = this.combAvailable && p.mods.some((m) => m.target === "drive" && m.amount !== 0)
         ? new AudioWorkletNode(c, "phase-voice-drive", { outputChannelCount: [2] })
-        : c.createWaveShaper();
+        : undefined;
     if (p.voiceMode === "mono")
       for (const old of held) {
         old.endMidiSlide?.(start + NOTE_SLIDE_OVERLAP);
@@ -2016,12 +2125,16 @@ export class SynthEngine {
       if (releasedA !== releasedB) return releasedA ? -1 : 1;
       return releasedA ? a.releaseAt - b.releaseAt || a.time - b.time : a.time - b.time;
     });
-    if (p.engine === "fm" || drums || elektron) {
-      const candidates = sounding.filter((v) => !v.stolen &&
-        (drums ? isDrumEngine(v.patch.engine) : elektron ? isElektronEngine(v.patch.engine) : v.patch.engine === p.engine));
-      const layerCount = (patch: Patch) => isElektronEngine(patch.engine) ? elektronLayerCost(patch) : hasElektronVoiceExtras(patch) ? Math.round(patch.unison) : 1;
+    // Layer budgets per class. Every unison layer of a worklet voice is a
+    // processor of its own (unison 8 costs about eight voices), so these
+    // voices share a budget too, like the machine layers.
+    const voiceClass = layerClass(p);
+    if (voiceClass) {
+      const candidates = sounding.filter((v) => !v.stolen && layerClass(v.patch) === voiceClass);
+      const layerCount = (patch: Patch) => isElektronEngine(patch.engine) ? elektronLayerCost(patch)
+        : voiceClass === "worklet" ? voiceUnison(patch) : hasElektronVoiceExtras(patch) ? Math.round(patch.unison) : 1;
       let layers = candidates.reduce((sum, v) => sum + layerCount(v.patch), 0);
-      const layerLimit = elektron ? 48 : drums ? 64 : 128;
+      const layerLimit = voiceClass === "elektron" || voiceClass === "worklet" ? 48 : voiceClass === "drums" ? 64 : 128;
       while (candidates.length >= MAX_VOICES || layers + layerCount(p) > layerLimit) {
         const victim = candidates.shift(); if (!victim) break;
         layers -= layerCount(victim.patch);
@@ -2045,17 +2158,17 @@ export class SynthEngine {
     filter.schedule(p, start);
     // A paraphonic voice bypasses its own filter; the bus filter is shared.
     if (p.voiceMode !== "para") filter.Q.value = p.resonance;
-    if (driveProcessor instanceof WaveShaperNode) {
-      driveProcessor.curve = distortionCurve(p.drive * 0.2);
-      driveProcessor.oversample = "2x";
-    } else driveProcessor.parameters.forEach((param, key) => {
+    const preDrive = driveWorklet ? undefined : new PreDrive(c, drive, preDriveGain);
+    if (driveWorklet) driveWorklet.parameters.forEach((param, key) => {
       if (key === "amount") param.value = p.drive;
       else if (key === "active") param.setValueAtTime(1, start);
     });
     const bus = this.buses[track];
     preDriveGain.gain.value = p.drivePosition >= .5 ? 0 : 1;
     driveBypass.gain.value = p.drivePosition >= .5 ? 1 : 0;
-    drive.connect(driveProcessor).connect(preDriveGain).connect(filter.input);
+    if (driveWorklet) drive.connect(driveWorklet).connect(preDriveGain);
+    else preDrive!.set(p, start, true);
+    preDriveGain.connect(filter.input);
     drive.connect(driveBypass).connect(filter.input);
     filter.setNote(note, start);
     filter.connect(amp);
@@ -2131,10 +2244,10 @@ export class SynthEngine {
       }
     }
     const gates: AudioParam[] = [];
-    if (!(driveProcessor instanceof WaveShaperNode))
-      driveProcessor.parameters.forEach((param, key) => { if (key === "active") gates.push(param); });
+    if (driveWorklet)
+      driveWorklet.parameters.forEach((param, key) => { if (key === "active") gates.push(param); });
     const sources: Source[] = [],
-      nodes: AudioNode[] = [drive, driveProcessor, preDriveGain, driveBypass, amp, tremolo, volume, panner],
+      nodes: AudioNode[] = [drive, ...driveWorklet ? [driveWorklet] : [], preDriveGain, driveBypass, amp, tremolo, volume, panner],
       pitch: AudioParam[] = [];
     const pitchOffsets = new Map<AudioParam, number>(),
       modwheelParams: AudioParam[] = [],
@@ -2200,8 +2313,8 @@ export class SynthEngine {
       if(grainReading&&grainTargets.has(key)){grainReading.values[key]=value;grainReading.bases![key]=getParameter(p,key);}
       return value;
     };
-    if (!(driveProcessor instanceof WaveShaperNode))
-      driveProcessor.parameters.forEach((param, key) => { if (key === "amount") bind("drive", param); });
+    if (driveWorklet)
+      driveWorklet.parameters.forEach((param, key) => { if (key === "amount") bind("drive", param); });
     let physicalBuffer: AudioBuffer | undefined;
     let physicalRate = 1;
     const grainTimers: number[] = [];
@@ -2830,6 +2943,8 @@ export class SynthEngine {
     // Deferred grains attach their pitch parameters after the control graph.
     if(p.engine==="granular"){bindings.tune??=[];bindings.sampleRoot??=[];}
     const futureGrainTarget=(id:string)=>p.engine==="granular"&&["pitch","tune","sampleRoot"].includes(id);
+    const clockReady = this.combAvailable && this.lfoClocks.has(track);
+    const nativeV2 = p.modVersion === 2 && this.combAvailable && nativeVoiceMatrix(p, clockReady, velocity, accent, panOffset);
     const targets: Record<string, { params: Destination[]; scale: number }> = {
       ...Object.fromEntries(Object.entries(bindings).map(([key, values]) => [
         key, { params: values.map((value) => value.param), scale: modulationScale(key as ModTarget) },
@@ -2838,22 +2953,24 @@ export class SynthEngine {
         params: [isPara ? busParam(bus.paraFilter.frequency) : filter.frequency],
         scale: Math.min(6000, p.cutoff * 2),
       },
-      pitch: { params: pitch, scale: 1200 },
-      amplitude: { params: [tremolo.gain], scale: 0.66 },
-      pan: { params: [panner.pan], scale: 1 },
+      pitch: { params: pitch, scale: NATIVE_V2_TARGETS.pitch.scale },
+      amplitude: { params: [tremolo.gain], scale: nativeV2 ? NATIVE_V2_TARGETS.amplitude.scale : 0.66 },
+      pan: { params: [panner.pan], scale: NATIVE_V2_TARGETS.pan.scale },
     };
-    const controls = new Map<string, { input: AudioParam; bias: AudioParam; output: GainNode; clamp: WaveShaperNode; meterSource: GainNode }>();
+    const controls = new Map<string, { input: AudioParam; bias: AudioParam; output: GainNode; clamp: WaveShaperNode; meterSource: GainNode; base: number }>();
+    const legacyControl = (key: string) => nativeV2 ? undefined : controls.get(key);
     const boundedControl = (key: Param) => {
       const existing = controls.get(key);
       if (existing) return existing;
       const [min, max] = PARAMS[key], half = (max - min) / 2;
       const signal = c.createConstantSource(), bias = c.createConstantSource(),
         clamp = c.createWaveShaper(), range = c.createGain(), output = c.createGain();
-      signal.offset.value = (getParameter(p,key) - min) / half - 1;
-      bias.offset.value = min + half - getParameter(p,key);
+      const base = getParameter(p, key);
+      signal.offset.value = (base - min) / half - 1;
+      bias.offset.value = min + half - base;
       // WaveShaper holds its endpoints outside [-1, 1], clipping the sum of
       // all routes once, before it is mapped back to the parameter's range.
-      clamp.curve = p.legacyPeakModulation && key === "filterPeakGain"
+      clamp.curve = !nativeV2 && p.legacyPeakModulation && key === "filterPeakGain"
         ? Float32Array.from({ length: 193 }, (_, i) => Math.max(0, Math.min(5 / 6, i / 96 - 1)))
         : new Float32Array([-1, 1]);
       range.gain.value = half;
@@ -2862,7 +2979,7 @@ export class SynthEngine {
       signal.start(start); bias.start(start);
       sources.push(signal, bias);
       nodes.push(clamp, range, output);
-      const control = { input: signal.offset, bias: bias.offset, output, clamp, meterSource:range };
+      const control = { input: signal.offset, bias: bias.offset, output, clamp, meterSource:range, base };
       controls.set(key, control);
       for (const binding of bindings[key]) connectBinding(output, binding.param, binding.weight);
       routeOutputs[key] = [output];
@@ -2872,14 +2989,18 @@ export class SynthEngine {
     const nativeRoutes: { key: string; node: GainNode; gain: AudioParam; scale: number; amount: number }[] = [];
     const modulationIds = (config: Patch) => [...new Set(config.mods.filter(r=>(targets[r.target]?.params.length||futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger).map(r=>r.target))];
     // The control worklet computes the matrix for this voice.
-    const startModulator = (config: Patch, ids: string[]) => {
+    const startModulator = (config: Patch, ids: string[], audibleAt = start) => {
       modulator = new Modulator(c,config,ids,start,note,velocity,false,attackSeed,this.lfoClocks.get(track),false,control,accent);
       modulator.expression("tempo",this.tempo,start);modulator.expression("wheel",this.modwheel,start);modulator.expression("pressure",this.pressures[track],start);modulator.expression("bend",this.bends[track]/200,start);
-      for (const id of ids) attachModulation(id);
+      for (const id of ids) attachModulation(id, audibleAt);
     };
     /** Connects the control worklet's output for one target to the voice. */
-    const attachModulation = (id: string) => {
+    const attachModulation = (id: string, audibleAt = start) => {
       const output=c.createGain();modulator!.connect(id,output);nodes.push(output);
+      if (audibleAt > start) {
+        output.gain.value = 0;
+        output.gain.setValueAtTime(1, audibleAt);
+      }
       if(bindings[id])for(const binding of bindings[id])connectBinding(output,binding.param,binding.weight);
       else for(const param of targets[id].params)link(output,param);
       routeOutputs[id]=[output];if(id==="pitch")pitchModNodes.push(output);
@@ -2887,9 +3008,8 @@ export class SynthEngine {
     // Native LFO sources of this voice (see nativeLfo). TRIG oscillators keep
     // their phase bookkeeping for live waveform and rate edits.
     type NativeLfo = { input: GainNode; depth: GainNode; settings: Lfo; source?: AudioNode; osc?: OscillatorNode; release?: () => void; phase: number; at: number; rate: number };
-    const clockReady = this.combAvailable && this.lfoClocks.has(track);
     const nativeLfos = new Map<number, NativeLfo>();
-    const setLfoSource = (index: number, entry: NativeLfo, lfo: Lfo, at: number, phase = 0) => {
+    const setLfoSource = (index: number, entry: NativeLfo, lfo: Lfo, at: number, phase = 0, end = Infinity) => {
       if (entry.osc) try { entry.osc.stop(at); } catch { /* Already stopped. */ }
       if (entry.release) { try { entry.source?.disconnect(entry.input); } catch { /* Detached. */ } entry.release(); }
       entry.osc = entry.release = undefined;
@@ -2900,11 +3020,13 @@ export class SynthEngine {
         entry.release = tap.release;
       } else {
         const osc = c.createOscillator();
-        if (lfo.shape === "sine" && phase === 0) osc.type = "sine";
-        else osc.setPeriodicWave(phase === 0 ? this.cachedLfoWave(lfo.shape) : lfoWave(c, lfo.shape, phase));
+        const wavePhase = nativeV2 ? (phase + (lfo.phase ?? 0) / 360) % 1 : phase;
+        if (lfo.shape === "sine" && wavePhase === 0) osc.type = "sine";
+        else osc.setPeriodicWave(phase === 0 ? this.cachedLfoWave(lfo.shape, wavePhase) : lfoWave(c, lfo.shape, wavePhase));
         osc.frequency.value = lfo.rate;
         osc.connect(entry.input);
         osc.start(at);
+        if (end < Infinity) osc.stop(end);
         sources.push(osc);
         Object.assign(entry, { osc, source: osc, phase, at, rate: lfo.rate });
       }
@@ -2929,18 +3051,21 @@ export class SynthEngine {
     const disposeNativeLfos = (at: number) => {
       for (const entry of nativeLfos.values()) {
         if (entry.osc) try { entry.osc.stop(at); } catch { /* Already stopped. */ }
+        if (nativeV2 && entry.release) entry.source?.disconnect(entry.input);
         entry.release?.();
       }
       nativeLfos.clear();
     };
-    const usesWorklet = (p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length > 0 && this.combAvailable && !nativeMatrix(p, clockReady, velocity, accent);
+    const usesWorklet = (p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length > 0 && this.combAvailable && !(nativeV2 || nativeMatrix(p, clockReady, velocity, accent));
     const ids = usesWorklet ? modulationIds(p) : [];
     if (usesWorklet) {
       if (ids.length) startModulator(p, ids);
     } else {
     for (const mod of p.mods) {
       const target = targets[mod.target];
-      if ((!target?.params.length&&!futureGrainTarget(mod.target)) || Math.abs(mod.amount) < 0.0001) continue;
+      if ((!target?.params.length&&!futureGrainTarget(mod.target)) || (nativeV2
+        ? !mod.amount || MOD_TARGETS[mod.target].trigger || PARAMETER_REGISTRY[mod.target as Param]?.scope === "fx"
+        : Math.abs(mod.amount) < 0.0001)) continue;
       const control = bindings[mod.target] && Object.hasOwn(PARAMS, mod.target)
         ? boundedControl(mod.target as Param) : undefined;
       const gain = c.createGain();
@@ -3005,41 +3130,89 @@ export class SynthEngine {
       if (busGates.length > gates) this.renderParaOwnership(track, at);
     };
     /** Live edits on the native path. When the edited matrix needs the
-     * control worklet (e.g. an LFO mode or a new route), the voice switches to
-     * it; the worklet resumes from the note start, so its state is exact. */
+     * control worklet (e.g. an LFO mode or a new route), the voice switches to it. */
     const updateNative = (next: Patch, at: number) => {
       if (modulator) return;
-      if (this.combAvailable && !this.disposed) prepareTargets(next, at);
-      const routed = new Set(nativeRoutes.map((route) => route.key));
-      const added = next.mods.some((r) => Math.abs(r.amount) >= 0.0001 && !routed.has(modulationRouteKey(r)) && (targets[r.target]?.params.length || futureGrainTarget(r.target)) && !MOD_TARGETS[r.target].trigger);
-      if (this.combAvailable && !this.disposed && (added || next.modVersion === 2 || next.mods.some((r) => r.source.startsWith("lfo")) && !nativeMatrix(next, clockReady, velocity, accent))) {
+      const canSwitch = this.combAvailable && !this.disposed;
+      if (canSwitch) prepareTargets(next, at);
+      const routed = new Map<string, number>();
+      for (const { key } of nativeRoutes) routed.set(key, (routed.get(key) ?? 0) + 1);
+      const added = next.mods.some((r) => {
+        if (!(targets[r.target]?.params.length || futureGrainTarget(r.target)) || MOD_TARGETS[r.target].trigger) return false;
+        const key = modulationRouteKey(r), available = routed.get(key) ?? 0;
+        if (!nativeV2) return Math.abs(r.amount) >= 0.0001 && !available;
+        if (!r.amount || PARAMETER_REGISTRY[r.target as Param]?.scope === "fx") return false;
+        routed.set(key, available - 1);
+        return available <= 0;
+      });
+      // The panner's intrinsic base ramps after a knob edit. A direct route
+      // would then clamp around that ramp instead of the kernel's new base.
+      const needsWorklet = nativeV2
+        ? !nativeVoiceMatrix(next, clockReady, velocity, accent, panOffset) ||
+          (next.pan !== voice.modulationPatch.pan && next.mods.some((r) => r.target === "pan" && r.amount !== 0)) ||
+          // A shared FREE tap cannot be disconnected or attached at a future frame.
+          (at > c.currentTime && [...nativeLfos].some(([index, { settings }]) => {
+            const lfo = next.lfos[index];
+            return (settings.mode === "free" || lfo.mode === "free") &&
+              (settings.mode !== lfo.mode || lfoCurveKey(settings) !== lfoCurveKey(lfo));
+          }))
+        : next.modVersion === 2 || next.mods.some((r) => r.source.startsWith("lfo")) && !nativeMatrix(next, clockReady, velocity, accent);
+      if (canSwitch && (added || needsWorklet)) {
         const nextIds = modulationIds(next);
         if (!nextIds.length) return;
-        for (const route of nativeRoutes) route.node.disconnect();
-        const disconnected = new Set<AudioNode>(nativeRoutes.map((route) => route.node));
-        for (let i = pitchModNodes.length - 1; i >= 0; i--) if (disconnected.has(pitchModNodes[i])) pitchModNodes.splice(i, 1);
-        for (const [key, outputs] of Object.entries(routeOutputs)) if (outputs.some((node) => disconnected.has(node))) delete routeOutputs[key];
+        if (nativeV2) {
+          // Locks and offline rendering can schedule the handover ahead of
+          // playback. Keep the native signal connected up to that frame.
+          for (const route of nativeRoutes) {
+            route.gain.cancelScheduledValues(at);
+            route.gain.setValueAtTime(0, at);
+          }
+          for (const key of Object.keys(routeOutputs)) delete routeOutputs[key];
+          pitchModNodes.length = 0;
+          controls.clear();
+          if (at <= c.currentTime) disposeNativeLfos(at);
+          startModulator(voice.modulationPatch, nextIds, at);
+        } else {
+          for (const route of nativeRoutes) route.node.disconnect();
+          const disconnected = new Set<AudioNode>(nativeRoutes.map((route) => route.node));
+          for (let i = pitchModNodes.length - 1; i >= 0; i--) if (disconnected.has(pitchModNodes[i])) pitchModNodes.splice(i, 1);
+          for (const [key, outputs] of Object.entries(routeOutputs)) if (outputs.some((node) => disconnected.has(node))) delete routeOutputs[key];
+          disposeNativeLfos(at);
+          startModulator(next, nextIds);
+        }
         nativeRoutes.length = 0;
-        disposeNativeLfos(at);
-        startModulator(next, nextIds);
         voice.modulator = modulator;
         if (voice.released) modulator!.release(voice.releaseAt);
         voice.setModulationReporting(false);
         voice.setModulationReporting(this.observedModulationTrack === track);
         return;
       }
+      if (nativeV2) for (const [key, control] of controls) {
+        const base = getParameter(next, key);
+        if (base === control.base) continue;
+        const { min, max } = PARAMETER_REGISTRY[key as Param], half = (max - min) / 2;
+        control.base = base;
+        control.input.cancelScheduledValues(at);
+        control.bias.cancelScheduledValues(at);
+        control.input.setValueAtTime((base - min) / half - 1, at);
+        control.bias.setValueAtTime(min + half - base, at);
+      }
       for (const [index, entry] of nativeLfos) {
         const lfo = next.lfos[index];
         if (!nativeLfo(lfo, clockReady)) continue;
         if (lfo.depth !== entry.settings.depth) {
           entry.depth.gain.cancelScheduledValues(at);
-          entry.depth.gain.setTargetAtTime(lfo.depth, at, .003);
+          // Changing v2 gains on the same frame keeps the checked reach valid
+          // when a route amount and its LFO depth change together.
+          if (nativeV2) entry.depth.gain.setValueAtTime(lfo.depth, at);
+          else entry.depth.gain.setTargetAtTime(lfo.depth, at, .003);
         }
-        if (lfo.mode !== entry.settings.mode) setLfoSource(index, entry, lfo, at, 0);
+        const end = nativeV2 ? voice.end : Infinity;
+        if (lfo.mode !== entry.settings.mode) setLfoSource(index, entry, lfo, at, 0, end);
         else if (lfo.mode === "free") { if (lfoCurveKey(lfo) !== lfoCurveKey(entry.settings)) setLfoSource(index, entry, lfo, at); }
         else {
           const phase = entry.phase + Math.max(0, at - entry.at) * entry.rate;
-          if (lfo.shape !== entry.settings.shape) setLfoSource(index, entry, lfo, at, phase % 1);
+          if (lfo.shape !== entry.settings.shape || nativeV2 && lfo.phase !== entry.settings.phase) setLfoSource(index, entry, lfo, at, phase % 1, end);
           else if (lfo.rate !== entry.rate && entry.osc) {
             entry.osc.frequency.setValueAtTime(lfo.rate, at);
             Object.assign(entry, { phase, at, rate: lfo.rate });
@@ -3049,13 +3222,17 @@ export class SynthEngine {
       }
     };
     let nativeMeter:NativeModulationMeter|undefined;
-    const meterConfig=()=>Object.keys(routeOutputs).filter(id=>PARAMETER_REGISTRY[id as Param]).map(id=>{
-      const meta=PARAMETER_REGISTRY[id as Param],bounded=controls.get(id),half=(meta.max-meta.min)/2;
+    const meterConfig=()=>Object.keys(routeOutputs).flatMap(id=>{
+      const meta=(nativeV2 ? NATIVE_V2_TARGETS[id] : undefined) ?? PARAMETER_REGISTRY[id as Param];
+      if (!meta) return [];
+      const bounded=controls.get(id),half=(meta.max-meta.min)/2;
       // Bounded native controls are tapped before their subtract-base bias.
       // Their signal includes the exact sum/clamp and their intrinsic base
       // automation, even when a patch edit only takes effect on the next note.
-      const base=bounded?meta.min+(bounded.input.value+1)*half:getParameter(voice.patch,id);
-      return {id,base,offset:bounded?meta.min+half:base,min:meta.min,max:meta.max};
+      const base = nativeV2
+        ? bounded?.base ?? (id === "amplitude" ? 1 : id === "pitch" ? 0 : getParameter(voice.modulationPatch, id))
+        : bounded ? meta.min + (bounded.input.value + 1) * half : getParameter(voice.patch, id);
+      return [{id,base,offset:bounded?meta.min+half:base,min:meta.min,max:meta.max}];
     });
     const meterOutputs=()=>Object.fromEntries(Object.entries(routeOutputs).map(([id,outputs])=>[id,controls.has(id)?[controls.get(id)!.meterSource]:outputs]));
     const triggerIds=[...new Set(patch.mods.filter(r=>r.amount&&PARAMETER_REGISTRY[r.target as Param]?.trigger&&!Object.hasOwn(DYNAMIC_META,r.target)).map(r=>r.target))];
@@ -3075,6 +3252,7 @@ export class SynthEngine {
         if (!nativeRoutes.length) return;
         const amounts = new Map<string, number[]>();
         for (const route of routes) {
+          if (nativeV2 && !route.amount) continue;
           const key = modulationRouteKey(route);
           const list = amounts.get(key) ?? [];
           list.push(route.amount);
@@ -3085,7 +3263,8 @@ export class SynthEngine {
           if (amount === route.amount) continue;
           route.amount = amount;
           route.gain.cancelScheduledValues(at);
-          route.gain.setTargetAtTime(amount * route.scale, at, .004);
+          if (nativeV2) route.gain.setValueAtTime(amount * route.scale, at);
+          else route.gain.setTargetAtTime(amount * route.scale, at, .004);
         }
       },
       nativeReading:()=>nativeMeter?.reading,
@@ -3111,7 +3290,7 @@ export class SynthEngine {
       updateLevel: (value, time) => {
         volume.gain.cancelScheduledValues(time);
         volume.gain.setTargetAtTime(value, time, .015);
-        const control = controls.get("level");
+        const control = legacyControl("level");
         if (control) {
           control.input.cancelScheduledValues(time);
           control.bias.cancelScheduledValues(time);
@@ -3120,7 +3299,7 @@ export class SynthEngine {
         }
       },
       updateFilter: (next, previous, time) => {
-        const peakControl = controls.get("filterPeakGain");
+        const peakControl = legacyControl("filterPeakGain");
         if (peakControl && previous?.legacyPeakModulation !== next.legacyPeakModulation)
           peakControl.clamp.curve = next.legacyPeakModulation
             ? Float32Array.from({ length: 193 }, (_, i) => Math.max(0, Math.min(5 / 6, i / 96 - 1))) : new Float32Array([-1, 1]);
@@ -3130,13 +3309,13 @@ export class SynthEngine {
           preDriveGain.gain.setTargetAtTime(next.drivePosition >= .5 ? 0 : 1, time, .004);
           driveBypass.gain.setTargetAtTime(next.drivePosition >= .5 ? 1 : 0, time, .004);
         }
-        if (previous?.drive !== next.drive) {
-          if (driveProcessor instanceof WaveShaperNode) driveProcessor.curve = distortionCurve(next.drive * .2);
-          else driveProcessor.parameters.forEach((param, key) => { if (key === "amount") param.setTargetAtTime(next.drive, time, .015); });
+        if (previous?.drive !== next.drive || previous?.drivePosition !== next.drivePosition) {
+          if (preDrive) preDrive.set(next, time, false);
+          else if (previous?.drive !== next.drive) driveWorklet!.parameters.forEach((param, key) => { if (key === "amount") param.setTargetAtTime(next.drive, time, .015); });
         }
         for (const key of [...FILTER_KEYS, "drive"] as Param[]) {
           if (previous?.[key] === next[key]) continue;
-          const control = controls.get(key);
+          const control = legacyControl(key);
           if (!control) continue;
           const [min, max] = PARAMS[key], half = (max - min) / 2;
           control.input.cancelScheduledValues(time); control.bias.cancelScheduledValues(time);
@@ -3164,7 +3343,7 @@ export class SynthEngine {
           const value = getParameter(next, key);
           if (previous && getParameter(previous, key) === value) continue;
           param.cancelScheduledValues(time); param.setTargetAtTime(value * weight, time, .015);
-          const control = controls.get(key);
+          const control = legacyControl(key);
           if (control) {
             const [min, max] = PARAMS[key], half = (max - min) / 2;
             control.input.cancelScheduledValues(time); control.bias.cancelScheduledValues(time);
@@ -3210,7 +3389,7 @@ export class SynthEngine {
           p.tune=next.tune; changed.add("tune");
         }
         for (const key of changed) {
-          const control=controls.get(key); if(!control) continue;
+          const control=legacyControl(key); if(!control) continue;
           const [min,max]=PARAMS[key],half=(max-min)/2;
           control.input.cancelScheduledValues(time);control.bias.cancelScheduledValues(time);
           control.input.setTargetAtTime((getParameter(next,key)-min)/half-1,time,.015);control.bias.setTargetAtTime(min+half-getParameter(next,key),time,.015);
@@ -3221,7 +3400,7 @@ export class SynthEngine {
           fmSource.frequency.setTargetAtTime(midiHz(note + next.tune), time, .015);
           fmSource.param("transpose").setTargetAtTime(next.tune, time, .015);
           p.tune = next.tune;
-          const control = controls.get("tune");
+          const control = legacyControl("tune");
           if (control) {
             control.input.setTargetAtTime(next.tune / 24, time, .015);
             control.bias.setTargetAtTime(-next.tune, time, .015);
@@ -3231,7 +3410,7 @@ export class SynthEngine {
           if (previous?.[key] === next[key]) continue;
           const param = fmSource.param(key), value = getParameter(next,key);
           param.cancelScheduledValues(time); param.setTargetAtTime(value, time, .015);
-          const control = controls.get(key);
+          const control = legacyControl(key);
           if (control) {
             const [min, max] = PARAMS[key], half = (max-min)/2;
             control.input.cancelScheduledValues(time); control.bias.cancelScheduledValues(time);
@@ -3265,9 +3444,9 @@ export class SynthEngine {
         }
       },
       updateNative,
-      disposers: [() => disposeNativeLfos(this.context.currentTime)],
+      disposers: [() => disposeNativeLfos(this.context.currentTime), () => preDrive?.dispose()],
       busGates,
-      triggerLfo:(at,seed)=>{if(modulator)modulator.triggerLfo(at,seed);else{control?.event({type:"lfoTrigger",at,seed});for(const [index,entry] of nativeLfos)if(entry.settings.mode==="trig")setLfoSource(index,entry,entry.settings,at,0);}this.buses[track].effectLfoTrigger(at,seed);this.lfoClocks.get(track)?.triggerLfo(at,seed);},
+      triggerLfo:(at,seed)=>{if(modulator)modulator.triggerLfo(at,seed);else{control?.event({type:"lfoTrigger",at,seed});for(const [index,entry] of nativeLfos)if(entry.settings.mode==="trig")setLfoSource(index,entry,entry.settings,at,0,nativeV2?voice.end:Infinity);}this.buses[track].effectLfoTrigger(at,seed);this.lfoClocks.get(track)?.triggerLfo(at,seed);},
       retune: (next, at, glide = p.glide, tuneChange = 0) => {
         const from = pitchAt(at), end = at + Math.max(.003, glide);
         const correction = (from - note) * 100;
@@ -3296,7 +3475,9 @@ export class SynthEngine {
           holdParameter(param, at, offset - delta + this.bends[track] + correction - transpose, false, true);
           param.linearRampToValueAtTime(offset + this.bends[track], end);
         }
-        for (const param of keytrackParams) param.setTargetAtTime((next - 60) / 36, at, .01);
+        for (const param of keytrackParams)
+          if (nativeV2) param.setValueAtTime((next - 60) / 36, at);
+          else param.setTargetAtTime((next - 60) / 36, at, .01);
       },
       released: false,
       releaseAt: Infinity,

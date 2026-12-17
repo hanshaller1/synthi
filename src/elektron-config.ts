@@ -73,7 +73,9 @@ export const elektronUnison = (p: Patch) => hasElektronVoiceExtras(p) ? Math.min
  * (a player costs about two Tonal layers, one of bowed metal four). */
 export const elektronLayerCost = (p: Patch) => p.engine === "acoustic" ? acousticPlayers(p) * (Math.round(p.acModel) === 4 ? 4 : 2)
   : p.engine === "keys" ? keysLayerCost(p)
-  : elektronUnison(p) * (isMiEngine(p.engine) ? miVoiceCost(p.engine, familyIndex(p), Math.round(p.rgPoly)) : 1);
+  : elektronUnison(p) * (isMiEngine(p.engine) ? miVoiceCost(p.engine, familyIndex(p), Math.round(p.rgPoly)) : DN_LAYER_COST[p.engine] ?? 1);
+/** Measured load of a DN II layer against a Tonal layer (offline, unison 8). */
+const DN_LAYER_COST: Partial<Record<Engine, number>> = { dnTone: 2.5, dnWavetone: 1.5, dnSwarmer: 1.25 };
 
 /** Noise, unison and drift of the voice block. Tech Kick leaves them out:
  * it has its own noise layer, and unison would smear its phase-locked sub. */

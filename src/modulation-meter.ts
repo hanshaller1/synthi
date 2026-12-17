@@ -1,6 +1,6 @@
 import type { ModulationReading } from "./modulation-worklet";
 
-/** Native legacy routes are measured where their summed control signal also
+/** Native routes are measured where their summed control signal also
  * enters the AudioParams. No main-thread recreation of their envelopes. */
 export const modulationMeterProcessor=`
 class PhaseModulationMeter extends AudioWorkletProcessor {
