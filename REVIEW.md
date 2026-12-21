@@ -19,6 +19,7 @@ Durchgesehen: Transport, Step-Sequencer, Piano Roll, Klang-Engines samt Worklets
 ## Behoben in den Plugins (je 1.1.2)
 
 - **da_hall:** Lo-Fi knackte rechts etwa alle 1,8 s (Phasensprung im Wow). Nach einem ungültigen Sample blieb die Hüllkurve gestört.
+- **da_hall 1.1.3 (Nachtrag):** Im Modus Dream brach die Hallfahne bei jeder neuen Note ein (gemessen um 56 dB). Die Korrektur vom 9.12. lag nur auf dem alten Standard-Branch und ist jetzt übernommen. Dream klingt dadurch anders, die übrigen vier Modi sind bitgleich.
 - **da_orbit:** Nach Tempo-, Effekt- oder Teilungswechsel im Lauf liefen die Schritte bis zum nächsten Start neben dem Takt. Ungültige Samples werden abgefangen.
 - **da_mercury, locate-echo:** Ein einziges ungültiges Sample machte das Plugin dauerhaft stumm oder ungültig.
 
