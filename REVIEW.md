@@ -60,6 +60,7 @@ Demo-Projekt läuft, Cutoff wird je 6 s gezogen, vier Läufe je Fassung (rund 50
 
 - Hauptthread beim Ziehen bei voller CPU: 69–75 % → 52–58 %.
 - Alt gegen neu gleich: Filterkurve (1.300 Bilder), Modulationsbereiche (650 Sounds), Master-Einstellungen nach 40 Live-Änderungen, drei Projekt-Exporte (−128 bis −140 dB, so wie alt gegen alt).
+- 250 Presets offline: 245 höchstens −120 dB, keine Fehler. Die übrigen fünf weichen schon alt gegen alt ab oder liegen unter −110 dB („Fractal undertow“ −111 dB, „Acid afterhours“ −119,9 dB).
 
 ## Nicht geändert
 
