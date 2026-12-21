@@ -29,6 +29,7 @@ export class TrackPlayback {
   state: TrackPlaybackState["state"] = "stopped";
   fill = false;
   private timer: number | undefined;
+  private planning = false;
   private segments: Segment[] = [];
   private pending: Event[] = [];
   private paused = { step: 0, absolute: 0, cycle: 0 };
@@ -83,9 +84,15 @@ export class TrackPlayback {
       const context = this.engine.context;
       this.engine.resetLfoClocks(audioBufferLead(context) ? this.segments[0].at : context.currentTime + .04, track);
     }
-    this.timer = window.setInterval(() => this.schedule(), 20);
+    this.timer = window.setInterval(() => this.plan(), 20);
     this.onState({ track, state: this.state });
     this.schedule();
+  }
+  /** As Transport.plan(). */
+  plan() {
+    if (this.timer === undefined || this.planning) return;
+    this.planning = true;
+    try { this.schedule(); } finally { this.planning = false; }
   }
   private segment(from: number, at: number, cycle: number, absolute: number) {
     const p = this.getProject(), pattern = p.tracks[this.track].patterns[this.patternIndex];

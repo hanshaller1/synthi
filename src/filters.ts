@@ -232,7 +232,8 @@ export class VoiceFilter {
     this.input.disconnect(); this.output.disconnect();
   }
 }
-/** Prepare the immutable display settings once per curve, outside its frequency loop. */
+/** Prepare the display settings once per patch, outside the frequency loop.
+ * `cutoff` may differ from the patch's (envelope peak and sustain). */
 export function filterResponse(p: Patch, sampleRate = 48000, note = 60) {
   const settings = filterSettings(p, note);
   // Small-signal Drive gain. Native pre-drive uses a 2048-point interpolated
@@ -240,5 +241,9 @@ export function filterResponse(p: Patch, sampleRate = 48000, note = 60) {
   const amount = 1 + p.drive * 14, preWorklet = p.mods.some((m) => m.target === "drive" && m.amount !== 0);
   const drive = p.drive < .005 && !(preWorklet && p.drivePosition < .5) ? 1 : p.drivePosition >= .5 || preWorklet
     ? amount / Math.tanh(amount) : 2047 * Math.tanh(amount / 2047) / Math.tanh(amount);
-  return (hz: number, channel = 0) => Math.hypot(...dsp.response(settings, hz, sampleRate, channel)) * drive;
+  return (hz: number, channel = 0, cutoff = p.cutoff) => {
+    settings.frequency = cutoff;
+    const [re, im] = dsp.response(settings, hz, sampleRate, channel);
+    return Math.hypot(re, im) * drive;
+  };
 }

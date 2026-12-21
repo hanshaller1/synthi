@@ -2,7 +2,8 @@ import { clamp } from "./model";
 import { MasterPluginSlot } from "./master-plugin";
 import type { PluginTarget } from "./master-plugin";
 import { SendReturn } from "./master-sends";
-import { subscribePlugins } from "./plugin-host";
+import { MASTER_RESONATOR_ID } from "./plugin-api";
+import { readyPlugin, subscribePlugins } from "./plugin-host";
 import type { MasterFx } from "./model";
 import type { CompressorMeter } from "./master-taps";
 type Context = AudioContext | OfflineAudioContext;
@@ -70,6 +71,8 @@ export class MasterProcessor {
   private sidechainFeed?: AudioNode;
   private vcaActive = false;
   private settings?: MasterFx;
+  /** What the last update() was made from, see follow(). */
+  private applied?: readonly unknown[];
   private disposed = false;
   private matrix: GainNode[];
   private spaceOut: GainNode;
@@ -243,6 +246,20 @@ export class MasterProcessor {
   setSidechain(track: AudioNode | undefined) {
     this.sidechainTrack = track;
   }
+  /** Everything update() depends on. A plugin counts once it is ready. */
+  private inputs(p: MasterFx, tempo: number): readonly unknown[] {
+    return [p, tempo, this.sidechainTrack, p.enabled && p.resonatorEnabled && readyPlugin(this.c, MASTER_RESONATOR_ID),
+      ...p.sends.map((send) => send.plugin && readyPlugin(this.c, send.plugin.id))];
+  }
+  /** update() for a new project state. While playing live, an edit that
+   * leaves the master as it is (a track's control) changes nothing here. */
+  follow(p: MasterFx, tempo: number) {
+    if (this.c instanceof AudioContext && this.applied) {
+      const inputs = this.inputs(p, tempo);
+      if (inputs.every((input, i) => input === this.applied![i])) return;
+    }
+    this.update(p, tempo);
+  }
   update(p: MasterFx, tempo = this.tempo) {
     this.settings = p;
     this.tempo = tempo;
@@ -314,6 +331,7 @@ export class MasterProcessor {
     this.routeMonoBass(mono);
     this.updateSpace(p, time);
     this.resonator.update(p, tempo, this.immediate);
+    this.applied = this.inputs(p, tempo);
   }
   /** Keep the latest state for a plugin that has yet to load or be enabled. */
   updatePluginStates(p: MasterFx) {

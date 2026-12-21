@@ -1344,6 +1344,8 @@ export default function App() {
           notify(`Sample konnte nicht geladen werden: ${errorMessage(e)}`),
         );
     }
+    transportRef.current?.plan();
+    previewRef.current?.plan();
   }, [project, notify]);
   useEffect(() => {
     if (transportRef.current) transportRef.current.fill = fill;

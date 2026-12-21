@@ -248,7 +248,8 @@ const slides = (id: string) => {
 };
 /** The parameters whose values differ between two patches. */
 function patchDifferences(a: Patch, b: Patch) {
-  return Object.keys(PARAMS).filter((id) => getParameter(a, id) !== getParameter(b, id));
+  const plugins = a.pluginValues !== b.pluginValues;
+  return Object.keys(PARAMS).filter((id) => (plugins || !id.startsWith("plugin.")) && getParameter(a, id) !== getParameter(b, id));
 }
 function supportsSequenceLegato(p: Patch) {
   return p.voiceMode === "mono" && !isDrumEngine(p.engine) &&
@@ -1016,7 +1017,7 @@ export class SynthEngine {
     this.tempo = project.tempo;
     // The compressor's sidechain hears a track's bus after its effects and fader.
     this.masterProcessor.setSidechain(this.buses[project.masterFx.sidechainSource]?.pan);
-    this.masterProcessor.update(project.masterFx, this.tempo);
+    this.masterProcessor.follow(project.masterFx, this.tempo);
     this.limiter.update(project.masterFx);
     this.master.gain.setTargetAtTime(
       project.master,
@@ -1186,6 +1187,7 @@ export class SynthEngine {
         voice.filter.Q.setTargetAtTime(p.resonance, t, 0.025);
       }
     }
+    let changed: string[] | undefined;
     for (const voice of this.voices.filter(
       (v) => v.track === track.id && v.end > t,
     )) {
@@ -1194,7 +1196,8 @@ export class SynthEngine {
       if (voice.time <= t && voice.releaseAt > t) { voice.updateFm(p, previous, t); voice.updateBases(p, previous, t); }
       if(voice.modulator||voice.control||voice.modulationPatch.mods.length||p.mods.length){
         if (voice.modulationPatch.mods !== p.mods) voice.updateRoutes(p.mods, t);
-        const edits=Object.fromEntries(Object.keys(PARAMS).filter(id=>!PARAMETER_REGISTRY[id as Param].trigger&&(voice.releaseAt>t||PARAMETER_REGISTRY[id as Param].scope!=="voice"||id==="level"||id==="pan")&&getParameter(p,id)!==getParameter(previous??voice.basePatch,id)).map(id=>[id,getParameter(p,id)]));
+        const differences = previous ? changed ??= patchDifferences(previous, p) : patchDifferences(voice.basePatch, p);
+        const edits=Object.fromEntries(differences.filter(id=>!PARAMETER_REGISTRY[id as Param].trigger&&(voice.releaseAt>t||PARAMETER_REGISTRY[id as Param].scope!=="voice"||id==="level"||id==="pan")).map(id=>[id,getParameter(p,id)]));
         const base = setParameters({ ...voice.patch, lfos: p.lfos, mods: p.mods }, edits);
         if (!voice.modulator) voice.updateNative?.(base, t);
         // Configs already scheduled on the voice (lock trigs, slides) drop
@@ -3839,6 +3842,7 @@ function addChordTone(chords: Map<number, number[]>, track: number, note: number
 }
 export class Transport {
   private timer: number | undefined;
+  private planning = false;
   private tick = 0;
   private next = 0;
   private clockNext = 0;
@@ -3951,11 +3955,19 @@ export class Transport {
     // Plugins follow the sequencer clock; an external clock starts it with its first pulse.
     this.pluginPulses = this.tick * 3;
     if (!external) sendPluginClock(context, point ? 0xfb : 0xfa, this.next, this.pluginPulses / 24);
-    this.timer = window.setInterval(() => {
+    this.timer = window.setInterval(() => this.plan(), 20);
+    if (!external) this.schedule();
+  }
+  /** Plans the next notes, every 20 ms by the timer. The app also calls this
+   * with every edit: while a control is dragged, drawing can hold the timer
+   * back for longer than the look-ahead. */
+  plan() {
+    if (this.timer === undefined || this.planning) return;
+    this.planning = true;
+    try {
       if (!this.external) this.schedule();
       else this.flush();
-    }, 20);
-    if (!external) this.schedule();
+    } finally { this.planning = false; }
   }
   /** Places every track at its first step boundary at or after `tick`,
    * counted from the last common restart. */

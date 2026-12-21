@@ -58,7 +58,7 @@ export function filterCurve(x: number, curve: number): number {
   const k = curve * .06;
   return Math.abs(k) < .00001 ? x : Math.expm1(k * x) / Math.expm1(k);
 }
-export function filterLevels(p: Patch, velocity = 1) {
+export function filterLevels(p: Pick<Patch, "cutoff" | "filterAmount" | "filterVelocity" | "filterSustain">, velocity = 1) {
   const depth = p.filterAmount * (1 - p.filterVelocity * (1 - velocity));
   return { base: p.cutoff, peak: Math.max(20, Math.min(20000, p.cutoff * 2 ** depth)), sustain: Math.max(20, Math.min(20000, p.cutoff * 2 ** (depth * p.filterSustain))) };
 }

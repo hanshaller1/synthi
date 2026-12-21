@@ -28,7 +28,7 @@ export function ModulationProvider({patch,locks=NO_LOCKS,track,read,release,chil
   patch:Patch;locks?:Partial<Record<Param,number>>;track:number;
   read:()=>ModulationReadings|undefined;release:()=>void;children:ReactNode;
 }){
-  const effective=useMemo(()=>setParameters(patch,locks),[patch,locks]);
+  const effective=useMemo(()=>Object.keys(locks).length?setParameters(patch,locks):patch,[patch,locks]);
   const store=useMemo(()=>new ModulationDisplayStore(effective),[track]);
   const readRef=useRef(read),releaseRef=useRef(release);readRef.current=read;releaseRef.current=release;
   const value=useMemo(()=>({store,patch:effective}),[store,effective]);
@@ -100,10 +100,14 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
   id?:Param;base:number;scale:ControlScale;kind:"knob"|"slider"|"select";format:(v:number)=>string;baseTitle:string;
 }){
   const context=useContext(Context),svg=useRef<SVGSVGElement>(null),badge=useRef<HTMLSpanElement>(null);
-  const {min,max,log,power}=scale;
+  const {min,max,log,power}=scale,store=context?.store,patch=context?.patch;
+  // The listeners and observers stay while a control moves: they read the
+  // current values here, and an edit only repaints.
+  const current=useRef({base,format,baseTitle,patch}),repaint=useRef<()=>void>(undefined);
+  current.current={base,format,baseTitle,patch};
   useLayoutEffect(()=>{
-    const root=svg.current;if(!root||!context||!id)return;
-    const store=context.store,host=kind==="knob"?root.parentElement:root.parentElement?.querySelector(kind==="select"?"select":"input");
+    const root=svg.current;if(!root||!store||!id)return;
+    const host=kind==="knob"?root.parentElement:root.parentElement?.querySelector(kind==="select"?"select":"input");
     if(!host)return;
     const range=root.querySelector<SVGPathElement>(".modulation-range")!,band=root.querySelector<SVGPathElement>(".modulation-live-band")!;
     const dots=[...root.querySelectorAll<SVGElement>(".modulation-point")];
@@ -117,12 +121,14 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
       if(kind!=="knob"){set(node,"d",`M${low*100} 7H${Math.max(low,high)*100}`);return;}
       set(node,"stroke-dasharray",`${Math.max(0,high-low)*100} 100`);set(node,"stroke-dashoffset",String(-low*100));
     };
-    let tip: HTMLDivElement | undefined;
+    let tip: HTMLDivElement | undefined, placing = 0;
     const hide = () => {
       if (!tip) return;
       tip.remove();
       tip = undefined;
-      host.title = baseTitle;
+      cancelAnimationFrame(placing);
+      placing = 0;
+      host.title = current.current.baseTitle;
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
@@ -134,7 +140,8 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
       const below = rect.bottom + 8;
       tip.style.top = `${below + tip.offsetHeight <= innerHeight - 8 ? below : Math.max(8, rect.top - tip.offsetHeight - 8)}px`;
     };
-    const describe = (state = store.control(id,base,context.patch)) => {
+    const control = () => store.control(id, current.current.base, current.current.patch);
+    const describe = (state = control()) => {
       if (!state?.routed || !host.matches(":hover, :focus-visible") ||
           host.parentElement?.querySelector(".knob-entry") || document.querySelector(".parameter-menu")) {
         hide();
@@ -145,16 +152,22 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
         tip.className = "modulation-tooltip";
         tip.setAttribute("aria-hidden", "true");
         document.body.append(tip);
-        host.removeAttribute("title");
         window.addEventListener("scroll", place, true);
         window.addEventListener("resize", place);
       }
-      const content = tooltip(state,base,format);
-      if (tip.textContent !== content) { tip.textContent = content; place(); }
+      // An edit of the value renders the title again.
+      if (host.hasAttribute("title")) host.removeAttribute("title");
+      const { base, format } = current.current, content = tooltip(state,base,format);
+      if (tip.textContent === content) return;
+      const first = !tip.textContent;
+      tip.textContent = content;
+      // Measuring forces a layout: once per frame is enough while a control moves.
+      if (first) place();
+      else if (!placing) placing = requestAnimationFrame(() => { placing = 0; place(); });
     };
     const onHover = () => describe();
     const paint=()=>{
-      const state=store.control(id,base,context.patch),active=!!state?.routed&&(state.max-state.min>1e-10||state.points.some(p=>Math.abs(p.value-base)>1e-10));
+      const base=current.current.base,state=control(),active=!!state?.routed&&(state.max-state.min>1e-10||state.points.some(p=>Math.abs(p.value-base)>1e-10));
       root.classList.toggle("is-active",active);
       if(!active||!state){if(badge.current)badge.current.hidden=true;describe(state);return;}
       const low=position(state.min),high=position(state.max);arc(range,low,high);
@@ -180,12 +193,13 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
     host.addEventListener("focus", onHover);
     host.addEventListener("blur", hide);
     host.addEventListener("contextmenu", hide);
-    paint();let unsubscribe=store.subscribe(paint);
+    repaint.current=paint;let unsubscribe=store.subscribe(paint);
     const unobserve=observeOverlay(root,visible=>{
       unsubscribe();unsubscribe=visible?store.subscribe(paint):()=>{};
       if(visible)paint();else hide();
     });
     return () => {
+      repaint.current=undefined;
       unobserve(); unsubscribe(); hide();
       host.removeEventListener("pointerenter", onHover);
       host.removeEventListener("pointerleave", onHover);
@@ -193,7 +207,8 @@ export function ModulationOverlay({id,base,scale,kind,format,baseTitle}:{
       host.removeEventListener("blur", hide);
       host.removeEventListener("contextmenu", hide);
     };
-  },[context,id,base,min,max,log,power,kind,format,baseTitle]);
+  },[store,id,min,max,log,power,kind]);
+  useLayoutEffect(()=>{repaint.current?.();},[store,id,min,max,log,power,kind,patch,base,baseTitle]);
   if(!id||!context)return null;
   return <>
     <svg ref={svg} className={`modulation-overlay ${kind==="knob"?"knob-ring knob-modulation":kind==="select"?"slider-modulation select-modulation":"slider-modulation"}`} viewBox={kind==="knob"?"0 0 64 64":"0 0 100 14"} preserveAspectRatio={kind==="knob"?"xMidYMid meet":"none"} aria-hidden="true">

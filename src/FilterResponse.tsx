@@ -12,24 +12,36 @@ const RANGE = [24, -48] as const;
 /** Comb: pixel columns and points per comb period within a column. */
 const COMB_COLUMNS = 300;
 const COMB_POINTS = 32;
+/** Points of every other curve. */
+const POINTS = 800;
+/** The x coordinates of the points in the SVG path. */
+const xs = (count: number) => Array.from({ length: count + 1 }, (_, i) => (i / count * 250).toFixed(2));
+const POINT_X = xs(POINTS), COMB_X = xs(COMB_COLUMNS);
 
-type Curve = { stage: number; channel: number; columns: { x: number; low: number; high: number }[] };
+type Curve = { stage: number; channel: number; columns: { low: number; high: number }[] };
 const formatDb = (db: number) => `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db)}`;
 
 export default function FilterResponse({ patch: p, sampleRate = 48000 }: { patch: Patch; sampleRate?: number }) {
   const signature = [sampleRate, needsAdvancedFilter(p), p.filterType, p.multimodeType, p.combPolarity, p.cutoff, p.resonance, p.filterAmount, p.filterSustain, p.combFeedback, p.combDamping, p.combMix, p.drive, p.mods.some((m) => m.target === "drive" && m.amount !== 0), ...FILTER_KEYS.map((key) => p[key])].join("|");
   const comb = p.filterType === "comb";
-  const { curves, top, bottom } = useMemo(() => {
+  // While a control is dragged this runs with every movement.
+  const { paths, top, bottom } = useMemo(() => {
     const levels = filterLevels(p, REFERENCE_VELOCITY), upper = Math.min(20000, sampleRate * .499);
     const hzAt = (x: number) => 20 * (upper / 20) ** x;
-    const curves: Curve[] = [levels.base, levels.peak, levels.sustain].flatMap((cutoff, stage) => {
-      const response = filterResponse({ ...p, cutoff }, sampleRate, REFERENCE_NOTE);
-      const db = (hz: number, channel: number) => 20 * Math.log10(Math.max(.00001, response(hz, channel)));
-      return (comb && p.combSpread > 0 ? [0, 1] : [0]).map((channel) => {
-        if (!comb) return { stage, channel, columns: Array.from({ length: 801 }, (_, i) => {
-          const value = db(hzAt(i / 800), channel);
-          return { x: i / 800, low: value, high: value };
-        }) };
+    const response = filterResponse(p, sampleRate, REFERENCE_NOTE);
+    const stages = [levels.base, levels.peak, levels.sustain];
+    const draw = (top: number, bottom: number) => (db: number) => (clamp((top - db) / (top - bottom), 0, 1) * 60).toFixed(2);
+    if (!comb) {
+      const y = draw(...RANGE), hz = POINT_X.map((_, i) => hzAt(i / POINTS));
+      const curve = (cutoff: number) => POINT_X.map((x, i) =>
+        `${i ? "L" : "M"}${x},${y(20 * Math.log10(Math.max(.00001, response(hz[i], 0, cutoff))))}`).join(" ");
+      const drawn = new Map(stages.map((cutoff) => [cutoff, ""]));
+      for (const cutoff of drawn.keys()) drawn.set(cutoff, curve(cutoff));
+      return { paths: stages.map((cutoff, stage) => ({ stage, channel: 0, path: drawn.get(cutoff)! })), top: RANGE[0], bottom: RANGE[1] };
+    }
+    const curves: Curve[] = stages.flatMap((cutoff, stage) => {
+      const db = (hz: number, channel: number) => 20 * Math.log10(Math.max(.00001, response(hz, channel, cutoff)));
+      return (p.combSpread > 0 ? [0, 1] : [0]).map((channel) => {
         // The comb's teeth lie a comb frequency apart, above a few hundred Hz
         // closer than the display's columns: each column shows the range of
         // the response within it (lowest to highest), read from points over
@@ -45,24 +57,20 @@ export default function FilterResponse({ patch: p, sampleRate = 48000 }: { patch
             low = Math.min(low, value);
             high = Math.max(high, value);
           }
-          return { x: c / COMB_COLUMNS, low, high };
+          return { low, high };
         }) };
       });
     });
-    if (!comb) return { curves, top: RANGE[0], bottom: RANGE[1] };
     // The comb ripples by a few dB to some dozens: the range follows it, in
     // 6 dB steps, between 12 and 72 dB, with 0 dB always inside.
     let high = 0, low = 0;
     for (const curve of curves) for (const column of curve.columns) { high = Math.max(high, column.high); low = Math.min(low, column.low); }
-    const top = Math.ceil((high + 1) / 6) * 6;
-    return { curves, top, bottom: clamp(Math.floor((low - 1) / 6) * 6, top - 72, top - 12) };
+    const top = Math.ceil((high + 1) / 6) * 6, bottom = clamp(Math.floor((low - 1) / 6) * 6, top - 72, top - 12), y = draw(top, bottom);
+    const paths = curves.map(({ stage, channel, columns }) => ({ stage, channel, path: columns.map(({ low, high }, i) =>
+      // A column with a range draws it as a vertical stroke.
+      `${i ? "L" : "M"}${COMB_X[i]},${y(high)}${high - low > .05 ? `L${COMB_X[i]},${y(low)}` : ""}`).join(" ") }));
+    return { paths, top, bottom };
   }, [signature]);
-  const y = (db: number) => (clamp((top - db) / (top - bottom), 0, 1) * 60).toFixed(2);
-  const paths = curves.map(({ stage, channel, columns }) => ({ stage, channel, path: columns.map(({ x, low, high }, i) => {
-    const at = (x * 250).toFixed(2);
-    // A column with a range draws it as a vertical stroke.
-    return `${i ? "L" : "M"}${at},${y(high)}${high - low > .05 ? `L${at},${y(low)}` : ""}`;
-  }).join(" ") }));
   const zero = (top / (top - bottom)) * 60;
   const nonlinear = p.drive >= .005 || (p.drivePosition < .5 && p.mods.some((m) => m.target === "drive" && m.amount !== 0)) || (p.filterType === "comb" ? p.combMode < .5 && p.combSaturation > 0 : [2, 4].includes(p.filterCharacter) && !(p.filterType === "multimode" && ["peak", "notch"].includes(p.multimodeType)));
   return <div className="filter-response" title={`Frequenzgang für C4 bei Velocity 127 aus denselben Koeffizienten wie der DSP. Base-Width, Mix, Keytracking und Kleinsignal-Drive enthalten; ohne Modulationsmatrix. Die Oversampling-Entzerrung des nativen Pre-Drive wird nicht dargestellt. Bei Sättigung: Kleinsignalantwort, Klang und Pegel sind signalabhängig.${comb ? " Comb: Die Höhe passt sich dem Pegelumfang an (Bereich unten in der Mitte); wo die Zähne dichter liegen als die Pixel, zeigt jede Spalte den Bereich zwischen tiefstem und höchstem Wert." : ""}`}>

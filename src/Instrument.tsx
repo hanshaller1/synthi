@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { PanelHelp } from "./HelpDialog";
 import ModulationEditor from "./ModulationEditor";
@@ -162,6 +163,8 @@ const elektronKnobUnits: Partial<Record<NonNullable<(typeof ELEKTRON_CONTROLS)[k
 type DomKnobUnit = NonNullable<ComponentProps<typeof Knob>["units"]>;
 export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
+  /** The patch with the selected step's locks, as the panels show it. */
+  const shown = useMemo(() => setParameters(p, props.locks), [p, props.locks]);
   /** Track effect slots switched on, shown on the Effects tab. */
   const activeEffects = Object.values(p.fxEnabled).filter(Boolean).length;
   const activeStripModules = p.strip.enabled ? STRIP_MODULES.filter(({ on }) => (props.locks[on] ?? getParameter(p, on)) >= .5).length : 0;
@@ -306,7 +309,7 @@ export default function Instrument(props: Props) {
 
           <div className="module-grid synth-grid">
             <SourceEditor onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} tempo={props.tempo}
-              patch={setParameters(p,props.locks)}
+              patch={shown}
               onPatch={onPatch}
               onParam={onParam}
               onSamples={props.onSamples} ownSamples={props.ownSamples} onOwnSample={props.onOwnSample}
@@ -318,7 +321,7 @@ export default function Instrument(props: Props) {
               bindVoiceBank={props.bindVoiceBank}
               knob={knob}
               random={random("source")}
-              characterTools={panelHasControls(setParameters(p, props.locks), "character") ? random("character") : null}
+              characterTools={panelHasControls(shown, "character") ? random("character") : null}
             />
             <FilterEditor patch={p} locks={props.locks} sampleRate={props.sampleRate} onPatch={onPatch} onParam={onParam} onCheckpoint={props.onCheckpoint} onLearn={props.onLearn} knob={knob} random={random("filter")} />
             <section className="module amp-module">
@@ -392,7 +395,7 @@ export default function Instrument(props: Props) {
             <span className="mod-route">
               <i />{" "}
               {p.mods.length
-                ? `${sourceNames[p.mods[0].source]} → ${targetName(modulationTargetCategories(setParameters(p, props.locks)), p.mods[0].target)}`
+                ? `${sourceNames[p.mods[0].source]} → ${targetName(modulationTargetCategories(shown), p.mods[0].target)}`
                 : "Add modulation"}{" "}
               <ChevronRight size={12} />
             </span>

@@ -38,7 +38,8 @@ export class ModulationDisplayStore {
   get observed(){return this.listeners.size>0;}
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getFx=()=>this.reading.running&&this.reading.fx&&this.reading.time-this.reading.fx.time<=.3?this.reading.fx:undefined;
-  setPatch(patch:Patch){this.patch=patch;this.notify();}
+  /** The overlays repaint themselves when their patch changes. */
+  setPatch(patch:Patch){this.patch=patch;this.frameCache.clear();}
   update(reading:ModulationReadings|undefined){this.reading=reading??EMPTY;this.notify();}
   clear(){this.reading=EMPTY;this.notify();}
   private notify(){this.frameCache.clear();for(const listener of this.listeners)listener();}
@@ -47,7 +48,7 @@ export class ModulationDisplayStore {
     return calculate(id,base);
   }
   private cutoffRange(patch:Patch,base:number,envelope?:{low:number;high:number;depth:number;velocityScale:number;note?:number}){
-    const levels=filterLevels({...patch,cutoff:base});
+    const levels=filterLevels({cutoff:base,filterAmount:patch.filterAmount,filterVelocity:patch.filterVelocity,filterSustain:patch.filterSustain});
     const low=envelope?.low??Math.min(levels.base,levels.peak,levels.sustain),high=envelope?.high??Math.max(levels.base,levels.peak,levels.sustain);
     const cutoff=this.range(patch,"cutoff",base),depth=this.range(patch,"filterAmount",patch.filterAmount);
     const comb=patch.filterType==="comb",track=this.range(patch,comb?"combKeytrack":"filterKeytrack",comb?patch.combKeytrack:patch.filterKeytrack);

@@ -41,10 +41,30 @@ Chrome headless, 12 Tracks mit je 8 Trigs pro Takt, 130 BPM, je 8 s, vier Paare 
 - Plugins: ohne Tempowechsel bitgleich (Hall, Mercury, Echo je ein Rendering, Orbit 22). Orbit nach zwei Tempowechseln: bis 0,18 Beats neben dem Raster → 0 (Mosaic unter 0,01).
 - Oberfläche in Chrome geprüft: Piano-Roll-Klick, Beschriftungen, Wiedergabe, Sample-Aufnahme, keine Konsolenfehler. Nicht nachgestellt: MIDI-Änderungen und Datenbankfehler (nur am Code geprüft).
 
+## Reglerziehen (Nachtrag, auf Wunsch des Nutzers)
+
+- **Notenplanung:** Jede Projektänderung stößt sie zusätzlich zum 20-ms-Timer an (`Transport.plan()`, ebenso die Vorschau der Piano Roll). Vorher hielt das Zeichnen den Timer auf langsamen Rechnern länger auf als der Vorlauf von rund 120 ms.
+- **Master:** Bleiben Master-FX, Tempo, Sidechain-Quelle und bereite Plugins gleich, schreibt eine Track-Änderung dort nichts mehr. Nur live, der Export ist unverändert. Einzelne gleiche Werte werden weiterhin nicht ausgelassen (Risiko für P-Locks und Slides, siehe 16.12.).
+- **Track-Update:** Die geänderten Parameter werden einmal je Track statt je Stimme gesucht.
+- **Modulationsanzeige:** Listener und Beobachter bleiben beim Ziehen bestehen, gezeichnet wird einmal statt zweimal, der Tooltip misst höchstens einmal je Bild.
+- **Filterkurve:** Gleiche Punkte, ohne Kopien des Sounds; gleiche Kurven werden nur einmal gerechnet.
+
+Demo-Projekt läuft, Cutoff wird je 6 s gezogen, vier Läufe je Fassung (rund 50 Noten je Lauf), CPU in Chrome gedrosselt:
+
+| CPU | größter Abstand der Notenplanung vorher | nachher | verspätete Noten vorher | nachher |
+|---|---:|---:|---:|---:|
+| voll | 38–57 ms | 28–31 ms | 0 | 0 |
+| 1/2 | 103–124 ms | 43–55 ms | 0 | 0 |
+| 1/3 | 146–184 ms | 78–114 ms | 0–6 | 0 |
+| 1/4 | 208–511 ms | 92–121 ms | 0–10 | 0 |
+
+- Hauptthread beim Ziehen bei voller CPU: 69–75 % → 52–58 %.
+- Alt gegen neu gleich: Filterkurve (1.300 Bilder), Modulationsbereiche (650 Sounds), Master-Einstellungen nach 40 Live-Änderungen, drei Projekt-Exporte (−128 bis −140 dB, so wie alt gegen alt).
+
 ## Nicht geändert
 
 - **Werk-Samples und DA_VOICE-Vocoder im Worker rechnen** (mittel): Beim Wechsel im Lauf blockiert ein Sample weiterhin bis 0,13 s, der Vocoder rechnet je neuer Tonhöhe beim Trig.
-- **App in unabhängige Teile zerlegen** (groß): Jede Reglerbewegung zeichnet die ganze App neu und schickt das Projekt durch `engine.update()`.
+- **App in unabhängige Teile zerlegen** (groß): Jede Reglerbewegung zeichnet die ganze App neu. Nach den Schritten unter „Reglerziehen“ vorerst nicht nötig.
 - **Pitch-Bend während eines Glides** (mittel): Der Bend bricht den Glide ab, der Ton springt in 15 ms ans Ziel.
 - **Live Rec auf Step-Tracks** (klein, Entscheidung): Noten landen immer auf dem laufenden Step, nie auf dem näheren nächsten.
 - **Undo/Redo hält die Wiedergabe an** (klein bis mittel, Entscheidung).
