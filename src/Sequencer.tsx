@@ -69,6 +69,7 @@ import { ConditionSelect } from "./ConditionSelect";
 import { StepNotes } from "./StepNotes";
 import { EuclidPanel } from "./EuclidPanel";
 import { chordName } from "./chords";
+import { slicePerKey } from "./piano-tools";
 import { LockControls } from "./ParameterLocks";
 import type { TrackPlaybackState } from "./track-playback";
 
@@ -1248,6 +1249,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
         mono={project.tracks[track].patch.voiceMode === "mono"}
         onChange={change}
         onMemory={(chordMemory) => p.onPattern(track, { chordMemory })}
+        onScale={slicePerKey(project.tracks[track].patch) ? undefined : (scale) => { p.onCheckpoint(); p.onPattern(track, { scale }); }}
         onPreview={() => p.onPreviewStep(track, step, selectedStep, selectedSpan)} />}
       {lockEditor}
     </Modal>

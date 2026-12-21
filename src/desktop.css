@@ -109,7 +109,7 @@ body, #root { overflow: hidden; }
 .studio-viewport .keyboard-section { --keyboard-height: clamp(100px, 15vh, 150px); height: var(--keyboard-height); flex-basis: var(--keyboard-height); }
 .studio-viewport .keyboard-section.keyboard-compact { height: calc(var(--keyboard-height) / 2); flex-basis: calc(var(--keyboard-height) / 2); }
 .studio-viewport .keyboard-controls { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px; padding: 6px; }
-/* CHORD, HOLD and the height toggle sit apart from the octave row above. */
+/* CHORD, SCALE, HOLD and the height toggle sit apart from the octave row above. */
 .studio-viewport .keyboard-controls .keyboard-options { margin-top: 6px; }
 .studio-viewport .keyboard-controls .octave-buttons { margin: 0; }
 /* The keyboard/step switch stands apart; the label centres over − note +. */
@@ -861,6 +861,11 @@ body, #root { overflow: hidden; }
 .step-note-keyboard > button.black { position: absolute; top: 0; height: 60%; z-index: 2; background: #232522; border-color: #111; }
 .step-note-keyboard > button.on { background: var(--accent); color: #241c15; }
 .step-note-keyboard > button.root { background: #f1d0a9; box-shadow: inset 0 0 0 2px #b56f3f; }
+/* The pattern's scale on both keyboards: its notes, its root, and faded, like
+   the disabled keys of the step dialog, the keys outside it. */
+.piano-key.in-scale, .step-note-keyboard > button.in-scale { border-bottom: 5px solid #8f9d83; }
+.piano-key.scale-root, .step-note-keyboard > button.scale-root { border-bottom-color: var(--accent); }
+.piano-key.off-scale { opacity: .28; }
 .step-note-list { border-collapse: collapse; width: 100%; font: 10px var(--mono); }
 .step-note-list th { text-align: left; font-weight: 400; color: var(--muted); padding: 2px 6px 4px 0; }
 .step-note-list td { padding: 2px 6px 2px 0; vertical-align: middle; }
@@ -886,7 +891,7 @@ body, #root { overflow: hidden; }
 .step-note-message.mono-hint { color: var(--muted); }
 .step-note-list tr.mono-silent td:not(:last-child) { opacity: .45; }
 /* The keyboard's chord mode. */
-.chord-input { position: relative; }
+.chord-input { position: relative; display: flex; }
 .chord-input-panel { position: fixed; z-index: 60; width: 300px; max-height: calc(100vh - 24px); overflow: auto; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--panel-line); border-radius: 4px; background: var(--surface-raised, #2c2f2b); box-shadow: 0 6px 18px #0007; font: 9px var(--mono); color: var(--muted); }
 .chord-input-panel > label { display: grid; gap: 4px; }
 .chord-input-panel p { margin: 0; line-height: 1.5; }

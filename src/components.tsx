@@ -10,7 +10,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, CSSProperties, DragEventHandler, ReactNode, InputHTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Dices, Layers3, RotateCcw, X } from "lucide-react";
 import { KEYBOARD_OCTAVES, KEYBOARD_OCTAVE_MAX, KEYBOARD_OCTAVE_MIN, KEYBOARD_VIEW_MAX, clamp, noteName } from "./model";
-import type { Envelope, Patch } from "./model";
+import type { Envelope, Patch, ScaleConfig } from "./model";
+import { scaleKeyClass } from "./piano-tools";
 
 export const formatTime = (v: number) =>
   v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`;
@@ -783,6 +784,36 @@ export function Scope({
     />
   );
 }
+/** A button of the keyboard bar that opens its settings right above it. */
+export function KeyboardPanel({ button, on, title, label, disabled = false, children }: {
+  button: string;
+  on: boolean;
+  title: string;
+  /** Names the opened panel. */
+  label: string;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  // Fixed above the button: the keyboard bar clips what overflows it.
+  const [place, setPlace] = useState<{ left: number; bottom: number }>({ left: 0, bottom: 0 });
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  return <div className="chord-input" ref={root}>
+    <button type="button" className={`small-button ${on ? "on" : ""}`} aria-expanded={open && !disabled} title={title} disabled={disabled}
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        setPlace({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 320)), bottom: window.innerHeight - rect.top + 6 });
+        setOpen(!open);
+      }}>{button}</button>
+    {open && !disabled && <div className="chord-input-panel" role="group" aria-label={label} style={{ left: place.left, bottom: place.bottom }}>{children}</div>}
+  </div>;
+}
 export function Keyboard({
   active,
   compact,
@@ -794,6 +825,8 @@ export function Keyboard({
   hold,
   onHold,
   chord,
+  scale,
+  scaleControls,
   steps,
   pages,
   onSteps,
@@ -810,6 +843,9 @@ export function Keyboard({
   onHold: () => void;
   /** The chord mode controls (see ChordInput). */
   chord?: ReactNode;
+  /** Marks the keys of this scale; the others play a neighbour (see expandKey). */
+  scale?: ScaleConfig;
+  scaleControls?: ReactNode;
   active: Set<number>;
   compact: boolean;
   onToggleCompact: () => void;
@@ -895,6 +931,7 @@ export function Keyboard({
         </div>
         <div className="keyboard-options">
         {chord}
+        {scaleControls}
         <button className={`keyboard-hold small-button ${hold ? "on" : ""}`} aria-pressed={hold} title="Hold: gespielte Noten halten · Erneut drücken zum Loslassen" onClick={onHold}>HOLD</button>
         {!steps && <button className="keyboard-height small-button" aria-pressed={compact} title="Keyboard-Höhe halbieren" onClick={onToggleCompact}>{compact ? "100 %" : "50 %"}</button>}
         </div>
@@ -910,7 +947,7 @@ export function Keyboard({
         {whites.map((note, i) => (
           <button
             key={note}
-            className={`piano-key white ${active.has(note) ? "pressed" : ""}`}
+            className={`piano-key white ${scaleKeyClass(note, scale)} ${active.has(note) ? "pressed" : ""}`}
             aria-label={`Play ${noteName(note)}`}
             onPointerDown={(e) => {
               e.preventDefault();
@@ -935,7 +972,7 @@ export function Keyboard({
             return (
               <button
                 key={note}
-                className={`piano-key black ${active.has(note) ? "pressed" : ""}`}
+                className={`piano-key black ${scaleKeyClass(note, scale)} ${active.has(note) ? "pressed" : ""}`}
                 style={{ left: `${left}%`, width: `${65 / whites.length}%` }}
                 aria-label={`Play ${noteName(note)}`}
                 onPointerDown={(e) => {

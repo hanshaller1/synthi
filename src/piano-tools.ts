@@ -1,5 +1,5 @@
 import { MAX_STEPS, SCALES, clamp, clone, pianoEndlessDuration } from "./model";
-import type { PianoNote, ScaleConfig } from "./model";
+import type { Patch, PianoNote, ScaleConfig } from "./model";
 import { makeNote } from "./sequence";
 
 export type PianoLength = number | "inf";
@@ -23,6 +23,12 @@ export function scalePitch(pitch: number, scale: ScaleConfig) {
   }
   return value;
 }
+/** Class names that mark a key for the scale, named as the Piano Roll's rows. */
+export const scaleKeyClass = (pitch: number, scale: ScaleConfig | undefined) => !scale?.enabled ? ""
+  : !inScale(pitch, scale) ? "off-scale" : pitch % 12 === scale.root ? "in-scale scale-root" : "in-scale";
+/** DA_VOICE with a slice per key: the keys choose words, not pitches, so
+ * neither the scale nor the chord modes apply. */
+export const slicePerKey = (patch: Patch) => patch.engine === "voice" && Math.round(patch.voiceKeys) === 0;
 export type Generator = "melody" | "euclidean" | "arpeggio";
 export type GenerateOptions = { kind: Generator; from: number; to: number; grid: number; density: number; pulses: number; cycle: number; octave: number; octaves: number; gate: number; velocity: number; order: "up" | "down" | "updown" | "random" };
 export function generateNotes(o: GenerateOptions, scale: ScaleConfig, source: PianoNote[], random = Math.random): PianoNote[] {

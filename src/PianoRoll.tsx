@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
 import { Disclosure, IconButton, NumberInput, Select, SettingsSegments } from "./components";
-import { MAX_PIANO_NOTES, MAX_STEPS, SCALES, pianoRange, clamp, clone, noteName, noteValueLabel, refreshEndlessLengths } from "./model";
+import { MAX_PIANO_NOTES, MAX_STEPS, pianoRange, clamp, clone, noteName, noteValueLabel, refreshEndlessLengths } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
 import { inScale, resolvePianoLength, scalePitch } from "./piano-tools";
 import type { PianoLength } from "./piano-tools";
 import PianoTools from "./PianoTools";
+import { ScaleControls } from "./ScaleControls";
 import { LockControls } from "./ParameterLocks";
 import { ConditionSelect } from "./ConditionSelect";
 
@@ -444,12 +445,9 @@ export default function PianoRoll(p: Props) {
         <IconButton label="Track stoppen und zur Startmarkierung zurücksetzen" disabled={p.playbackState === "stopped"} onClick={p.onStop}><Square size={13} fill="currentColor" /></IconButton>
         <IconButton label={range.loop ? "Loop an · Bereich wiederholen" : "Loop aus · Bereich einmal spielen"} active={range.loop} onClick={() => p.onPlayback({ ...range, loop: !range.loop })}><Repeat2 size={16} /></IconButton>
       </div>
-      <div className="roll-toolbar-group roll-scale-controls" role="group" aria-label="Skala und Tonumfang">
-        <button className={`small-button ${scale.enabled ? "on" : ""}`} aria-pressed={scale.enabled} title="Aktiviert Skalenmarkierungen und rastet neue Noten auf Skalentöne ein" onClick={() => p.onScale({ ...scale, enabled: !scale.enabled })}>Scale</button>
-        <Select label="Skalen-Grundton" value={scale.root} onChange={(v) => p.onScale({ ...scale, root: +v })}>{["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"].map((n, i) => <option key={n} value={i}>{n}</option>)}</Select>
-        <Select label="Skala" value={scale.name} onChange={(v) => p.onScale({ ...scale, name: v as ScaleConfig["name"] })}>{Object.entries(SCALES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</Select>
+      <ScaleControls scale={scale} onChange={p.onScale} label="Skala und Tonumfang" title="Aktiviert Skalenmarkierungen und rastet neue Noten und das Keyboard auf Skalentöne ein">
         <IconButton label={scale.enabled ? "Fold · Nur Skalentöne in allen Oktaven anzeigen" : "Fold · Nur verwendete Tonhöhen anzeigen"} active={fold} onClick={() => { setFold(!fold); setManualRowHeight(null); }}><Filter size={15} /></IconButton>
-      </div>
+      </ScaleControls>
       <div className="roll-toolbar-group" role="group" aria-label="Notenwerkzeuge">
         <IconButton label="Generieren · Melodie, Euclid-Rhythmus, Arpeggio" onClick={() => setToolDialog("generate")}><Wand2 size={15} /></IconButton>
         <IconButton label="Transformieren · Spiegeln, Legato, Strecken, Rotieren" onClick={() => setToolDialog("transform")}><FlipHorizontal2 size={15} /></IconButton>

@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Play, RotateCcw, X } from "lucide-react";
 import { NumberInput, Select } from "./components";
 import { CHORD_MEMORY_SLOTS, MAX_STEP_NOTES, clamp, microFromTicks, microTicks, monoSilenced, noteName, stepNotes } from "./model";
-import type { ChordNote, Pattern, Step } from "./model";
+import type { ChordNote, Pattern, ScaleConfig, Step } from "./model";
+import { scaleKeyClass } from "./piano-tools";
+import { ScaleControls } from "./ScaleControls";
 import { CHORD_SHAPES, CHORD_TYPES, chordName, chordNotes, scaleLabel, voicings } from "./chords";
 
 /** The notes of one step, as the NOTE EDIT menu of the Digitone II: every
@@ -13,7 +15,7 @@ type Item = { note: number; root: boolean; c?: ChordNote };
 const STRUM_TICKS = [1, 2, 3, 4, 6, 8, 12];
 const BLACK = [1, 3, 6, 8, 10];
 
-export function StepNotes({ step, span, pattern, mono = false, onChange, onMemory, onPreview }: {
+export function StepNotes({ step, span, pattern, mono = false, onChange, onMemory, onScale, onPreview }: {
   step: Step;
   /** The track plays monophonically: notes starting with Note 1 are silent. */
   mono?: boolean;
@@ -22,6 +24,9 @@ export function StepNotes({ step, span, pattern, mono = false, onChange, onMemor
   pattern: Pattern;
   onChange: (patch: Partial<Step>) => void;
   onMemory: (memory: number[][]) => void;
+  /** Changes the pattern's scale; without it the keys are no pitches and no
+   * scale limits them (see slicePerKey). */
+  onScale?: (scale: ScaleConfig) => void;
   onPreview: () => void;
 }) {
   const [message, setMessage] = useState("");
@@ -107,6 +112,8 @@ export function StepNotes({ step, span, pattern, mono = false, onChange, onMemor
   return <section className="step-notes" aria-label="Noten des Steps">
     <header>
       <strong>NOTEN <span>{notes.length}{name ? ` · ${name}` : ""}</span></strong>
+      {onScale && <ScaleControls scale={pattern.scale} onChange={onScale} choosing
+        title="Skala des Patterns: Auf der Tastatur sind nur ihre Noten wählbar. Gilt auch für Keyboard und Piano Roll" />}
       <button type="button" className="small-button" onClick={onPreview} title="Step vorhören: alle Noten mit Velocity, Länge, Timing und Locks">
         <Play size={11} /> Vorhören
       </button>
@@ -116,9 +123,11 @@ export function StepNotes({ step, span, pattern, mono = false, onChange, onMemor
       <div className="step-note-keyboard">
         {keys.map((n) => {
           const on = notes.some((x) => x.note === n), black = BLACK.includes(n % 12);
+          const mark = scaleKeyClass(n, onScale && pattern.scale);
           const whitesBefore = keys.filter((k) => k < n && !BLACK.includes(k % 12)).length;
-          return <button key={n} type="button" aria-pressed={on}
-            className={`${black ? "black" : "white"} ${on ? "on" : ""} ${n === step.note ? "root" : ""}`}
+          // Notes outside the scale that are already on the step can still be removed.
+          return <button key={n} type="button" aria-pressed={on} disabled={mark === "off-scale" && !on}
+            className={`${black ? "black" : "white"} ${mark} ${on ? "on" : ""} ${n === step.note ? "root" : ""}`}
             style={black ? { left: `calc(${(whitesBefore / whiteCount) * 100}% - ${35 / whiteCount}%)`, width: `${70 / whiteCount}%` } : undefined}
             aria-label={`${noteName(n)}${n === step.note ? ", Note 1" : on ? ", entfernen" : ", hinzufügen"}`}
             title={`${noteName(n)}${n === step.note ? " · Note 1" : on ? " · entfernen" : " · hinzufügen"}`}

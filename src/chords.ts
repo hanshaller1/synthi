@@ -1,5 +1,6 @@
 import { CHORD_MEMORY_SLOTS, SCALES, clamp } from "./model";
 import type { ScaleConfig } from "./model";
+import { scalePitch } from "./piano-tools";
 
 /** Chords for steps and for the keyboard's chord modes, after the Digitone II:
  * chromatic chord types, diatonic shapes in the pattern's scale, voicings
@@ -51,8 +52,9 @@ export const CHORD_SHAPES: readonly ChordShape[] = [
 ];
 export const chordType = (id: string) => CHORD_TYPES.find((type) => type.id === id);
 export const chordShape = (id: string) => CHORD_SHAPES.find((shape) => shape.id === id);
+export const PITCH_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const scaleLabel = (scale: ScaleConfig) =>
-  `${["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((scale.root % 12) + 12) % 12]} ${SCALES[scale.name].label}`;
+  `${PITCH_NAMES[((scale.root % 12) + 12) % 12]} ${SCALES[scale.name].label}`;
 
 /** Semitones above `root` of a diatonic shape in `scale`; undefined if the
  * root is not a note of the scale. */
@@ -75,7 +77,6 @@ export function chordNotes(root: number, id: string, scale?: ScaleConfig): numbe
   return [...new Set(intervals.map((i) => root + i))].filter((n) => n >= 0 && n <= 127).sort((a, b) => a - b);
 }
 
-const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 /** How a name is preferred when several fit the same notes: triads and
  * sevenths first, then the others, sixths last (C E G A is Am7/C before C6);
  * then a root in the bass, then the order of CHORD_TYPES. */
@@ -93,7 +94,7 @@ export function chordName(notes: readonly number[]) {
       const own = new Set(t.intervals.map((i) => i % 12));
       if (t.id === "oct" || own.size !== set.size || ![...own].every((i) => set.has(i))) return;
       const score = (NAME_TIER[t.id] ?? 1) * 1000 + (root === bass ? 0 : 100) + order;
-      if (!best || score < best.score) best = { score, name: `${NAMES[root]}${t.symbol}${root === bass ? "" : `/${NAMES[bass]}`}` };
+      if (!best || score < best.score) best = { score, name: `${PITCH_NAMES[root]}${t.symbol}${root === bass ? "" : `/${PITCH_NAMES[bass]}`}` };
     });
   }
   return best?.name;
@@ -168,20 +169,23 @@ export function sanitizeChordInput(value: unknown): ChordInput {
 }
 /** Chord memory: the slot a key plays, C3 = 1 … D♯4 = 16, repeating. */
 export const memorySlot = (note: number) => (((note - 48) % CHORD_MEMORY_SLOTS) + CHORD_MEMORY_SLOTS) % CHORD_MEMORY_SLOTS;
-/** The notes one key plays in a chord mode. A shape needs the scale, a note
- * outside the scale plays alone; an empty memory slot plays the key. */
-export function expandKey(note: number, input: ChordInput, scale: ScaleConfig | undefined, memory: readonly (readonly number[])[] | undefined): number[] {
-  if (input.mode === "off") return [note];
+/** The notes one key plays, alone or in a chord mode. With the pattern's scale
+ * on, a key outside it plays the nearest scale note (the lower of two), and
+ * so does every note of a chord. The keys of the chord memory choose slots;
+ * an empty slot plays the key. A shape needs the scale. */
+export function expandKey(key: number, input: ChordInput, scale: ScaleConfig, memory: readonly (readonly number[])[] | undefined): number[] {
+  const fit = (list: readonly number[]) => list.map((n) => scalePitch(n, scale));
+  if (input.mode === "off") return fit([key]);
   if (input.mode === "memory") {
-    const chord = memory?.[memorySlot(note)];
-    return chord?.length ? [...chord] : [note];
+    const chord = memory?.[memorySlot(key)];
+    return fit(chord?.length ? chord : [key]);
   }
-  const shape = !!chordShape(input.type);
-  const notes = chordNotes(note, input.type, shape && scale?.enabled ? scale : undefined);
+  const note = scalePitch(key, scale), shape = !!chordShape(input.type);
+  const notes = chordNotes(note, input.type, shape && scale.enabled ? scale : undefined);
   if (!notes) return [note];
   let voiced = notes.map((n) => ({ note: n, root: n === note }));
   if (input.mode === "center" || input.mode === "spread") voiced = centerChord(voiced, input.center);
   if (input.mode === "spread") voiced = voicings.spread(voiced) ?? voiced;
   const root = voiced.find((n) => n.root)?.note ?? note;
-  return addBass(voiced.map((n) => n.note), root, input.bass);
+  return fit(addBass(voiced.map((n) => n.note), root, input.bass));
 }

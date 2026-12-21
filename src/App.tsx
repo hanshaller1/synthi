@@ -61,6 +61,7 @@ import {
   IconButton,
   TempoInput,
   Keyboard,
+  KeyboardPanel,
   LevelMeter,
   Modal,
   Scope,
@@ -73,12 +74,13 @@ import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
 import type { PianoLength, StepRecordAdvance, StepRecordLength } from "./PianoRoll";
 import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
-import { generateNotes, resolvePianoLength } from "./piano-tools";
+import { generateNotes, resolvePianoLength, slicePerKey } from "./piano-tools";
 import type { MigrationReport } from "./sequence";
 import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
-import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput } from "./chords";
+import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput, scaleLabel } from "./chords";
 import type { ChordInput } from "./chords";
 import { ChordInputControls } from "./ChordInput";
+import { ScaleControls } from "./ScaleControls";
 import { effectiveSwing } from "./swing";
 import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
@@ -1086,24 +1088,30 @@ export default function App() {
   noteOnRef.current = noteOn;
   /** A key of the keyboard, the computer keys or MIDI: one note, or in a
    * chord mode the chord it stands for (lowest first, so it is Note 1 when
-   * recorded). */
+   * recorded). The pattern's scale moves notes outside it (see expandKey). */
   const keyDown = useCallback((key: number, velocity = 0.8, which = trackRef.current, sendMidi = true) => {
     const id = `${which}:${key}`;
     if (keyChords.current.has(id)) keyUpRef.current(key, which, sendMidi);
     const p = projectRef.current, pat = p.tracks[which].patterns[p.activePattern];
     // DA_VOICE in slice-per-key mode: each key is a word, so chord modes
     // would fire several words at once; the key plays alone.
-    const sound = p.tracks[which].patch, slicePerKey = sound.engine === "voice" && Math.round(sound.voiceKeys) === 0;
-    const notes = slicePerKey ? [key] : [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
+    const notes = slicePerKey(p.tracks[which].patch) ? [key] : [...new Set(expandKey(key, chordInputRef.current, pat.scale, pat.chordMemory))].sort((a, b) => a - b);
     keyChords.current.set(id, notes);
     const newNotes = notes.filter((n) => !noteHolds.current.get(`${which}:${n}`));
-    const group = newNotes.length > 1 ? { chord: newNotes } : undefined;
+    // With a scale two keys can stand for the same note: the second one
+    // strikes it again instead of staying silent. Recording step by step,
+    // keys held together are one chord, which has each note once.
+    const stepwise = recordRef.current && !transportRef.current?.running && previewRef.current?.state !== "playing";
+    const struck = newNotes.length || stepwise ? newNotes : notes;
+    const group = struck.length > 1 ? { chord: struck } : undefined;
     for (const n of notes) {
       const ref = `${which}:${n}`, holds = noteHolds.current.get(ref) ?? 0;
       noteHolds.current.set(ref, holds + 1);
-      if (!holds) void noteOnRef.current(n, velocity, which, sendMidi, group);
+      if (!struck.includes(n)) continue;
+      if (holds) noteOff(n, which, sendMidi, true);
+      void noteOnRef.current(n, velocity, which, sendMidi, group);
     }
-  }, []);
+  }, [noteOff]);
   const keyUp = useCallback((key: number, which?: number, sendMidi = true) => {
     const id = which !== undefined ? `${which}:${key}` : [...keyChords.current.keys()].find((k) => k.endsWith(`:${key}`));
     const notes = id ? keyChords.current.get(id) : undefined;
@@ -1446,7 +1454,11 @@ export default function App() {
         }
       }
     };
-    midi.onPressure=(value,_channel,note)=>engineRef.current?.pressure(trackRef.current,value,note);
+    midi.onPressure=(value,_channel,note)=>{
+      // Key pressure goes to the notes the key plays, which a scale or a chord mode can change.
+      const which=trackRef.current;
+      for(const played of note===undefined?[undefined]:keyChords.current.get(`${which}:${note}`)??[note])engineRef.current?.pressure(which,value,played);
+    };
     midi.onBend = (value) =>
       engineRef.current?.pitchBend(trackRef.current, value);
     midi.onSongPosition = (sixteenths) => {
@@ -1599,6 +1611,7 @@ export default function App() {
   const stepsHint = view === "sequencer" ? "Die Steps stehen hier schon im Sequencer. Der Umschalter gilt für Synthesizer und Master FX."
     : current.mode === "piano" ? "Dieser Track spielt die Piano Roll und hat keine Steps." : undefined;
   const stepsInKeyboard = keyboardSteps && !stepsHint;
+  const keysAreSlices = slicePerKey(patch);
   const keyboardLastPage = lastStepPage(currentPattern), keyboardPageIndex = Math.min(keyboardPage, keyboardLastPage);
   /** The next or previous trig of the track, around the ends of the pattern;
    * `every`: empty steps as well (always in a pattern without trigs). The
@@ -2932,10 +2945,19 @@ export default function App() {
               onDown={(note) => keyDown(note)}
               onUp={(note) => keyUp(note)}
               chord={<ChordInputControls value={chordInput} onChange={changeChordInput}
-                scale={project.tracks[track].patterns[project.activePattern].scale}
+                scale={currentPattern.scale}
                 memory={project.tracks[track].patterns[project.activePattern].chordMemory}
                 held={[...activeNotes]}
                 onMemory={(chordMemory) => { checkpoint(); changePattern(track, { chordMemory }); }} />}
+              scale={keysAreSlices ? undefined : currentPattern.scale}
+              scaleControls={<KeyboardPanel button="SCALE" on={currentPattern.scale.enabled && !keysAreSlices} label="Skala des Keyboards" disabled={keysAreSlices}
+                title={keysAreSlices ? "DA_VOICE spielt pro Taste einen Slice: Die Skala gilt hier nicht."
+                  : `Skala: ${currentPattern.scale.enabled ? scaleLabel(currentPattern.scale) : "Aus"}`}>
+                <ScaleControls scale={currentPattern.scale} choosing title="Skala ein- und ausschalten"
+                  onChange={(scale) => { checkpoint(); changePattern(track, { scale }); }} />
+                <p>Tasten außerhalb der Skala spielen die nächste Skalennote, bei gleichem Abstand die tiefere. Gilt auch für Computertasten, MIDI und Aufnahme.</p>
+                <p>Eine Skala je Track und Pattern, gemeinsam mit Step-Dialog und Piano Roll.</p>
+              </KeyboardPanel>}
               octave={octave}
               setOctave={setOctave}
               onSteps={() => setKeyboardSteps((on) => !on)}
@@ -3643,6 +3665,7 @@ export default function App() {
               <p>Der Button im Keyboard halbiert seine Höhe und gibt dem Editor mehr Platz.</p>
               <p><b>Keyboard als Step-Sequencer:</b> Der Knopf links neben − zeigt in Synthesizer und Master FX statt der Tasten die Steps des aktiven Tracks, darunter alle Einstellungen des gewählten Steps, sein Retrig und seine Locks. Computertasten und MIDI spielen weiter.</p>
               <p><b>Hold:</b> Hält Keyboard- und MIDI-Noten nach dem Loslassen. Hold ausschalten lässt diese Noten los; Stop oder Esc stoppt alle Noten.</p>
+              <p><b>Scale:</b> Grundton und Skala für das Keyboard wählen. Die Tasten der Skala sind markiert; die übrigen spielen die nächste Skalennote. Gilt auch für Computertasten, MIDI, Aufnahme und die Tastatur im Step-Dialog, je Track und Pattern.</p>
               <p>Auswahlfelder geben nach einer Auswahl den Fokus frei, damit das Computer-Keyboard wieder spielt.</p>
               <p>Rechtsklick auf einen Track-Parameter öffnet Modulationszuweisung und MIDI Learn. Bei Drehreglern steht dort auch der Standardwert.</p>
             </section>
@@ -3696,7 +3719,7 @@ export default function App() {
               <p><b>Follow:</b> Die Ansicht scrollt während der Wiedergabe automatisch mit dem Abspielkopf.</p>
               <p>Zeichnen: Note setzen und Länge ziehen. Noten verschieben, an beiden Rändern skalieren, mit Shift mehrfach auswählen. Das Hand-Werkzeug verschiebt den Ausschnitt.</p>
               <p>Velocity unten ziehen; genaue Werte, Chance, Microtiming, Bedingungen und Noten-Locks im Inspector bearbeiten. Ctrl/Cmd+C/V/D kopiert, fügt am Cursor ein und dupliziert; Ctrl/Cmd+Z macht rückgängig. Shift+Pfeile oben/unten transponieren um eine Oktave.</p>
-              <p><b>Scale:</b> Grundton und Skala wählen; neue und vertikal verschobene Noten rasten in der Skala ein. Fold zeigt verwendete Noten und bei aktiver Skala deren Töne. Bestehende Noten bleiben erhalten.</p>
+              <p><b>Scale:</b> Grundton und Skala wählen; neue und vertikal verschobene Noten rasten in der Skala ein. Fold zeigt verwendete Noten und bei aktiver Skala deren Töne. Bestehende Noten bleiben erhalten. Dieselbe Skala gilt für das Keyboard und den Step-Dialog.</p>
               <p><b>Zoom:</b> Im Zeitlineal vertikal ziehen zum Zoomen, horizontal zum Verschieben. Ctrl/Cmd + Mausrad zoomt die Zeitachse am Mauszeiger, Alt + Mausrad die Tonhöhenachse. Doppelklick auf das Lineal oder H passt das Pattern ein; +/− zoomt zur Mitte.</p>
               <p><b>Werkzeuge:</b> Melodie, Euclid-Rhythmus und Arpeggio generieren; Zeit/Tonhöhen spiegeln, Legato, Zeit strecken/stauchen, rotieren und quantisieren. Humanize variiert Timing, Velocity und Länge. Bereich wählen, Vorschau erzeugen, übernehmen; jede Anwendung lässt sich mit Undo zurücknehmen.</p>
               <p>Rechtsklick oder Doppelklick löscht eine Note, Alt + Ziehen kopiert sie. Ctrl/Cmd+A wählt alle Noten, Ctrl/Cmd+X schneidet aus, Ctrl/Cmd+Shift+Z wiederholt. Ränder ziehen ändert die Länge. Alle Änderungen der Notenposition werden vorgehört.</p>
