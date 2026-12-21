@@ -75,7 +75,8 @@ class PhaseSampleRecorder extends AudioWorkletProcessor{
     if(this.state==='done'||this.state==='disposed')return;
     const recorded=this.state==='recording'?this.length:0;this.state='done';
     if(!recorded){this.channels=[];this.port.postMessage({type:'finished',length:0});return;}
-    const left=this.channels[0].slice(0,recorded),right=this.channels[1].slice(0,recorded);this.channels=[];
+    // Handed over whole: copying a long take here would stall the audio.
+    const [left,right]=this.channels;this.channels=[];
     this.port.postMessage({type:'finished',length:recorded,left,right},[left.buffer,right.buffer]);
   }
   process(inputs){
@@ -135,7 +136,7 @@ export class SampleRecorder {
       if (data.type === "level") events.level(data.peak, data.seconds);
       else if (data.type === "started") events.started();
       else if (data.type === "finished") {
-        const take: Recording | null = data.length > 0 ? { channels: [data.left, data.right], sampleRate: rate } : null;
+        const take: Recording | null = data.length > 0 ? { channels: [data.left.slice(0, data.length), data.right.slice(0, data.length)], sampleRate: rate } : null;
         this.close();
         events.finished(take);
       }

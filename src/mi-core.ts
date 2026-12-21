@@ -299,6 +299,7 @@ export function createMiCore(R: MiResources) {
    * Equal rates pass the module's samples through unchanged. The kernel's
    * cutoff sits at 92 % of the lower Nyquist frequency, eight zero crossings
    * of the lower rate on each side, Kaiser window (β = 8). */
+  const kernels = new Map<string, Float32Array>();
   class Resampler {
     ratio: number; bypass: boolean; width = 0; table: Float32Array; steps = 256;
     ringL = new Float32Array(512); ringR = new Float32Array(512);
@@ -309,7 +310,15 @@ export function createMiCore(R: MiResources) {
       const lower = Math.min(1, outRate / inRate);
       const cutoff = 0.5 * lower * 0.92;
       this.width = Math.ceil(8 / lower);
-      this.table = new Float32Array(this.width * this.steps + 2);
+      // Start with the kernel's latency already buffered (silence).
+      this.written = this.bypass ? 0 : this.width + 1;
+      this.position = this.bypass ? 0 : 1;
+      // One kernel per pair of rates: a note must not compute it on the audio
+      // thread. Equal rates need none.
+      const key = `${inRate}:${outRate}`, kernel = this.bypass ? new Float32Array(0) : kernels.get(key);
+      this.table = kernel ?? new Float32Array(this.width * this.steps + 2);
+      if (kernel) return;
+      kernels.set(key, this.table);
       const bessel = (x: number) => { let sum = 1, term = 1; for (let k = 1; k < 30; k++) { term *= (x / (2 * k)) * (x / (2 * k)); sum += term; } return sum; };
       const beta = 8, norm = bessel(beta);
       for (let i = 0; i < this.table.length; i++) {
@@ -318,9 +327,6 @@ export function createMiCore(R: MiResources) {
         const x = 2 * cutoff * t;
         this.table[i] = 2 * cutoff * (x === 0 ? 1 : Math.sin(PI * x) / (PI * x)) * window;
       }
-      // Start with the kernel's latency already buffered (silence).
-      this.written = this.bypass ? 0 : this.width + 1;
-      this.position = this.bypass ? 0 : 1;
     }
     /** Input samples still needed before the next output sample. */
     needed() { return this.bypass ? (this.written > this.position ? 0 : 1) : Math.max(0, Math.floor(this.position) + this.width + 1 - this.written); }

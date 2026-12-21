@@ -1,6 +1,7 @@
 import { lfoValue, lfoNoise, lfoFadeGain } from "./lfo";
 import { ampEnvelope, modulationCurve, modulationEnvelope } from "./modulation-math";
 import { routeCurve, modulationValue, PARAMETER_REGISTRY, getParameter } from "./parameters";
+import { pluginParameterRevision } from "./plugin-parameters";
 import { generatorOrder, routedGenerators, DYNAMIC_META, modulationRouteKey } from "./parameter-spec";
 import { LFO_FIELDS, LFO_MODES, LFO_SHAPES, MOD_SOURCES } from "./modulation-spec";
 import type { ModSourceMeta } from "./modulation-spec";
@@ -242,15 +243,18 @@ export class Modulator {
    * processor gets, with this modulator's outputs. Its routes and base values
    * are a superset of `config`'s, so the key, built from it, changes with
    * either: an edited route amount or base value is never skipped. */
-  private configCache?:{patch:Patch;ids:string;key:string;config:ReturnType<typeof modulationConfig>;posted:ReturnType<typeof modulationConfig>};
+  private configCache=new WeakMap<Patch,{ids:string;revision:number;key:string;config:ReturnType<typeof modulationConfig>;posted:ReturnType<typeof modulationConfig>}>();
   update(p:Patch,at:number,trigger=false,removedRoutes?:readonly string[]){
     const ids=this.ids.join("|");
-    let cached=this.configCache;
-    if(!cached||cached.patch!==p||cached.ids!==ids){
+    // The ranges of plugin parameters depend on the plugins loaded so far.
+    const revision=pluginParameterRevision();
+    let cached=this.configCache.get(p);
+    if(!cached||cached.ids!==ids||cached.revision!==revision){
       // Without outputs of its own (a track clock) both are the same config:
       // the message is a copy and the CPU timeline never changes it.
       const config=modulationConfig(p,[]),posted=this.ids.length?modulationConfig(p,[...this.ids]):config;
-      cached=this.configCache={patch:p,ids,config,posted,key:`${ids}#${JSON.stringify(posted,(_,v)=>typeof v==="number"&&!Number.isFinite(v)?String(v):v)}`};
+      cached={ids,revision,config,posted,key:`${ids}#${JSON.stringify(posted,(_,v)=>typeof v==="number"&&!Number.isFinite(v)?String(v):v)}`};
+      this.configCache.set(p,cached);
     }
     // The sequencer writes every step's patch, mostly the same one. A config
     // equal to the one in effect at its time changes nothing but, as a

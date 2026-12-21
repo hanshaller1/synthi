@@ -612,12 +612,19 @@ const elTech = {
     const tk = this.tk;
     const finished = t >= 12 || t >= tk.minEnd && tk.quiet >= 2048;
     if (finished) {
-      // The delay buffers go back to the pool for the next hits.
-      elTkRelease(tk.rumble);
-      elTkRelease(tk.room);
-      tk.rumble = tk.room = null;
+      elTech.dispose.call(this);
     }
     return finished;
+  },
+
+  // The delay buffers go back to the pool for the next hits, also when a
+  // choke or the next hit ends this one early.
+  dispose() {
+    const tk = this.tk;
+    if (!tk) return;
+    elTkRelease(tk.rumble);
+    elTkRelease(tk.room);
+    tk.rumble = tk.room = null;
   },
 };
 `;

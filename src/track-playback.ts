@@ -1,4 +1,4 @@
-import { SynthEngine, lockedPatch } from "./audio";
+import { SynthEngine, playedPatch } from "./audio";
 import { audioBufferLead, audioLookahead, midiOutputTime } from "./audio-timing";
 import { controlFrame } from "./lfo-phase";
 import { clamp, conditionEvaluated, layeredTracks, makeStep, pianoRange, shouldTrigger } from "./model";
@@ -224,7 +224,7 @@ export class TrackPlayback {
       if (!event.note) {
         // Early notes sort before their grid point, so they have played by now.
         const locks = event.segment.early.get(event.cell!);
-        this.engine.scheduleTrack(this.track, locks && Object.keys(locks).length ? lockedPatch(track.patch, locks) : track.patch, at);
+        this.engine.scheduleTrack(this.track, playedPatch(track.patch, locks), at);
         continue;
       }
       const n = event.note, passes = (note: PianoNote) => this.passes(event.segment, note, event.at);
@@ -246,7 +246,7 @@ export class TrackPlayback {
         chords = new Map(layers.map((id) => [id, tones]));
       }
       if (event.cell !== undefined) event.segment.early.set(event.cell, n.locks);
-      const patch = lockedPatch(track.patch, n.locks);
+      const patch = playedPatch(track.patch, n.locks);
       const gate = Math.max(1 / this.engine.context.sampleRate, event.gate - Math.max(0, now - event.at));
       this.engine.play(this.track, n.note, n.velocity, patch, at, gate, {
         configure: true, scheduledAt: event.at, chords,

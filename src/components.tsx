@@ -877,16 +877,16 @@ export function Keyboard({
           </button>
           <button
             aria-label="Oktave tiefer"
-            title={octave > KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave tiefer (Y)" : "Oktave tiefer (Y)"}
+            title={octave > KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave tiefer (Q)" : "Oktave tiefer (Q)"}
             disabled={octave <= KEYBOARD_OCTAVE_MIN}
             onClick={() => setOctave(Math.max(KEYBOARD_OCTAVE_MIN, octave - 1))}
           >
             −
           </button>
-          <span title="Computertasten ab A">{noteName(octave * 12)}</span>
+          <span title="Computertasten ab Y">{noteName(octave * 12)}</span>
           <button
             aria-label="Oktave höher"
-            title={octave >= KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave höher (X) – die Tastatur zeigt schon ihren höchsten Bereich" : "Oktave höher (X)"}
+            title={octave >= KEYBOARD_VIEW_MAX ? "Computertasten eine Oktave höher (W) – die Tastatur zeigt schon ihren höchsten Bereich" : "Oktave höher (W)"}
             disabled={octave >= KEYBOARD_OCTAVE_MAX}
             onClick={() => setOctave(Math.min(KEYBOARD_OCTAVE_MAX, octave + 1))}
           >
@@ -922,8 +922,8 @@ export function Keyboard({
             onPointerLeave={() => up(note)}
           >
             <span>{i === 0 || note % 12 === 0 ? noteName(note) : ""}</span>
-            {i >= keysFrom && i < keysFrom + 8 && (
-              <small>{["Y", "X", "C", "V", "B", "N", "M", ","][i - keysFrom]}</small>
+            {i >= keysFrom && i < keysFrom + 10 && (
+              <small>{["Y", "X", "C", "V", "B", "N", "M", ",", ".", "-"][i - keysFrom]}</small>
             )}
           </button>
         ))}

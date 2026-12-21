@@ -339,8 +339,10 @@ export function createMiRings(core: MiCore) {
         this.resonator.setResolution(64 / polyphony - 4);
       } else {
         const dispersion = machine === 1 || machine === 3;
+        // Only the strings renderStrings() plays; the LFOs are read by slot.
+        const strings = machine === 2 ? 2 * 4 / polyphony : 1;
         for (let i = 0; i < 8; i++) {
-          this.strings.push(new RingsString(rng, dispersion));
+          if (i < strings) this.strings.push(new RingsString(rng, dispersion));
           const lfo = new CosineOscillator();
           lfo.init(BLOCK / SAMPLE_RATE * LFO_FREQUENCIES[i]);
           this.lfos.push(lfo);

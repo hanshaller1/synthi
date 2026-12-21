@@ -1,6 +1,8 @@
 export type PortInfo = { id: string; name: string };
 export class MidiController {
   private noteQueue: { channel: number; note: number; velocity: number; at: number; on: boolean }[] = [];
+  /** When the latest note-on given to the output sounds. */
+  private lastOn = 0;
   private noteGeneration = 0;
   private sounding = new Map<string, number>();
   private noteTimer: number | undefined;
@@ -112,6 +114,7 @@ export class MidiController {
       if (n.on) {
         this.sounding.set(key, held + 1);
         this.send([0x90 + n.channel, n.note, Math.round(n.velocity * 127)], n.at);
+        this.lastOn = Math.max(this.lastOn, n.at);
       } else if (held <= 1) {
         this.sounding.delete(key);
         this.send([0x80 + n.channel, n.note, 0], n.at);
@@ -131,10 +134,15 @@ export class MidiController {
     const port = this.access?.outputs.get(this.output) as
       (MIDIOutput & { clear?: () => void }) | undefined;
     port?.clear?.();
-    for (let ch = 0; ch < 16; ch++) {
-      this.send([0xb0 + ch, 123, 0]);
-      this.send([0xb0 + ch, 120, 0]);
-    }
+    // Notes are handed over up to 20 ms ahead and not every browser can take
+    // them back: silence the channels again right after the last one.
+    const later = this.lastOn > performance.now() ? [this.lastOn + 1] : [];
+    for (const at of [undefined, ...later])
+      for (let ch = 0; ch < 16; ch++) {
+        this.send([0xb0 + ch, 123, 0], at);
+        this.send([0xb0 + ch, 120, 0], at);
+      }
+    this.lastOn = 0;
   }
   dispose() {
     this.panic();

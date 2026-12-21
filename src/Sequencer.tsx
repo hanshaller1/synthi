@@ -1184,7 +1184,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
           <button
             type="button"
             className="small-button"
-            title="Trig entfernen. Note, Länge und Locks bleiben am Step gespeichert."
+            title="Trig entfernen. Der Step verliert dabei Note, Länge und Locks."
             onClick={() => change({ on: false })}
           >
             <Minus size={12} /> Entfernen

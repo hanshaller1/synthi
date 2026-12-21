@@ -147,7 +147,7 @@ export function createMiBraids(core: MiCore) {
       const jetIntegral = jetDelay >>> 16, jetFractional = jetDelay & 0xffff;
       const intensity = Math.trunc((2100 - (p0 >> 4)) * (c.brBreath ?? 1));
       // Character "Tube damping" lowers the bore's low-pass coefficient.
-      const coefficient = Math.round(fluteBodyFilter[this.pitch >> 7] * (1 - 0.85 * (c.brDamping ?? 0)));
+      const coefficient = Math.round(fluteBodyFilter[Math.min(127, this.pitch >> 7)] * (1 - 0.85 * (c.brDamping ?? 0)));
       const reflectionScale = c.brReflection ?? 1, jetOffset = Math.round(16384 * (c.bflOffset ?? 0));
       const pressureScale = this.pressureScale(c);
       let ptr = this.delayPtr, excitation = this.excitationPtr, lpState = this.lpState;

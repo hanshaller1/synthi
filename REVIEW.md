@@ -1,3 +1,58 @@
+# Komplettes Review vom 21.12.2026
+
+Durchgesehen: Transport, Step-Sequencer, Piano Roll, Klang-Engines samt Worklets, Modulation, Effekte, Master, MIDI, Speicherung und alle neun Effekt-Plugins. Nicht gelesen: Sample-Dialog, Sample-Einstellungen, Hilfetexte, Channel-Strip-Ansicht sowie Instrument-, Klangquellen-, Modulations- und Voice-Editor (Oberfläche).
+
+## Behoben in PHASE
+
+- **Notenplanung:** Für jede Note wurde der ganze Sound kopiert, und die Track-Modulation baute ihre Konfiguration je Trig neu auf. Trigs mit gleichen Locks teilen sich jetzt eine Kopie, der Filter kopiert den Sound nicht mehr.
+- **Hänger des Browsers über 150 ms:** Das Pattern begann danach wieder bei Step 1 und neben dem Raster. Jetzt läuft es bis 10 s Lücke im Takt weiter, die verpassten Noten fehlen.
+- **Legato live:** Nach jeder Reglerbewegung löste die nächste gebundene Taste neu aus. Jetzt gleitet sie wie im Sequencer weiter, außer der Regler gilt nur beim Anschlag.
+- **Mono-Rückfall:** Beim Loslassen der oberen Taste kam die gehaltene mit den Reglerwerten von ihrem Anschlag zurück, jetzt mit den aktuellen.
+- **Werk-Samples:** Bis zu 0,13 s Rechenzeit je Sample auf dem Hauptthread. Der Speicher fasste nur 12 (mit T.Save 24), Twinshot-Samples und ihre P-Locks wurden erst beim Trig erzeugt. Jetzt 40, das am längsten unbenutzte geht zuerst, Twinshot samt Locks wird vorbereitet.
+- **Piano Roll:** Ein Klick mit 1 px Zittern kürzte die neue Note auf ein Rasterfeld und verstellte „Länge“. Erst ab 3 px seitlichem Ziehen zählt es als Ziehen.
+- **Audio-Thread:** Der Master-Limiter durchsucht sein Fenster nur noch, wenn das Minimum herausfällt. Rings legt nur die gespielten Saiten an, der Resampler rechnet seine Tabelle je Ratenpaar einmal. Tech Kick gibt Puffer auch beim Abbruch zurück. Das Ende einer Sample-Aufnahme kopiert den Take nicht mehr im Audio-Thread.
+- **Braids Blown:** Oberhalb von Note 127 (Tune, Bend) las der Rohrfilter hinter seiner Tabelle.
+- **MIDI:** Stop konnte eine bis zu 20 ms vorausgeschickte Note hängen lassen. Der externe Clock rechnete nach einer Pause rund 24 Pulse lang ein falsches Tempo.
+- **Speicher:** Nach einem Verbindungsfehler der Browser-Datenbank half nur Neuladen, jetzt wird sie neu geöffnet.
+- **Beschriftungen:** Oktave Q/W, Trigsprung A/Ä, Tastatur ab Y mit allen zehn weißen Tasten, „TRACK 010“, Tooltip „Entfernen“ (Note, Länge und Locks gehen dabei verloren).
+
+## Behoben in den Plugins (je 1.1.2)
+
+- **da_hall:** Lo-Fi knackte rechts etwa alle 1,8 s (Phasensprung im Wow). Nach einem ungültigen Sample blieb die Hüllkurve gestört.
+- **da_orbit:** Nach Tempo-, Effekt- oder Teilungswechsel im Lauf liefen die Schritte bis zum nächsten Start neben dem Takt. Ungültige Samples werden abgefangen.
+- **da_mercury, locate-echo:** Ein einziges ungültiges Sample machte das Plugin dauerhaft stumm oder ungültig.
+
+da_fiasco, verb-night, da_sky, da_console und da_resonator: keine Fehler gefunden.
+
+## Messung
+
+Chrome headless, 12 Tracks mit je 8 Trigs pro Takt, 130 BPM, je 8 s, vier Paare im Wechsel (zwei ohne, zwei mit P-Locks):
+
+| Hauptthread für die Notenplanung | vorher | nachher |
+|---|---:|---:|
+| ms je Sekunde | 189–208 | 115–122 |
+| ms je Note | 3,5–3,9 | 2,2–2,3 |
+| 95 % der Durchläufe unter | 25–27 ms | 14–15 ms |
+
+- Limiter (Node): 5,3–6,4 → 3,4–4,1 ms je Sekunde, Ausgabe bitgleich.
+- 250 Presets offline alt gegen neu: 246 höchstens −120 dB, „Digital mallet“ −115 dB. Die übrigen drei Wavetable-Presets weichen schon alt gegen alt ähnlich ab.
+- Drei ganze Projekte (Demo, Presets, mit Locks und Slides): −139 bis −140 dB, so wie alt gegen alt.
+- Hänger von 400 ms nachgestellt: vorher Neustart bei Step 1 und 0,6 Steps versetzt, jetzt Step 14 folgt in Reihe.
+- Plugins: ohne Tempowechsel bitgleich (Hall, Mercury, Echo je ein Rendering, Orbit 22). Orbit nach zwei Tempowechseln: bis 0,18 Beats neben dem Raster → 0 (Mosaic unter 0,01).
+- Oberfläche in Chrome geprüft: Piano-Roll-Klick, Beschriftungen, Wiedergabe, Sample-Aufnahme, keine Konsolenfehler. Nicht nachgestellt: MIDI-Änderungen und Datenbankfehler (nur am Code geprüft).
+
+## Nicht geändert
+
+- **Werk-Samples und DA_VOICE-Vocoder im Worker rechnen** (mittel): Beim Wechsel im Lauf blockiert ein Sample weiterhin bis 0,13 s, der Vocoder rechnet je neuer Tonhöhe beim Trig.
+- **App in unabhängige Teile zerlegen** (groß): Jede Reglerbewegung zeichnet die ganze App neu und schickt das Projekt durch `engine.update()`.
+- **Pitch-Bend während eines Glides** (mittel): Der Bend bricht den Glide ab, der Ton springt in 15 ms ans Ziel.
+- **Live Rec auf Step-Tracks** (klein, Entscheidung): Noten landen immer auf dem laufenden Step, nie auf dem näheren nächsten.
+- **Undo/Redo hält die Wiedergabe an** (klein bis mittel, Entscheidung).
+- **da_mercury:** Schnelles Umschalten A → B → A schneidet die Fahne von A ab. **da_console:** Level und Mix ändern sich blockweise, bei schnellen Fahrten leicht hörbar.
+- Weiter offen aus früheren Reviews: Metadaten nach fehlgeschlagenem Schreiben von `phase-samples.json`; Lock-Umschaltung eingebauter Effekte bei externem Clock nur 25 ms im Voraus.
+
+---
+
 # Aussetzer beim Reglerziehen im da_resonator vom 16.12.2026
 
 Ein Nutzerprojekt (12 Tracks, 7 mit Steps, da_resonator auf dem Master, 7,4 MB Projektdaten) setzte beim Ziehen an Resonator-Reglern aus, auch mit „Groß“. Gemessen in Chrome headless mit dem Projekt, je Phase 10 s, drei Läufe im Wechsel.

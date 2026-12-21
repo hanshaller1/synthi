@@ -11,6 +11,7 @@ import { STRIP_DYNAMICS, STRIP_MODULES, isStripDynamicsSwitch, isStripSwitch } f
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
+import { pluginParameterRevision } from "./plugin-parameters";
 import { EngineSource } from "./engine-worklet";
 import { DRUM_DISCRETE, ENGINE_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection, voiceUnison } from "./engine-config";
 import { kickDuration } from "./kick-config";
@@ -57,7 +58,7 @@ import { SpectralSource, SPECTRAL_KEYS } from "./spectral-worklet";
 import { modulatedNumber, modulationScale, triggerPatch, requiresModulationWorklet } from "./modulation";
 import { ampEnvelope } from "./modulation-math";
 import { PARAMS, MOD_TARGETS, SCALES, faderGain, playedPattern, sendPatch, sendReturn, sendWet } from "./model";
-import type { Envelope, FxSlot, Lfo, MasterFx, Modulation, ModTarget, Numbers, Param, Patch, Project, ScaleConfig, Track } from "./model";
+import type { Envelope, FxSlot, Lfo, MasterFx, Modulation, ModTarget, Numbers, Param, Patch, Pattern, Project, ScaleConfig, Track } from "./model";
 import { resolveVoicePlay, voiceFitStretch, voiceLongestSeconds, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
@@ -280,11 +281,16 @@ function slidePatch(from: Patch, to: Patch, keys: readonly string[], x: number):
 /** Slide sub-steps: at least 12 ms apart, at most 16 per step. */
 const slideSteps = (seconds: number) => Math.max(1, Math.min(16, Math.floor(seconds / .012)));
 
+/** Longest scheduling gap, in seconds, the transport works off in time. */
+const MAX_CATCH_UP = 10;
 /** Voice limits, including voices in their release phase. */
 export const MAX_TRACK_VOICES = 8;
 /** Decoded imports the project does not use that stay cached, in bytes. */
 const SPARE_SAMPLE_BYTES = 64 * 1024 * 1024;
 export const MAX_VOICES = 24;
+/** Factory samples that stay in memory at least (about 0.5 MB each). Making
+ * one takes up to 0.13 s on the main thread: never while notes are planned. */
+const MIN_BUILTINS = 40;
 
 /** Voice pan spread: positions of the notes held together, the first one in
  * the middle, the next ones alternately left and right. */
@@ -672,6 +678,7 @@ export class SynthEngine {
   private masterProcessor: MasterProcessor;
   private sharedFx: SharedFxPool;
   private builtins = new Map<string, AudioBuffer>();
+  private builtinLimit = MIN_BUILTINS;
   /** DA_VOICE: the region buffers notes play (cut from decoded takes, keyed
    * by take and region), and the take-cycle counter of each track. */
   private voiceRegions = new Map<string, AudioBuffer>();
@@ -1353,9 +1360,14 @@ export class SynthEngine {
     }
   }
   scheduleLfoParameters(track:number,patch:Patch,when:number){this.lfoClocks.get(track)?.update(patch,when,true);}
-  private builtin(id: string, limit = TRACK_COUNT + (this.activeTempSave(this.project)?.tracks.length ?? 0)) {
+  private builtin(id: string) {
     const cached = this.builtins.get(id);
-    if (cached) return cached;
+    if (cached) {
+      // The least recently used one leaves first.
+      this.builtins.delete(id);
+      this.builtins.set(id, cached);
+      return cached;
+    }
     const descriptor = SAMPLE_LIBRARY.find((s) => s.id === id);
     if (!descriptor) return this.defaultSample;
     const data = sampleData(descriptor, this.context.sampleRate);
@@ -1366,7 +1378,7 @@ export class SynthEngine {
     );
     buffer.copyToChannel(data, 0);
     this.builtins.set(id, buffer);
-    while (this.builtins.size > limit)
+    while (this.builtins.size > this.builtinLimit)
       this.builtins.delete(this.builtins.keys().next().value!);
     return buffer;
   }
@@ -1603,15 +1615,15 @@ export class SynthEngine {
     }
     for (const { patch } of sounds)
       if (patch.engine === "techKick") this.techSampleBuffer(patch);
-    for (const { patch } of sounds)
-      if (
-        !patch.sample &&
-        (patch.engine === "sampler" || patch.engine === "granular")
-      )
-        this.builtin(
-          patch.engine === "granular" ? patch.grainSampleId : patch.sampleId,
-          Math.max(TRACK_COUNT, sounds.length),
-        );
+    const factory = new Set(sounds.flatMap((sound) => factorySamples(sound.patch, "patterns" in sound ? sound.patterns : [sound.pattern])));
+    this.builtinLimit = Math.max(MIN_BUILTINS, factory.size);
+    for (const id of factory) {
+      if (this.builtins.has(id)) continue;
+      this.builtin(id);
+      // Let the running transport plan its notes between two samples.
+      if (this.context instanceof AudioContext) await new Promise((resolve) => window.setTimeout(resolve));
+      if (this.disposed) return;
+    }
     await Promise.all([...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))]
       .map((data) => this.loadSample(data)));
   }
@@ -2077,8 +2089,12 @@ export class SynthEngine {
     const legato = !drums && !oneShotEngine && p.engine !== "dnTone" && p.voiceMode === "mono" && p.legato && held.length > 0;
     const livePrevious = held.at(-1);
     const previousNote = this.glideFrom(track, note, start, p, glideHeld, options.chord);
-    if (legato && duration === undefined && livePrevious?.releaseAt === Infinity && livePrevious.noteAt < start && !livePrevious.sequenced && livePrevious.basePatch === patch) {
-      livePrevious.retune(note, start);
+    // A held voice has followed the edits since its trig (see updateTrack).
+    if (legato && duration === undefined && livePrevious?.releaseAt === Infinity && livePrevious.noteAt < start && !livePrevious.sequenced &&
+      (livePrevious.basePatch === patch || sameVoiceGraph(livePrevious.basePatch, patch, patchDifferences(livePrevious.basePatch, patch)))) {
+      const glide = livePrevious.basePatch.glide === patch.glide ? undefined : patch.glide;
+      livePrevious.basePatch = patch;
+      livePrevious.retune(note, start, glide);
       if(triggerLfo)livePrevious.triggerLfo(start,attackSeed);
       control?.dispose();
       return livePrevious;
@@ -2645,14 +2661,14 @@ export class SynthEngine {
                 original[(i + offset) % period] *
                 (p.excitation === "pick" ? 0.9 : 0.4);
           }
+          const loss = Math.exp(-4 / (frequency * p.stringDecay));
           for (let i = 0; i < count; i++) {
             const index = i % period,
               next = (index + 1) % period;
             const val =
               (line[index] * (0.5 + p.dispersion * 0.2) +
                 line[next] * (0.5 - p.dispersion * 0.2)) *
-              p.damping *
-              Math.exp(-4 / (frequency * p.stringDecay));
+              p.damping * loss;
             d[i] = line[index];
             line[index] = val;
           }
@@ -3618,16 +3634,22 @@ export class SynthEngine {
     const wasLast = this.monoHeld[track].at(-1)?.note === note;
     this.monoHeld[track] = this.monoHeld[track].filter((v) => v.note !== note);
     const fallback = this.monoHeld[track].at(-1);
-    if (wasLast && fallback)
+    if (wasLast && fallback) {
+      // The held note returns with the edits made since it was pressed. With
+      // Legato the sounding voice has them already and goes on.
+      const live = this.trackPatches[track] ?? fallback.patch;
+      const sounding = this.voices.filter((v) => v.track === track && v.releaseAt === Infinity && !v.stolen).at(-1);
+      const patch = live.legato && fallback.patch.legato && sounding?.basePatch === fallback.patch ? fallback.patch : live;
       this.noteOn(
         track,
         fallback.note,
         fallback.velocity,
-        fallback.patch,
+        patch,
         when,
         undefined,
         { triggerLfo: false },
       );
+    }
     for (const v of this.voices)
       if (v.track === track && v.note === note && !v.released && !v.sequenced) v.release(when);
   }
@@ -4056,8 +4078,10 @@ export class Transport {
       this.next = Math.max(c.currentTime + restartLead, this.clockNext);
       this.epoch = this.next;
     }
-    // Skip elapsed clock time after a suspended/background tab; never burst old notes.
-    if (this.next < c.currentTime - 0.15) {
+    // After a short stall the loop below catches up: the pattern goes on in
+    // time and flush() leaves out the notes that are too old. Skip a long
+    // interruption (suspended/background tab) at once.
+    if (this.next < c.currentTime - MAX_CATCH_UP) {
       const skipped = Math.ceil((c.currentTime - this.next) / (60 / project.tempo / 8));
       this.tick += skipped;
       this.next = c.currentTime + restartLead;
@@ -4254,13 +4278,13 @@ export class Transport {
       if (event.possibleEndlessCut && !track.mute) this.engine.releasePossibleEndless(track.id, at, event.possibleEndlessCut);
       if (event.head) {
         this.uiQueue.push({ kind: "step", event: event.head });
-        if (event.configure) this.engine.scheduleHead(track.id, event.locks ? lockedPatch(track.patch, event.locks) : track.patch, at,
+        if (event.configure) this.engine.scheduleHead(track.id, playedPatch(track.patch, event.locks), at,
           event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
       }
       // Mute stops a track's trigs. A track that is silent only because another
       // track is soloed still plays its layers and chokes, see play().
       if (!event.note || track.mute) continue;
-      const n = event.note, patch = n.locks ? lockedPatch(track.patch, n.locks) : n.patch;
+      const n = event.note, patch = playedPatch(track.patch, n.locks);
       if (n.endless && (!audible[track.id] || n.start?.mode !== track.mode || n.patch.engine !== track.patch.engine || n.patch.voiceMode !== track.patch.voiceMode)) continue;
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
         configure: true, scheduledAt: event.at, sequence: n, chords: chords.get(controlFrame(at, rate)),
@@ -4328,6 +4352,30 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
   if (patch.engineVersion === 1 && locks.pulseWidth !== undefined && locks.pulseWidth2 === undefined) p.pulseWidth2 = p.pulseWidth;
   return Object.assign(p, sampleSliceSelection(p.sampleSlices, p.sampleSlice));
+}
+/** The factory samples a sound plays, including those its steps lock. */
+function factorySamples(p: Patch, patterns: readonly Pattern[]): string[] {
+  if (p.engine === "sampler" || p.engine === "granular") return p.sample ? [] : [p.engine === "granular" ? p.grainSampleId : p.sampleId];
+  if (p.engine !== "utility" || p.utilityMachine !== 0) return [];
+  const slots = [p, ...patterns.flatMap(({ steps, notes }) => [...steps, ...notes].map(({ locks }) => locks))];
+  return slots.flatMap(({ twSample1, twSample2 }) => [twSample1, twSample2].flatMap((slot) => (slot === undefined ? undefined : twinSelection(slot)?.id) ?? []));
+}
+const NO_LOCKS: Partial<Numbers> = {};
+const playedPatches = new WeakMap<Patch, { revision: number; plain?: Patch; byLocks: WeakMap<object, Patch> }>();
+/** The patch a trig with `locks` plays. Trigs with the same locks object (one
+ * step's, a note's) share one copy, and those without locks one more: the
+ * patch is not copied for every note, and the track's modulation sees that
+ * its settings are unchanged (Modulator.update). Nothing writes to them (the
+ * engine copies a patch before it changes anything, see triggerPatch). */
+export function playedPatch(patch: Patch, locks: Partial<Numbers> = NO_LOCKS): Patch {
+  // Locks of plugin parameters depend on the plugins loaded so far.
+  const revision = pluginParameterRevision();
+  let cache = playedPatches.get(patch);
+  if (cache?.revision !== revision) playedPatches.set(patch, (cache = { revision, byLocks: new WeakMap() }));
+  if (!Object.keys(locks).length) return (cache.plain ??= lockedPatch(patch, NO_LOCKS));
+  let played = cache.byLocks.get(locks);
+  if (!played) cache.byLocks.set(locks, (played = lockedPatch(patch, locks)));
+  return played;
 }
 function delayTail(time: number, feedback: number) {
   // Include repeats until their amplitude falls below -60 dB.
@@ -4426,19 +4474,6 @@ export async function renderProject(
   let end = seconds;
   // Tracks one after the other: NEI reads the track before as of each tick.
   const conditions = new ConditionState();
-  // Notes with the same locks object (one step's, a note's) share one locked
-  // patch, and a track's notes without locks one more: a long chain does not
-  // copy the whole patch for every note. Nothing writes to them (the engine
-  // copies a patch before it changes anything, see triggerPatch).
-  const lockedPatches = new Map<number, { plain?: Patch; byLocks: WeakMap<object, Patch> }>();
-  const locked = (track: Track, locks: Partial<Numbers>) => {
-    let cache = lockedPatches.get(track.id);
-    if (!cache) lockedPatches.set(track.id, (cache = { byLocks: new WeakMap() }));
-    if (!Object.keys(locks).length) return (cache.plain ??= lockedPatch(track.patch, locks));
-    let patch = cache.byLocks.get(locks);
-    if (!patch) cache.byLocks.set(locks, (patch = lockedPatch(track.patch, locks)));
-    return patch;
-  };
   for (const track of project.tracks) {
     // Muted tracks have no trigs; tracks silenced by solo still layer and
     // choke. Their conditions are still evaluated, as in the live sequencer.
@@ -4466,12 +4501,12 @@ export async function renderProject(
           if (muted) continue;
           if (frame.trigger) {
             const locks = frame.locks ?? earlyLocks(frame.notes);
-            events.push({ at: baseTime, track: track.id, patch: locks ? locked(track, locks) : track.patch, grid: true, locks,
+            events.push({ at: baseTime, track: track.id, patch: playedPatch(track.patch, locks), grid: true, locks,
               possibleEndlessCut: frame.possibleEndlessCut ? pass : undefined,
               lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
           }
           for (const n of frame.notes) {
-            const sound = locked(track, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = (Number.isFinite(n.duration) ? n.duration : 1) * unit;
+            const sound = playedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = (Number.isFinite(n.duration) ? n.duration : 1) * unit;
             if (n.endless && (!audible[track.id] || controlFrame(at, 44100) / 44100 >= pass.end)) continue;
             // The trig also plays the tracks it layers, each with its own sound.
             const layers = layeredTracks(project.tracks, track.id).map((id) => ({ track: id, patch: id === track.id ? sound : project.tracks[id].patch }));

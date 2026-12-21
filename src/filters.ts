@@ -15,7 +15,7 @@ export function filterSettings(p: Patch, note = 60): FilterDspSettings {
   return { ...p, native: !needsAdvancedFilter(p), type: p.filterType, mode: p.multimodeType, character: p.filterCharacter, frequency: p.cutoff, detune: 0, note, polarity: p.combPolarity === "negative" ? -1 : 1 };
 }
 function nativeMode(p: Patch) {
-  const m = dsp.mode(filterSettings(p));
+  const m = dsp.mode({ type: p.filterType, mode: p.multimodeType });
   return { type: m.name as BiquadFilterType, stages: m.stages, peak: m.name === "peaking" };
 }
 const controlDefaults: Record<string, number> = {
@@ -47,6 +47,7 @@ export class VoiceFilter {
   private reporting=false;
   private reportSink?:AudioNode;
   private branchSerial=0;
+  /** The settings last applied; filter values of a patch are never written later. */
   private patch?: Patch;
   private noteMoves: { at: number; end: number; from: number; to: number }[] = [];
   constructor(private context: Context, private bypass = false) {
@@ -212,10 +213,10 @@ export class VoiceFilter {
     const keys = [...FILTER_KEYS, "drive", "combFeedback", "combDamping", "combMix", "filterType", "multimodeType", "combPolarity", "cutoff", "resonance"] as const;
     const next = previous && this.patch ? { ...p, ...Object.fromEntries(keys.filter((key) => getParameter(p,key) === previous[key]).map((key) => [key, this.patch![key]])) } : p;
     this.controls(next, when, this.patch, false, this.setShape(next, when));
-    this.patch = { ...next };
+    this.patch = next;
   }
   schedule(p: Patch, when: number) {
-    this.setShape(p, when); this.controls(p, when, undefined, true); this.patch = { ...p };
+    this.setShape(p, when); this.controls(p, when, undefined, true); this.patch = p;
   }
   connect(destination: AudioNode) { return this.output.connect(destination); }
   reset() {

@@ -26,7 +26,7 @@ class PhaseMasterLimiter extends AudioWorkletProcessor {
       for(let j=0;j<8;j++)h[j]/=sum;return h;});
     // The last 8 input samples per channel; the peak belongs to the sample 4 back.
     this.history=[new Float64Array(8),new Float64Array(8)];this.at=0;
-    this.needed=new Float64Array(L).fill(1);this.smooth=new Float64Array(L).fill(1);this.slot=0;this.sum=L;this.released=1;
+    this.needed=new Float64Array(L).fill(1);this.smooth=new Float64Array(L).fill(1);this.slot=0;this.sum=L;this.released=1;this.least=1;
     // Audio waits for the interpolator (4) and the window (L-1).
     this.delay=L+3;let n=1;while(n<=this.delay)n*=2;this.mask=n-1;this.audio=[new Float32Array(n),new Float32Array(n)];this.write=0;
     this.lowest=1;this.counted=0;this.interval=Math.round(sampleRate/30);
@@ -46,8 +46,11 @@ class PhaseMasterLimiter extends AudioWorkletProcessor {
         const x=this.history[c];peak=Math.max(peak,Math.abs(x[(at+4)&7]));
         for(const h of this.phases){let y=0;for(let j=0;j<8;j++)y+=h[j]*x[(at+1+j)&7];peak=Math.max(peak,Math.abs(y));}
       }
-      this.needed[this.slot]=peak>ceiling?ceiling/peak:1;
-      let held=1;for(let j=0;j<L;j++)if(this.needed[j]<held)held=this.needed[j];
+      // The lowest gain in the window; searched only when that one leaves it.
+      const need=peak>ceiling?ceiling/peak:1,gone=this.needed[this.slot];this.needed[this.slot]=need;
+      if(need<=this.least)this.least=need;
+      else if(gone===this.least){let least=1;for(let j=0;j<L;j++)if(this.needed[j]<least)least=this.needed[j];this.least=least;}
+      const held=this.least;
       this.released=held<this.released?held:held-(held-this.released)*fall;
       this.sum+=this.released-this.smooth[this.slot];this.smooth[this.slot]=this.released;
       this.slot=(this.slot+1)%L;

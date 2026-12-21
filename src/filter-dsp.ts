@@ -17,7 +17,7 @@ export function createFilterDsp() {
   const pow = (a: Complex, n: number): Complex => { let v: Complex = [1, 0]; for (let i = 0; i < n; i++) v = mul(v, a); return v; };
   const choose = (n: number, k: number) => { let v = 1; for (let i = 1; i <= k; i++) v *= (n - i + 1) / i; return v; };
   const safe = (v: number) => !Number.isFinite(v) ? 0 : Math.abs(v) <= 8 ? v : Math.sign(v) * (8 + 8 * Math.tanh((Math.abs(v) - 8) / 8));
-  function mode(p: Settings) {
+  function mode(p: Pick<Settings, "type" | "mode">) {
     const name = p.type === "multimode" ? p.mode : p.type;
     return { name: name.startsWith("lp") ? "lowpass" : name.startsWith("hp") ? "highpass" : name === "bp" ? "bandpass" : name === "peak" ? "peaking" : name === "morph" ? "morph" : name,
       stages: Number(name.match(/[2468]$/)?.[0] ?? (name === "morph" ? 4 : 2)) / 2 };

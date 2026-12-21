@@ -400,7 +400,7 @@ Beispiel im Modus **Spur** mit **MASTER LENGTH** auf **INF** und **CHANGE LENGTH
 
 **Live Rec im Step-Modus:** Keyboard-/MIDI-Noten werden am aktuellen Step aufgenommen. Im Stillstand werden Noten schrittweise eingetragen. Gleichzeitig gespielte Noten landen als Akkord auf einem Step: Die erste Note wird Note 1 und gibt die Velocity vor, weitere kommen hinzu, solange eine davon gehalten ist (im Lauf auf demselben Step oder innerhalb von 80 ms). Eine einzeln aufgenommene Note ersetzt die Noten des Steps. In der Piano Roll werden Startzeit, Anschlagstärke und tatsächliche Notendauer polyphon aufgenommen, einschließlich gehaltener Noten über Loop-Grenzen. Aufgenommen wird der ausgewählte Track; im Stillstand rückt die Einfügeposition nach dem Loslassen des Akkords weiter.
 
-Die Wiedergabe verwendet einen Lookahead-Scheduler auf der AudioContext-Zeitachse. Sehr stark gedrosselte Hintergrund-Tabs können browserbedingt dennoch Aussetzer verursachen.
+Die Wiedergabe verwendet einen Lookahead-Scheduler auf der AudioContext-Zeitachse. Sehr stark gedrosselte Hintergrund-Tabs können browserbedingt dennoch Aussetzer verursachen. Nach einem Hänger des Browsers (bis zu 10 Sekunden) läuft das Pattern im Takt weiter; die verpassten Noten fehlen.
 
 ### Piano Roll und Editorwechsel
 

@@ -47,6 +47,7 @@ type Props = {
 type Gesture = {
   kind: "draw" | "move" | "left" | "right" | "select" | "velocity" | "pan";
   x: number; y: number; base: PianoNote[]; ids: Set<string>; changed: boolean;
+  /** Dragged past the click tolerance. */ moved?: boolean;
   originals: PianoNote[]; pointer: number; scrollLeft?: number; scrollTop?: number; preview?: string; velocityNote?: string;
 };
 const KEY = 58, TOP = 42;
@@ -339,9 +340,10 @@ export default function PianoRoll(p: Props) {
       setSelected(ids); return;
     }
     const dx = x - g.x, dy = y - g.y;
-    if (Math.abs(dx) + Math.abs(dy) < 3 && !g.changed) return;
+    // A click keeps the length of a new note; only dragging sideways sets it.
+    if ((g.kind === "draw" ? Math.abs(dx) : Math.abs(dx) + Math.abs(dy)) < 3 && !g.moved) return;
     if (g.kind === "draw" && g.originals[0]?.endless) return;
-    g.changed = true;
+    g.changed = g.moved = true;
     const freeResize = e.altKey && (g.kind === "left" || g.kind === "right");
     let delta = quantize(dx / zoom, freeResize ? 0 : snap), pitch = Math.round(-dy / rowHeight);
     if (g.kind === "move") {

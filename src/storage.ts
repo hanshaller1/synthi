@@ -4,8 +4,13 @@ function database() {
     connection = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open("phase-studio", 1);
       request.onupgradeneeded = () => request.result.createObjectStore("data");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        // The browser may close the database (storage cleared, disk error):
+        // the next access opens it again.
+        request.result.onclose = () => { connection = undefined; };
+        resolve(request.result);
+      };
+      request.onerror = () => { connection = undefined; reject(request.error); };
     });
   return connection;
 }

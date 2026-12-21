@@ -341,7 +341,7 @@ export default function App() {
   const migrationRef = useRef(migration);
   migrationRef.current = migration;
   const closeMigration = useCallback(() => setMigration(null), []);
-  /** Jumps to another step (, and . keys) while P-LOCK is on. */
+  /** Jumps to another step (A and Ä keys) while P-LOCK is on. */
   const jumpStepRef = useRef<((direction: 1 | -1, every: boolean) => void) | null>(null);
   const redoRef = useRef<Project[]>([]);
   const recordedNotes = useRef(new Map<string, { id: string; track: number; pattern: number; absolute: number; time: number; unit: number; live: boolean; fixed: boolean }>());
@@ -1466,6 +1466,8 @@ export default function App() {
       if (status === 0xf8) {
         const now = performance.now(),
           times = clockTimes.current;
+        // After a pause the clock is measured anew.
+        if (now - (times.at(-1) ?? now) > 200) times.length = 0;
         times.push(now);
         if (times.length > 25) times.shift();
         if (times.length === 25 && transportRef.current?.running) {
@@ -3053,7 +3055,7 @@ export default function App() {
           )}
           <div className="modal-footer">
             <span>
-              {allPresets.length} SOUNDS / TRACK 0{track + 1}
+              {allPresets.length} SOUNDS / TRACK {String(track + 1).padStart(2, "0")}
             </span>
             <button
               className="text-button"
@@ -3656,7 +3658,7 @@ export default function App() {
                 <b>P-LOCK · T / STEP</b> oben beendet P-LOCK.
               </p>
               <p>
-                Die Pfeile daneben oder <kbd>,</kbd> / <kbd>.</kbd> springen zum vorherigen bzw. nächsten Trig des Tracks, mit <kbd>Shift</kbd> auch zu leeren Steps.
+                Die Pfeile daneben oder <kbd>A</kbd> / <kbd>Ä</kbd> springen zum vorherigen bzw. nächsten Trig des Tracks, mit <kbd>Shift</kbd> auch zu leeren Steps.
                 Solange P-LOCK aktiv ist, setzt ein Klick leere Steps und wählt gesetzte aus; ein weiterer Klick auf den ausgewählten Step entfernt ihn.
               </p>
               <p>
