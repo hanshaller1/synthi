@@ -3,6 +3,7 @@ import { compareVersions, MASTER_RESONATOR_ID, PLUGIN_USES, validatePluginModule
 import type { PhasePluginModule, PluginManifest, PluginUse } from "./plugin-api";
 import { registerPluginParameters } from "./plugin-parameters";
 import { readStored, writeStored } from "./storage";
+import { addWorkletCode } from "./worklet-module";
 
 /**
  * Effect plugins (PLUGINS.md): modules shipped with the app and modules read
@@ -399,8 +400,7 @@ function addWorklet(context: Context, plugin: LoadedPlugin, retry = false) {
   if (!modules) worklets.set(context, (modules = new Map()));
   const cached = modules.get(plugin.processor);
   if (cached && !(retry && failures.get(context)?.delete(plugin.processor))) return cached;
-  const url = URL.createObjectURL(new Blob([`const PHASEFX_PROCESSOR = ${JSON.stringify(plugin.processor)};\n`, plugin.module.worklet], { type: "text/javascript" }));
-  const pending = context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)).then(() => {
+  const pending = addWorkletCode(context, `const PHASEFX_PROCESSOR = ${JSON.stringify(plugin.processor)};\n`, plugin.module.worklet).then(() => {
     let names = ready.get(context);
     if (!names) ready.set(context, (names = new Set()));
     names.add(plugin.processor);
