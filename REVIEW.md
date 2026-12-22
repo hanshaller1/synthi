@@ -1,3 +1,47 @@
+# Wavetable-Generator vom 22.12.2026
+
+Anlass: Der Nutzer wollte den Generator aus der Analyse vollständig, also alle drei Stufen: Tabellen aus dem Klang eines Tracks, Austausch als WAV mit mitgelieferten Rezepten, Warp für eigene Tabellen. Gemessen gegen `9a19dd2` in Chrome bei 44,1 kHz.
+
+## Umgesetzt
+
+- **Generator:** 64 Wellen entlang eines Reglers oder der Zeit einer gehaltenen Note, mit Vorhören, Eignung in Prozent und Abbrechen. Filter und Modulation des Tracks lassen sich mit aufnehmen. Der Quelltrack bleibt unverändert.
+- **Eigene Tabellen** stehen im vorhandenen Wavetable-Menü unter „Eigene“, gelten für alle Tracks und liegen wie Samples im Audiospeicher. Projekt- und Presetdateien enthalten sie.
+- **WAV:** Laden und Sichern mit 2048 Samples je Welle, geschrieben mit 16 Bit.
+- **17 Rezepte** aus Subtractive, FM, SY Tone, Wavetone, Plaits, Keys, Acoustic und Physical. Sie werden beim Auswählen berechnet und vergrößern die HTML-Datei nicht um Tabellendaten.
+- **Oszillator** für eigene Tabellen mit Warp in allen vier Modi, Morph Skew, Table Spread und Phase.
+
+## Entscheidungen
+
+- **Die 32 eingebauten Tabellen bleiben bei ihren Formeln.** Aus 64 gespeicherten Wellen gespielt weichen Digital, Metal und Texture zwischen den Wellen um bis zu 0 bis +3 dB ab, auch mit 256 Wellen noch um −1 bis −23 dB. Sie klängen also anders.
+- Brightness, Formant und Spectral Blur rechnen mit diesen Formeln und sind bei eigenen Tabellen ausgeblendet.
+- Ein P-Lock wählt weiterhin nur eingebaute Tabellen und gewinnt auf seinem Step gegen eine eigene.
+- Fehlt das Audio einer Tabelle, bleibt sie stumm, wie ein fehlendes Sample. Nach einem Import wird sie ohne Neuladen wieder gelesen.
+
+## Messung
+
+| Fall | Ergebnis |
+|---|---|
+| Berechnen einer Tabelle | 0,7 bis 2,5 s |
+| Rezepte | Eignung 99,1 bis 100 % |
+| Welle gegen Originalklang: FM, Additive, Säge zu Rechteck | −53 bis −131 dB |
+| Pulsbreite und Cutoff, Stelle zwischen zwei Wellen | −35 bis −53 dB |
+| Hard Sync über vier Oktaven, zwischen zwei Wellen | −11 bis −17 dB |
+| Fremde Töne unter 16 kHz, Warp 0 | höchstens −72 dB |
+| Fremde Töne unter 16 kHz, Warp voll, 110 Hz | −57 bis −90 dB |
+| Last je Stimme, eigene gegen eingebaute Tabelle | still 0,16 gegen 0,38 %, bewegt 0,24 bis 0,33 gegen 1,3 %, Warp 1,7 bis 1,9 gegen 3,8 % |
+| Zehn Tabellen berechnet, während das Demo-Projekt spielt | kein Aussetzer |
+| Export von Projekten ohne eigene Tabelle, alt gegen neu | −110 bis −141 dB, wie zwei Läufe der alten Fassung |
+
+- Hard Sync springt beim Durchfahren von Position in 64 Stufen durch weit auseinanderliegende Klänge. Ein kleinerer Bereich zwischen Start und Ende macht das glatter.
+- Dabei gefunden und behoben: Der offene Filter hob beim Aufnehmen die höchsten Obertöne um bis zu 1,5 dB an, weil die kleinste Resonanz des Reglers noch leicht anhebt.
+- Bedienung in Chrome: alle zwölf Demo-Tracks als Quelle, beide Wege, beide Schalter, Abbrechen, Vorhören mit Knopf und Tastatur, stummer Track, P-Lock, Undo, T.Save und Reload, Neuladen, Projektdatei in einem leeren Browser, Preset in Bibliothek und Datei, gelöschtes Audio, Fenster von 420 bis 1920 Pixel Breite. Keine Konsolenfehler außer der gewollten Meldung zum gelöschten Audio.
+
+## Grenzen
+
+- Rauschen, Schwebungen und unharmonische Töne gehen verloren, zum Beispiel bei Ring/AM (Eignung 47 % im Demo-Projekt) und Granular (75 %). Der Dialog weist darauf hin.
+- „Organ drawbar“ und „Plucked string“ fallen bei jeder Berechnung minimal anders aus. Ein Projekt berechnet ein Rezept deshalb nur einmal und behält das Ergebnis.
+- WAV-Dateien aus anderen Synthesizern lagen nicht vor. Geprüft sind selbst erzeugte Dateien in dieser Form.
+
 # Audio-Aussetzer vom 22.12.2026
 
 Anlass: Die Aussetzer waren stärker geworden, am deutlichsten im Projekt „Industrial Techno“. Gemessen mit einer Kopie dieses Projekts in Chrome bei 44,1 kHz und Latenz „Groß“, Stand vorher `44c479e`. Der Audio-Thread hat 2902 µs je Block von 128 Samples.

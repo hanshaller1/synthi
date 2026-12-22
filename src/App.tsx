@@ -3996,6 +3996,12 @@ export default function App() {
                 Beim Entfernen aus dem Menü spielt der Track seinen bisherigen Klang weiter. Für Dateien über 15 MB oder 60 s wählst du im Editor einen Ausschnitt.
               </p>
               <p>
+                <b>Eigene Wavetables:</b> Mit der Engine Wavetable öffnet <b>ERZEUGEN</b> den Generator. Wähle einen Track und einen Regler, der seinen Klang verändert, oder den zeitlichen Verlauf einer Note.
+                PHASE berechnet daraus 64 Wellen, durch die Position fährt. Der Quelltrack bleibt unverändert. <b>Eignung</b> zeigt, wie viel vom Klang erhalten bleibt; Rauschen, Schwebungen und unharmonische Töne gehen verloren.
+                VORHÖREN oder die Computer-Tastatur spielt das Ergebnis. <b>Unter Eigene speichern</b> stellt es allen Tracks zur Verfügung, ZUWEISEN lädt es sofort in einen Track.
+                <b>Import table</b> und <b>ALS WAV SICHERN</b> tauschen Tabellen mit anderen Synthesizern aus (2048 Samples je Welle, höchstens 256 Wellen). Brightness, Formant und Blur gibt es nur für die eingebauten Tabellen.
+              </p>
+              <p>
                 <b>Sampling</b> (Titelleiste): Quelle, Schwelle und Länge im Regler-Button. ARM wartet auf die Schwelle, REC nimmt sofort auf, Stop öffnet den Editor für Trim (S/E), Loop (LS/LE) und Crossfade.
                 − und + oder Strg + Mausrad zoomen die Wellenform, ZUM START und ZUM ENDE zeigen die Marken aus der Nähe, Ziehen neben den Marken verschiebt die Ansicht.
                 Speichern legt neue Samples in der markierten PHASE-Ablage oder in der Custom-Bibliothek des Browsers ab. Danach kannst du sie einem Track zuweisen oder über IN ENGINES LADEN … vorauswählen.
