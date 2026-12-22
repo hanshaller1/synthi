@@ -39,7 +39,7 @@ const unfocus = (event: { preventDefault: () => void }) => {
 
 function Pad({ id, onPress, className = "", style, pressed, label, title, disabled, children }: {
   id: string;
-  onPress: () => ((cancelled: boolean) => void) | void;
+  onPress: (shift: boolean) => ((cancelled: boolean) => void) | void;
   className?: string;
   style?: CSSProperties;
   pressed?: boolean;
@@ -54,12 +54,13 @@ function Pad({ id, onPress, className = "", style, pressed, label, title, disabl
     onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      jamControls.press(key, onPress);
+      const { shiftKey } = event;
+      jamControls.press(key, () => onPress(shiftKey));
     }}
     onPointerUp={() => jamControls.release(key)}
     onPointerCancel={() => jamControls.release(key, true)}
     onLostPointerCapture={() => jamControls.release(key, true)}
-    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (!event.repeat) jamControls.press(key, onPress); } }}
+    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); const { shiftKey } = event; if (!event.repeat) jamControls.press(key, () => onPress(shiftKey)); } }}
     onKeyUp={(event) => { if (event.key === "Enter") jamControls.release(key); }}
     onBlur={() => jamControls.release(key, true)}>
     {children}
@@ -179,7 +180,7 @@ export default function Performance({ project, engine, playing, progress, cuedPa
       if (track < 0 && pattern < 0 && scene < 0 && !punch && code !== LATCH_KEY && code !== RESET_KEY) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (track >= 0) jamControls.press(key, () => jamControls.track(track));
+      if (track >= 0) jamControls.press(key, () => jamControls.track(track, event.shiftKey));
       else if (pattern >= 0) jamControls.pattern(pattern + (event.shiftKey ? 8 : 0));
       else if (scene >= 0) actions.current.pressScene(scene);
       else if (punch) jamControls.press(`key:${punch}`, () => jamControls.punch(punch));
@@ -187,10 +188,12 @@ export default function Performance({ project, engine, playing, progress, cuedPa
       else jamControls.reset();
     };
     const keyup = (event: KeyboardEvent) => {
+      if (event.key === "Shift") jamControls.switchMarked();
       const punch = PUNCHES.find((id) => PUNCH_KEYS[id].code === event.code);
       jamControls.release(`key:${punch ?? event.code}`);
     };
-    const away = () => jamControls.releaseAll();
+    // Shift may be released in another window or view.
+    const away = () => { jamControls.releaseAll(); jamControls.switchMarked(); };
     window.addEventListener("keydown", keydown);
     window.addEventListener("keyup", keyup);
     window.addEventListener("blur", away);
@@ -268,12 +271,12 @@ export default function Performance({ project, engine, playing, progress, cuedPa
         <div className="module-title"><h3><Layers3 size={12} aria-hidden="true" /> Tracks</h3><div className="module-actions">{timing("mute", "Track-Mutes")}</div></div>
         <div className="jam-pads jam-tracks">
           {tracks.map((track, i) => {
-            const title = trackTitle(track), held = state.flips.has(i), waiting = waitingMute(i);
-            const status = free[i] ? "FREI" : shown.tracks[i].mute ? "STUMM" : audible[i] ? "AN" : "SOLO AUS";
+            const title = trackTitle(track), held = state.flips.has(i), waiting = waitingMute(i), marked = state.marked.has(i);
+            const status = free[i] ? "FREI" : marked ? "VORGEMERKT" : shown.tracks[i].mute ? "STUMM" : audible[i] ? "AN" : "SOLO AUS";
             return <Pad key={track.id} id={`track${i}`} label={`Track ${i + 1} · ${title} · ${status}`} disabled={free[i]} pressed={audible[i]}
-              title={free[i] ? `Track ${i + 1} ist frei` : `Track ${i + 1} · ${title}: tippen schaltet um, halten nur für die Dauer des Drucks${!audible[i] && !shown.tracks[i].mute ? " · still, weil ein anderer Track auf Solo steht" : ""}`}
-              className={`jam-track ${audible[i] ? "sounding" : ""} ${waiting ? "cued" : ""} ${held ? "held" : ""}`} style={{ "--track-color": track.color } as CSSProperties}
-              onPress={() => jamControls.track(i)}>
+              title={free[i] ? `Track ${i + 1} ist frei` : `Track ${i + 1} · ${title}: tippen schaltet um, halten nur für die Dauer des Drucks · Shift + Klick: mehrere vormerken, beim Loslassen von Shift alle umschalten${!audible[i] && !shown.tracks[i].mute ? " · still, weil ein anderer Track auf Solo steht" : ""}`}
+              className={`jam-track ${audible[i] ? "sounding" : ""} ${waiting ? "cued" : ""} ${held ? "held" : ""} ${marked ? "pending" : ""}`} style={{ "--track-color": track.color } as CSSProperties}
+              onPress={(shift) => jamControls.track(i, shift)}>
               <span className="jam-pad-top"><b>{String(i + 1).padStart(2, "0")}</b><span>{ENGINES.find(({ id }) => id === track.patch.engine)?.short}</span><kbd>{TRACK_LABELS[i]}</kbd></span>
               <strong>{title}</strong>
               <small>{status}</small>

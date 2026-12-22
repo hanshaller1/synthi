@@ -1338,7 +1338,7 @@ export const PERFORMANCE_HELP: { lead: string; sections: readonly HelpSection[] 
     { title: "Pads", items: [
       { name: "Start", text: "Legt je Bereich fest, wann ein Druck wirkt: sofort, auf der nächsten Eins oder am Ende des Pattern-Durchlaufs. Was wartet, blinkt; noch einmal drücken nimmt es zurück. Steht der Sequencer, wirkt alles sofort.", detail: "Sofort · Takt · Pattern-Ende" },
       { name: "Pattern", text: "Startet eines der 16 Pattern. „Sofort“ beginnt es gleich von vorn, „Takt“ und „Pattern-Ende“ wechseln ohne Lücke. Bei eingeschalteter Kette läuft diese vom gewählten Pattern aus weiter." },
-      { name: "Tracks", text: "Tippen schaltet den Track um. Länger drücken schaltet ihn nur um, solange du drückst, unabhängig von der Start-Einstellung. „SOLO AUS“: Der Track ist nicht stumm, aber ein anderer steht auf Solo." },
+      { name: "Tracks", text: "Tippen schaltet den Track um. Länger drücken schaltet ihn nur um, solange du drückst, unabhängig von der Start-Einstellung. Mit gehaltener Shift-Taste merkst du mehrere Tracks nur vor, noch einmal drücken nimmt sie wieder heraus. Beim Loslassen von Shift schalten alle zusammen um, bei „Takt“ auf der nächsten Eins. „SOLO AUS“: Der Track ist nicht stumm, aber ein anderer steht auf Solo." },
       { name: "Szenen", text: "Ein leeres Pad speichert, welche Tracks gerade zu hören sind und wo die Makros stehen. Ein belegtes stellt das wieder her und hebt Solo auf. Der Stift (oder ein Rechtsklick) öffnet die Einstellungen: Name, Pattern, Makro-Fahrt über mehrere Takte und je Track und Makro, ob die Szene es ändert. Fader bleiben, wo sie sind." },
     ] },
     { title: "Klang", items: [

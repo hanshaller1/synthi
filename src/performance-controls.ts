@@ -93,11 +93,12 @@ class JamControls {
     if (launch.macros) jam.move(launch.macros, time, this.running ? (launch.bars ?? 0) * 240 / project.tempo : 0, true);
     if (next !== project) this.app.commit(next);
   }
-  private launch(launch: Launch) {
+  private launch(...launches: Launch[]) {
     const transport = this.app.transport();
-    if (!transport?.running) return;
-    jam.set({ launches: [...jam.get().launches, launch] }, true);
-    transport.launch({ id: launch.id, quantize: launch.quantize, pattern: launch.pattern });
+    if (!transport?.running || !launches.length) return;
+    jam.set({ launches: [...jam.get().launches, ...launches] }, true);
+    for (const { id, quantize, pattern } of launches) transport.launch({ id, quantize, pattern });
+    // Only now: planned one by one, some could miss the bar line of the others.
     transport.plan();
   }
   /** Takes waiting launches back; one the transport has planned still plays. */
@@ -131,10 +132,18 @@ class JamControls {
   releaseAll() { for (const key of [...this.held.keys()]) this.release(key, true); }
 
   /** Track pads: a tap switches the mute (now or on the next bar), a longer
-   * press reverses it only while it lasts. */
-  track(index: number): Release | void {
+   * press reverses it only while it lasts. With Shift it is only marked, see
+   * switchMarked. */
+  track(index: number, shift = false): Release | void {
     const track = this.app.project().tracks[index];
     if (!track || freeTracks(this.app.project().tracks)[index]) return;
+    if (shift) {
+      const marked = new Set(jam.get().marked);
+      if (!marked.delete(index)) marked.add(index);
+      jam.set({ marked }, true);
+      return;
+    }
+    this.switchMarked(index);
     const mute = !track.mute, at = performance.now();
     if (this.setup.timing.mute === "now" || !this.running) {
       jam.flip(index, mute);
@@ -155,6 +164,25 @@ class JamControls {
       if (cancelled || this.withdrawMute(index)) return;
       this.launch({ id: jam.nextId(), quantize: "bar", mutes: { [index]: mute } });
     };
+  }
+  /** Shift is released: every marked track switches, all at the same time (now
+   * or on the next bar), as with M and S in the step sequencer. `except`: a pad
+   * pressed without Shift, which acts for itself. */
+  switchMarked(except?: number) {
+    const { marked } = jam.get();
+    if (!marked.size) return;
+    jam.set({ marked: new Set() }, true);
+    const { tracks } = this.app.project(), unused = freeTracks(tracks);
+    const mutes = [...marked].filter((i) => i !== except && tracks[i] && !unused[i])
+      .map((i) => ({ track: i, mute: !tracks[i].mute, waited: this.withdrawMute(i) }));
+    if (this.setup.timing.mute === "now" || !this.running) {
+      this.app.commit(launchedProject(this.app.project(), { id: 0, quantize: "bar", mutes: Object.fromEntries(mutes.map(({ track, mute }) => [track, mute])) }));
+      this.refresh();
+      return;
+    }
+    // One launch each, so that every one can be taken back by itself. One that
+    // was waiting already is taken back, as with a tap.
+    this.launch(...mutes.filter(({ waited }) => !waited).map(({ track, mute }): Launch => ({ id: jam.nextId(), quantize: "bar", mutes: { [track]: mute } })));
   }
   private withdrawMute(index: number) {
     const count = jam.get().launches.length;

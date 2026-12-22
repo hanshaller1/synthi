@@ -2255,7 +2255,8 @@ button.lock-label.locked,
   background: #b4ac6220;
 }
 /* Queued with Shift + click; switches when Shift is released. */
-.track-switches > button.pending {
+.track-switches > button.pending,
+.jam-pad.pending {
   outline: 1px dashed #e3c59a;
   outline-offset: 1px;
   animation: switch-pending 1s steps(2, jump-none) infinite;
@@ -2264,7 +2265,8 @@ button.lock-label.locked,
   50% { opacity: 0.45; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .track-switches > button.pending { animation: none; }
+  .track-switches > button.pending,
+  .jam-pad.pending { animation: none; }
 }
 .muted-track .steps {
   opacity: 0.3;

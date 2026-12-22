@@ -29,6 +29,8 @@ export type JamState = {
   punches: ReadonlySet<Punch>;
   /** Mutes that hold only as long as their pad is held. */
   flips: ReadonlyMap<number, boolean>;
+  /** Tracks marked with Shift: their mutes switch when Shift is released. */
+  marked: ReadonlySet<number>;
   /** Macro positions, 0 (no effect) to 1. */
   macros: readonly number[];
   /** The filter pad; null in its middle. */
@@ -38,7 +40,7 @@ export type JamState = {
   launches: readonly Launch[];
 };
 const still: readonly number[] = Array(MACRO_COUNT).fill(0);
-export const IDLE: JamState = { latch: false, punches: new Set(), flips: new Map(), macros: still, filter: null, scene: null, launches: [] };
+export const IDLE: JamState = { latch: false, punches: new Set(), flips: new Map(), marked: new Set(), macros: still, filter: null, scene: null, launches: [] };
 
 type Glide = { from: readonly number[]; to: readonly number[]; start: number; end: number };
 

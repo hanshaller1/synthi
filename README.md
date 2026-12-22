@@ -452,7 +452,7 @@ Das dritte Hauptregister ist zum Spielen da: Pattern, Tracks, Szenen, Punch-Effe
 
 - **Start:** je Bereich **Sofort**, **Takt** (nächste Eins) oder **Pattern-Ende**. Wartendes blinkt, noch einmal drücken nimmt es zurück.
 - **Pattern:** A01–A16. „Takt“ und „Pattern-Ende“ wechseln ohne Lücke, eine eingeschaltete Kette läuft vom gewählten Pattern aus weiter.
-- **Tracks:** Tippen schaltet um, länger drücken nur, solange gedrückt wird. Es ist derselbe Mute wie im Rack.
+- **Tracks:** Tippen schaltet um, länger drücken nur, solange gedrückt wird. Mit gehaltener **Shift**-Taste merken Klicks (oder die Tasten 1 bis ´) mehrere Tracks nur vor, ein zweites Mal nimmt die Vormerkung zurück; beim Loslassen von Shift schalten alle zusammen um, bei „Takt“ auf der nächsten Eins. Es ist derselbe Mute wie im Rack.
 - **Szenen:** acht Plätze. Ein leeres Pad speichert Mutes und Makros, wie sie gerade zu hören sind; **Beispiele** legt sieben Szenen aus den Tracks des Projekts an. Der Stift (oder Rechtsklick) öffnet Name, Pattern, **Makro-Fahrt** über 1–8 Takte und je Track und Makro, ob die Szene es ändert.
 - **Punch-Effekte:** **FILL**, **REPEAT** (wiederholt die letzten Trigs der gewählten Tracks in 1/8, 1/16 oder 1/32, die Sequenz läuft unhörbar weiter), **DUB** (hebt Send 1 oder 2 an, der Effekt klingt aus) und **CUT** (stummschalten) wirken, solange sie gedrückt sind. **LATCH** hält sie fest, **RESET** nimmt alles Vorübergehende zurück.
 - **Makros:** vier Regler je Projekt mit bis zu zwölf Zielen, je Track oder für alle Tracks, samt Fader und Sends. Sie gehen von der Stellung im Sound oder vom P-Lock des Steps aus und sind unabhängig von den Track-Makros 1–4 der Modulationsmatrix.
