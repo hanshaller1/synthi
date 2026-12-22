@@ -175,6 +175,7 @@ const NATIVE_SUBTRACTIVE_KEYS: readonly string[] = ["subWave", "subOctave", "noi
 export function needsEngineWorklet(p: Patch) {
   if (isDrumEngine(p.engine) || isElektronEngine(p.engine)) return true;
   if (p.engine === "fm" || p.engine === "granular") return false;
+  if (p.engine === "wavetable" && p.wtTable) return true;
   // Subtractive plays native oscillators unless a worklet-only feature is set
   // (hard sync, its own pulse width on a square OSC 2, oscillator phases): engine version
   // 2 only separates the OSC 2 pulse width, which the key test covers. Every

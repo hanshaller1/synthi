@@ -15,6 +15,7 @@ import { audioRecorderProcessor } from "./audio-recorder-worklet";
 import { advancedFilterProcessor } from "./advanced-filter-worklet";
 import { fmProcessor } from "./fm-worklet";
 import { spectralProcessor } from "./spectral-worklet";
+import { tableProcessor } from "./table-worklet";
 import { debugMeterProcessor } from "./debug-meter-worklet";
 import { sidechainProcessor } from "./sidechain-worklet";
 import { stripDynamicsProcessor } from "./strip-worklet";
@@ -109,7 +110,7 @@ export function prepareFilterWorklet(context: Context): Promise<void> {
   if (cached) return cached;
   // Classic and multimode filters still work in contexts without AudioWorklet.
   if (!context.audioWorklet) return Promise.resolve();
-  const pending = addWorkletCode(context, constants, processor, spectralProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, hatProcessor, elektronProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor, limiterProcessor, sidechainProcessor, stripDynamicsProcessor, recorderProcessor, audioRecorderProcessor, debugMeterProcessor);
+  const pending = addWorkletCode(context, constants, processor, spectralProcessor, tableProcessor, fmProcessor, advancedFilterProcessor, engineProcessor, drumDsp, kickProcessor, snareProcessor, hatProcessor, elektronProcessor, sampleProcessor, fxProcessor, modulationProcessor, modulationMeterProcessor, filterMeterProcessor, limiterProcessor, sidechainProcessor, stripDynamicsProcessor, recorderProcessor, audioRecorderProcessor, debugMeterProcessor);
   modules.set(context, pending);
   void pending.catch(() => modules.delete(context));
   return pending;

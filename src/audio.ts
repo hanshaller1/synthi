@@ -31,6 +31,8 @@ import { activeChain, earlyLocks, nextCyclePosition, NOTE_SLIDE_OVERLAP, pattern
 import type { ChanceState, SequenceNote } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
+import { loadWavetable, pruneWavetables, readyWavetable, silentWavetable } from "./wavetable-store";
+import type { Wavetable } from "./wavetable-file";
 import { MissingAudioError, readAudio } from "./sample-store";
 import { techFactorySample } from "./tech-kick";
 import { techSampleData } from "./tech-kick-samples";
@@ -272,6 +274,7 @@ function sameVoiceGraph(a: Patch, b: Patch, keys: readonly string[]) {
     a.wave === b.wave && a.wave2 === b.wave2 && a.fmAlgorithm === b.fmAlgorithm &&
     a.excitation === b.excitation && a.sampleId === b.sampleId && a.sample === b.sample &&
     a.sampleLoop === b.sampleLoop && a.grainSampleId === b.grainSampleId && a.voiceBank === b.voiceBank &&
+    (a.engine !== "wavetable" || a.wtTable === b.wtTable) &&
     a.modVersion === b.modVersion && a.mods === b.mods &&
     !keys.some((id) => id !== "glide" && id !== "accent" &&
       PARAMETER_REGISTRY[id as Param].scope === "voice" && PARAMETER_REGISTRY[id as Param].trigger);
@@ -1055,7 +1058,8 @@ export class SynthEngine {
       if (before && (track.mute && !before.mute || !audible[track.id] && this.audible[track.id] ||
         before.mode !== track.mode || before.patch.engine !== track.patch.engine || before.patch.engineVersion !== track.patch.engineVersion ||
         before.patch.voiceMode !== track.patch.voiceMode || before.patch.sample !== track.patch.sample || before.patch.sampleId !== track.patch.sampleId ||
-        before.patch.grainSampleId !== track.patch.grainSampleId || before.patch.voiceBank !== track.patch.voiceBank))
+        before.patch.grainSampleId !== track.patch.grainSampleId || before.patch.voiceBank !== track.patch.voiceBank ||
+        track.patch.engine === "wavetable" && before.patch.wtTable !== track.patch.wtTable))
         this.releaseEndlessTrack(track.id);
     }
     project.tracks.forEach((t) => this.updateTrack(t, audible[t.id], now));
@@ -1066,7 +1070,9 @@ export class SynthEngine {
    * or reloading a preset then finds them still decoded. Sounding voices
    * keep their own buffers. */
   private pruneSamples(project: Project) {
-    const used = new Set(this.preparedTrackSounds(project).flatMap(({ patch }) => patchSamplePayloads(patch)));
+    const sounds = this.preparedTrackSounds(project);
+    pruneWavetables(new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? [])));
+    const used = new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)));
     let spare = 0;
     for (const [data, buffer] of [...this.sampleCache].reverse()) {
       if (used.has(data)) continue;
@@ -1717,8 +1723,10 @@ export class SynthEngine {
       if (this.context instanceof AudioContext) await new Promise((resolve) => window.setTimeout(resolve));
       if (this.disposed) return;
     }
-    await Promise.all([...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))]
-      .map((data) => this.loadSample(data)));
+    await Promise.all([
+      ...[...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))].map((data) => this.loadSample(data)),
+      ...[...new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? []))].map(loadWavetable),
+    ]);
   }
   /** The priority voice of a paraphonic track modulates the shared filter:
    * the latest started voice that is still held, otherwise the latest one
@@ -2576,17 +2584,17 @@ export class SynthEngine {
         applyPitch(param, offset + layerDetune, grain);
         bind("unisonDetune", param, position);
       };
-      const makeSpectral = (engine: string, freq = frequency, detune = 0) => {
-        const osc = new SpectralSource(c, p, engine, Math.max(8, Math.floor(96 / layers)), position);
+      const makeSpectral = (engine: string, freq = frequency, detune = 0, table?: Wavetable) => {
+        const osc = new SpectralSource(c, p, engine, Math.max(8, Math.floor(96 / layers)), position, table);
         osc.frequency.value = freq;
         applyLayerPitch(osc.detune, detune);
-        for (const key of SPECTRAL_KEYS) if (!MOD_TARGETS[key].trigger) bind(key, osc.param(key));
+        for (const key of osc.keys) if (!MOD_TARGETS[key].trigger) bind(key, osc.param(key));
         sources.push(osc);
         osc.start(start);
         return osc;
       };
-      const addSpectral = (gain: number, detune = 0, engine: string = p.engine, freq = frequency) => {
-        const osc = makeSpectral(engine, freq, detune), level = c.createGain();
+      const addSpectral = (gain: number, detune = 0, engine: string = p.engine, freq = frequency, table?: Wavetable) => {
+        const osc = makeSpectral(engine, freq, detune, table), level = c.createGain();
         level.gain.value = gain;
         osc.connect(level).connect(layerSink);
         nodes.push(level);
@@ -2661,12 +2669,15 @@ export class SynthEngine {
         add(p.wave2, true);
       }
       if (p.engine === "wavetable") {
+        // prepare() waits for the own tables. One that is not there yet stays
+        // silent: the built-in table below it is another sound.
+        const table = p.wtTable ? readyWavetable(p.wtTable) ?? silentWavetable(p.wtTable) : undefined;
         // Warp needs the worklet: it bends the waveform in time.
         if (this.combAvailable && (enhanced || SPECTRAL_KEYS.some(routed) || Math.abs(p.wtWarp) > 0)) {
-          const first = addSpectral(.8, -p.detune / 2);
+          const first = addSpectral(.8, -p.detune / 2, p.engine, frequency, table);
           bind("detune", first.osc.detune, -.5);
           if (p.detune > .05 || routed("detune")) {
-            const second = addSpectral(.5, p.detune / 2);
+            const second = addSpectral(.5, p.detune / 2, p.engine, frequency, table);
             bind("detune", second.osc.detune, .5);
           }
         } else {
@@ -3521,8 +3532,7 @@ export class SynthEngine {
         const changed = new Set<Param>();
         for (const source of sources) {
           if (!(source instanceof EngineSource || source instanceof SpectralSource)) continue;
-          const keys = source instanceof EngineSource ? source.keys : SPECTRAL_KEYS;
-          for (const key of keys) {
+          for (const key of source.keys) {
             if (previous?.[key] === next[key] || (key in MOD_TARGETS && MOD_TARGETS[key as keyof typeof MOD_TARGETS].trigger)) continue;
             const param = source.param(key); param.cancelScheduledValues(time); param.setTargetAtTime(getParameter(next,key), time, .015); changed.add(key);
           }

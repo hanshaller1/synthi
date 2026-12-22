@@ -28,8 +28,8 @@ import { sanitizeVoiceBank } from "./voice-model";
 import { addPluginParameterSink, ensurePluginParameter, isPluginParameterId } from "./plugin-parameters";
 import { PLUGIN_ID, PLUGIN_PARAMETER_KEY } from "./plugin-api";
 import { isSamplePayload } from "./sample-store";
-import { sanitizeProjectSamples } from "./project-samples";
-import type { ProjectSample } from "./project-samples";
+import { sanitizeProjectSamples, sanitizeProjectWavetables } from "./project-samples";
+import type { ProjectSample, ProjectWavetable } from "./project-samples";
 import type { VoiceBank } from "./voice-model";
 import { PATTERN_COUNT, TRACK_COUNT } from "./track-layout";
 import { sanitizePerformance } from "./performance-model";
@@ -515,6 +515,10 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     techSample: string | null;
     techSampleName: string;
     techSampleSeconds: number;
+    /** Wavetable: an own table (see wavetable-file.ts) and its name. It plays
+     * instead of the built-in table `wavetable` names. */
+    wtTable: string | null;
+    wtTableName: string;
     /** DA_VOICE: text, styles, rendered takes and slices (voice-model.ts). */
     voiceBank: VoiceBank | null;
     /** Effect plugins chosen instead of the built-in mode of a Track FX slot
@@ -1406,6 +1410,8 @@ export type Project = {
   tracks: Track[];
   /** The own samples loaded into this project's engine menus. */
   samples: ProjectSample[];
+  /** The own wavetables offered in the Wavetable engine's menu. */
+  wavetables: ProjectWavetable[];
   /** Scenes, macros and punch settings of the Performance view; missing until
    * one of them is changed (see setupOf). */
   performance?: PerformanceSetup;
@@ -1440,7 +1446,7 @@ export const ENGINES: {
     label: "Wavetable",
     short: "TABLE",
     description:
-      "32 Wavetables aus acht Familien mit Morphing, Phase-Warp und Formanten.",
+      "32 Wavetables aus acht Familien mit Morphing, Phase-Warp und Formanten, dazu eigene: aus dem Klang eines Tracks erzeugt oder als WAV geladen.",
   },
   {
     id: "fm",
@@ -1663,6 +1669,8 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     techSample: null,
     techSampleName: "",
     techSampleSeconds: 0,
+    wtTable: null,
+    wtTableName: "",
     voiceBank: null,
     strip: makeStrip(),
     ...overrides,
@@ -1989,6 +1997,7 @@ export function makeProject(template: "demo" | "presets" | "empty" = "demo"): Pr
     chainEnabled: false,
     tracks,
     samples: [],
+    wavetables: [],
   };
 }
 export function shouldTrigger(
@@ -2137,6 +2146,8 @@ export function sanitizePatch(value: unknown): Patch {
   if (typeof value.techSampleName === "string") p.techSampleName = value.techSampleName.slice(0, 100);
   if (typeof value.techSampleSeconds === "number" && Number.isFinite(value.techSampleSeconds))
     p.techSampleSeconds = Math.max(0, Math.min(60, value.techSampleSeconds));
+  if (isSamplePayload(value.wtTable)) p.wtTable = value.wtTable;
+  if (typeof value.wtTableName === "string") p.wtTableName = value.wtTableName.slice(0, 100);
   p.voiceBank = sanitizeVoiceBank(value.voiceBank);
   if (Array.isArray(value.lfos))
     p.lfos = p.lfos.map((l, i) => {
@@ -2580,6 +2591,7 @@ export function sanitizeProject(value: unknown): Project {
     ? value.chain.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < storedPatternCount).slice(0, CHAIN_MAX) : [];
   p.chainEnabled = value.chainEnabled === true;
   p.samples = sanitizeProjectSamples(value.samples);
+  p.wavetables = sanitizeProjectWavetables(value.wavetables);
   p.tracks = p.tracks.map((base, i) => {
     const v = (value.tracks as unknown[])[i];
     if (v === undefined && i >= 4) return base;

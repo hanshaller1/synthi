@@ -1,8 +1,10 @@
 import { wavetableSpectrum } from "./catalog";
 import { ENGINE_KEYS, engineOwner, needsEngineWorklet } from "./engine-config";
 import { PARAMS } from "./model";
+import { TABLE_KEYS, tableOptions } from "./table-worklet";
 import { parkWorklet } from "./worklet-module";
 import type { Param, Patch } from "./model";
+import type { Wavetable } from "./wavetable-file";
 
 export const SPECTRAL_KEYS = [
   "wavetable", "shape", "wtWarp", "wtFormant", "brightness", "harmonics",
@@ -230,18 +232,23 @@ export class SpectralSource extends EventTarget {
   readonly node: AudioWorkletNode;
   readonly frequency: AudioParam;
   readonly detune: AudioParam;
-  constructor(private context: AudioContext | OfflineAudioContext, patch: Patch, engine: string = patch.engine, partialLimit = 32, position = 0) {
+  readonly keys: readonly (typeof SPECTRAL_KEYS[number] | typeof TABLE_KEYS[number])[];
+  /** With `table` it plays that own wavetable instead of a computed spectrum. */
+  constructor(private context: AudioContext | OfflineAudioContext, patch: Patch, engine: string = patch.engine, partialLimit = 32, position = 0, table?: Wavetable) {
     super();
-    this.node = new AudioWorkletNode(context, "phase-spectral-oscillator", {
+    const own = table && tableOptions(context, table);
+    this.keys = own ? TABLE_KEYS : SPECTRAL_KEYS;
+    this.node = new AudioWorkletNode(context, own ? "phase-table-oscillator" : "phase-spectral-oscillator", {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1],
-      processorOptions: { engine, partialLimit, position, enhanced: needsEngineWorklet(patch) },
+      processorOptions: own ? { ...own.options, position } : { engine, partialLimit, position, enhanced: needsEngineWorklet(patch) },
     });
+    for (const dropTable of own?.dropped ?? []) this.node.port.postMessage({ dropTable });
     this.node.port.onmessage = ({ data }) => {
       if (data === "ended") this.dispatchEvent(new Event("ended"));
     };
     this.frequency = this.param("frequency");
     this.detune = this.param("detune");
-    for (const key of SPECTRAL_KEYS) this.param(key).value = patch[key];
+    for (const key of this.keys) this.param(key).value = patch[key];
   }
   param(key: string) { return this.node.parameters.get(key)!; }
   connect(destination: AudioNode) { return this.node.connect(destination); }

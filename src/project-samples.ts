@@ -107,8 +107,27 @@ export function removeProjectSamples(list: ProjectSample[], audios: Set<string>,
   return changed ? next : list;
 }
 
-const PATCH_AUDIO = ["sample", "twinSample1", "twinSample2", "techSample"] as const;
-/** Every imported sample a patch holds, also of engines it does not play now. */
+/** An own wavetable of a project: every track's Wavetable engine offers it. */
+export type ProjectWavetable = { audio: string; name: string };
+const MAX_PROJECT_WAVETABLES = 1000;
+export function sanitizeProjectWavetables(value: unknown): ProjectWavetable[] {
+  if (!Array.isArray(value)) return [];
+  const known = new Set<string>();
+  return value.slice(0, MAX_PROJECT_WAVETABLES).flatMap((item: Partial<ProjectWavetable> | null): ProjectWavetable[] => {
+    if (!item || typeof item !== "object" || !isSamplePayload(item.audio) || known.has(item.audio)) return [];
+    known.add(item.audio);
+    return [{ audio: item.audio, name: typeof item.name === "string" && item.name ? item.name.slice(0, 100) : "Wavetable" }];
+  });
+}
+/** Adds tables to the menu; one already there takes the new name. */
+export function addProjectWavetables(list: ProjectWavetable[], additions: readonly ProjectWavetable[]): ProjectWavetable[] {
+  const merged = new Map(list.map((table) => [table.audio, table]));
+  for (const table of additions) merged.set(table.audio, table);
+  return sanitizeProjectWavetables([...merged.values()]);
+}
+
+const PATCH_AUDIO = ["sample", "twinSample1", "twinSample2", "techSample", "wtTable"] as const;
+/** Every imported sample and own wavetable a patch holds, also of engines it does not play now. */
 export const patchAudio = (patch: Patch) => PATCH_AUDIO.flatMap((key) => patch[key] ?? []);
 const projectPatches = (project: Project) => [
   ...project.tracks.map(({ patch }) => patch),
@@ -116,7 +135,7 @@ const projectPatches = (project: Project) => [
 ];
 /** Every imported sample a project needs, including those held by a temp save. */
 export const projectAudio = (project: Project) =>
-  [...new Set([...projectPatches(project).flatMap(patchAudio), ...project.samples.map(({ audio }) => audio)])];
+  [...new Set([...projectPatches(project).flatMap(patchAudio), ...project.samples.map(({ audio }) => audio), ...project.wavetables.map(({ audio }) => audio)])];
 /** The patch with its payloads replaced as `map` says (see adoptAudio). */
 export function replacePatchAudio(patch: Patch, map: Map<string, string>): Patch {
   const changes = PATCH_AUDIO.filter((key) => map.has(patch[key] ?? ""));
@@ -140,11 +159,12 @@ export function replaceProjectAudio(project: Project, map: Map<string, string>):
     }) }),
     // Two inline copies of one sound can become the same reference.
     samples: sanitizeProjectSamples(project.samples.map((sample) => ({ ...sample, audio: map.get(sample.audio) ?? sample.audio }))),
+    wavetables: sanitizeProjectWavetables(project.wavetables.map((table) => ({ ...table, audio: map.get(table.audio) ?? table.audio }))),
   };
 }
 /** Names of a project's samples whose audio is missing, for a message. */
 export const missingNames = (project: Project, missing: Set<string>) => [...new Set([
-  ...project.samples.filter(({ audio }) => missing.has(audio)).map(({ name }) => name),
-  ...projectPatches(project).flatMap((p) => [[p.sample, p.sampleName], [p.twinSample1, p.twinSampleName1], [p.twinSample2, p.twinSampleName2], [p.techSample, p.techSampleName]])
+  ...[...project.samples, ...project.wavetables].filter(({ audio }) => missing.has(audio)).map(({ name }) => name),
+  ...projectPatches(project).flatMap((p) => [[p.sample, p.sampleName], [p.twinSample1, p.twinSampleName1], [p.twinSample2, p.twinSampleName2], [p.techSample, p.techSampleName], [p.wtTable, p.wtTableName]])
     .flatMap(([audio, name]) => audio && missing.has(audio) ? name || "Sample" : []),
 ])];
