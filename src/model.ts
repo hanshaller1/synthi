@@ -1887,7 +1887,7 @@ export function isInitPatch(patch: Patch): boolean {
   }
   return known;
 }
-const patternHasContent = (pattern: Pattern) =>
+export const patternHasContent = (pattern: Pattern) =>
   !!pattern.euclid?.enabled || pattern.steps.some((step) => step.on) || pattern.notes.length > 0 ||
   !!pattern.pianoBackup && (pattern.pianoBackup.steps.some((step) => step.on) || pattern.pianoBackup.notes.length > 0);
 /** A track slot nobody has used yet: no name, no trigs or notes in any

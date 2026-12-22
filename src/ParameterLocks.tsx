@@ -12,7 +12,8 @@ import { PARAMS, PARAM_LABELS, clamp } from "./model";
 import { sliceLabel, visibleSlices } from "./voice-model";
 import type { Numbers, Param, Patch } from "./model";
 
-const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "harmonics", "wavetable", "sampleReverse", ...FILTER_DISCRETE, ...ENGINE_DISCRETE, ...FM_KEYS.filter((key) => /(?:Wave|Mode)$/.test(key))]);
+/** Parameters with whole-number values only. */
+export const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "harmonics", "wavetable", "sampleReverse", ...FILTER_DISCRETE, ...ENGINE_DISCRETE, ...FM_KEYS.filter((key) => /(?:Wave|Mode)$/.test(key))]);
 function LockValue({ parameterId, label, value, min, max, integral, onChange }: {
   parameterId: Param; label: string; value: number; min: number; max: number; integral: boolean; onChange: (value: number) => void;
 }) {

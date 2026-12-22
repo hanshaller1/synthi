@@ -50,7 +50,7 @@ export const DEFAULT_SETUP: PerformanceSetup = {
     { name: "TENSION", targets: [{ track: "all", param: "drive", amount: .5 }, { track: "all", param: "resonance", amount: .35 }, { track: "all", param: "cutoff", amount: .15 }] },
     { name: "TIGHT", targets: [{ track: "all", param: "decay", amount: -.4 }, { track: "all", param: "release", amount: -.5 }] },
   ],
-  repeat: { tracks: [0, 1, 2, 3], ticks: 2 },
+  repeat: { tracks: allTracks, ticks: 2 },
   dub: { tracks: allTracks, send: 0, amount: .8 },
   cut: { tracks: [0, 1, 2, 3] },
   timing: { pattern: "pass", mute: "now", scene: "bar" },

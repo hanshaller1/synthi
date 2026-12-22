@@ -1331,6 +1331,36 @@ export const FX_DELAY_LIMIT_HELP: HelpItem = {
   name: "Zeitzeile", text: "Nennt die wirksamen Grundzeiten je Kanal bzw. Tap und die Grenze von 16 s pro Kanal bzw. Tap. Divisionen, die beim aktuellen Tempo darüber lägen, sind im Menü gesperrt („Limit 16s“); gespeicherte oder durch Tempo und Modulation entstandene Überschreitungen werden begrenzt und hier angezeigt.",
 };
 
+/* ---------------------------------------------------------- performance */
+export const PERFORMANCE_HELP: { lead: string; sections: readonly HelpSection[] } = {
+  lead: "Diese Sicht ist zum Spielen da, nicht zum Bearbeiten: Pattern und Szenen starten, Tracks ein- und ausschalten, Klang mit einem Griff verbiegen. Presets, Trigs und Undo-Verlauf bleiben unberührt. Nur Pattern und Mutes bleiben so stehen, wie du sie hinterlässt; Makros, Punch-Effekte und Filter gelten nur, solange sie wirken, und landen nicht in Projektdatei oder WAV-Export (AUDIO REC nimmt sie auf).",
+  sections: [
+    { title: "Pads", items: [
+      { name: "Start", text: "Legt je Bereich fest, wann ein Druck wirkt: sofort, auf der nächsten Eins oder am Ende des Pattern-Durchlaufs. Was wartet, blinkt; noch einmal drücken nimmt es zurück. Steht der Sequencer, wirkt alles sofort.", detail: "Sofort · Takt · Pattern-Ende" },
+      { name: "Pattern", text: "Startet eines der 16 Pattern. „Sofort“ beginnt es gleich von vorn, „Takt“ und „Pattern-Ende“ wechseln ohne Lücke. Bei eingeschalteter Kette läuft diese vom gewählten Pattern aus weiter." },
+      { name: "Tracks", text: "Tippen schaltet den Track um. Länger drücken schaltet ihn nur um, solange du drückst, unabhängig von der Start-Einstellung. „SOLO AUS“: Der Track ist nicht stumm, aber ein anderer steht auf Solo." },
+      { name: "Szenen", text: "Ein leeres Pad speichert, welche Tracks gerade zu hören sind und wo die Makros stehen. Ein belegtes stellt das wieder her und hebt Solo auf. Der Stift (oder ein Rechtsklick) öffnet die Einstellungen: Name, Pattern, Makro-Fahrt über mehrere Takte und je Track und Makro, ob die Szene es ändert. Fader bleiben, wo sie sind." },
+    ] },
+    { title: "Klang", items: [
+      { name: "Makros", text: "Vier Regler, die Parameter vieler Tracks zusammen bewegen. Auf 0 wirken sie nicht. Sie gehen von der Stellung im Sound aus und verschieben auch P-Locks. „Ziele“ öffnet die Zuordnung. Sie sind unabhängig von den Track-Makros 1–4 der Modulationsmatrix.", detail: "0–100 %" },
+      { name: "Filter", text: "Filtert den ganzen Mix vor dem Limiter: nach links Low-Pass, nach rechts High-Pass, nach oben mehr Resonanz. Beim Loslassen öffnet es wieder. In der Mitte läuft der Ton am Filter vorbei." },
+      { name: "FILL", text: "Wie der FILL-Schalter im Sequencer, aber nur solange du drückst." },
+      { name: "REPEAT", text: "Wiederholt das letzte Stück, in dem die gewählten Tracks gespielt haben. Die Sequenz läuft unhörbar weiter und ist beim Loslassen an der richtigen Stelle.", detail: "1/8 · 1/16 · 1/32" },
+      { name: "DUB", text: "Hebt den Anteil der gewählten Tracks in Send 1 oder Send 2 an. Der Effekt klingt nach dem Loslassen aus. Der Send muss in Master FX eingeschaltet sein." },
+      { name: "CUT", text: "Schaltet die gewählten Tracks stumm, solange du drückst." },
+      { name: "LATCH", text: "Punch-Effekte und Filter bleiben nach dem Loslassen an, bis du sie noch einmal drückst oder LATCH ausschaltest." },
+      { name: "RESET", text: "Nimmt Punch-Effekte, Makros, Filter und alles Wartende zurück. Mutes und Pattern bleiben." },
+    ] },
+    { title: "Tasten", items: [
+      { name: "Tracks", text: "1 bis 9, 0, ß und ´ für Track 1 bis 12." },
+      { name: "Pattern", text: "Q W E Z U I O P für A01 bis A08, mit Umschalt A09 bis A16." },
+      { name: "Szenen", text: "A S D F G H J K." },
+      { name: "Punch", text: "Y FILL, X REPEAT, C DUB, V CUT, B LATCH, N RESET." },
+      { name: "Überall gleich", text: "Leertaste Play/Stop, Esc Stop, T und R sichern und laden den Pattern-Zustand. Das Computer-Piano ruht in dieser Sicht; ein MIDI-Keyboard spielt weiter den gewählten Track." },
+    ] },
+  ],
+};
+
 /* ------------------------------------------------------------ master FX */
 export type MasterPanel = "masterHeat" | "masterEq" | "masterDynamics" | "masterSpace" | "masterOutput";
 const METER = "Pegel in dBFS von −48 bis +6: Der kräftige Balken ist der RMS-Pegel (grün bis −9 dB, gelb bis 0 dB, rot darüber), der blasse Balken die Spitze, der Strich das Peak-Hold, das 1,5 s stehen bleibt und rechts als Zahl steht (rot über 0 dB).";

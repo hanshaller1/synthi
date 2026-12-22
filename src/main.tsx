@@ -11,6 +11,7 @@ import "./piano.css";
 import "./desktop.css";
 import "./relations.css";
 import "./samples.css";
+import "./performance.css";
 
 class StartupBoundary extends Component<
   { children: ReactNode },

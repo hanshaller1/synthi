@@ -1,6 +1,6 @@
 import type { SynthEngine, Transport } from "./audio";
-import { ENGINES, audibleTracks } from "./model";
-import type { Project } from "./model";
+import { audibleTracks, trackTitle } from "./model";
+import type { Project, Track } from "./model";
 import { MACRO_COUNT, PUNCHES, setupOf } from "./performance-model";
 import type { JamScene, PerformanceSetup, Punch } from "./performance-model";
 import { freeTracks, jam, launchedProject, launchedState, performed } from "./performance";
@@ -257,11 +257,12 @@ export function sceneHolds(scene: JamScene, project: Project, macros: readonly n
     scene.macros.every((value, i) => value === null || Math.abs(value - (macros[i] ?? 0)) < .005) &&
     (scene.pattern === null || scene.pattern === project.activePattern);
 }
-const DRUMS = new Set<string>(ENGINES.filter(({ id }) => /kick|snare|hat|clap|cymbal|drum|perc/i.test(id)).map(({ id }) => id));
+/** What a track is, by its machine or its name. */
+const plays = (track: Track, what: RegExp) => what.test(track.patch.engine) || what.test(trackTitle(track));
 /** Scenes to start from, made from the tracks of the project. */
 export function exampleScenes(project: Project): PerformanceSetup["scenes"] {
-  const free = freeTracks(project.tracks), drum = project.tracks.map((track) => DRUMS.has(track.patch.engine));
-  const kick = Math.max(0, project.tracks.findIndex((track) => /kick/i.test(track.patch.engine)));
+  const free = freeTracks(project.tracks), drum = project.tracks.map((track) => plays(track, /kick|snare|hat|clap|cymbal|drum|perc|tom\b|rim/i));
+  const kick = Math.max(0, project.tracks.findIndex((track) => plays(track, /kick/i)));
   const scene = (name: string, muted: (track: number) => boolean, macros: number[] = [], bars = 0): JamScene => ({
     name, bars, pattern: null, mutes: free.map((unused, i) => unused ? null : muted(i)),
     macros: Array.from({ length: MACRO_COUNT }, (_, i) => macros[i] ?? 0),

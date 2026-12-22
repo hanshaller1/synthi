@@ -19,7 +19,7 @@ import { formatFx, fxControlFormat, visibleFxControls } from "./fx-format";
 import { loadedPlugin } from "./plugin-host";
 import {
   AMP_HELP, CONTROL_HELP, ENGINE_INTROS, FILTER_HELP, FM_FIELD_TERMS, FX_DELAY_LIMIT_HELP, FX_MODE_HELP, FX_PLUGIN_HELP, FX_SLOT_CONTROLS,
-  FX_SLOT_HELP, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL, MACHINE_TERMS, MASTER_CONTROL_HELP, MASTER_HELP, MODULATION_HELP,
+  FX_SLOT_HELP, ID_TERMS, MACHINE_INTROS, MACHINE_PANEL, MACHINE_TERMS, MASTER_CONTROL_HELP, MASTER_HELP, MODULATION_HELP, PERFORMANCE_HELP,
   RELATION_HELP, STRIP_HELP, VOICE_TERMS, describeFxControl, machineTermKey,
 } from "./help-content";
 import type { HelpItem, HelpSection, MasterPanel } from "./help-content";
@@ -237,6 +237,14 @@ export function PanelHelp({ panel, patch }: { panel: Panel; patch: Patch }) {
     return [intro.engine, intro.name].filter(Boolean).join(" · ");
   };
   return <HelpButton title={TITLES[panel]} subtitle={subtitle} content={() => <HelpContent panel={panel} patch={patch} />} />;
+}
+
+/** The ? of the Performance view. */
+export function PerformanceHelp() {
+  return <HelpButton title="Performance" content={() => <>
+    <p className="help-lead">{PERFORMANCE_HELP.lead}</p>
+    <HelpList sections={PERFORMANCE_HELP.sections} />
+  </>} />;
 }
 
 /** The ? of a Master FX column: its controls and displays. */

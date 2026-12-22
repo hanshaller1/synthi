@@ -1,0 +1,103 @@
+/* Performance view: Master FX's columns in two rows, filled with pads. Pads
+ * take the colours of the pattern bank (selected, cued) and the rack. */
+.studio-viewport .performance-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.studio-viewport .master-editor.performance-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); }
+.studio-viewport .performance-grid > .master-module { scrollbar-gutter: auto; }
+.studio-viewport .performance-grid > .master-module:nth-child(4) { border-left: 0; }
+.studio-viewport .performance-grid > .master-module:nth-child(n + 4) { border-top: 1px solid #4a4d47; }
+.performance-panel .panel-header-actions { gap: 8px; }
+.performance-panel .module-actions { display: flex; gap: 6px; }
+.performance-panel .latency-options button { padding: 5px 8px; }
+.performance-panel .module-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.performance-panel kbd { color: #7c8278; font: 9px var(--mono); }
+
+.jam-position { display: flex; align-items: center; gap: 10px; }
+.jam-position .tag { min-width: 82px; text-align: center; }
+.jam-beats { display: flex; gap: 5px; }
+.jam-beats i, .jam-light { width: 7px; height: 7px; border-radius: 50%; background: #50544e; }
+.jam-beats i.lit, .jam-light { background: var(--accent); box-shadow: 0 0 5px var(--accent); }
+.jam-progress { width: 180px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--surface-low); }
+.jam-progress > span { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+
+.jam-pads { flex: 1; min-height: 0; display: grid; gap: 6px; }
+.jam-patterns { grid-template: repeat(4, minmax(34px, 1fr)) / repeat(4, minmax(0, 1fr)); }
+.jam-tracks { grid-template: repeat(3, minmax(56px, 1fr)) / repeat(4, minmax(0, 1fr)); }
+.jam-scenes { grid-template: repeat(4, minmax(34px, 1fr)) / repeat(2, minmax(0, 1fr)); }
+.jam-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 1px solid var(--panel-line);
+  border-radius: 4px;
+  background: var(--surface-low);
+  color: #b3b9ad;
+  text-align: left;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.jam-pad strong { max-width: 100%; overflow: hidden; font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.jam-pad small { color: var(--muted); font: 9px var(--mono); }
+.jam-pad > kbd { position: absolute; top: 5px; right: 7px; }
+.jam-pad:hover:not(:disabled) { border-color: #6a7062; color: var(--text); }
+.jam-pad:active:not(:disabled) { background: var(--surface-raised); }
+.jam-pad.selected { border-color: #b49d76; background: #cbb08426; color: #d9c395; }
+.jam-pad.is-empty { border-style: dashed; background: transparent; color: #7c8278; }
+.jam-pad.is-empty.selected { color: #d9c395; }
+.jam-pad.cued { border-color: #b49d76; border-style: dashed; animation: pattern-cue .5s steps(2, jump-none) infinite alternate; }
+.jam-pad:disabled { cursor: default; opacity: .5; }
+.jam-patterns .jam-pad { align-items: center; }
+.jam-patterns .jam-pad strong { font-family: var(--mono); }
+
+.jam-track { justify-content: space-between; border-left: 3px solid color-mix(in srgb, var(--track-color) 45%, var(--panel-line)); }
+.jam-track .jam-pad-top { display: flex; align-items: center; gap: 7px; width: 100%; color: var(--muted); font: 9px var(--mono); }
+.jam-track .jam-pad-top b { color: var(--track-color); font-size: 11px; font-weight: 600; }
+.jam-track .jam-pad-top kbd { margin-left: auto; }
+.jam-track strong { width: 100%; }
+.jam-track .rack-track-meter { flex: 0 0 4px; width: 100%; background: #1d201d; }
+.jam-track:not(.sounding) strong { color: #7c8278; }
+.jam-track.sounding { border-color: color-mix(in srgb, var(--track-color) 60%, var(--panel-line)); border-left-color: var(--track-color); background: color-mix(in srgb, var(--track-color) 16%, var(--surface-low)); color: var(--text); }
+.jam-track.sounding small { color: var(--track-color); }
+.jam-track.held { box-shadow: inset 0 0 0 1px var(--track-color); }
+
+.jam-cell { position: relative; display: grid; min-width: 0; min-height: 0; }
+.jam-cell > .icon-button { position: absolute; right: 3px; bottom: 3px; width: 24px; height: 24px; }
+
+.jam-filter { position: relative; flex: 1; min-height: 90px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; padding: 8px 10px; overflow: hidden; border: 1px solid var(--panel-line); border-radius: 4px; background: var(--surface-low); color: var(--muted); font: 9px var(--mono); cursor: crosshair; touch-action: none; user-select: none; }
+.studio-viewport .performance-grid .jam-filter .heat-graph { position: absolute; inset: 0; flex: none; width: 100%; height: 100%; min-height: 0; max-height: none; margin: 0; border: 0; pointer-events: none; }
+.jam-filter > :not(svg) { position: relative; pointer-events: none; }
+.jam-filter > i { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid var(--accent); border-radius: 50%; background: #e5ac8640; }
+.jam-filter.on { border-color: #b49d76; }
+.jam-filter.on output { color: var(--accent); }
+
+.jam-punches { flex: 1; min-height: 0; display: grid; grid-template-rows: repeat(4, minmax(38px, 1fr)); gap: 6px; }
+.jam-punch { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.jam-punch > .jam-pad { flex: 0 0 150px; align-self: stretch; }
+.jam-punch > .latency-options, .jam-punch > .small-button { flex: 0 0 auto; }
+.jam-punch > .parameter-slider { flex: 0 1 90px; min-width: 50px; }
+.jam-group { --relation: #b49d76; flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; }
+.jam-group .relation-track { display: flex; justify-content: center; padding: 0; }
+
+.jam-macros { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }
+.jam-macros .knob { width: 68px; height: 68px; }
+.jam-macro { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; text-align: center; }
+.jam-macro .module-note { display: -webkit-box; height: 3.2em; overflow: hidden; font-size: 10px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+.toggle-row.jam-row { align-items: flex-start; }
+.toggle-row.jam-row > span { flex: 0 0 170px; }
+.toggle-row > .text-input { width: 220px; }
+.jam-targets { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 8px; }
+.jam-target { width: 100%; display: grid; grid-template-columns: 1.1fr 1fr 1.2fr 1fr 46px 26px; align-items: center; gap: 8px; font-size: 11px; }
+.jam-target.jam-scene-macro { grid-template-columns: 110px 1fr 46px auto; }
+.jam-target .select-wrap, .jam-target select { width: 100%; }
+.jam-target output { text-align: right; font: 10px var(--mono); }
+.jam-scene-tracks { flex: 1; }
+.jam-dialog-actions { display: flex; justify-content: space-between; margin-top: 18px; }
+.workspace-tabs .jam-light { flex: 0 0 7px; margin-left: 2px; }

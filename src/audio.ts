@@ -1038,7 +1038,9 @@ export class SynthEngine {
       this.context.currentTime,
       0.015,
     );
-    const audible = this.heard(audibleTracks(project.tracks, this.previewTrack));
+    // One time for all of it: the clock runs on meanwhile, and a switch passed
+    // in between would find its bus closed for good.
+    const now = this.context.currentTime, audible = this.heard(audibleTracks(project.tracks, this.previewTrack), now);
     for (const track of project.tracks) {
       const before = previous?.tracks[track.id];
       if (before && (track.mute && !before.mute || !audible[track.id] && this.audible[track.id] ||
@@ -1047,7 +1049,7 @@ export class SynthEngine {
         before.patch.grainSampleId !== track.patch.grainSampleId || before.patch.voiceBank !== track.patch.voiceBank))
         this.releaseEndlessTrack(track.id);
     }
-    project.tracks.forEach((t) => this.updateTrack(t, audible[t.id]));
+    project.tracks.forEach((t) => this.updateTrack(t, audible[t.id], now));
     if (this.context instanceof AudioContext) this.pruneSamples(project);
   }
   /** Decoded imports the project no longer uses (replaced samples, closed
@@ -1073,8 +1075,8 @@ export class SynthEngine {
   private switches: { at: number; audible: readonly boolean[] }[] = [];
   /** How far ahead of a switch its notes may start (microtiming). */
   private switchLead = 0;
-  private heard(audible: boolean[]) {
-    const now = this.context.currentTime, reached = this.switches.filter(({ at }) => at <= now).at(-1);
+  private heard(audible: boolean[], now: number) {
+    const reached = this.switches.filter(({ at }) => at <= now).at(-1);
     return reached ? audible.map((on, i) => reached.audible[i] ?? on) : audible;
   }
   private audibleAt(track: number, when: number) {
@@ -1097,11 +1099,34 @@ export class SynthEngine {
     for (let track = 0; track < this.buses.length; track++)
       if (course(before, track) !== course(switches, track)) this.scheduleLevel(track, this.context.currentTime);
   }
+  /** The switches heard by now become the state of their tracks, right before
+   * the project follows. The buses are there already: nothing is written to
+   * their levels, which would dent the attack that has just begun. */
+  landSwitches() {
+    const now = this.context.currentTime, audible = this.heard(this.audible, now);
+    this.switches = this.switches.filter(({ at }) => at > now);
+    audible.forEach((on, track) => {
+      if (on === this.audible[track]) return;
+      this.audible[track] = on;
+      this.buses[track].setAudible(on, now);
+      if (on) return;
+      this.releaseEndlessTrack(track);
+      this.cutSequenced(track, now);
+    });
+  }
+  /** Ends the sequence's voices of a silent track, but for those already
+   * planned for when it opens again. */
+  private cutSequenced(track: number, at: number) {
+    const opens = this.switches.find((next) => next.at > at && next.audible[track]);
+    const until = opens ? this.opensAt(opens.at) : Infinity;
+    for (const voice of this.voices)
+      if (voice.track === track && voice.sequenced && voice.releaseAt > at && voice.time < until && !voice.stolen) this.cutVoice(voice, at);
+  }
   /** The bus level from `t` on, with the switches still ahead. */
   private scheduleLevel(track: number, t: number, tau = .003) {
     const { offset } = this.buses[track].levelControl, fader = this.faders[track] ?? 1;
     offset.cancelScheduledValues(t);
-    let audible = this.audible[track];
+    let audible = this.switches.filter(({ at }) => at <= t).at(-1)?.audible[track] ?? this.audible[track];
     offset.setTargetAtTime(audible ? fader : 0, t, tau);
     for (const next of this.switches) {
       if (next.at <= t || next.audible[track] === audible) continue;
@@ -1162,10 +1187,9 @@ export class SynthEngine {
     if (reroute && patch) bus.updateEffects(patch, patch, at);
     return true;
   }
-  updateTrack(track: Track, audible = !track.mute) {
+  private updateTrack(track: Track, audible: boolean, t: number) {
     const p = track.patch,
       b = this.buses[track.id],
-      t = this.context.currentTime,
       previous = this.trackPatches[track.id];
     const removedRoutes = previous && previous.mods !== p.mods ? removedModulationRoutes(previous.mods, p.mods) : undefined;
     const tempoChanged = this.trackTempos[track.id] !== this.tempo;
@@ -1199,9 +1223,7 @@ export class SynthEngine {
     }
     b.setAudible(audible, t);
     this.audible[track.id] = audible;
-    if (!audible)
-      for (const voice of this.voices)
-        if (voice.track === track.id && voice.sequenced && voice.releaseAt > t && !voice.stolen) this.cutVoice(voice, t);
+    if (!audible) this.cutSequenced(track.id, t);
     this.faders[track.id] = fader;
     if (levelled && this.switches.length) this.scheduleLevel(track.id, t, .02);
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
@@ -4172,7 +4194,7 @@ export class Transport {
     if (!heard.length) return;
     this.launches = this.launches.filter((item) => !heard.includes(item));
     for (const { launch, at } of heard) this.onLaunch(launch.id, at!);
-    this.engine.setSwitches([]);
+    this.engine.landSwitches();
     this.engine.update(this.getProject());
   }
   /** Starts, ends or changes REPEAT from the first tick not planned yet. */

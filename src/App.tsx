@@ -84,6 +84,8 @@ import { ChordInputControls } from "./ChordInput";
 import { ScaleControls } from "./ScaleControls";
 import { jam, performed } from "./performance";
 import { jamControls } from "./performance-controls";
+import { setupOf } from "./performance-model";
+import Performance, { JamLight } from "./PerformanceView";
 import { effectiveSwing } from "./swing";
 import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
@@ -2822,6 +2824,7 @@ export default function App() {
                 >
                   <Icon size={15} aria-hidden="true" />
                   {label}
+                  {id === "performance" && <JamLight />}
                 </button>
               ))}
             </nav>
@@ -2907,10 +2910,11 @@ export default function App() {
               </div>
               <button
                 onClick={() => changeKeyboardVisibility(!keyboardVisible)}
-                className={`heading-action ${keyboardVisible ? "active" : ""}`}
+                className={`heading-action ${keyboardVisible && view !== "performance" ? "active" : ""}`}
+                disabled={view === "performance"}
                 aria-pressed={keyboardVisible}
                 aria-label={keyboardVisible ? "Keyboard ausblenden" : "Keyboard einblenden"}
-                title={keyboardVisible ? "Keyboard ausblenden" : "Keyboard einblenden"}
+                title={view === "performance" ? "In der Performance-Sicht spielen die Tasten die Pads" : keyboardVisible ? "Keyboard ausblenden" : "Keyboard einblenden"}
               >
                 <KeyboardIcon size={14} /> <span>Keyboard</span>
               </button>
@@ -3030,8 +3034,26 @@ export default function App() {
               onOpenPlugin={setPluginWindow}
             />
           )}
+          {view === "performance" && (
+            <Performance
+              project={project}
+              engine={audioReady ? engineRef.current ?? undefined : undefined}
+              playing={playing}
+              progress={() => transportRef.current?.progress() ?? null}
+              cuedPattern={cuedPattern}
+              fill={fill}
+              onSetup={(change, step) => {
+                if (step) checkpoint();
+                updateProject((p) => ({ ...p, performance: { ...setupOf(p), ...change } }));
+              }}
+              onSend={(send) => {
+                const { masterFx } = projectRef.current;
+                changeMasterFx({ ...masterFx, enabled: true, sends: masterFx.sends.map((s, i) => i === send ? { ...s, enabled: true } : s) as typeof masterFx.sends });
+              }}
+            />
+          )}
           {view === "sequencer" && sequencer(false)}
-          {keyboardVisible && (
+          {keyboardVisible && view !== "performance" && (
             <Keyboard
               active={activeNotes}
               compact={keyboardCompact}
