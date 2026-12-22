@@ -1,3 +1,4 @@
+import { parkWorklet } from "./worklet-module";
 export type FilterFrequencyReading={time:number;frequencies:number[];kind:"native"|"comb"|"advanced";mix:number;note?:number};
 export type NativeFrequencyBounds={frequency:[number,number];detune:[number,number]};
 
@@ -31,5 +32,5 @@ export class NativeFilterFrequencyMeter {
     frequency.connect(this.node,0,0);detune.connect(this.node,0,1);this.node.connect(sink);
     this.node.port.onmessage=({data})=>{this.reading=data;};
   }
-  dispose(){this.frequency.disconnect(this.node,0,0);this.detune.disconnect(this.node,0,1);this.node.port.onmessage=null;this.node.port.postMessage('dispose');this.node.disconnect();}
+  dispose(){this.frequency.disconnect(this.node,0,0);this.detune.disconnect(this.node,0,1);this.node.port.onmessage=null;this.node.port.postMessage('dispose');this.node.port.close();this.node.disconnect();parkWorklet(this.node);}
 }

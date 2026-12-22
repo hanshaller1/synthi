@@ -1,6 +1,7 @@
 import { wavetableSpectrum } from "./catalog";
 import { ENGINE_KEYS, engineOwner, needsEngineWorklet } from "./engine-config";
 import { PARAMS } from "./model";
+import { parkWorklet } from "./worklet-module";
 import type { Param, Patch } from "./model";
 
 export const SPECTRAL_KEYS = [
@@ -250,6 +251,8 @@ export class SpectralSource extends EventTarget {
   }
   disconnect() {
     this.node.port.postMessage("dispose");
+    this.node.port.close();
     this.node.disconnect();
+    parkWorklet(this.node);
   }
 }

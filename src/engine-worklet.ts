@@ -6,6 +6,7 @@ import { snareProcessorOptions } from "./snare-worklet";
 import { hatProcessorOptions } from "./hat-worklet";
 import { elektronProcessorOptions } from "./elektron-worklet";
 import { isElektronEngine } from "./elektron-config";
+import { parkWorklet } from "./worklet-module";
 import type { Param, Patch } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -315,6 +316,6 @@ export class EngineSource extends EventTarget {
   start(time: number) { this.param("active").setValueAtTime(1, time); this.param("gate").setValueAtTime(1, time); }
   release(time: number) { this.param("gate").cancelScheduledValues(time); this.param("gate").setValueAtTime(0, time); }
   stop(time = this.context.currentTime) { this.param("active").cancelScheduledValues(time); this.param("active").setValueAtTime(0, time); }
-  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); }
+  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); parkWorklet(this.node); }
 }
 export const sampleDescriptors = descriptors(SAMPLE_DSP_KEYS);

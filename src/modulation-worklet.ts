@@ -11,6 +11,7 @@ import { ControlTimeline, removeScheduledModulationRoutes } from "./control-time
 import type { ControlEvent } from "./control-timeline";
 import { LfoPhase, controlFrame } from "./lfo-phase";
 import type { Patch } from "./model";
+import { parkWorklet } from "./worklet-module";
 type Context=AudioContext|OfflineAudioContext;
 export type ModulationReading={values:Record<string,number>;sources:Record<string,number>;time:number;deltas?:Record<string,number>;phases?:number[];bases?:Record<string,number>;variants?:Record<string,string>;confirmed?:string[]};
 type ControlRange={min:number;max:number;scale:"linear"|"log";event?:boolean;options?:readonly {value:number;label:string}[];amountScale?:number};
@@ -206,7 +207,7 @@ export class Modulator {
   }
   private dropNode(){
     const node=this.nodeRef;if(!node)return;this.nodeRef=undefined;
-    node.port.postMessage({type:"dispose"});node.port.onmessage=null;node.disconnect();this.reading={values:{},sources:{},time:0};
+    node.port.postMessage({type:"dispose"});node.port.onmessage=null;node.port.close();node.disconnect();parkWorklet(node);this.reading={values:{},sources:{},time:0};
   }
   /** Whether a clock processor is running (diagnostics/benchmarks). */
   get running(){return this.nodeRef!==undefined;}

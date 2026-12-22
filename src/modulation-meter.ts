@@ -1,4 +1,5 @@
 import type { ModulationReading } from "./modulation-worklet";
+import { parkWorklet } from "./worklet-module";
 
 /** Native routes are measured where their summed control signal also
  * enters the AudioParams. No main-thread recreation of their envelopes. */
@@ -32,5 +33,5 @@ export class NativeModulationMeter {
     this.node.connect(sink);this.node.port.onmessage=({data})=>{this.reading=data;};
   }
   update(config:MeterConfig,at:number){this.node.port.postMessage({config,at});}
-  dispose(){for(const {source,index}of this.links)source.disconnect(this.node,0,index);this.links=[];this.node.port.onmessage=null;this.node.port.postMessage({type:"dispose"});this.node.disconnect();}
+  dispose(){for(const {source,index}of this.links)source.disconnect(this.node,0,index);this.links=[];this.node.port.onmessage=null;this.node.port.postMessage({type:"dispose"});this.node.port.close();this.node.disconnect();parkWorklet(this.node);}
 }

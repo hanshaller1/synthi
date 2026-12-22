@@ -65,6 +65,7 @@ import type { Envelope, FxSlot, Lfo, MasterFx, Modulation, ModTarget, Numbers, P
 import { resolveVoicePlay, voiceFitStretch, voiceLongestSeconds, voicePlaySeconds } from "./voice-model";
 import { vocode } from "./voice-dsp";
 import type { VoicePlay, VoiceRegion } from "./voice-model";
+import { parkWorklet } from "./worklet-module";
 
 type Context = AudioContext | OfflineAudioContext;
 /** Decodes a sample payload: a reference into the sample store or a data URL. */
@@ -1771,9 +1772,11 @@ export class SynthEngine {
       source.disconnect();
     }
     for (const node of voice.nodes) {
-      if (typeof AudioWorkletNode !== "undefined" && node instanceof AudioWorkletNode)
-        node.port.postMessage("dispose");
       node.disconnect();
+      if (typeof AudioWorkletNode === "undefined" || !(node instanceof AudioWorkletNode)) continue;
+      node.port.postMessage("dispose");
+      node.port.close();
+      parkWorklet(node);
     }
   }
   private queueCleanup(voice: Voice) {
@@ -2278,8 +2281,12 @@ export class SynthEngine {
     // Voice pan spread: a note takes the first free position among the notes
     // still held on this track (not their release tails), so a single line
     // stays in the middle and a chord fans out. Monophonic voices stay put.
+    // Only the slots go into the closure: a callback that names `held` puts the
+    // list into the scope this voice's methods live in. Every voice would then
+    // keep the voices it overlapped alive, and through them all earlier ones.
+    const takenSlots = held.map((v) => v.panSlot);
     const panSlot = p.voiceMode === "mono" ? 0
-      : PAN_SPREAD_SLOTS.findIndex((_, slot) => !held.some((v) => v.panSlot === slot));
+      : PAN_SPREAD_SLOTS.findIndex((_, slot) => !takenSlots.includes(slot));
     const panOffset = p.panSpread * (PAN_SPREAD_SLOTS[panSlot] ?? 0);
     // With modulation version 1 the track bus carries the pan; the voice
     // panner only adds the spread.
