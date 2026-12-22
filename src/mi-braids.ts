@@ -1,7 +1,7 @@
 import type { MiCore } from "./mi-core";
 
-/* Braids by Emilie Gillet, MIT license: the BLOW, FLUTE, TOY and QPSK shapes
-   of braids/digital_oscillator.cc. The module renders 16-bit integers at
+/* Braids by Emilie Gillet, MIT license: the BLOW, FLUTE, TOY, QPSK, WTBL,
+   WMAP, WLIN and WTx4 shapes of braids/digital_oscillator.cc. The module renders 16-bit integers at
    96 kHz in blocks of 24 samples; the integer arithmetic (shifts, 32-bit
    wrap-around, int8/int16 stores) is reproduced as written. MiHost resamples
    to the context rate.
@@ -22,6 +22,9 @@ export function createMiBraids(core: MiCore) {
   const blowingEnvelope = core.uint16(res.blowingEnvelope);
   const blowingJet = core.int16(res.blowingJet);
   const wavSine = core.int16(res.sine);
+  // 256 waves of 129 bytes (128 samples and the first one again) and the
+  // 16 × 16 map of WMAP.
+  const WAVE = 129, waves = core.bytes(res.waves), waveMap = core.bytes(res.waveMap);
 
   const HIGHEST_NOTE = 140 * 128, PITCH_TABLE_START = 128 * 128, OCTAVE = 12 * 128;
   const FIR4 = [10530, 14751, 16384, 14751], FIR4_DC = 28208;
@@ -34,6 +37,55 @@ export function createMiBraids(core: MiCore) {
   const interpolate824 = (table: Int16Array, phase: number) => {
     const i = phase >>> 24, a = table[i], b = table[i + 1];
     return a + (((b - a) * ((phase >>> 8) & 0xffff)) >> 16);
+  };
+
+  // The 20 wavetables of WTBL: number of steps and their waves.
+  const WAVETABLES: readonly (readonly [number, readonly number[]])[] = [
+    [16, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15]],
+    [16, [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 31]],
+    [16, [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 47]],
+    [16, [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 63]],
+    [16, [64, 65, 66, 67, 68, 68, 69, 70, 71, 72, 73, 73, 74, 75, 75, 76, 76]],
+    [16, [77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 92]],
+    [16, [93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 108]],
+    [16, [109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 124]],
+    [16, [125, 126, 127, 128, 129, 130, 131, 132, 132, 132, 132, 132, 132, 132, 132, 132, 132]],
+    [16, [133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 144, 144, 145, 145, 145]],
+    [16, [146, 147, 148, 149, 150, 151, 151, 151, 152, 152, 152, 152, 153, 153, 153, 153, 153]],
+    [8, [154, 154, 154, 154, 154, 154, 155, 156, 156]],
+    [16, [176, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 171]],
+    [16, [172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 187]],
+    [16, [176, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 202]],
+    [16, [203, 205, 204, 205, 212, 206, 207, 208, 208, 209, 210, 210, 211, 211, 212, 212, 212]],
+    [8, [213, 213, 213, 214, 215, 216, 217, 218, 219]],
+    [16, [220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 235]],
+    [16, [236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 251]],
+    [4, [252, 253, 254, 255, 254]],
+  ];
+  // The wave lines of WLIN (64) and WTx4 (33). The module reads one entry
+  // behind the first at full TIMBRE; the last wave stands there twice.
+  const WAVE_LINE = [187, 179, 154, 155, 135, 134, 137, 19, 24, 3, 8, 66, 79, 25, 180, 174, 64, 127, 198, 15, 10, 7, 11, 0, 191, 192, 115,
+    238, 237, 236, 241, 47, 70, 76, 235, 26, 133, 208, 34, 175, 183, 146, 147, 148, 150, 151, 152, 153, 117, 138, 32, 33, 35, 125, 199,
+    201, 30, 31, 193, 27, 29, 21, 18, 182, 182];
+  const MINI_WAVE_LINE = [157, 161, 171, 188, 189, 191, 192, 193, 196, 198, 201, 234, 232, 229, 226, 224, 1, 2, 3, 4, 5, 8, 12, 32, 36,
+    42, 47, 252, 254, 141, 139, 135, 174];
+  // The chords of WTx4 in 1/128 semitones above the root.
+  const SEMI = 128, CHORDS = [
+    [2, 4, 6], [16, 32, 48], [2 * SEMI, 7 * SEMI, 12 * SEMI], [3 * SEMI, 7 * SEMI, 10 * SEMI], [3 * SEMI, 7 * SEMI, 12 * SEMI],
+    [3 * SEMI, 7 * SEMI, 14 * SEMI], [3 * SEMI, 7 * SEMI, 17 * SEMI], [7 * SEMI, 12 * SEMI, 19 * SEMI],
+    [7 * SEMI, 3 + 12 * SEMI, 5 + 19 * SEMI], [4 * SEMI, 7 * SEMI, 17 * SEMI], [4 * SEMI, 7 * SEMI, 14 * SEMI],
+    [4 * SEMI, 7 * SEMI, 12 * SEMI], [4 * SEMI, 7 * SEMI, 11 * SEMI], [5 * SEMI, 7 * SEMI, 12 * SEMI], [4, 7 * SEMI, 12 * SEMI],
+    [4, 4 + 12 * SEMI, 12 * SEMI], [4, 4 + 12 * SEMI, 12 * SEMI],
+  ];
+  const DETUNE = [-1, 0.6, 1], PAN = [0.3, -0.9, 0.9, -0.3];
+  /** Interpolate824 of an 8-bit wave (`wave`: its first byte), as int16. */
+  const readWave = (wave: number, phase: number) => {
+    const i = wave + (phase >>> 24), a = waves[i], b = waves[i + 1];
+    return int16((a << 8) + ((b - a) * (phase & 0xffffff) >> 16) - 32768);
+  };
+  const crossfade = (a: number, b: number, phase: number, balance: number) => {
+    const x = readWave(a, phase);
+    return int16(x + ((readWave(b, phase) - x) * balance >> 16));
   };
 
   function phaseIncrement(pitch: number) {
@@ -53,7 +105,7 @@ export function createMiBraids(core: MiCore) {
     return Math.floor(value / Math.pow(2, 12 - shifts)) >>> 0;
   }
 
-  /** One DigitalOscillator restricted to the four shapes. */
+  /** One DigitalOscillator restricted to the ported shapes. */
   class BraidsVoice {
     readonly blockSize = BLOCK; readonly sampleRate = SAMPLE_RATE;
     phase = 0; phaseIncrement = 0; delay = 0; pitch = 0; strike = true;
@@ -65,6 +117,10 @@ export function createMiBraids(core: MiCore) {
     // DigitalModulationState
     symbolPhase = 0; symbolCount = 0; dmdFilter = 0; dataByte = 0; symbolIncrement = 0;
     depth = NaN; tableQ = new Int32Array(4); tableI = new Int32Array(4);
+    // Wavetable shapes: smoothed TIMBRE and COLOR, WTBL's table with
+    // hysteresis, WLIN's scan position, the four voices of WTx4.
+    slewed = new Float64Array(2); previousColor = 0; previousScan = 0; smoothedScan = 0;
+    phases = new Uint32Array(4); steps = new Uint32Array(4); side = new Float32Array(BLOCK); stereo = 0;
     buffer = new Int16Array(BLOCK);
     constructor(public machine: number, private rng: Rng, private extra: Rng, private velocity: number) {}
 
@@ -78,9 +134,14 @@ export function createMiBraids(core: MiCore) {
         case 0: this.blown(p0, p1, c); break;
         case 1: this.fluted(p0, p1, c); break;
         case 2: this.toy(p0, p1, c); break;
+        case 4: this.wavetables(p0, p1, c); break;
+        case 5: this.waveMap(p0, p1, c); break;
+        case 6: this.waveLine(p0, p1, c); break;
+        case 7: this.waveParaphonic(p0, p1, c); break;
         default: this.digitalModulation(p0, p1, c);
       }
       for (let i = 0; i < BLOCK; i++) left[i] = right[i] = this.buffer[i] / 32768;
+      if (this.stereo > 0) for (let i = 0; i < BLOCK; i++) { left[i] += this.side[i]; right[i] -= this.side[i]; }
     }
 
     /** Velocity → pressure: 0 keeps the constant breath of the module. */
@@ -275,6 +336,137 @@ export function createMiBraids(core: MiCore) {
       this.phase = phase;
       this.symbolPhase = symbolPhase;
       this.dataByte = dataByte;
+    }
+
+    /** Character "Position slew": glides TIMBRE (0) or COLOR (1) to its new
+     * value; 0 passes it on at once, as the module does. */
+    slew(index: number, value: number, c: BraidsCharacter) {
+      const amount = c.bwtSlew ?? 0;
+      if (this.strike || amount <= 0) return this.slewed[index] = value;
+      this.slewed[index] += (1 - Math.exp(-BLOCK / (SAMPLE_RATE * 0.002 * Math.pow(500, amount)))) * (value - this.slewed[index]);
+      return Math.round(this.slewed[index]);
+    }
+    /** Character "Stepping": narrows the crossfade between two waves (16 bit)
+     * until they switch. */
+    stepping(balance: number, c: BraidsCharacter) {
+      const amount = c.bwtStep ?? 0;
+      if (amount <= 0) return balance;
+      const x = balance / 65535, hard = core.clamp((x - 0.5) * 16, -0.5, 0.5) + 0.5;
+      return Math.round((x + amount * (hard - x)) * 65535);
+    }
+    /** Character "Table resolution": keeps the upper bits of the seven-bit
+     * position in the wave, without interpolation; 8 = the module's. */
+    resolution(c: BraidsCharacter) {
+      const bits = core.clamp(Math.round(c.bwtBits ?? 8), 1, 8);
+      return bits > 7 ? -1 : -1 << (31 - bits);
+    }
+    startWave(c: BraidsCharacter) { this.phase = Math.floor((c.bwtPhase ?? 0) * 4294967296) >>> 0; this.strike = false; }
+
+    wavetables(p0: number, p1: number, c: BraidsCharacter) {
+      p0 = this.slew(0, p0, c);
+      if (this.strike || p1 > this.previousColor + 64 || p1 < this.previousColor - 64) this.previousColor = p1;
+      if (this.strike) this.startWave(c);
+      const entry = WAVETABLES[(this.previousColor * 20) >> 15], count = entry[0], table = entry[1];
+      const pointer = (p0 << 1) * count, index = pointer >> 16;
+      const a = table[index] * WAVE, b = table[index + 1] * WAVE, balance = this.stepping(pointer & 0xffff, c);
+      const increment = this.phaseIncrement >>> 1, mask = this.resolution(c);
+      let phase = this.phase;
+      for (let i = 0; i < BLOCK; i++) {
+        // 2x naive oversampling.
+        phase = (phase + increment) >>> 0;
+        let sample = crossfade(a, b, (phase >>> 1) & mask, balance) >> 1;
+        phase = (phase + increment) >>> 0;
+        sample += crossfade(a, b, (phase >>> 1) & mask, balance) >> 1;
+        this.buffer[i] = sample;
+      }
+      this.phase = phase;
+    }
+
+    waveMap(p0: number, p1: number, c: BraidsCharacter) {
+      const x = this.slew(0, p0, c) * 15 >> 4, y = this.slew(1, p1, c) * 15 >> 4;
+      if (this.strike) this.startWave(c);
+      const corner = (x >> 11) * 16 + (y >> 11);
+      const a = waveMap[corner] * WAVE, b = waveMap[corner + 1] * WAVE, d = waveMap[corner + 16] * WAVE, e = waveMap[corner + 17] * WAVE;
+      const xBalance = this.stepping((x << 5) & 0xffff, c), yBalance = this.stepping((y << 5) & 0xffff, c);
+      const increment = this.phaseIncrement >>> 1, mask = this.resolution(c);
+      let phase = this.phase;
+      for (let i = 0; i < BLOCK; i++) {
+        let sample = 0;
+        for (let pass = 0; pass < 2; pass++) {
+          phase = (phase + increment) >>> 0;
+          const at = (phase >>> 1) & mask;
+          sample += mix(crossfade(a, b, at, yBalance), crossfade(d, e, at, yBalance), xBalance) >> 1;
+        }
+        this.buffer[i] = sample;
+      }
+      this.phase = phase;
+    }
+
+    waveLine(p0: number, p1: number, c: BraidsCharacter) {
+      p0 = this.slew(0, p0, c);
+      // Each note is a fresh voice: the scan starts at TIMBRE.
+      if (this.strike) { this.startWave(c); this.smoothedScan = p0 << 1; this.previousScan = p0; }
+      this.smoothedScan = (3 * this.smoothedScan + (p0 << 1)) >> 2;
+      const scan = this.smoothedScan;
+      const w0 = WAVE_LINE[this.previousScan >> 9] * WAVE, w1 = WAVE_LINE[scan >> 10] * WAVE, w2 = WAVE_LINE[(scan >> 10) + 1] * WAVE;
+      const smoothFade = (scan << 6) & 0xffff, balance = (p1 << 3) & 0xffff;
+      const roughStep = Math.trunc(32768 / BLOCK);
+      const mask = this.resolution(c), half = mask & 0xfe000000, coarse = mask & 0xf8000000;
+      const increment = this.phaseIncrement >>> 1;
+      let phase = this.phase, roughFade = 0;
+      for (let i = 0; i < BLOCK; i++) {
+        let sample = 0;
+        for (let pass = 0; pass < 2; pass++) {
+          const at = phase >>> 1;
+          // COLOR runs through four stages: coarse samples of the nearest
+          // wave, all samples, blended waves, coarse again and coarser.
+          if (p1 < 8192) sample += mix(crossfade(w0, w1, at & half, roughFade), crossfade(w0, w1, at & mask, roughFade), balance);
+          else if (p1 < 16384) sample += mix(crossfade(w0, w1, at & mask, roughFade), crossfade(w1, w2, at & mask, smoothFade), balance);
+          else if (p1 < 24576) sample += mix(crossfade(w1, w2, at & mask, smoothFade), crossfade(w1, w2, at & half, smoothFade), balance);
+          else sample += mix(crossfade(w1, w2, at & half, smoothFade), crossfade(w1, w2, at & coarse, smoothFade), balance);
+          phase = (phase + increment) >>> 0;
+          roughFade += roughStep;
+        }
+        this.buffer[i] = sample >> 1;
+      }
+      this.phase = phase;
+      this.previousScan = scan >> 1;
+    }
+
+    waveParaphonic(p0: number, p1: number, c: BraidsCharacter) {
+      p0 = this.slew(0, p0, c);
+      const { phases, steps, side } = this;
+      if (this.strike) {
+        // Character "Phase randomization": 1 = the module's random phases.
+        const random = c.bwxPhase ?? 1;
+        for (let i = 0; i < 4; i++) { const word = this.rng.word(); phases[i] = random >= 1 ? word : Math.floor(word * random); }
+        this.strike = false;
+      }
+      const chord = CHORDS[p1 >> 11], next = CHORDS[(p1 >> 11) + 1];
+      let blend = (p1 << 5) & 0xffff;
+      blend = blend < 30720 ? 0 : blend >= 34816 ? 65535 : (blend - 30720) * 16;
+      // Character: detune of the three upper voices (cents), their level and
+      // the stereo positions of all four.
+      const detune = (c.bwxDetune ?? 0) * SEMI / 100, level = c.bwxLevel ?? 1, spread = this.stereo = c.bwxStereo ?? 0;
+      steps[0] = this.phaseIncrement;
+      for (let i = 0; i < 3; i++) {
+        const interval = chord[i] + ((next[i] - chord[i]) * blend >> 16);
+        steps[i + 1] = phaseIncrement(this.pitch + interval + Math.round(detune * DETUNE[i]));
+      }
+      const a = MINI_WAVE_LINE[p0 >> 10] * WAVE, b = MINI_WAVE_LINE[(p0 >> 10) + 1] * WAVE;
+      const balance = this.stepping((p0 << 6) & 0xffff, c), mask = this.resolution(c);
+      let ph0 = phases[0], ph1 = phases[1], ph2 = phases[2], ph3 = phases[3];
+      const s0 = steps[0], s1 = steps[1], s2 = steps[2], s3 = steps[3];
+      for (let i = 0; i < BLOCK; i++) {
+        ph0 = (ph0 + s0) >>> 0; ph1 = (ph1 + s1) >>> 0; ph2 = (ph2 + s2) >>> 0; ph3 = (ph3 + s3) >>> 0;
+        const v0 = crossfade(a, b, (ph0 >>> 1) & mask, balance);
+        const v1 = crossfade(a, b, (ph1 >>> 1) & mask, balance) * level;
+        const v2 = crossfade(a, b, (ph2 >>> 1) & mask, balance) * level;
+        const v3 = crossfade(a, b, (ph3 >>> 1) & mask, balance) * level;
+        this.buffer[i] = (v0 + v1 + v2 + v3) >> 2;
+        if (spread > 0) side[i] = (PAN[0] * v0 + PAN[1] * v1 + PAN[2] * v2 + PAN[3] * v3) * spread / 131072;
+      }
+      phases[0] = ph0; phases[1] = ph1; phases[2] = ph2; phases[3] = ph3;
     }
   }
 

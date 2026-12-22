@@ -1,8 +1,8 @@
 import type { MiCore } from "./mi-core";
 
 /* Plaits (firmware 1.2) by Emilie Gillet, MIT license: wave terrain, speech,
-   modal resonator, granular formant, particle noise and granular cloud,
-   ported from plaits/dsp. The module runs at 48 kHz in blocks of 12 samples;
+   modal resonator, granular formant, particle noise, granular cloud and
+   wavetable, ported from plaits/dsp. The module runs at 48 kHz in blocks of 12 samples;
    MiHost resamples to the context rate.
 
    Additional character controls only expose coefficients the original code
@@ -1018,9 +1018,93 @@ export function createMiPlaits(core: MiCore) {
     }
   }
 
+  /* ============================================================== wavetable */
+  /** plaits/dsp/engine/wavetable_engine: four banks of 8 × 8 integrated waves,
+   * read with trilinear interpolation. HARMONICS runs through the banks 1–4
+   * and back; on the way back the interpolation gives way to steps. */
+  const WAVE_SIZE = 128, WAVE_STRIDE = WAVE_SIZE + 4, WAVES_PER_BANK = 64, WAVE_COUNT = 192;
+  // Start of each wave by bank and position. Without user data the fourth bank
+  // is a fixed shuffle of the other three.
+  const waveMap = Int32Array.from({ length: 4 * WAVES_PER_BANK }, (_, i) =>
+    (i < WAVE_COUNT ? i : i * 101 % WAVE_COUNT) * WAVE_STRIDE);
+  const waveBank = (z: number) => (z >= 4 ? 7 - z : z) * WAVES_PER_BANK;
+  const step = (fraction: number, amount: number) => fraction + amount * (clamp((fraction - 0.5) * 16, -0.5, 0.5) + 0.5 - fraction);
+  /** InterpolateWaveHermite. */
+  const readWave = (offset: number, t: number) => {
+    const xm1 = integratedWaves[offset], x0 = integratedWaves[offset + 1], x1 = integratedWaves[offset + 2], x2 = integratedWaves[offset + 3];
+    const c = (x1 - xm1) * 0.5, v = x0 - x1, w = c + v, a = w + v + (x2 - x0) * 0.5;
+    return (((a * t) - (w + a)) * t + c) * t + x0;
+  };
+  /** Bilinear blend of the four waves around a position of one bank. */
+  const readPlane = (wave: number, xf: number, yf: number, index: number, t: number) => {
+    const a = readWave(waveMap[wave] + index, t), b = readWave(waveMap[wave + 1] + index, t);
+    const d = readWave(waveMap[wave + 8] + index, t), e = readWave(waveMap[wave + 9] + index, t);
+    const upper = a + (b - a) * xf, lower = d + (e - d) * xf;
+    return upper + (lower - upper) * yf;
+  };
+  class WavetableEngine {
+    phase = 0; started = false; previousF0 = 0; differentiated = 0; previousSample = 0;
+    // X (TIMBRE), Y (MORPH) and bank (HARMONICS): the character slew, the
+    // module's smoothing per block, its interpolated value and its smoothing
+    // per sample.
+    target = new Float64Array(3); slewed = new Float64Array(3); pre = new Float64Array(3);
+    value = new Float64Array(3); lp = new Float64Array(3);
+    start(c: Record<string, number>) { this.phase = c.pwtPhase ?? 0; }
+    render(p: PlaitsParameters, out: Float32Array, aux: Float32Array, size: number) {
+      const { target, slewed, pre, value, lp } = this, c = p.c;
+      const f0Target = noteToFrequency(p.note), started = this.started, stepping = c.pwtStep ?? 0;
+      target[0] = p.timbre * 6.9999; target[1] = p.morph * 6.9999; target[2] = p.harmonics * 6.9999;
+      // Character "Position slew": a glide in front of the module's smoothing.
+      const slew = c.pwtSlew ?? 0, glide = slew > 0 ? 1 - Math.exp(-size / (SAMPLE_RATE * 0.002 * Math.pow(500, slew))) : 1;
+      let quantization = 0;
+      for (let i = 2; i >= 0; i--) {
+        // Each note is a fresh voice: every smoother starts at its value.
+        slewed[i] = started && slew > 0 ? slewed[i] + glide * (target[i] - slewed[i]) : target[i];
+        pre[i] = started ? pre[i] + (i === 2 ? 0.05 : 0.2) * (slewed[i] - pre[i]) : slewed[i];
+        // From the fourth bank on the positions turn into steps. Character
+        // "Stepping" does the same to X and Y in every bank.
+        if (i === 2) quantization = Math.min(Math.max(pre[2] - 3, 0), 1);
+        const whole = Math.trunc(pre[i]);
+        let fraction = step(pre[i] - whole, quantization);
+        if (i < 2 && stepping > 0) fraction = step(fraction, stepping);
+        target[i] = whole + fraction;
+        if (!started) value[i] = lp[i] = target[i];
+      }
+      const smoothing = Math.min(Math.max(2 * f0Target * (4 - 3 * quantization), 0.01), 0.1);
+      if (!started) this.previousF0 = f0Target;
+      let f0 = this.previousF0, phase = this.phase, differentiated = this.differentiated, previous = this.previousSample;
+      let x = value[0], y = value[1], z = value[2], xl = lp[0], yl = lp[1], zl = lp[2];
+      const df0 = (f0Target - f0) / size, dx = (target[0] - x) / size, dy = (target[1] - y) / size, dz = (target[2] - z) / size;
+      // Character: brightness of the output low-pass and the resolution of
+      // the AUX output (5 bits: the module's 32 steps).
+      const bright = Math.pow(2, 3 * (c.pwtBright ?? 0)), steps = Math.pow(2, Math.round(c.pwtBits ?? 5));
+      for (let i = 0; i < size; i++) {
+        f0 += df0;
+        x += dx; y += dy; z += dz;
+        xl += smoothing * (x - xl); yl += smoothing * (y - yl); zl += smoothing * (z - zl);
+        // A step can reach the last position exactly: stay on its left side.
+        const xi = Math.min(6, Math.trunc(xl)), yi = Math.min(6, Math.trunc(yl)), zi = Math.min(6, Math.trunc(zl));
+        const xf = xl - xi, yf = yl - yi, zf = zl - zi;
+        phase += f0;
+        if (phase >= 1) phase -= 1;
+        const position = phase * WAVE_SIZE, index = Math.trunc(position), t = position - index, corner = xi + yi * 8;
+        let mix = readPlane(waveBank(zi) + corner, xf, yf, index, t);
+        if (zf > 0) mix += (readPlane(waveBank(zi + 1) + corner, xf, yf, index, t) - mix) * zf;
+        if (!this.started) { this.started = true; previous = mix; }
+        differentiated += Math.min(WAVE_SIZE * f0 * bright, 1) * (mix - previous - differentiated);
+        previous = mix;
+        const sample = differentiated * (1 / (f0 * 131072)) * (0.95 - f0);
+        out[i] = sample;
+        aux[i] = Math.trunc(sample * steps) / steps;
+      }
+      this.previousF0 = f0; this.phase = phase; this.differentiated = differentiated; this.previousSample = previous;
+      value[0] = x; value[1] = y; value[2] = z; lp[0] = xl; lp[1] = yl; lp[2] = zl;
+    }
+  }
+
   /* ================================================================== voice */
   /** Out / aux gains of Voice::Init; negative values run the limiter. */
-  const GAINS = [[0.7, 0.7], [-0.7, 0.8], [-1, 0.8], [0.7, 0.6], [-2, 1], [-3, 1]];
+  const GAINS = [[0.7, 0.7], [-0.7, 0.8], [-1, 0.8], [0.7, 0.6], [-2, 1], [-3, 1], [0.6, 0.6]];
   /** One Plaits voice: an engine plus the post-processing of plaits/dsp/voice.
    * The low-pass gate is left to PHASE's amplifier. */
   class PlaitsVoice {
@@ -1029,7 +1113,7 @@ export function createMiPlaits(core: MiCore) {
     limiters = [new Limiter(), new Limiter()];
     previousNote = NaN; triggered = false; params: PlaitsParameters;
     terrain?: WaveTerrainEngine; speech?: SpeechEngine; modal?: ModalEngine; grain?: GrainEngine;
-    particle?: ParticleEngine; swarm?: SwarmEngine;
+    particle?: ParticleEngine; swarm?: SwarmEngine; wavetable?: WavetableEngine;
     readonly blockSize = BLOCK; readonly sampleRate = SAMPLE_RATE;
     constructor(public machine: number, rng: Rng, extra: Rng, c: Record<string, number>) {
       this.params = { trigger: TRIGGER_UNPATCHED, note: 60, timbre: 0.5, morph: 0.5, harmonics: 0.5, accent: 0.8, c };
@@ -1039,6 +1123,7 @@ export function createMiPlaits(core: MiCore) {
         case 2: this.modal = new ModalEngine(rng); break;
         case 3: this.grain = new GrainEngine(); break;
         case 4: this.particle = new ParticleEngine(rng, extra); break;
+        case 6: this.wavetable = new WavetableEngine(); this.wavetable.start(c); break;
         default: this.swarm = new SwarmEngine(rng); this.swarm.reset(c.pswPhase ?? 0, extra);
       }
     }
@@ -1064,6 +1149,7 @@ export function createMiPlaits(core: MiCore) {
       else if (this.modal) this.modal.render(p, out, aux, size);
       else if (this.grain) this.grain.render(p, out, aux, size);
       else if (this.particle) this.particle.render(p, out, aux, outSide, size);
+      else if (this.wavetable) this.wavetable.render(p, out, aux, size);
       else this.swarm!.render(p, out, aux, outSide, auxSide, size);
       const [outGain, auxGain] = GAINS[this.machine];
       this.post(outGain, out, outSide, 0);

@@ -81,6 +81,8 @@ export const MI_RESOURCES = {
     blowingEnvelope: ${packed(table(braids, "lut_blowing_envelope", 392), 2, false)},
     blowingJet: ${packed(table(braids, "lut_blowing_jet", 257), 2, true)},
     sine: ${packed(table(braids, "wav_sine", 257), 2, true)},
+    waves: ${packed(table(braids, "wt_waves", 33024), 1, false)},
+    waveMap: ${packed(table(braids, "wt_map", 256), 1, false)},
   },
   rings: {
     lutStiffness: ${floats(table(rings, "lut_stiffness", 257))},
