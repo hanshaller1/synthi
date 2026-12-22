@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2 } from "lucide-react";
+import { Copy, ClipboardPaste, Trash2, Minus, Plus, Filter, Wand2, FlipHorizontal2, Shuffle, Pencil, MousePointer2, Eraser, Hand, CopyPlus, Grid2X2, LocateFixed, Play, Pause, Square, Repeat2, FileMusic } from "lucide-react";
 import { Disclosure, IconButton, NumberInput, Select, SettingsSegments } from "./components";
 import { MAX_PIANO_NOTES, MAX_STEPS, pianoRange, clamp, clone, noteName, noteValueLabel, refreshEndlessLengths } from "./model";
 import type { ScaleConfig, Patch, Pattern, PianoNote } from "./model";
 import { makeNote, monoSilentNotes, newNoteId } from "./sequence";
 import { inScale, resolvePianoLength, scalePitch } from "./piano-tools";
 import type { PianoLength } from "./piano-tools";
+import { droppedFiles } from "./midi-packs";
+import type { PickedFile } from "./midi-packs";
 import PianoTools from "./PianoTools";
 import { ScaleControls } from "./ScaleControls";
 import { LockControls } from "./ParameterLocks";
@@ -41,6 +43,8 @@ type Props = {
   onScale: (scale: ScaleConfig) => void;
   onChange: (notes: PianoNote[]) => void;
   onAudition: (note: number, velocity: number) => void;
+  /** Opens the MIDI import, `files`: dropped on the Piano Roll. */
+  onImportMidi: (onImported: (notes: PianoNote[], message: string) => void, files?: Promise<PickedFile[]>) => void;
   onUndo: () => void; onRedo: () => void;
   clipboard: PianoNote[]; onClipboard: (notes: PianoNote[]) => void;
   getPosition: () => number | null;
@@ -186,6 +190,20 @@ export default function PianoRoll(p: Props) {
     observer.observe(v);
     return () => observer.disconnect();
   }, []);
+  const [imported, setImported] = useState<PianoNote[]>([]);
+  const importMidi = (files?: Promise<PickedFile[]>) => p.onImportMidi((notes, message) => {
+    setSelected(new Set(notes.map((n) => n.id)));
+    setMessage(message);
+    setImported(notes);
+  }, files);
+  useEffect(() => {
+    const v = viewport.current; if (!v || !imported.length) return;
+    // The middle of their pitches comes into view.
+    const at = imported.map((n) => rowIndex(n.note)).filter((row) => row >= 0);
+    if (at.length) v.scrollTop = Math.max(0, (Math.min(...at) + Math.max(...at) + 1) / 2 * rowHeight - (v.clientHeight - TOP) / 2);
+    const x = imported[0].start * zoom;
+    if (x < v.scrollLeft || x > v.scrollLeft + v.clientWidth - KEY) v.scrollLeft = x;
+  }, [imported]);
   const fit = () => {
     zoomAnchor.current = null;
     onZoom(null);
@@ -437,7 +455,9 @@ export default function PianoRoll(p: Props) {
     draw(); return () => cancelAnimationFrame(id);
   }, [zoom, follow]);
   const outOfRange = visibleNotes.filter((n) => n.start >= p.pattern.length).length;
-  return <div className="piano-roll" onKeyDown={keyDown} data-piano-roll style={{ "--roll-color": p.color } as CSSProperties}>
+  return <div className="piano-roll" onKeyDown={keyDown} data-piano-roll
+    onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+    onDrop={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); importMidi(droppedFiles(e.dataTransfer)); } }} style={{ "--roll-color": p.color } as CSSProperties}>
     <div className="roll-toolbar">
       <div className="roll-transport">
         <IconButton label={p.playbackState === "paused" ? "Nur diesen Track fortsetzen" : "Nur diesen Track ab Startmarkierung spielen"} active={p.playbackState === "playing"} disabled={p.playbackState === "playing"} onClick={p.onPlay}><Play size={15} fill="currentColor" /></IconButton>
@@ -452,6 +472,7 @@ export default function PianoRoll(p: Props) {
         <IconButton label="Generieren · Melodie, Euclid-Rhythmus, Arpeggio" onClick={() => setToolDialog("generate")}><Wand2 size={15} /></IconButton>
         <IconButton label="Transformieren · Spiegeln, Legato, Strecken, Rotieren" onClick={() => setToolDialog("transform")}><FlipHorizontal2 size={15} /></IconButton>
         <IconButton label="Humanize · Timing, Velocity und Länge variieren" onClick={() => setToolDialog("humanize")}><Shuffle size={15} /></IconButton>
+        <IconButton label="MIDI importieren · Akkordfolgen aus ZIP-Packs, Ordnern und Dateien" onClick={() => importMidi()}><FileMusic size={15} /></IconButton>
       </div>
       <div className="roll-tools" aria-label="Piano-Roll-Werkzeug">
         {([{ id: "draw", label: "Zeichnen", icon: Pencil }, { id: "select", label: "Auswahl", icon: MousePointer2 }, { id: "erase", label: "Radieren", icon: Eraser }, { id: "pan", label: "Hand · Ausschnitt verschieben", icon: Hand }] as const).map((t) => <IconButton key={t.id} label={t.label} active={tool === t.id} onClick={() => setTool(t.id)}><t.icon size={15} /></IconButton>)}

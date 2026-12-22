@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
-import { ChevronDown, ChevronRight, Headphones, Search, Star } from "lucide-react";
+import { Headphones, Search, Star } from "lucide-react";
 import { Modal, Select, formatTime } from "./components";
 import type { SampleEditRequest } from "./Sampling";
 import { FACTORY_GROUPS } from "./Sampling";
@@ -22,6 +22,8 @@ import { useSamplePreview } from "./sample-preview";
 import { SAMPLE_ENGINES } from "./project-samples";
 import type { ProjectSample, SampleEngine } from "./project-samples";
 import type { CustomSample } from "./sample-recorder";
+import { folderRows, SourceTree } from "./source-tree";
+import type { SourceRow } from "./source-tree";
 import { readStored, updateStored } from "./storage";
 
 type Props = {
@@ -35,7 +37,6 @@ type Props = {
   onClose: () => void;
   notify: (message: string) => void;
 };
-type SourceRow = { id: string; name: string; detail: string | number; level: number; parent?: string; branch?: boolean };
 type Cursor = { rows: SampleRows; index: number; key: string };
 const FAVORITES = "sampleFavorites";
 const AUTO = "samplePreviewAuto";
@@ -229,21 +230,11 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
       const id = `folder/${folder.id}`, index = indexes.get(folder.id);
       result.push({ id, name: folder.name, level: 1, branch: (index?.ends[0] ?? 0) > 1,
         detail: folder.permission !== "granted" ? "Freigabe nötig" : folder.progress ? `${number.format(folder.progress.files)} gelesen …` : folder.files });
-      if (!index || !expanded.has(id)) continue;
-      const append = (position: number, level: number, parent: string) => {
-        for (let child = position + 1; child < index.ends[position]; child = index.ends[child]) {
-          const path = index.dirs[child].path, key = `${id}/${path}`, branch = index.ends[child] > child + 1;
-          result.push({ id: key, name: path.slice(path.lastIndexOf("/") + 1), detail: index.counts[child], level, parent, branch });
-          if (branch && expanded.has(key)) append(child, level + 1, key);
-        }
-      };
-      append(0, 2, id);
+      if (index) result.push(...folderRows(id, index, expanded));
     }
     return result;
   }, [samples.length, counts, expanded, favorites.size, files.length, browserLibrary.length, folders.folders, indexes,
     phaseFolder.folder, phaseFolder.samples.length, needsPhaseAccess]);
-  const tree = useSampleWindow(treeRows.length, null);
-  const treeIndex = useMemo(() => Math.max(0, treeRows.findIndex(row => row.id === source)), [treeRows, source]);
 
   const stopSelection = () => { selectionWork.current++; setSelecting(false); };
   const changeSource = (id: string) => {
@@ -256,28 +247,6 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const treeKey = (event: KeyboardEvent) => {
-    if (loading.current) return;
-    const row = treeRows[treeIndex], open = expanded.has(row.id);
-    let next = treeIndex;
-    switch (event.key) {
-      case "ArrowUp": next--; break;
-      case "ArrowDown": next++; break;
-      case "Home": next = 0; break;
-      case "End": next = treeRows.length - 1; break;
-      case "ArrowRight": if (row.branch) { if (open) next++; else toggleBranch(row.id); } break;
-      case "ArrowLeft":
-        if (row.branch && open) toggleBranch(row.id);
-        else if (row.parent) next = treeRows.findIndex(item => item.id === row.parent);
-        break;
-      case " ": case "Enter": if (row.branch) toggleBranch(row.id); break;
-      default: return;
-    }
-    event.preventDefault();
-    next = Math.min(treeRows.length - 1, Math.max(0, next));
-    changeSource(treeRows[next].id);
-    tree.reveal(next);
-  };
 
   const changeSelection = (next: Map<string, boolean>) => {
     if (selection.size <= 1 && selection.size === next.size && (next.size === 0 || selection.has(next.keys().next().value!))) return;
@@ -472,26 +441,8 @@ export default function SamplesDialog({ request, samples, tracks, library, ensur
       <div className="samples-panes">
         <div className="samples-pane">
           <div className="eyebrow">QUELLEN</div>
-          <div className="samples-scroll custom-library" role="tree" tabIndex={0} aria-label="Sample-Quellen"
-            aria-activedescendant={treeIndex >= tree.first && treeIndex < tree.last ? `sample-source-${treeIndex}` : undefined}
-            ref={tree.ref} onScroll={tree.measure} onKeyDown={treeKey}>
-            <div className="samples-spacer" style={{ height: tree.height }}>
-              <ul role="presentation" style={{ top: tree.offset }}>
-                {treeRows.slice(tree.first, tree.last).map((row, i) => <li key={row.id} id={`sample-source-${tree.first + i}`}
-                  className={row.id === source ? "current" : ""} role="treeitem" aria-selected={row.id === source} aria-level={row.level}
-                  aria-expanded={row.branch ? expanded.has(row.id) : undefined} style={{ paddingInlineStart: 6 + (row.level - 1) * 12 }}
-                  onClick={() => { tree.ref.current?.focus({ preventScroll: true }); changeSource(row.id); }}>
-                  {row.branch && <button type="button" className="small-button samples-tree-toggle" tabIndex={-1}
-                    aria-label={expanded.has(row.id) ? `${row.name} einklappen` : `${row.name} aufklappen`}
-                    onMouseDown={event => event.preventDefault()}
-                    onClick={() => { if (!loading.current) toggleBranch(row.id); }}>
-                    {expanded.has(row.id) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>}
-                  <span title={row.name}>{row.name}</span><small>{typeof row.detail === "number" ? number.format(row.detail) : row.detail}</small>
-                </li>)}
-              </ul>
-            </div>
-          </div>
+          <SourceTree label="Sample-Quellen" rows={treeRows} source={source} expanded={expanded} busy={() => !!loading.current}
+            onSource={changeSource} onToggle={toggleBranch} />
           {folders.supported ? <div className="samples-buttons">
             <button type="button" className="small-button" disabled={!!progress} onClick={() => void addSampleFolder()}>Ordner hinzufügen</button>
             {needsAccess && <button type="button" className="small-button" disabled={!!progress}

@@ -430,6 +430,14 @@ Die Piano Roll öffnet mit Fit und einer Rasterzelle pro Pattern-Step. Manuelles
 
 **Generieren / Transformieren / Humanize:** Ein Dialog bietet Melodie, Euclid-Rhythmus und Arpeggio (aus Auswahl bzw. vorhandenen Noten), jeweils mit Raster, Bereich, Gate, Velocity und passenden Zusatzparametern. Ersetzen betrifft nur den angegebenen Zeitbereich und die gewählte Auswahl; alternativ lassen sich Noten ergänzen. Transformationen umfassen Spiegeln der Zeit/Tonhöhe, Legato, Zeit ×2/÷2, Rotation, Quantisierung und Skalenanpassung. Humanize variiert Timing, Velocity und Länge mit einstellbaren Grenzen. Vorschau erzeugen und **Übernehmen** anwenden; jede Anwendung erzeugt einen Undo-Schritt. Überschreitungen der 128-Step-Grenze werden bei Transformationen mit einem Hinweis abgelehnt.
 
+**MIDI importieren:** Akkordfolgen und Melodien aus MIDI-Dateien (`.mid`), auch aus fertigen Chord-Progression-Packs. Das heruntergeladene ZIP oder einzelne Dateien auf die Piano Roll ziehen oder das Symbol **MIDI importieren** in der Werkzeugleiste öffnen und **ZIP / Dateien …** bzw. **Ordner …** wählen; entpacken ist nicht nötig, ZIPs im ZIP werden mitgelesen. Die Packs bleiben mit ihren Ordnern in diesem Browser gespeichert (nicht im Projekt) und stehen beim nächsten Mal wieder da, bis **Entfernen** sie löscht. Die Suche findet Datei- und Ordnernamen. Pfeiltasten blättern, die Leertaste hört vor, Enter oder Doppelklick importiert. Mit **AUTO** spielt jede gewählte Datei sofort mit dem Sound des Tracks: bei laufendem Sequencer im Takt anstelle des Patterns, sonst allein als Schleife. Erst **Importieren** ändert das Pattern, als ein Undo-Schritt. Angezeigt werden Taktzahl und Akkordnamen. Zur Wahl stehen:
+
+- Transponieren: Ist im Pattern eine Skala eingeschaltet, schlägt PHASE die Verschiebung vor, mit der die meisten Noten hineinpassen (−5 bis +6 Halbtöne); sonst gilt die Originaltonhöhe. Noten außerhalb der Skala bleiben erhalten und werden gezählt.
+- Ab Takt, Noten im Bereich ersetzen oder hinzufügen, Wiederholen bis zum Pattern-Ende.
+- Spuren, wenn die Datei mehrere hat; Drums (Kanal 10) sind zunächst aus.
+
+Ist die Datei länger als das Pattern, wird es verlängert, im Pattern-Modus auf allen Tracks. Mehr als 128 Steps fasst ein Pattern nicht: Bei längeren Dateien lässt sich der Abschnitt wählen, eine gröbere Step-Auflösung nimmt mehr Takte auf. Das Tempo der Datei bleibt unberücksichtigt, Haltepedal und Taktart werden gelesen.
+
 **Zoom:** Zeitlineal vertikal ziehen zum Zoomen und horizontal zum Verschieben; Ctrl/Cmd + Mausrad zoomt die Zeitachse am Zeiger, Alt + Mausrad die Tonhöhenachse. Doppelklick aufs Lineal, **Fit** oder **H** passt die Loop-Länge ein; **+/−** zoomt zur Mitte. Die Track-Auswahl samt Mute/Solo steht in der Pattern-Toolbar; Parameter-Locks sind Teil des Noten-Inspectors.
 
 **Step → Piano Roll** übernimmt automatisch alle 16 Patterns einschließlich Akkorden, Retrigs (samt Velocity-Kurve), Microtiming, Bedingungen, gemeinsamer Wahrscheinlichkeit und Locks. Nicht aktive bzw. durch lange Steps verdeckte Step-Daten bleiben im Projekt. Unveränderte Übertragungen behalten auch spezielle Step-Belegung und Abspielrichtungen.
@@ -525,6 +533,7 @@ PHASE ist freie Software unter der **GNU General Public License, Version 3 oder 
 - `src/PianoTools.tsx`, `src/piano-tools.ts`: Generatoren, Transformationen und Humanize mit Vorschau.
 - `src/desktop.css`: Desktop-Layout und gemeinsame Modulgestaltung.
 - `src/PianoRoll.tsx`, `src/piano.css`: Piano-Roll-Bearbeitung, Auswahl, Zwischenablage, Bereichsmarker und Inspector.
+- `src/MidiImport.tsx`, `src/midi-file.ts`, `src/midi-import.ts`, `src/midi-packs.ts`: MIDI-Import der Piano Roll mit Dialog, Lesen der MIDI-Dateien, Einpassen in das Pattern und den im Browser gespeicherten Packs.
 - `src/track-playback.ts`: unabhängige Piano-Track-Wiedergabe mit Pause und markiertem Loop-Bereich.
 - `src/ParameterLocks.tsx`: gemeinsame Lock-Auswahl, Maus-Slider und Zahlenfelder.
 - `src/filter-config.ts`: Filterparameter, neutrale Defaults, Envelope-Kurven und Kompatibilität.
@@ -539,11 +548,11 @@ PHASE ist freie Software unter der **GNU General Public License, Version 3 oder 
 - `src/midi.ts`: Web-MIDI-Verbindungen, Nachrichten und Ausgabe.
 - `src/storage.ts`: IndexedDB sowie Dateiimport/-export.
 - `src/sample-store.ts`, `src/project-samples.ts`: Audio eigener Samples, einmal je Klang und getrennt vom Projekt (Verweise, Übernahme älterer Projekte, Aufräumen beim Start); Auswahl der geladenen Samples je Projekt und Engine.
-- `src/SamplesDialog.tsx`, `src/sample-browser.ts`, `src/sample-dialog-list.ts`, `src/sample-preview.ts`, `src/samples.css`: Dialog mit Quellenbaum, Dateiliste, Suche, Längenfilter und Vorhören.
+- `src/SamplesDialog.tsx`, `src/source-tree.tsx`, `src/sample-browser.ts`, `src/sample-dialog-list.ts`, `src/sample-preview.ts`, `src/samples.css`: Dialog mit Quellenbaum, Dateiliste, Suche, Längenfilter und Vorhören; Baum und Liste nutzt auch der MIDI-Import.
 - `src/sample-folders.ts`, `src/sample-files.ts`, `src/sample-loading.ts`, `src/sample-patch.ts`: Ordnerindex, Dateilängen, Laden und Engine-Patches.
 - `src/sample-recorder.ts`, `src/Sampling.tsx`, `src/wave-view.tsx`: Recorder-Worklet, Sampling-Editor, Zoom und Marken.
 - `src/phase-folder.ts`, `src/sample-library.ts`: PHASE-Ablage mit WAVs und Metadaten, gemeinsamer Audiozugriff für Ablage und Browser-Bibliothek.
-- `src/sample-backup.ts`, `src/zip.ts`: Export und Import der Browser-Bibliothek als unkomprimiertes ZIP.
+- `src/sample-backup.ts`, `src/zip.ts`: Export und Import der Browser-Bibliothek als unkomprimiertes ZIP; `src/zip.ts` liest auch die komprimierten ZIPs der MIDI-Packs.
 - `src/Instrument.tsx`, `src/SourceEditor.tsx`, `src/Sequencer.tsx`, `src/components.tsx`: Instrumentenoberfläche.
 - `src/catalog.ts`: 32 Wavetables und 96 synthetische Samples mit lokalen Erzeugungsrezepten.
 - `src/lfo.ts`: LFO-Wellenformen, Fades und statische Editor-Vorschau.

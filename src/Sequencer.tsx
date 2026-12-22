@@ -65,6 +65,7 @@ import { playheads } from "./playheads";
 
 import PianoRoll from "./PianoRoll";
 import type { PianoEntryControls } from "./PianoRoll";
+import type { PickedFile } from "./midi-packs";
 import { ConditionSelect } from "./ConditionSelect";
 import { StepNotes } from "./StepNotes";
 import { EuclidPanel } from "./EuclidPanel";
@@ -141,6 +142,8 @@ type Props = {
   onPlayTrack: (track: number) => void;
   onPauseTrack: () => void;
   onStopTrack: () => void;
+  /** Opens the MIDI import for the track's active pattern. */
+  onImportMidi: (track: number, onImported: (notes: PianoNote[], message: string) => void, files?: Promise<PickedFile[]>) => void;
   onMode: (track: number, mode: EditorMode) => void;
   onNotes: (track: number, notes: PianoNote[]) => void;
   onAudition: (track: number, note: number, velocity: number) => void;
@@ -1619,6 +1622,7 @@ Noten, Akkorde, Voicing, Strum und Chord Memory bearbeiten`}
                 onPlay={() => p.onPlayTrack(track)}
                 onPause={p.onPauseTrack}
                 onStop={p.onStopTrack}
+                onImportMidi={(onImported, files) => p.onImportMidi(track, onImported, files)}
                 onPlayback={(pianoPlayback) =>
                   p.onPattern(track, { pianoPlayback })
                 }

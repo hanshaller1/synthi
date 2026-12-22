@@ -20,6 +20,16 @@ export function resizePatternSlot(project: Project, index: number, length: numbe
   }) };
 }
 
+export type PatternEdit = (pattern: Pattern) => Pattern;
+/** Edits a track's pattern. In Pattern mode a new length goes to all tracks. */
+export function withPattern(project: Project, track: number, index: number, edit: PatternEdit): Project {
+  const pattern = project.tracks[track].patterns[index], edited = edit(pattern);
+  const next = { ...project, tracks: project.tracks.map((t, i) => i === track
+    ? { ...t, patterns: t.patterns.map((p, j) => j === index ? edited : p) } : t) };
+  return project.patternSettings[index].mode === "pattern" && edited.length !== pattern.length
+    ? resizePatternSlot(next, index, edited.length) : next;
+}
+
 /** A step's note length in grid positions. An ∞ step holds until the grid
  * point of the next possible note trig (`hold`, from endlessLength). */
 export function stepNoteLength(s: Step, span: number, hold: number | undefined) {

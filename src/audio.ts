@@ -25,7 +25,7 @@ import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrR
 import { FmSource } from "./fm-worklet";
 import { FM_KEYS, FM_TARGETS, migrateFmLocks } from "./fm-config";
 import { activeChain, earlyLocks, nextCyclePosition, NOTE_SLIDE_OVERLAP, patternTiming, playbackSegments, sequenceFrame } from "./sequence";
-import type { ChanceState } from "./sequence";
+import type { ChanceState, SequenceNote } from "./sequence";
 import { ConditionState } from "./sequence";
 import { SAMPLE_LIBRARY, sampleData, wavetableSpectrum } from "./catalog";
 import { MissingAudioError, readAudio } from "./sample-store";
@@ -4251,15 +4251,35 @@ export class Transport {
           reverse: pattern.length > 1 && (pattern.direction === "reverse" || (pattern.direction === "pingpong" && position % Math.max(1, pattern.length * 2 - 2) >= pattern.length - 1)) });
         while (frames.length > 1 && frames[1].time <= this.engine.context.currentTime) frames.shift();
         this.positions.set(track.id, frames);
-        for (const n of frame.notes) {
-          const at = Math.max(this.epoch, baseTime + n.offset * duration);
-          this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch: track.patch,
-            note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at,
-              gate: (Number.isFinite(n.duration) ? n.duration : 1) * duration, accent: n.accent, noteSlide: n.noteSlide, endless: n.endless,
-              start: { source: track.id, at: baseTime + (n.startOffset ?? 0) * duration, mode: track.mode, pass: this.sequencePass } } });
-        }
+        for (const n of frame.notes) this.planNote(track, n, baseTime, duration);
       }
     }
+  }
+  /** `duration`: seconds per grid position. */
+  private planNote(track: Track, n: SequenceNote, baseTime: number, duration: number) {
+    const at = Math.max(this.epoch, baseTime + n.offset * duration);
+    this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch: track.patch,
+      note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at,
+        gate: (Number.isFinite(n.duration) ? n.duration : 1) * duration, accent: n.accent, noteSlide: n.noteSlide, endless: n.endless,
+        start: { source: track.id, at: baseTime + (n.startOffset ?? 0) * duration, mode: track.mode, pass: this.sequencePass } } });
+  }
+  /** All notes of a track were exchanged, and its voices ended: drops the
+   * planned ones and strikes those of the new notes that would sound by now. */
+  exchangeNotes(id: number) {
+    this.pending = this.pending.filter(({ track, note }) => track !== id || !note);
+    if (this.external) return;
+    const project = this.getProject(), track = project.tracks[id], pattern = track.patterns[this.patternIndex];
+    const { next, position, phaseOffset } = this.cursors[id], now = this.engine.context.currentTime;
+    const duration = 240 / project.tempo / pattern.division, time = this.next + (next - this.tick) * 60 / project.tempo / 8;
+    for (let back = Math.min(pattern.length, position - phaseOffset); back > 0; back--) {
+      const { notes } = sequenceFrame(track, pattern, position - back, effectiveSwing(pattern, project), this.fill, new Map(), undefined, position - back - phaseOffset);
+      for (const n of notes) {
+        const start = (n.offset - back) * duration, left = time + start + n.duration * duration - now;
+        if (time + start >= now) this.planNote(track, n, time - back * duration, duration);
+        else if (left > .05) this.planNote(track, { ...n, offset: 0, nominalOffset: 0, duration: left / duration }, now, duration);
+      }
+    }
+    this.plan();
   }
   private flush() {
     const context = this.engine.context, now = context.currentTime, until = now + audioLookahead(context);

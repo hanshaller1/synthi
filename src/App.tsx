@@ -73,9 +73,9 @@ import Instrument from "./Instrument";
 import Sequencer, { StepPages, lastStepPage } from "./Sequencer";
 import type { StepClip, StepsClip } from "./Sequencer";
 import type { PianoLength, StepRecordAdvance, StepRecordLength } from "./PianoRoll";
-import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes } from "./sequence";
+import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes, withPattern } from "./sequence";
 import { generateNotes, resolvePianoLength, slicePerKey } from "./piano-tools";
-import type { MigrationReport } from "./sequence";
+import type { MigrationReport, PatternEdit } from "./sequence";
 import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
 import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput, scaleLabel } from "./chords";
 import type { ChordInput } from "./chords";
@@ -116,6 +116,7 @@ import {
   clamp,
   clone,
   encodeWav,
+  layeredTracks,
   makeProject,
   makeStep,
   patternLabel,
@@ -129,6 +130,9 @@ import { download, fileData, readStored, readStoredMany, writeRevisioned, writeS
 import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
 import SamplesDialog from "./SamplesDialog";
+import MidiImport from "./MidiImport";
+import type { MidiPreview } from "./MidiImport";
+import type { PickedFile } from "./midi-packs";
 import type { SampleChanges, SamplesRequest } from "./sample-actions";
 import { sampleEngine, samplePatch } from "./sample-patch";
 import { AudioRecordButton, AudioRecordingSettings } from "./AudioRecording";
@@ -255,6 +259,13 @@ export default function App() {
     }
     setSamplesDialog(undefined);
   }, []);
+  /** The MIDI import, for the pattern it was opened from. */
+  const [midiImport, setMidiImport] = useState<{ track: number; slot: number; files?: Promise<PickedFile[]>;
+    onImported: (notes: PianoNote[], message: string) => void }>();
+  /** Its preview plays in place of the pattern, the project stays as it is.
+   * `solo`: the track alone, as the sequencer is stopped. */
+  const auditionRef = useRef<{ track: number; slot: number; solo: boolean; preview: MidiPreview } | null>(null);
+  const [auditioning, setAuditioning] = useState(false);
   const samplePicks = useRef(new Map<string, { value: string; session: number }>());
   useEffect(() => {
     let current = true;
@@ -412,6 +423,7 @@ export default function App() {
     setPianoZooms({});
     samplePicks.current.clear();
     closeSamples();
+    closeMidiImport();
   };
   const newProjectSession = () => switchProjectSession(++sessionCounter.current);
   /** A history entry shares immutable project data and owns its session key. */
@@ -621,19 +633,8 @@ export default function App() {
       return next;
     });
   /** Changes the active pattern of a track: values, or a function of it. */
-  const changePattern = (which: number, partial: Partial<Pattern> | ((pat: Pattern) => Pattern)) =>
-    updateProject((p) => {
-      const index = p.activePattern, pat = p.tracks[which].patterns[index];
-      const edited = typeof partial === "function" ? partial(pat) : { ...pat, ...partial };
-      const next = {
-        ...p,
-        tracks: p.tracks.map((t, i) => i === which
-          ? { ...t, patterns: t.patterns.map((pattern, j) => j === index ? edited : pattern) }
-          : t),
-      };
-      return p.patternSettings[index].mode === "pattern" && edited.length !== pat.length
-        ? resizePatternSlot(next, index, edited.length) : next;
-    });
+  const changePattern = (which: number, partial: Partial<Pattern> | PatternEdit) =>
+    updateProject((p) => withPattern(p, which, p.activePattern, typeof partial === "function" ? partial : (pat) => ({ ...pat, ...partial })));
   const changePatternLength = (index: number, which: number, length: number, before?: readonly PatternLengthEdit[]) =>
     updateProject((p) => {
       if (p.patternSettings[index].mode === "pattern") return resizePatternSlot(p, index, length, before);
@@ -733,7 +734,44 @@ export default function App() {
     sustainRef.current.clear();
     setActiveNotes(new Set());
   }, []);
+  /** What plays: the project, or with the preview of the MIDI import in its
+   * pattern. The same object until one of them changes, as playback compares. */
+  const played = useRef<{ project: Project; audition: typeof auditionRef.current; result: Project } | null>(null);
+  const playedProject = useCallback(() => {
+    const project = projectRef.current, audition = auditionRef.current;
+    if (!audition) return project;
+    if (played.current?.project !== project || played.current.audition !== audition) {
+      const { track, slot, solo, preview } = audition;
+      const next = withPattern(project, track, slot, (pat) => ({ ...preview.edit(pat), pianoPlayback: preview.range }));
+      played.current = { project, audition, result: { ...next, activePattern: solo ? slot : project.activePattern,
+        tracks: next.tracks.map((t) => t.id === track ? { ...t, mute: false, solo: next.tracks.some(({ solo }) => solo) } : t) } };
+    }
+    return played.current.result;
+  }, []);
+  const clearAudition = useCallback(() => {
+    auditionRef.current = played.current = null;
+    setAuditioning(false);
+  }, []);
+  /** Swaps what a track plays while the sequencer runs. */
+  const swapAudition = useCallback((track: number) => {
+    const engine = engineRef.current!;
+    for (const id of layeredTracks(playedProject().tracks, track)) engine.panic(id);
+    engine.update(playedProject());
+    transportRef.current!.exchangeNotes(track);
+  }, [playedProject]);
+  const endAudition = useCallback(() => {
+    const audition = auditionRef.current;
+    if (!audition) return;
+    clearAudition();
+    if (audition.solo) previewRef.current?.stop();
+    else if (transportRef.current?.running) swapAudition(audition.track);
+  }, [clearAudition, swapAudition]);
+  const closeMidiImport = useCallback(() => {
+    endAudition();
+    setMidiImport(undefined);
+  }, [endAudition]);
   const stop = useCallback(() => {
+    clearAudition();
     releaseLiveNotes();
     playRequest.current++;
     transportRef.current?.stop();
@@ -748,7 +786,7 @@ export default function App() {
     setSelectedStep(0);
     setPage(0);
     setKeyboardPage(0);
-  }, [releaseLiveNotes]);
+  }, [clearAudition, releaseLiveNotes]);
   /** A finished sample take stops the sequencer and a playing piano track;
    * the take is complete before, so the stop is not in the recording. */
   const stopAfterSampling = useCallback(() => {
@@ -756,6 +794,7 @@ export default function App() {
   }, [stop]);
   /** Like stop, but Play (or MIDI Continue) resumes at the playheads. */
   const pause = useCallback(() => {
+    clearAudition();
     releaseLiveNotes();
     playRequest.current++;
     transportRef.current?.pause();
@@ -763,11 +802,12 @@ export default function App() {
     engineRef.current?.restore(projectRef.current);
     setPlaying(false);
     setCuedPattern(null);
-  }, [releaseLiveNotes]);
+  }, [clearAudition, releaseLiveNotes]);
   /** Releases the audio context and everything that runs on it. */
   const closeAudio = useCallback(() => {
     audioRecording.interruptAudio();
     const context = engineRef.current?.context;
+    clearAudition();
     transportRef.current?.stop();
     previewRef.current?.stop(false);
     releaseLiveNotes();
@@ -781,7 +821,7 @@ export default function App() {
     transportRef.current = null;
     previewRef.current = null;
     setAudioReady(false);
-  }, [audioRecording, releaseLiveNotes]);
+  }, [audioRecording, clearAudition, releaseLiveNotes]);
   const ensureAudio = useCallback(() => {
     if (audioInit.current) return audioInit.current;
     if (!engineRef.current || engineRef.current.context.state !== "running")
@@ -793,12 +833,16 @@ export default function App() {
         const mode = LATENCY_MODES.find(({ id }) => id === latencyRef.current) ?? LATENCY_MODES[0];
         const context = createAudioContext(mode, output),
           engine = new SynthEngine(context),
-          transport = new Transport(engine, () => projectRef.current);
+          transport = new Transport(engine, playedProject);
         engineRef.current = engine;
         transportRef.current = transport;
-        const preview = new TrackPlayback(engine, () => projectRef.current);
+        const preview = new TrackPlayback(engine, playedProject);
         previewRef.current = preview;
         preview.onState = (state) => {
+          if (state.state === "stopped" && auditionRef.current?.solo) {
+            clearAudition();
+            engine.restore(projectRef.current);
+          }
           setPreview(state);
           if (state.state === "stopped") playheads.clear(state.track);
         };
@@ -885,7 +929,7 @@ export default function App() {
       });
     audioInit.current = pending;
     return pending;
-  }, [audioRecording, closeAudio, notify]);
+  }, [audioRecording, clearAudition, closeAudio, notify, playedProject]);
   /** The buffer size is fixed when an AudioContext is created. A new setting
    * therefore restarts the audio engine; this click is the user gesture. */
   const changeLatency = useCallback(async (mode: LatencyMode) => {
@@ -942,6 +986,21 @@ export default function App() {
       previewRef.current!.start(which);
       setPlaying(false);
     } catch { /* ensureAudio displays the error. */ }
+  };
+  /** Plays a preview of the MIDI import (null ends it): within the running
+   * sequencer, else the track alone. */
+  const audition = async (track: number, slot: number, preview: MidiPreview | null) => {
+    if (!preview) { endAudition(); return; }
+    const request = ++playRequest.current;
+    try { await ensureAudio(); } catch { return; /* ensureAudio displays the error. */ }
+    if (request !== playRequest.current) return;
+    const solo = !transportRef.current!.running;
+    auditionRef.current = { track, slot, solo, preview };
+    setAuditioning(true);
+    if (!solo) { swapAudition(track); return; }
+    previewRef.current!.stop(false);
+    previewRef.current!.fill = fill;
+    previewRef.current!.start(track);
   };
   const playRef = useRef(play);
   playRef.current = play;
@@ -1343,9 +1402,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [project, loaded, savePaused, storeProject, notify]);
   useEffect(() => {
-    const engine = engineRef.current;
-    if (engine && !engine.updateMasterPluginState(project)) {
-      engine.update(project);
+    const engine = engineRef.current, played = playedProject();
+    if (engine && !engine.updateMasterPluginState(played)) {
+      engine.update(played);
       void engine
         .prepare(project)
         .catch((e) =>
@@ -1354,7 +1413,7 @@ export default function App() {
     }
     transportRef.current?.plan();
     previewRef.current?.plan();
-  }, [project, notify]);
+  }, [project, notify, playedProject]);
   useEffect(() => {
     if (transportRef.current) transportRef.current.fill = fill;
     if (previewRef.current) previewRef.current.fill = fill;
@@ -2264,6 +2323,7 @@ export default function App() {
       pianoZoom={pianoZooms[pianoZoomKey] ?? null}
       onPianoZoom={(zoom) => setPianoZooms((previous) => (previous[pianoZoomKey] ?? null) === zoom
         ? previous : { ...previous, [pianoZoomKey]: zoom })}
+      onImportMidi={(which, onImported, files) => setMidiImport({ track: which, slot: projectRef.current.activePattern, files, onImported })}
       getPosition={(which) => previewRef.current?.position(which)?.step ?? transportRef.current?.position(which)?.step ?? null}
       preview={preview} onPlayTrack={(which) => void playTrack(which)} onPauseTrack={() => previewRef.current?.pause()}
       onStopTrack={() => { playRequest.current++; previewRef.current?.stop(); }}
@@ -3003,6 +3063,21 @@ export default function App() {
           dialogEdit.current = { request, current, session: samplesDialog.session };
           setSampleRequest(request);
         }} onClose={closeSamples} notify={notify} />}
+
+      {midiImport && <MidiImport files={midiImport.files} track={project.tracks[midiImport.track]} slot={midiImport.slot}
+        shared={project.patternSettings[midiImport.slot].mode === "pattern"} elsewhere={playing && project.activePattern !== midiImport.slot}
+        playing={auditioning} ensureAudio={ensureAudio}
+        onPreview={(preview) => void audition(midiImport.track, midiImport.slot, preview)}
+        onImport={(edit, notes, name) => {
+          const { track, slot, onImported } = midiImport;
+          // Within the running sequencer the same notes simply play on.
+          if (auditionRef.current?.solo) endAudition(); else clearAudition();
+          setMidiImport(undefined);
+          checkpoint();
+          updateProject((p) => withPattern(p, track, slot, edit));
+          onImported(notes, `${notes.length} ${notes.length === 1 ? "Note" : "Noten"} aus „${name}“ importiert.`);
+        }}
+        onClose={closeMidiImport} notify={notify} />}
 
       {modal === "library" && (
         <Modal
