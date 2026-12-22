@@ -28,8 +28,6 @@ const PUNCH_KEYS: Record<Punch, { code: string; label: string }> = {
 const LATCH_KEY = "KeyB", RESET_KEY = "KeyN";
 const TIMINGS = [{ id: "now", label: "Sofort" }, { id: "bar", label: "Takt" }, { id: "pass", label: "Pattern-Ende" }] as const;
 
-/** A pad that acts from the moment it is pressed until it is released. Enter
- * plays it from the keyboard; Space stays play and stop. */
 /** A pad takes no focus: a second finger would take it from a held one, and
  * Enter would press it again. Space must reach Play, so nobody else keeps it. */
 const unfocus = (event: { preventDefault: () => void }) => {
@@ -37,6 +35,8 @@ const unfocus = (event: { preventDefault: () => void }) => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 };
 
+/** A pad that acts from the moment it is pressed until it is released. Enter
+ * plays it from the keyboard; Space stays play and stop. */
 function Pad({ id, onPress, className = "", style, pressed, label, title, disabled, children }: {
   id: string;
   onPress: (shift: boolean) => ((cancelled: boolean) => void) | void;

@@ -77,7 +77,7 @@ import type { PianoLength, StepRecordAdvance, StepRecordLength } from "./PianoRo
 import { activeChain, makeNote, migrateToSteps, patternTicks, patternTiming, resizePatternSlot, stepHits, stepsToNotes, withPattern } from "./sequence";
 import { generateNotes, resolvePianoLength, slicePerKey } from "./piano-tools";
 import type { MigrationReport, PatternEdit } from "./sequence";
-import { SynthEngine, Transport, exportPlugins, lockedPatch, renderProject } from "./audio";
+import { SynthEngine, Transport, exportPlugins, playedPatch, renderProject } from "./audio";
 import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput, scaleLabel } from "./chords";
 import type { ChordInput } from "./chords";
 import { ChordInputControls } from "./ChordInput";
@@ -1238,7 +1238,8 @@ export default function App() {
       const engine = await ensureAudio();
       if (request !== playRequest.current) return;
       const p = projectRef.current, t = p.tracks[which], pat = playedPattern(t.patterns[p.activePattern]);
-      const unit = 240 / p.tempo / pat.division, patch = lockedPatch(t.patch, step.locks);
+      // The sound as it plays now, with what the Performance view does to it.
+      const unit = 240 / p.tempo / pat.division, sound = playedProject().tracks[which].patch, patch = playedPatch(sound, step.locks);
       const forward = pat.direction === "forward" ? pat : { ...pat, direction: "forward" as const };
       const hold = step.endless && index < pat.length ? endlessLength(forward, index) : undefined;
       const notes = playedStepNotes(step, t.patch.voiceMode === "mono"), first = Math.min(...notes.map((n) => n.micro)) * span;
@@ -1260,7 +1261,7 @@ export default function App() {
       });
       // The track takes its sound back once the step has played; while the
       // sequencer runs, its next grid point does that.
-      if (!playing && Object.keys(step.locks).length) engine.scheduleTrack(which, t.patch, end);
+      if (!playing && Object.keys(step.locks).length) engine.scheduleTrack(which, sound, end);
     } catch { /* ensureAudio shows the error. */ }
   };
   const undo = useCallback(() => {
@@ -2365,7 +2366,7 @@ export default function App() {
       onMode={changeMode}
       onRestorePiano={restorePiano}
       onNotes={(which, notes) => { checkpoint(); changePattern(which, { notes }); }}
-      onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, projectRef.current.tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
+      onAudition={(which, note, velocity) => { const request = playRequest.current; void ensureAudio().then((engine) => { if (request === playRequest.current) engine.play(which, note, velocity, playedProject().tracks[which].patch, engine.context.currentTime, .2); }).catch((e) => notify(errorMessage(e))); }}
       onUndo={undo} onRedo={redo}
       noteClipboard={noteClipboard} onNoteClipboard={setNoteClipboard}
       pianoEntry={{ pianoLength, lastNumericLength, setPianoLength, stepRecordLength, setStepRecordLength, stepRecordAdvance, setStepRecordAdvance }}

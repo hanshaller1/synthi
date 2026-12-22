@@ -28,8 +28,11 @@ const session = new Map<string, { info: MidiPackInfo; pack: MidiPack }>();
 const loaded = new Map<string, Promise<MidiPack | undefined>>();
 
 const stored = async () => await readStored<MidiPackInfo[]>(PACKS).catch(() => undefined) ?? [];
+const allPacks = async () => [...await stored(), ...[...session.values()].map(({ info }) => info)];
+/** A pack that could not be stored hides the stored one it replaces. */
 export async function midiPacks(): Promise<MidiPackInfo[]> {
-  return [...await stored(), ...[...session.values()].map(({ info }) => info)].sort((a, b) => byName(a.name, b.name));
+  const kept = new Set([...session.values()].map(({ info }) => info.name));
+  return (await allPacks()).filter(({ id, name }) => session.has(id) || !kept.has(name)).sort((a, b) => byName(a.name, b.name));
 }
 export function loadMidiPack(id: string): Promise<MidiPack | undefined> {
   const kept = session.get(id);
@@ -92,10 +95,11 @@ function makePack(files: PackedFile[]): MidiPack {
 
 /** The MIDI files of a ZIP, also of the ZIP files in it. */
 async function unpack(zip: Blob, prefix = "", outer = true): Promise<PackedFile[]> {
-  const files = await readPackedFiles(zip, (path) => !hidden(path) && MIDI.test(path), MAX_MIDI_BYTES);
-  const result = files.map((file) => ({ ...file, path: prefix + file.path }));
+  const result: PackedFile[] = [];
+  for await (const file of readPackedFiles(zip, (path) => !hidden(path) && MIDI.test(path), MAX_MIDI_BYTES))
+    result.push({ ...file, path: prefix + file.path });
   if (!outer) return result;
-  for (const { path, data, deflated } of await readPackedFiles(zip, (path) => !hidden(path) && ZIP.test(path), MAX_INNER_ZIP_BYTES)) {
+  for await (const { path, data, deflated } of readPackedFiles(zip, (path) => !hidden(path) && ZIP.test(path), MAX_INNER_ZIP_BYTES)) {
     const inner = new Blob([deflated ? await inflate(data, MAX_INNER_ZIP_BYTES) : data]);
     result.push(...await unpack(inner, `${prefix}${path.replace(ZIP, "")}/`, false));
   }
@@ -137,8 +141,8 @@ export async function addMidiFiles(picked: PickedFile[], report: (files: number)
   if (!packs.size && !problems.length) problems.push("Keine MIDI-Dateien gefunden (.mid, .midi oder ZIP).");
   let first: string | undefined;
   for (const [name, files] of packs) {
-    const wanted = files[0], before = (await midiPacks()).filter((info) => info.name === name);
-    if (name === LOOSE) for (const { id } of before) {
+    const wanted = files[0], named = (info: MidiPackInfo) => info.name === name;
+    if (name === LOOSE) for (const { id } of (await midiPacks()).filter(named)) {
       const pack = await loadMidiPack(id);
       let index = 0;
       // The new ones come last: they win over earlier files of the same name.
@@ -149,7 +153,7 @@ export async function addMidiFiles(picked: PickedFile[], report: (files: number)
     }
     const pack = makePack(files), id = newNoteId();
     const info: MidiPackInfo = { id, name, files: pack.ends.length, dirs: pack.dirs.length - 1 };
-    const old = new Set(before.map((info) => info.id));
+    const old = new Set((await allPacks()).filter(named).map((info) => info.id));
     for (const id of old) { session.delete(id); loaded.delete(id); }
     try {
       await updateStored(PACKS, (list) => [...((list as MidiPackInfo[] | undefined) ?? []).filter((info) => !old.has(info.id)), info],

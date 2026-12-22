@@ -180,7 +180,9 @@ export default function MidiImport({ files, track, slot, shared, elsewhere, play
   const from = Math.min(bar * division, MAX_STEPS - division);
   const clip = useMemo(() => file && midiClip(file, parts), [file, parts]);
   const fitting = clip ? fittingBars(clip, division, from) : 1;
-  const section = useMemo(() => clip && midiSection(clip, division, from, Math.min(first, clip.bars - 1)), [clip, division, from, first]);
+  // The part with the chosen bar: "Ab Takt" changes how many bars a part has.
+  const partStart = clip ? Math.floor(Math.min(first, clip.bars - 1) / fitting) * fitting : 0;
+  const section = useMemo(() => clip && midiSection(clip, division, from, partStart), [clip, division, from, partStart]);
   const fitted = useMemo(() => clip && scale.enabled ? scaleShift(clip.notes, scale) : 0, [clip, scale]);
   const inKey = options.transpose === "scale" && scale.enabled, transpose = inKey ? fitted : +options.transpose || 0;
   const passes = section ? fittingPasses(section, pattern, from) : 1;
@@ -329,7 +331,7 @@ export default function MidiImport({ files, track, slot, shared, elsewhere, play
           <Select label="Ab Takt" value={from / division} onChange={value => setBar(+value)}>
             {Array.from({ length: Math.floor(MAX_STEPS / division) }, (_, i) => <option key={i} value={i}>Ab Takt {i + 1}</option>)}
           </Select>
-          {clip && section && clip.bars > fitting && <Select label="Takte der Datei" value={first} onChange={value => setFirst(+value)}>
+          {clip && section && clip.bars > fitting && <Select label="Takte der Datei" value={partStart} onChange={value => setFirst(+value)}>
             {Array.from({ length: Math.ceil(clip.bars / fitting) }, (_, i) => i * fitting).map(value => <option key={value} value={value}>
               Takte {value + 1}–{Math.min(clip.bars, value + fitting)} von {clip.bars}</option>)}
           </Select>}
