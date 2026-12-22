@@ -108,7 +108,7 @@ async function runScenario(scenario: Scenario): Promise<Result> {
 async function runExport(): Promise<Result> {
   const project = makeProject("demo");
   const start = performance.now();
-  const buffer = await renderProject(project, 4);
+  const { buffer } = await renderProject(project, 4);
   const renderMs = performance.now() - start;
   return { id: "export", label: "WAV-Export Demo, 4 Takte", audioSeconds: buffer.duration, renderMs, scheduleMs: 0, realtime: buffer.duration * 1000 / renderMs, ...stats(buffer) };
 }

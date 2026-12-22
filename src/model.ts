@@ -2617,9 +2617,10 @@ export function sanitizeProject(value: unknown): Project {
   if (performance) p.performance = performance;
   return p;
 }
-export function encodeWav(buffer: AudioBuffer): Blob {
+/** The buffer from frame `start` on as a 16-bit WAV file. */
+export function encodeWav(buffer: AudioBuffer, start = 0): Blob {
   const channels = buffer.numberOfChannels,
-    length = buffer.length * channels * 2,
+    length = (buffer.length - start) * channels * 2,
     array = new ArrayBuffer(WAV_HEADER_BYTES + length),
     view = new DataView(array);
   pcmWavHeader(view, buffer.sampleRate, channels, 16, length);
@@ -2627,7 +2628,7 @@ export function encodeWav(buffer: AudioBuffer): Blob {
     buffer.getChannelData(c),
   );
   let offset = WAV_HEADER_BYTES;
-  for (let i = 0; i < buffer.length; i++)
+  for (let i = start; i < buffer.length; i++)
     for (let c = 0; c < channels; c++) {
       const v = clamp(data[c][i], -1, 1);
       view.setInt16(offset, v < 0 ? v * 32768 : v * 32767, true);

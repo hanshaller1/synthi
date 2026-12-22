@@ -28,7 +28,7 @@ function send(instance: PluginInstance, status: PluginClockStatus, at: number, b
  * starts while the transport runs gets a Continue with the position of the
  * next pulse first, so its clock lands on the beat. Returns the detach.
  * An export calls no clock: there tempo (setTempo) and transport start
- * (align at 0) drive the plugin's own clock.
+ * (align) drive the plugin's own clock.
  */
 export function attachPluginClock(context: BaseAudioContext, instance: PluginInstance): () => void {
   if (!(context instanceof AudioContext) || typeof instance.clock !== "function") return () => {};

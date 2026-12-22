@@ -665,6 +665,8 @@ export class SynthEngine {
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
     if(track===undefined)this.masterProcessor.align(at);
   }
+  /** Tempo-related effects and plugins start on beat 1 at `at`. */
+  alignEffects(at:number){for(const bus of this.buses)bus.alignModulation(at);this.masterProcessor.align(at);}
   /** The master's resonator slot (its plugin window reads and commands it). */
   get masterResonator(){return this.masterProcessor.resonator;}
   /** A plugin of the master (resonator slot, Send 1/2) for its window. */
@@ -4679,6 +4681,11 @@ function effectTail(patch: Patch,tempo:number) {
 /** Longest WAV export. Its float render buffer and the 16-bit file take
  * about 12 bytes per stereo frame: 30 minutes are close to 1 GB. */
 const MAX_RENDER_SECONDS = 30 * 60;
+/** An export plays its first beat this many seconds into the render, and the
+ * file begins there. At the very start gains, effects and voices still settle,
+ * and a native compressor begins at full reduction and takes up to 200 ms to
+ * open, also with ratio 1. Whole render quanta: 100 of 128 frames. */
+const EXPORT_LEAD = 12800 / 44100;
 const renderTooLong = (seconds: number) =>
   new Error(`Der Export wäre ${Math.ceil(seconds / 60)} Minuten lang, möglich sind höchstens ${MAX_RENDER_SECONDS / 60}. Weniger Takte oder eine kürzere Kette wählen.`);
 /** At most this many grid and note events in one export: the plan holds all
@@ -4704,6 +4711,7 @@ export function exportPlugins(project: Project) {
 }
 /** Renders the active pattern for `bars` bars, or with `chain` the pattern
  * chain from its first entry: for `bars` bars or, with `bars` 0, one finite pass.
+ * The sound begins at frame `start` of the buffer (see EXPORT_LEAD).
  * `missing` receives the names of plugins the mix plays that are missing or
  * failed to load: their slots stay on bypass, as live. */
 export async function renderProject(
@@ -4712,10 +4720,11 @@ export async function renderProject(
   fill = false,
   chain = false,
   missing?: string[],
-): Promise<AudioBuffer> {
+): Promise<{ buffer: AudioBuffer; start: number }> {
   const quarter = 60 / project.tempo,
     segments = playbackSegments(project, bars * 32, chain),
-    seconds = segments[segments.length - 1].end * quarter / 8;
+    seconds = segments[segments.length - 1].end * quarter / 8,
+    timeOf = (tick: number) => EXPORT_LEAD + tick * quarter / 8;
   // Checked before any decoding, planning or allocation.
   if (seconds > MAX_RENDER_SECONDS) throw renderTooLong(seconds);
   const masterTicksByPattern = project.patternSettings.map((_, index) => patternTiming(project, index).masterTicks);
@@ -4728,7 +4737,7 @@ export async function renderProject(
   const events: PendingEvent[] = [];
   const scales: { track: number; scale: ScaleConfig | undefined; at: number }[] = [];
   const audible = audibleTracks(project.tracks);
-  let end = seconds;
+  let end = EXPORT_LEAD + seconds;
   // Tracks one after the other: NEI reads the track before as of each tick.
   const conditions = new ConditionState();
   for (const track of project.tracks) {
@@ -4738,8 +4747,8 @@ export async function renderProject(
     for (const segment of segments) {
       const pat = track.patterns[segment.pattern], masterTicks = masterTicksByPattern[segment.pattern];
       const ticksPerStep = 32 / pat.division, unit = quarter * 4 / pat.division;
-      const pass: SequencePass = { end: controlFrame(segment.end * quarter / 8, 44100) / 44100 };
-      scales.push({ track: track.id, scale: pat.scale, at: segment.start * quarter / 8 });
+      const pass: SequencePass = { end: controlFrame(timeOf(segment.end), 44100) / 44100 };
+      scales.push({ track: track.id, scale: pat.scale, at: timeOf(segment.start) });
       // Start a new count for each segment. Master restarts preserve the
       // count but clear grouped chances, and earlier frames keep their duration.
       let position = 0;
@@ -4752,7 +4761,7 @@ export async function renderProject(
         while (tick < phaseEnd) {
           const frame = sequenceFrame(track, pat, position, effectiveSwing(pat, project), fill, chance,
             { state: conditions, tick }, position - phaseOffset);
-          const baseTime = tick * quarter / 8;
+          const baseTime = timeOf(tick);
           position += frame.advance;
           tick += ticksPerStep * frame.advance;
           if (muted) continue;
@@ -4763,7 +4772,7 @@ export async function renderProject(
               lockTrig: !!frame.locks, slide: frame.slide ? baseTime + unit * frame.advance : undefined });
           }
           for (const n of frame.notes) {
-            const sound = playedPatch(track.patch, n.locks), at = Math.max(0, baseTime + n.offset * unit), gate = (Number.isFinite(n.duration) ? n.duration : 1) * unit;
+            const sound = playedPatch(track.patch, n.locks), at = Math.max(EXPORT_LEAD, baseTime + n.offset * unit), gate = (Number.isFinite(n.duration) ? n.duration : 1) * unit;
             if (n.endless && (!audible[track.id] || controlFrame(at, 44100) / 44100 >= pass.end)) continue;
             // The trig also plays the tracks it layers, each with its own sound.
             const layers = layeredTracks(project.tracks, track.id).map((id) => ({ track: id, patch: id === track.id ? sound : project.tracks[id].patch }));
@@ -4784,11 +4793,11 @@ export async function renderProject(
   const attacks=Array<number>(TRACK_COUNT).fill(0);
   for(const track of project.tracks){
     const clock=new ControlPlanner(planningContext,track.patch,0,60,0,track.id+1,undefined,track.id+1,true,true);
-    clock.expression("tempo",project.tempo,0);clock.event({type:"clockReset",at:0});clocks.set(track.id,clock);
+    clock.expression("tempo",project.tempo,0);clock.event({type:"clockReset",at:EXPORT_LEAD});clocks.set(track.id,clock);
   }
   events.sort((a,b)=>triggerEventOrder(a,b,planningContext.sampleRate));
   const sounding=events.filter(event=>audible[event.track]);
-  const endOfTrigs = Math.max(seconds, sounding.at(-1)?.at ?? 0);
+  const endOfTrigs = Math.max(EXPORT_LEAD + seconds, sounding.at(-1)?.at ?? 0);
   // Size the export conservatively for slides through rests and across passes.
   // The engine still decides whether the destination can continue the voice.
   const slideGates = new Map<ScheduledNote, number>();
@@ -4902,14 +4911,16 @@ export async function renderProject(
   end += tail1 + tail2;
   // The resonator slot of the master rings out after everything else.
   if (project.masterFx.enabled && project.masterFx.resonatorEnabled) end += loadedPlugin(MASTER_RESONATOR_ID)?.manifest.tail ?? 0;
-  if (end + 0.1 > MAX_RENDER_SECONDS) throw renderTooLong(end + 0.1);
-  const ctx = new OfflineAudioContext(2, Math.ceil((end + 0.1) * 44100), 44100),
+  const length = end - EXPORT_LEAD + 0.1;
+  if (length > MAX_RENDER_SECONDS) throw renderTooLong(length);
+  const start = controlFrame(EXPORT_LEAD, 44100),
+    ctx = new OfflineAudioContext(2, start + Math.ceil(length * 44100), 44100),
     engine = new SynthEngine(ctx, samples);
   try {
     engine.update(project);
     await engine.prepare(project);
     if (missing) for (const id of exportPlugins(project)) if (!loadedPlugin(id) || engine.failedPlugins.has(id)) missing.push(loadedPlugin(id)?.manifest.name ?? id);
-    engine.resetLfoClocks(0);
+    engine.resetLfoClocks(EXPORT_LEAD);
     // Voice limits and shared paraphonic articulation depend on note order.
     // A full track or a long ratchet must not be scheduled ahead of earlier notes.
     events.sort((a,b)=>triggerEventOrder(a,b,ctx.sampleRate));
@@ -4942,7 +4953,13 @@ export async function renderProject(
     engine.flushNoteReleases(Infinity);
     engine.flushSlides(Infinity);
     engine.finishScheduling();
-    return await ctx.startRendering();
+    // A plugin may restart its clock when align() is called instead of at the
+    // given time (da_resonator offline): call it once more as the first beat
+    // is due. Firefox cannot halt a render, there such a clock runs EXPORT_LEAD early.
+    if ("suspend" in ctx) ctx.suspend(EXPORT_LEAD).then(() => {
+      try { engine.alignEffects(EXPORT_LEAD); } finally { void ctx.resume(); }
+    }).catch((error) => console.error(error));
+    return { buffer: await ctx.startRendering(), start };
   } finally {
     engine.dispose();
   }

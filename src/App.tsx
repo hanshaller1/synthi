@@ -2059,7 +2059,7 @@ export default function App() {
       const missing: string[] = [];
       const rendered = await renderProject(clone(project), bars, fill, chain, missing);
       download(
-        encodeWav(rendered),
+        encodeWav(rendered.buffer, rendered.start),
         `${project.name.replace(/[^a-z0-9_-]/gi, "-")}-${chain ? "chain-" : ""}${bars ? `${bars}bars` : "once"}.wav`,
       );
       notify(missing.length
