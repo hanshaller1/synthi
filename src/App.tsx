@@ -141,7 +141,7 @@ import WavetableDialog from "./WavetableDialog";
 import type { WavetableDraft } from "./WavetableDialog";
 import { exportWavetable, importWavetable, recipeWavetable } from "./wavetable-library";
 import { WAVETABLE_RECIPES } from "./wavetable-recipes";
-import { loadWavetable } from "./wavetable-store";
+import { loadWavetable, retryWavetables } from "./wavetable-store";
 import type { MidiPreview } from "./MidiImport";
 import type { PickedFile } from "./midi-packs";
 import type { SampleChanges, SamplesRequest } from "./sample-actions";
@@ -2102,6 +2102,7 @@ export default function App() {
           throw new Error(`Projektdatei der Version ${typeof raw.version === "number" || typeof raw.version === "string" ? raw.version : "?"} wird von dieser PHASE-Version nicht unterstützt`);
         const sanitized = sanitizeProject(raw);
         const { map, missing } = await adoptAudio(projectAudio(sanitized), raw.audio);
+        retryWavetables();
         if (!current()) return;
         const imported = replaceProjectAudio(sanitized, map), names = missingNames(imported, missing);
         if (engineRef.current) await engineRef.current.prepare(imported);
@@ -2116,6 +2117,7 @@ export default function App() {
       } else {
         const sanitized = sanitizePatch(raw);
         const { map } = await adoptAudio(patchAudio(sanitized));
+        retryWavetables();
         if (!current()) return;
         const imported = replacePatchAudio(sanitized, map);
         const engine = engineRef.current;

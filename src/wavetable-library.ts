@@ -4,6 +4,7 @@ import type { ProjectWavetable } from "./project-samples";
 import { decodeWavetable, encodeWavetable } from "./wavetable-file";
 import type { GeneratedTable } from "./wavetable-generator";
 import { generateWavetable } from "./wavetable-generator";
+import { retryWavetables } from "./wavetable-store";
 import { RECIPE_MOMENT, RECIPE_NOTE, recipePatch, WAVETABLE_RECIPES } from "./wavetable-recipes";
 
 /** Larger files are no wavetables: 256 waves of 4096 values are 4 MB. */
@@ -11,7 +12,11 @@ const MAX_FILE_BYTES = 32 * 1024 * 1024;
 
 /** Puts a table file into the audio store; with the browser's storage full,
  * the project carries the table itself. */
-export const storeWavetable = (file: Blob) => storeAudio(file).catch(() => fileData(file));
+export async function storeWavetable(file: Blob) {
+  const audio = await storeAudio(file).catch(() => fileData(file));
+  retryWavetables();
+  return audio;
+}
 
 export async function importWavetable(file: File): Promise<ProjectWavetable> {
   if (file.size > MAX_FILE_BYTES) throw new Error("Die Datei ist zu groß für eine Wavetable.");

@@ -6,6 +6,8 @@ import type { Wavetable } from "./wavetable-file";
  * an audio context: live audio, export, generator and displays share them. */
 const tables = new Map<string, Wavetable>();
 const loads = new Map<string, Promise<Wavetable>>();
+/** Those playing silence because their audio is gone or unreadable. */
+const unreadable = new Set<string>();
 /** Tables no open project uses stay for undo and auditioning, up to this. */
 const SPARE_BYTES = 32 * 1024 * 1024;
 
@@ -34,6 +36,7 @@ export function loadWavetable(audio: string): Promise<Wavetable> {
   if (!load) {
     load = readAudio(audio).then(({ bytes }) => decodeWavetable(bytes)).catch((error: unknown) => {
       console.warn("Wavetable nicht lesbar", error);
+      unreadable.add(audio);
       return { waves: new Float32Array(WAVE_SIZE), count: 1, periods: 1 as const };
     }).then((frames) => buildWavetable(frames, pauseWork))
       .then((table) => { tables.set(audio, table); return table; })
@@ -41,6 +44,12 @@ export function loadWavetable(audio: string): Promise<Wavetable> {
     loads.set(audio, load);
   }
   return load;
+}
+
+/** Audio came into the store: what was missing may be there now. */
+export function retryWavetables() {
+  for (const audio of unreadable) tables.delete(audio);
+  unreadable.clear();
 }
 
 const SILENT: Wavetable = { count: 1, periods: 1, stages: [{ limit: 1, size: 64, data: new Float32Array(64) }], bytes: 256 };

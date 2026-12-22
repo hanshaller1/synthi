@@ -41,8 +41,10 @@ const BLOCK = PERIODS * WAVE_SIZE;
  * layer budget in SynthEngine.noteOn). */
 const LAYER_BUDGET = 48;
 
+/** Fully open. The control's lowest resonance still lifts the top octave by a
+ * decibel or two; three decibels below it the filter is flat. */
 const FILTER_OFF = {
-  filterType: "lowpass", filterVersion: 2, cutoff: PARAMS.cutoff[1], resonance: .707, filterAmount: 0, filterVelocity: 0, drive: 0, drivePosition: 0,
+  filterType: "lowpass", filterVersion: 2, cutoff: PARAMS.cutoff[1], resonance: 20 * Math.log10(Math.SQRT1_2), filterAmount: 0, filterVelocity: 0, drive: 0, drivePosition: 0,
 } satisfies Partial<Patch>;
 /** Level, place and pitch are not part of a table. */
 export const LEFT_OUT: ReadonlySet<string> = new Set(["level", "amplitude", "pan", "panSpread", "tune", "glide", "unison", "unisonDetune", "unisonWidth", "detune", "drift", "noise", "send1", "send2"]);
