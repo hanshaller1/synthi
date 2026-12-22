@@ -1,5 +1,5 @@
 import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
-import { ENGINE_DISCRETE, sampleSliceSelection } from "./engine-config";
+import { ENGINE_DISCRETE, playsTables, sampleSliceSelection } from "./engine-config";
 import { FILTER_DISCRETE } from "./filter-config";
 import { decodeTwinChoice, encodeTwinChoice, isTwinLoop } from "./elektron-syntakt";
 import { TARGET_CHOICES } from "./modulation";
@@ -69,6 +69,8 @@ const RANGES: Record<string, (p: Patch) => number> = {
   ampDecayCurve: () => between(-70, 20),
   ampReleaseCurve: () => between(-40, 30),
   panSpread: () => sometimes(.4, () => between(.2, .8)),
+  // Plaits Wavetable: an own wavetable stays the bank that plays.
+  plHarmonics: (p) => p.wtTable && playsTables(p) ? between(.43, .57) : between(0, 1),
 };
 for (const i of [1, 2, 3]) {
   RANGES[`lfo.${i}.rate`] = () => time(12, .05);

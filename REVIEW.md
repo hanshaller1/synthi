@@ -12,6 +12,8 @@ Anlass: Der Nutzer wollte Tabellen aus dem Generator auch in den beiden Modul-Ma
 
 - **Vierte Bank statt aller vier:** Das Modul sieht sie für eigene Daten vor, und HARMONICS behält seine Wirkung. Damit die Auswahl immer hörbar ist, springt HARMONICS auf 43 %, wenn der Regler außerhalb von 43 bis 57 % steht.
 - Die ganze Tabelle bekommt einen gemeinsamen Pegel, damit leisere Wellen leiser bleiben.
+- Eine eigene Tabelle gilt für den ganzen Track, auch wenn sie bei aktivem P-LOCK gewählt wird. Hat der Step HARMONICS auf eine andere Bank gesperrt, entfällt diese Sperre, damit die Tabelle dort zu hören ist. Spielt nur der Step die Machine, bekommt er HARMONICS 43 % als Sperre und der Grundklang bleibt, wie er ist.
+- Der Würfel hält HARMONICS bei gewählter eigener Tabelle zwischen 43 und 57 %. Reset und Würfel behalten die Tabelle, wie in der Engine Wavetable; Presets bringen ihre eigenen Wellen mit.
 - WTBL, WMAP, WTx4 und Wavetone behalten ihre eingebauten Wellen.
 - Eine Sperre auf die eingebaute Wavetable wirkt nur noch in der Engine Wavetable. Vorher hätte eine übrig gebliebene Sperre die eigene Tabelle auf ihrem Step abgeschaltet.
 

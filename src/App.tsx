@@ -1897,6 +1897,13 @@ export default function App() {
     checkpoint();
     updateProject(p => ({ ...p, samples: next }));
   };
+  /** The track's sound as the panels show it: with the locks of the step being
+   * edited, which can choose a machine that plays tables. */
+  const editedSound = (which: number) => {
+    const { patch, patterns } = projectRef.current.tracks[which];
+    const locks = which === track && stepLocks ? playedPattern(patterns[project.activePattern]).steps[selectedStep]?.locks : undefined;
+    return { locks, shown: locks ? withLocks(patch, locks) : patch };
+  };
   /** Gives a track an own table, which the project lists from then on. A track
    * whose sound plays none gets the Wavetable engine. */
   const setWavetable = (table: ProjectWavetable, which: number) => {
@@ -1910,18 +1917,23 @@ export default function App() {
       notify("Das Projekt kann bis zu 1000 eigene Wavetables verwalten.");
       return false;
     }
+    const { locks, shown } = editedSound(which), plays = playsTables(target.patch);
     // Plaits plays it as its fourth bank: HARMONICS goes there if it is elsewhere.
-    const elsewhere = target.patch.engine === "plaits" && Math.abs(target.patch.plHarmonics - .5) > .5 / 7;
-    const patch = editedPatch(target.patch, { ...(!playsTables(target.patch) ? { engine: "wavetable" } : elsewhere && { plHarmonics: .43 }),
+    const elsewhere = (p: Patch) => p.engine === "plaits" && playsTables(p) && Math.abs(p.plHarmonics - .5) > .5 / 7;
+    const patch = editedPatch(target.patch, { ...(!plays && !playsTables(shown) && { engine: "wavetable" }), ...(elsewhere(target.patch) && { plHarmonics: .43 }),
       wtTable: table.audio, wtTableName: table.name });
     if (!patch) return false;
     checkpoint();
     if (patch.engine !== target.patch.engine) engineRef.current?.panic(which);
     updateProject((current) => { const p = renewed(current); return { ...p, wavetables, tracks: p.tracks.map((t, i) => i === which ? { ...t, patch } : t) }; });
-    // A built-in table locked on the step being edited would keep playing there.
-    if (which === track && stepLocks?.wavetable !== undefined) {
-      const { wavetable: _, ...locks } = stepLocks;
-      changeStep(which, selectedStep, { locks });
+    // A built-in table or another bank locked on the step being edited would
+    // keep playing there.
+    const otherBank = elsewhere(shown) && (locks?.plHarmonics !== undefined || !plays);
+    if (locks && (locks.wavetable !== undefined || otherBank)) {
+      const { wavetable: _, ...left } = locks;
+      if (otherBank && plays) delete left.plHarmonics;
+      else if (otherBank) left.plHarmonics = .43;
+      changeStep(which, selectedStep, { locks: left }, project.activePattern);
     }
     return true;
   };
@@ -1933,7 +1945,7 @@ export default function App() {
       const table = await prepare(pick.current);
       await loadWavetable(table.audio);
       const target = projectRef.current.tracks[which];
-      if (!pick.current() || target?.id !== id || !playsTables(target.patch)) return;
+      if (!pick.current() || target?.id !== id || !playsTables(target.patch) && !playsTables(editedSound(which).shown)) return;
       setWavetable(projectRef.current.wavetables.find(({ audio }) => audio === table.audio) ?? table, which);
     } catch (error) {
       if (pick.current()) notify(`Wavetable: ${errorMessage(error)}`);
@@ -1964,7 +1976,7 @@ export default function App() {
     if (!sameProject(session, "Wavetables laden")) return;
     const target = projectRef.current.tracks[which];
     if (tables.length) {
-      const plays = target?.id === id && playsTables(target.patch);
+      const plays = target?.id === id && (playsTables(target.patch) || playsTables(editedSound(which).shown));
       if (plays && !setWavetable(tables[0], which)) return;
       if (!plays) checkpoint();
       updateProject((p) => ({ ...p, wavetables: addProjectWavetables(p.wavetables, tables) }));
