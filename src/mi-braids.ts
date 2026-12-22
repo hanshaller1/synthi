@@ -1,4 +1,5 @@
 import type { MiCore } from "./mi-core";
+import type { ModuleTable } from "./mi-table";
 
 /* Braids by Emilie Gillet, MIT license: the BLOW, FLUTE, TOY, QPSK, WTBL,
    WMAP, WLIN and WTx4 shapes of braids/digital_oscillator.cc. The module renders 16-bit integers at
@@ -67,6 +68,8 @@ export function createMiBraids(core: MiCore) {
   const WAVE_LINE = [187, 179, 154, 155, 135, 134, 137, 19, 24, 3, 8, 66, 79, 25, 180, 174, 64, 127, 198, 15, 10, 7, 11, 0, 191, 192, 115,
     238, 237, 236, 241, 47, 70, 76, 235, 26, 133, 208, 34, 175, 183, 146, 147, 148, 150, 151, 152, 153, 117, 138, 32, 33, 35, 125, 199,
     201, 30, 31, 193, 27, 29, 21, 18, 182, 182];
+  /** WLIN with an own table: its waves in order. */
+  const OWN_LINE = Array.from({ length: 65 }, (_, i) => Math.min(63, i));
   const MINI_WAVE_LINE = [157, 161, 171, 188, 189, 191, 192, 193, 196, 198, 201, 234, 232, 229, 226, 224, 1, 2, 3, 4, 5, 8, 12, 32, 36,
     42, 47, 252, 254, 141, 139, 135, 174];
   // The chords of WTx4 in 1/128 semitones above the root.
@@ -79,13 +82,13 @@ export function createMiBraids(core: MiCore) {
   ];
   const DETUNE = [-1, 0.6, 1], PAN = [0.3, -0.9, 0.9, -0.3];
   /** Interpolate824 of an 8-bit wave (`wave`: its first byte), as int16. */
-  const readWave = (wave: number, phase: number) => {
-    const i = wave + (phase >>> 24), a = waves[i], b = waves[i + 1];
+  const readWave = (data: Uint8Array, wave: number, phase: number) => {
+    const i = wave + (phase >>> 24), a = data[i], b = data[i + 1];
     return int16((a << 8) + ((b - a) * (phase & 0xffffff) >> 16) - 32768);
   };
-  const crossfade = (a: number, b: number, phase: number, balance: number) => {
-    const x = readWave(a, phase);
-    return int16(x + ((readWave(b, phase) - x) * balance >> 16));
+  const crossfade = (data: Uint8Array, a: number, b: number, phase: number, balance: number) => {
+    const x = readWave(data, a, phase);
+    return int16(x + ((readWave(data, b, phase) - x) * balance >> 16));
   };
 
   function phaseIncrement(pitch: number) {
@@ -119,12 +122,13 @@ export function createMiBraids(core: MiCore) {
     depth = NaN; tableQ = new Int32Array(4); tableI = new Int32Array(4);
     // Wavetable shapes: smoothed TIMBRE and COLOR, WTBL's table with
     // hysteresis, WLIN's scan position, the four voices of WTx4.
-    slewed = new Float64Array(2); previousColor = 0; previousScan = 0; smoothedScan = 0;
+    slewed = new Float64Array(2); previousColor = 0; previousScan = 0; smoothedScan = 0; piece = 0;
     phases = new Uint32Array(4); steps = new Uint32Array(4); side = new Float32Array(BLOCK); stereo = 0;
     buffer = new Int16Array(BLOCK);
     /** Whether left and right are always the same: only WTx4 spreads. */
     readonly mono: boolean;
-    constructor(public machine: number, private rng: Rng, private extra: Rng, private velocity: number) { this.mono = machine !== 7; }
+    /** `own`: an own table for WLIN. */
+    constructor(public machine: number, private rng: Rng, private extra: Rng, private velocity: number, private own?: ModuleTable) { this.mono = machine !== 7; }
 
     render(pitch: number, timbre: number, color: number, c: BraidsCharacter, left: Float32Array, right: Float32Array) {
       this.pitch = pitch;
@@ -376,9 +380,9 @@ export function createMiBraids(core: MiCore) {
       for (let i = 0; i < BLOCK; i++) {
         // 2x naive oversampling.
         phase = (phase + increment) >>> 0;
-        let sample = crossfade(a, b, (phase >>> 1) & mask, balance) >> 1;
+        let sample = crossfade(waves, a, b, (phase >>> 1) & mask, balance) >> 1;
         phase = (phase + increment) >>> 0;
-        sample += crossfade(a, b, (phase >>> 1) & mask, balance) >> 1;
+        sample += crossfade(waves, a, b, (phase >>> 1) & mask, balance) >> 1;
         this.buffer[i] = sample;
       }
       this.phase = phase;
@@ -397,7 +401,7 @@ export function createMiBraids(core: MiCore) {
         for (let pass = 0; pass < 2; pass++) {
           phase = (phase + increment) >>> 0;
           const at = (phase >>> 1) & mask;
-          sample += mix(crossfade(a, b, at, yBalance), crossfade(d, e, at, yBalance), xBalance) >> 1;
+          sample += mix(crossfade(waves, a, b, at, yBalance), crossfade(waves, d, e, at, yBalance), xBalance) >> 1;
         }
         this.buffer[i] = sample;
       }
@@ -410,7 +414,11 @@ export function createMiBraids(core: MiCore) {
       if (this.strike) { this.startWave(c); this.smoothedScan = p0 << 1; this.previousScan = p0; }
       this.smoothedScan = (3 * this.smoothedScan + (p0 << 1)) >> 2;
       const scan = this.smoothedScan;
-      const w0 = WAVE_LINE[this.previousScan >> 9] * WAVE, w1 = WAVE_LINE[scan >> 10] * WAVE, w2 = WAVE_LINE[(scan >> 10) + 1] * WAVE;
+      // An own table takes the place of the line; `piece` counts the periods
+      // of its waves.
+      const { own } = this, data = own ? own.waves as Uint8Array : waves, line = own ? OWN_LINE : WAVE_LINE, pieces = own ? own.periods : 1;
+      const at0 = line[this.previousScan >> 9] * pieces, at1 = line[scan >> 10] * pieces, at2 = line[(scan >> 10) + 1] * pieces;
+      let piece = this.piece, w0 = (at0 + piece) * WAVE, w1 = (at1 + piece) * WAVE, w2 = (at2 + piece) * WAVE;
       const smoothFade = (scan << 6) & 0xffff, balance = (p1 << 3) & 0xffff;
       const roughStep = Math.trunc(32768 / BLOCK);
       const mask = this.resolution(c), half = mask & 0xfe000000, coarse = mask & 0xf8000000;
@@ -422,16 +430,21 @@ export function createMiBraids(core: MiCore) {
           const at = phase >>> 1;
           // COLOR runs through four stages: coarse samples of the nearest
           // wave, all samples, blended waves, coarse again and coarser.
-          if (p1 < 8192) sample += mix(crossfade(w0, w1, at & half, roughFade), crossfade(w0, w1, at & mask, roughFade), balance);
-          else if (p1 < 16384) sample += mix(crossfade(w0, w1, at & mask, roughFade), crossfade(w1, w2, at & mask, smoothFade), balance);
-          else if (p1 < 24576) sample += mix(crossfade(w1, w2, at & mask, smoothFade), crossfade(w1, w2, at & half, smoothFade), balance);
-          else sample += mix(crossfade(w1, w2, at & half, smoothFade), crossfade(w1, w2, at & coarse, smoothFade), balance);
+          if (p1 < 8192) sample += mix(crossfade(data, w0, w1, at & half, roughFade), crossfade(data, w0, w1, at & mask, roughFade), balance);
+          else if (p1 < 16384) sample += mix(crossfade(data, w0, w1, at & mask, roughFade), crossfade(data, w1, w2, at & mask, smoothFade), balance);
+          else if (p1 < 24576) sample += mix(crossfade(data, w1, w2, at & mask, smoothFade), crossfade(data, w1, w2, at & half, smoothFade), balance);
+          else sample += mix(crossfade(data, w1, w2, at & half, smoothFade), crossfade(data, w1, w2, at & coarse, smoothFade), balance);
           phase = (phase + increment) >>> 0;
+          if (pieces > 1 && phase < increment) {
+            piece = (piece + 1) % pieces;
+            w0 = (at0 + piece) * WAVE; w1 = (at1 + piece) * WAVE; w2 = (at2 + piece) * WAVE;
+          }
           roughFade += roughStep;
         }
         this.buffer[i] = sample >> 1;
       }
       this.phase = phase;
+      this.piece = piece;
       this.previousScan = scan >> 1;
     }
 
@@ -461,10 +474,10 @@ export function createMiBraids(core: MiCore) {
       const s0 = steps[0], s1 = steps[1], s2 = steps[2], s3 = steps[3];
       for (let i = 0; i < BLOCK; i++) {
         ph0 = (ph0 + s0) >>> 0; ph1 = (ph1 + s1) >>> 0; ph2 = (ph2 + s2) >>> 0; ph3 = (ph3 + s3) >>> 0;
-        const v0 = crossfade(a, b, (ph0 >>> 1) & mask, balance);
-        const v1 = crossfade(a, b, (ph1 >>> 1) & mask, balance) * level;
-        const v2 = crossfade(a, b, (ph2 >>> 1) & mask, balance) * level;
-        const v3 = crossfade(a, b, (ph3 >>> 1) & mask, balance) * level;
+        const v0 = crossfade(waves, a, b, (ph0 >>> 1) & mask, balance);
+        const v1 = crossfade(waves, a, b, (ph1 >>> 1) & mask, balance) * level;
+        const v2 = crossfade(waves, a, b, (ph2 >>> 1) & mask, balance) * level;
+        const v3 = crossfade(waves, a, b, (ph3 >>> 1) & mask, balance) * level;
         this.buffer[i] = (v0 + v1 + v2 + v3) >> 2;
         if (spread > 0) side[i] = (PAN[0] * v0 + PAN[1] * v1 + PAN[2] * v2 + PAN[3] * v3) * spread / 131072;
       }

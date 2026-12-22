@@ -1,7 +1,6 @@
 import { makeRealFft } from "./fft";
 import { PARAMS } from "./model";
 import type { Param } from "./model";
-import type { Wavetable } from "./wavetable-file";
 
 /** The parameters the oscillator for own wavetables follows. */
 export const TABLE_KEYS = ["shape", "wtWarp", "wtWarpMode", "wtSpread", "wtMorphSkew", "wtPhase", "wtPhaseReset", "wtRandomPhase"] as const satisfies readonly Param[];
@@ -171,11 +170,13 @@ registerProcessor('phase-table-oscillator', PhaseTableOscillator);
 
 type Context = AudioContext | OfflineAudioContext;
 const BANK_BYTES = 64 * 1024 * 1024;
-const tableBanks = new WeakMap<Context, { tables: Map<Wavetable, string>; bytes: number; serial: number }>();
-/** What a processor needs to play the table: its key, with the data itself on
- * the first use in this context. `dropped` are keys no longer kept there;
- * voices that play them hold on to their data. */
-export function tableOptions(context: Context, table: Wavetable) {
+type Table = { bytes: number };
+const tableBanks = new WeakMap<Context, { tables: Map<Table, string>; bytes: number; serial: number }>();
+/** What a processor needs to play the table (a Wavetable or, for the module
+ * machines, a ModuleTable): its key, with the data itself on the first use in
+ * this context. `dropped` are keys no longer kept there; voices that play them
+ * hold on to their data. */
+export function tableOptions(context: Context, table: Table) {
   let bank = tableBanks.get(context);
   if (!bank) tableBanks.set(context, bank = { tables: new Map(), bytes: 0, serial: 0 });
   const known = bank.tables.get(table), key = known ?? `table-${++bank.serial}`, dropped: string[] = [];
@@ -188,6 +189,5 @@ export function tableOptions(context: Context, table: Wavetable) {
     bank.bytes -= old.bytes;
     dropped.push(id);
   }
-  const { count, periods, stages } = table;
-  return { options: { tableKey: key, table: known ? undefined : { count, periods, stages } }, dropped };
+  return { options: { tableKey: key, table: known ? undefined : table }, dropped };
 }

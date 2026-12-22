@@ -6,7 +6,9 @@ import { snareProcessorOptions } from "./snare-worklet";
 import { hatProcessorOptions } from "./hat-worklet";
 import { elektronProcessorOptions } from "./elektron-worklet";
 import { isElektronEngine } from "./elektron-config";
+import { tableOptions } from "./table-worklet";
 import { parkWorklet } from "./worklet-module";
+import type { ModuleTable } from "./mi-table";
 import type { Param, Patch } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -246,6 +248,8 @@ type ElektronPlayback = {
   slot?: number;
   /** Keys: the voices of a track share one rotary speaker and tremolo. */
   track?: number;
+  /** Plaits Wavetable and Braids WLIN: an own table. */
+  table?: ModuleTable;
 };
 export class EngineSource extends EventTarget {
   readonly node: AudioWorkletNode;
@@ -297,16 +301,18 @@ export class EngineSource extends EventTarget {
       } else { bank.buffers.delete(sample); bank.buffers.set(sample, entry); }
       options.sampleKey = entry.id; options.sampleRate = sample.sampleRate;
     }
+    const own = playback?.table && tableOptions(context, playback.table);
     const processor = elektron ? "phase-elektron-" + elektron.machine : p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice"
       : p.engine === "hats" ? "phase-hat-voice-" + p.hatMachine : sample ? "phase-sample-player" : "phase-engine-voice";
     const stereo = this.stereo = !!elektron?.stereo || (sample ? !mono || sample.numberOfChannels > 1 : p.engine === "snare" && p.snareMachine === 9);
     this.node = new AudioWorkletNode(context, processor, {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [stereo ? 2 : 1],
       processorOptions: elektron ? { ...elektron, seed: options.seed, twin: options.twin,
-        velocity, previous: playback?.previous, slot: playback?.slot, track: playback?.track } : drum ? { ...drum, seed: options.seed } : options,
+        velocity, previous: playback?.previous, slot: playback?.slot, track: playback?.track, ...own?.options } : drum ? { ...drum, seed: options.seed } : options,
     });
     for (const id of evicted) this.node.port.postMessage({ drop: id });
     for (const id of retiredTwin) this.node.port.postMessage({ dropTwin: id });
+    for (const dropTable of own?.dropped ?? []) this.node.port.postMessage({ dropTable });
     this.frequency = this.param("frequency"); this.detune = this.param("pitch");
     for (const key of this.keys) this.param(key).value = getParameter(p,key);
     this.param("transpose").value = p.tune;

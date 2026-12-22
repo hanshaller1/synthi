@@ -93,7 +93,9 @@ const miHost = (${createMiHost.toString()})(miCore, (${createMiPlaits.toString()
   (${createMiBraids.toString()})(miCore), (${createMiRings.toString()})(miCore));
 const elMutable = (family, machine) => ({
   prepare() {
-    this.mi = new miHost.MiVoice(family, machine, this.p, { seed: this.seed, velocity: this.o.velocity, slot: this.o.slot }, sampleRate);
+    const { velocity, slot, table, tableKey } = this.o;
+    if (table) phaseTableBank.set(tableKey, table);
+    this.mi = new miHost.MiVoice(family, machine, this.p, { seed: this.seed, velocity, slot, table: phaseTableBank.get(tableKey) }, sampleRate);
   },
   update() { this.mi.update(this.hz, this.release < 0); },
   sample() {
@@ -156,6 +158,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
         this.dsp.dispose?.call(this);
         this.port.close();
       } else if (data?.dropTwin) elTwinCache.delete(data.dropTwin);
+      else if (data?.dropTable) phaseTableBank.delete(data.dropTable);
     };
   }
 

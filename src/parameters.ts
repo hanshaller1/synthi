@@ -34,7 +34,7 @@ addPluginParameterSink((id,meta)=>{(PARAMETER_REGISTRY as Record<string,Paramete
  * the sound's own one. */
 export function withLocks(p:Patch,locks:Partial<Numbers>):Patch {
   const next=setParameters(p,locks);
-  return locks.wavetable===undefined?next:{...next,wtTable:null};
+  return locks.wavetable===undefined||p.engine!=="wavetable"?next:{...next,wtTable:null};
 }
 /** Parameters with whole-number values only, besides those with options. */
 export const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "harmonics", "wavetable", "sampleReverse", ...FILTER_DISCRETE, ...ENGINE_DISCRETE, ...FM_KEYS.filter((key) => /(?:Wave|Mode)$/.test(key))]);
@@ -42,7 +42,7 @@ export function parameterEdits(p:Patch,partial:Partial<Patch>):Patch {
   const values=Object.fromEntries(Object.entries(partial).filter(([id,value])=>isDynamicParameter(id)&&typeof value==="number")) as Partial<Numbers>;
   const base={...p,...partial};
   // Choosing a built-in wavetable replaces the sound's own one.
-  if(partial.wavetable!==undefined&&!("wtTable" in partial))base.wtTable=null;
+  if(partial.wavetable!==undefined&&!("wtTable" in partial)&&base.engine==="wavetable")base.wtTable=null;
   for(const id of Object.keys(values))delete base[id as Param];
   let result=setParameters(base,values);
   for(const id of Object.keys(values))if(/^lfo\.[1-3]\.mode$/.test(id))result.lfos[+id.split(".")[1]-1].legacyTriggerMod=false;

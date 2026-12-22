@@ -16,12 +16,13 @@ import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./par
 import { getParameter } from "./parameters";
 import { pluginParameterRevision } from "./plugin-parameters";
 import { EngineSource } from "./engine-worklet";
-import { DRUM_DISCRETE, ENGINE_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, sampleRegion, sampleSliceSelection, voiceUnison } from "./engine-config";
+import { DRUM_DISCRETE, ENGINE_DISCRETE, ENGINE_KEYS, drumGate, engineOwner, isDrumEngine, needsEngineWorklet, playsTables, sampleRegion, sampleSliceSelection, voiceUnison } from "./engine-config";
 import { kickDuration } from "./kick-config";
 import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
 import { ELEKTRON_DISCRETE, elektronLayerCost, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import { RINGS_POLYPHONY } from "./mi-config";
+import { moduleTable } from "./mi-table";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
 import { FILTER_DISCRETE, FILTER_KEYS, FILTER_TARGETS, filterAdsrAt, filterAdsrReleaseAt, filterCurve, filterFrequencyAt, filterReleaseFrequencyAt, filterLevels, needsAdvancedFilter } from "./filter-config";
@@ -274,7 +275,7 @@ function sameVoiceGraph(a: Patch, b: Patch, keys: readonly string[]) {
     a.wave === b.wave && a.wave2 === b.wave2 && a.fmAlgorithm === b.fmAlgorithm &&
     a.excitation === b.excitation && a.sampleId === b.sampleId && a.sample === b.sample &&
     a.sampleLoop === b.sampleLoop && a.grainSampleId === b.grainSampleId && a.voiceBank === b.voiceBank &&
-    (a.engine !== "wavetable" || a.wtTable === b.wtTable) &&
+    (!playsTables(a) || a.wtTable === b.wtTable) &&
     a.modVersion === b.modVersion && a.mods === b.mods &&
     !keys.some((id) => id !== "glide" && id !== "accent" &&
       PARAMETER_REGISTRY[id as Param].scope === "voice" && PARAMETER_REGISTRY[id as Param].trigger);
@@ -1059,7 +1060,7 @@ export class SynthEngine {
         before.mode !== track.mode || before.patch.engine !== track.patch.engine || before.patch.engineVersion !== track.patch.engineVersion ||
         before.patch.voiceMode !== track.patch.voiceMode || before.patch.sample !== track.patch.sample || before.patch.sampleId !== track.patch.sampleId ||
         before.patch.grainSampleId !== track.patch.grainSampleId || before.patch.voiceBank !== track.patch.voiceBank ||
-        track.patch.engine === "wavetable" && before.patch.wtTable !== track.patch.wtTable))
+        playsTables(track.patch) && before.patch.wtTable !== track.patch.wtTable))
         this.releaseEndlessTrack(track.id);
     }
     project.tracks.forEach((t) => this.updateTrack(t, audible[t.id], now));
@@ -2547,10 +2548,13 @@ export class SynthEngine {
       slot = this.ringsSlots[track] % polyphony;
       this.ringsSlots[track] = (slot + 1) % polyphony;
     }
+    // prepare() waits for the own tables. One that is not there yet stays
+    // silent: the built-in waves in its place are another sound.
+    const ownTable = p.wtTable && playsTables(p) ? readyWavetable(p.wtTable) ?? silentWavetable(p.wtTable) : undefined;
     const elektronPlayback = elektron ? { tempo: this.tempo, twin, slot, track, previous: previousTone ? {
       age: start - previousTone.time,
       release: previousTone.releaseAt <= start ? previousTone.releaseAt - previousTone.time : -1,
-    } : undefined } : undefined;
+    } : undefined, table: ownTable && (p.engine === "plaits" || p.engine === "braids") ? moduleTable(ownTable, p.engine) : undefined } : undefined;
     if (p.engine === "fm") {
       const fm = new FmSource(c, p);
       fmSource = fm;
@@ -2669,15 +2673,12 @@ export class SynthEngine {
         add(p.wave2, true);
       }
       if (p.engine === "wavetable") {
-        // prepare() waits for the own tables. One that is not there yet stays
-        // silent: the built-in table below it is another sound.
-        const table = p.wtTable ? readyWavetable(p.wtTable) ?? silentWavetable(p.wtTable) : undefined;
         // Warp needs the worklet: it bends the waveform in time.
         if (this.combAvailable && (enhanced || SPECTRAL_KEYS.some(routed) || Math.abs(p.wtWarp) > 0)) {
-          const first = addSpectral(.8, -p.detune / 2, p.engine, frequency, table);
+          const first = addSpectral(.8, -p.detune / 2, p.engine, frequency, ownTable);
           bind("detune", first.osc.detune, -.5);
           if (p.detune > .05 || routed("detune")) {
-            const second = addSpectral(.5, p.detune / 2, p.engine, frequency, table);
+            const second = addSpectral(.5, p.detune / 2, p.engine, frequency, ownTable);
             bind("detune", second.osc.detune, .5);
           }
         } else {
@@ -4663,7 +4664,7 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
   if (patch.engineVersion === 1 && locks.pulseWidth !== undefined && locks.pulseWidth2 === undefined) p.pulseWidth2 = p.pulseWidth;
   // A locked built-in wavetable plays instead of the sound's own one.
-  if (migrated.wavetable !== undefined) p.wtTable = null;
+  if (migrated.wavetable !== undefined && p.engine === "wavetable") p.wtTable = null;
   return Object.assign(p, sampleSliceSelection(p.sampleSlices, p.sampleSlice));
 }
 /** The factory samples a sound plays, including those its steps lock. */

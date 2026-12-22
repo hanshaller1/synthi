@@ -169,6 +169,11 @@ export function visibleDrumTarget(id: string, patch: Patch, locks?: Partial<Numb
   return true;
 }
 
+/** Whether the sound reads a wavetable an own one can take the place of: the
+ * Wavetable engine, Plaits Wavetable and Braids WLIN. */
+export const playsTables = (p: Patch) => p.engine === "wavetable" ||
+  p.engine === "plaits" && Math.round(p.plMachine) === 6 || p.engine === "braids" && Math.round(p.brMachine) === 6;
+
 /** Subtractive keys the native voice renders itself (sub oscillator, noise
  * color): they never need the engine worklet. */
 const NATIVE_SUBTRACTIVE_KEYS: readonly string[] = ["subWave", "subOctave", "noiseColor"];

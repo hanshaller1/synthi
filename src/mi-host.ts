@@ -2,6 +2,7 @@ import type { MiCore } from "./mi-core";
 import type { MiPlaits } from "./mi-plaits";
 import type { MiBraids } from "./mi-braids";
 import type { MiRings } from "./mi-rings";
+import type { ModuleTable } from "./mi-table";
 
 /* One PHASE voice of a Plaits, Braids or Rings machine inside the Elektron
    worklet: renders the module's blocks at its own sample rate, resamples
@@ -9,7 +10,9 @@ import type { MiRings } from "./mi-rings";
    side signal for stereo machines). Self-contained: see mi-core.ts. */
 
 export type MiFamily = "plaits" | "braids" | "rings";
-export type MiVoiceOptions = { seed?: number; velocity?: number; slot?: number };
+export type MiVoiceOptions = { seed?: number; velocity?: number; slot?: number;
+  /** An own table for Plaits Wavetable or Braids WLIN, in that family's form. */
+  table?: ModuleTable };
 
 export function createMiHost(core: MiCore, plaits: MiPlaits, braids: MiBraids, rings: MiRings) {
   type Engine = InstanceType<MiPlaits["PlaitsVoice"]> | InstanceType<MiBraids["BraidsVoice"]> | InstanceType<MiRings["RingsVoice"]>;
@@ -45,8 +48,8 @@ export function createMiHost(core: MiCore, plaits: MiPlaits, braids: MiBraids, r
 
     create() {
       const p = this.p;
-      if (this.family === "plaits") this.engine = new plaits.PlaitsVoice(this.machine, this.rng, this.extra, p);
-      else if (this.family === "braids") this.engine = new braids.BraidsVoice(this.machine, this.rng, this.extra, this.options.velocity ?? 1);
+      if (this.family === "plaits") this.engine = new plaits.PlaitsVoice(this.machine, this.rng, this.extra, p, this.options.table);
+      else if (this.family === "braids") this.engine = new braids.BraidsVoice(this.machine, this.rng, this.extra, this.options.velocity ?? 1, this.options.table);
       else {
         const polyphony = POLYPHONY[core.clamp(Math.round(p.rgPoly ?? 0), 0, 2)];
         this.engine = new rings.RingsVoice(this.machine, polyphony, this.options.slot ?? 0, this.rng, this.extra);

@@ -1,4 +1,5 @@
 import type { MiCore } from "./mi-core";
+import type { ModuleTable } from "./mi-table";
 
 /* Plaits (firmware 1.2) by Emilie Gillet, MIT license: wave terrain, speech,
    modal resonator, granular formant, particle noise, granular cloud and
@@ -1037,7 +1038,8 @@ export function createMiPlaits(core: MiCore) {
   /* ============================================================== wavetable */
   /** plaits/dsp/engine/wavetable_engine: four banks of 8 × 8 integrated waves,
    * read with trilinear interpolation. HARMONICS runs through the banks 1–4
-   * and back; on the way back the interpolation gives way to steps. */
+   * and back; on the way back the interpolation gives way to steps. An own
+   * table takes the fourth bank, the module's place for user data. */
   const WAVE_SIZE = 128, WAVE_STRIDE = WAVE_SIZE + 4, WAVES_PER_BANK = 64, WAVE_COUNT = 192;
   // Start of each wave by bank and position. Without user data the fourth bank
   // is a fixed shuffle of the other three.
@@ -1046,26 +1048,39 @@ export function createMiPlaits(core: MiCore) {
   const waveBank = (z: number) => (z >= 4 ? 7 - z : z) * WAVES_PER_BANK;
   const step = (fraction: number, amount: number) => fraction + amount * (clamp((fraction - 0.5) * 16, -0.5, 0.5) + 0.5 - fraction);
   /** InterpolateWaveHermite. */
-  const readWave = (offset: number, t: number) => {
-    const xm1 = integratedWaves[offset], x0 = integratedWaves[offset + 1], x1 = integratedWaves[offset + 2], x2 = integratedWaves[offset + 3];
+  const readWave = (waves: Int16Array, offset: number, t: number) => {
+    const xm1 = waves[offset], x0 = waves[offset + 1], x1 = waves[offset + 2], x2 = waves[offset + 3];
     const c = (x1 - xm1) * 0.5, v = x0 - x1, w = c + v, a = w + v + (x2 - x0) * 0.5;
     return (((a * t) - (w + a)) * t + c) * t + x0;
   };
   /** Bilinear blend of the four waves around a position of one bank. */
   const readPlane = (wave: number, xf: number, yf: number, index: number, t: number) => {
-    const a = readWave(waveMap[wave] + index, t), b = readWave(waveMap[wave + 1] + index, t);
-    const d = readWave(waveMap[wave + 8] + index, t), e = readWave(waveMap[wave + 9] + index, t);
+    const a = readWave(integratedWaves, waveMap[wave] + index, t), b = readWave(integratedWaves, waveMap[wave + 1] + index, t);
+    const d = readWave(integratedWaves, waveMap[wave + 8] + index, t), e = readWave(integratedWaves, waveMap[wave + 9] + index, t);
     const upper = a + (b - a) * xf, lower = d + (e - d) * xf;
     return upper + (lower - upper) * yf;
   };
+  /** The same from an own table; `piece` counts the periods of its waves. */
+  const readOwn = ({ waves, periods, gain }: ModuleTable, wave: number, piece: number, xf: number, yf: number, index: number, t: number) => {
+    const right = periods * WAVE_STRIDE, down = 8 * right, at = wave * right + piece * WAVE_STRIDE + index, sums = waves as Int16Array;
+    const a = readWave(sums, at, t), b = readWave(sums, at + right, t), d = readWave(sums, at + down, t), e = readWave(sums, at + down + right, t);
+    const upper = a + (b - a) * xf, lower = d + (e - d) * xf;
+    return gain * (upper + (lower - upper) * yf);
+  };
   class WavetableEngine {
-    phase = 0; started = false; previousF0 = 0; differentiated = 0; previousSample = 0;
+    phase = 0; piece = 0; started = false; previousF0 = 0; differentiated = 0; previousSample = 0;
     // X (TIMBRE), Y (MORPH) and bank (HARMONICS): the character slew, the
     // module's smoothing per block, its interpolated value and its smoothing
     // per sample.
     target = new Float64Array(3); slewed = new Float64Array(3); pre = new Float64Array(3);
     value = new Float64Array(3); lp = new Float64Array(3);
+    constructor(private own?: ModuleTable) {}
     start(c: Record<string, number>) { this.phase = c.pwtPhase ?? 0; }
+    /** The bank at place `z` (0–7) of HARMONICS. */
+    bank(z: number, corner: number, xf: number, yf: number, index: number, t: number) {
+      return this.own && (z === 3 || z === 4) ? readOwn(this.own, corner, this.piece, xf, yf, index, t)
+        : readPlane(waveBank(z) + corner, xf, yf, index, t);
+    }
     render(p: PlaitsParameters, out: Float32Array, aux: Float32Array, size: number) {
       const { target, slewed, pre, value, lp } = this, c = p.c;
       const f0Target = noteToFrequency(p.note), started = this.started, stepping = c.pwtStep ?? 0;
@@ -1102,10 +1117,10 @@ export function createMiPlaits(core: MiCore) {
         const xi = Math.min(6, Math.trunc(xl)), yi = Math.min(6, Math.trunc(yl)), zi = Math.min(6, Math.trunc(zl));
         const xf = xl - xi, yf = yl - yi, zf = zl - zi;
         phase += f0;
-        if (phase >= 1) phase -= 1;
+        if (phase >= 1) { phase -= 1; if (this.own) this.piece = (this.piece + 1) % this.own.periods; }
         const position = phase * WAVE_SIZE, index = Math.trunc(position), t = position - index, corner = xi + yi * 8;
-        let mix = readPlane(waveBank(zi) + corner, xf, yf, index, t);
-        if (zf > 0) mix += (readPlane(waveBank(zi + 1) + corner, xf, yf, index, t) - mix) * zf;
+        let mix = this.bank(zi, corner, xf, yf, index, t);
+        if (zf > 0) mix += (this.bank(zi + 1, corner, xf, yf, index, t) - mix) * zf;
         if (!this.started) { this.started = true; previous = mix; }
         differentiated += Math.min(WAVE_SIZE * f0 * bright, 1) * (mix - previous - differentiated);
         previous = mix;
@@ -1134,7 +1149,8 @@ export function createMiPlaits(core: MiCore) {
     /** Whether left and right are always the same: only the particle and
      * swarm engines write a side signal. */
     readonly mono: boolean;
-    constructor(public machine: number, rng: Rng, extra: Rng, c: Record<string, number>) {
+    /** `table`: an own table for the wavetable engine. */
+    constructor(public machine: number, rng: Rng, extra: Rng, c: Record<string, number>, table?: ModuleTable) {
       this.mono = machine !== 4 && machine !== 5;
       this.params = { trigger: TRIGGER_UNPATCHED, note: 60, timbre: 0.5, morph: 0.5, harmonics: 0.5, accent: 0.8, c };
       switch (machine) {
@@ -1143,7 +1159,7 @@ export function createMiPlaits(core: MiCore) {
         case 2: this.modal = new ModalEngine(rng); break;
         case 3: this.grain = new GrainEngine(); break;
         case 4: this.particle = new ParticleEngine(rng, extra); break;
-        case 6: this.wavetable = new WavetableEngine(); this.wavetable.start(c); break;
+        case 6: this.wavetable = new WavetableEngine(table); this.wavetable.start(c); break;
         default: this.swarm = new SwarmEngine(rng); this.swarm.reset(c.pswPhase ?? 0, extra);
       }
     }
