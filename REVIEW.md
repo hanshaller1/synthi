@@ -1,3 +1,38 @@
+# Eigene Wavetables in Plaits Wavetable und Braids WLIN vom 22.12.2026
+
+Anlass: Der Nutzer wollte Tabellen aus dem Generator auch in den beiden Modul-Machines spielen, deren Aufbau dazu passt. Gemessen gegen `9a19dd2`.
+
+## Umgesetzt
+
+- **Ein gemeinsames Menü** für die Engine Wavetable, Plaits Wavetable und Braids WLIN, dazu Import table, ERZEUGEN, WAV und Papierkorb. ZUWEISEN im Generator lässt einen Track auf seiner Machine, wenn sie Tabellen spielt.
+- **Braids WLIN** spielt die Tabelle statt seiner Reihe aus 64 Wellen, **Plaits Wavetable** auf dem Platz der vierten Bank.
+- Tabellen mit 2 oder 4 Perioden je Welle behalten in beiden Machines 128 Werte je Periode, die richtige Tonhöhe und ihre Töne unter der gespielten Note.
+
+## Entscheidungen
+
+- **Vierte Bank statt aller vier:** Das Modul sieht sie für eigene Daten vor, und HARMONICS behält seine Wirkung. Damit die Auswahl immer hörbar ist, springt HARMONICS auf 43 %, wenn der Regler außerhalb von 43 bis 57 % steht.
+- Die ganze Tabelle bekommt einen gemeinsamen Pegel, damit leisere Wellen leiser bleiben.
+- WTBL, WMAP, WTx4 und Wavetone behalten ihre eingebauten Wellen.
+- Eine Sperre auf die eingebaute Wavetable wirkt nur noch in der Engine Wavetable. Vorher hätte eine übrig gebliebene Sperre die eigene Tabelle auf ihrem Step abgeschaltet.
+
+## Messung
+
+| Fall | Ergebnis |
+|---|---|
+| Plaits und Braids ohne eigene Tabelle, alle Machines, 150 zufällige Einstellungen | Sample für Sample gleich |
+| Erste Bank von Plaits, als eigene Tabelle umgerechnet und gespielt | Sample für Sample gleich |
+| Wellenreihe von WLIN, als eigene Tabelle umgerechnet | höchstens ein halber 8-Bit-Schritt Abstand |
+| Tonhöhe bei 1, 2 und 4 Perioden je Welle, 27 bis 2093 Hz | höchstens 0,3 Cent daneben |
+| Obertöne 1 bis 8 derselben Welle in den drei Klangquellen, über −50 dB | auf 1 dB gleich, Plaits und WLIN 1,4 bis 2,1 dB lauter |
+| Umrechnen einer Tabelle | 1,5 bis 3 ms |
+| Last je Stimme | unverändert |
+
+## Dabei gefunden und behoben
+
+- **Plaits Modal Resonator** blieb bei HARMONICS auf genau 100 % stumm, **Rings Modal Resonator** bei DAMPING auf genau 100 %. Die Tabellenlesung griff hinter den letzten Eintrag.
+- **Plaits Wave Terrain** setzte bei DEPTH über 100 % und hohem TIMBRE aus.
+- Danach 73.000 Stimmen mit zufälligen Einstellungen, oft an den Enden der Regler: keine ungültigen Werte mehr.
+
 # Wavetable-Generator vom 22.12.2026
 
 Anlass: Der Nutzer wollte den Generator aus der Analyse vollständig, also alle drei Stufen: Tabellen aus dem Klang eines Tracks, Austausch als WAV mit mitgelieferten Rezepten, Warp für eigene Tabellen. Gemessen gegen `9a19dd2` in Chrome bei 44,1 kHz.

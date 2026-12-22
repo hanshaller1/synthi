@@ -412,7 +412,7 @@ function plaitsSpec(p: Patch): MachineSpec {
         diffusing ? undefined : "Damping wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0.")] };
     }
     case 6: return { primary, sections: [one("Wavetable", [["pwtStep", "Stepping"], ["pwtSlew", "Slew"], ["pwtBright", "Brightness"], ["pwtBits", "AUX bits"], ["pwtPhase", "Phase"]],
-      p.wtTable ? "Die eigene Wavetable spielt bei HARMONICS von 43 bis 57 %, daneben liegen die eingebauten Bänke." : undefined)] };
+      p.wtTable ? "Die eigene Wavetable spielt bei BANK von 43 bis 57 %, daneben liegen die eingebauten Bänke." : undefined)] };
     default: return { primary, sections: [one("Grains", [["pswTrigger", "Note-on"], ["pswDuration", "Duration"], ["pswOverlap", "Overlap"], ["pswJitter", "Jitter"],
       ["pswDist", "Pitch dist"], ["pswPhase", "Phase rnd"], ["pswStereo", "Stereo"]])] };
   }
