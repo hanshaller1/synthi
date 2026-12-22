@@ -1933,6 +1933,8 @@ export default function App() {
     } finally { pick.finish(); }
   };
   const pickRecipe = async (recipeId: string) => {
+    const known = projectRef.current.wavetables.find(({ recipe }) => recipe === recipeId);
+    if (known) return pickWavetable(OWN_PREFIX + known.audio, () => known);
     const name = WAVETABLE_RECIPES.find(({ id }) => id === recipeId)?.name ?? "", computing = { track, name };
     setComputingTable(computing);
     try { await pickWavetable(`recipe:${recipeId}`, () => recipeWavetable(recipeId)); }

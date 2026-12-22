@@ -36,5 +36,5 @@ export async function recipeWavetable(id: string): Promise<ProjectWavetable> {
     made.set(id, work);
     work.catch(() => made.delete(id));
   }
-  return { audio: await storeWavetable(await work), name: recipe.name };
+  return { audio: await storeWavetable(await work), name: recipe.name, recipe: id };
 }

@@ -5,7 +5,7 @@ import type { TablePath } from "./wavetable-generator";
 /** Wavetables that come with PHASE as instructions: a sound of one of its
  * engines and a way through it. Picking one computes it; from then on the
  * project holds the finished table like any own one, so a later change here
- * or in the engine does not alter it. Chosen by measurement: at least 98 % of
+ * or in the engine does not alter it. Chosen by measurement: at least 99 % of
  * each sound repeats with every wave. */
 export type WavetableRecipe = { id: string; name: string; patch: Partial<Patch>; path: TablePath; filter?: boolean };
 /** The note and moment they are taken at. */

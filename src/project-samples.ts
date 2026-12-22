@@ -107,8 +107,9 @@ export function removeProjectSamples(list: ProjectSample[], audios: Set<string>,
   return changed ? next : list;
 }
 
-/** An own wavetable of a project: every track's Wavetable engine offers it. */
-export type ProjectWavetable = { audio: string; name: string };
+/** An own wavetable of a project: every track's Wavetable engine offers it.
+ * `recipe`: the one of WAVETABLE_RECIPES it was computed from. */
+export type ProjectWavetable = { audio: string; name: string; recipe?: string };
 const MAX_PROJECT_WAVETABLES = 1000;
 export function sanitizeProjectWavetables(value: unknown): ProjectWavetable[] {
   if (!Array.isArray(value)) return [];
@@ -116,7 +117,8 @@ export function sanitizeProjectWavetables(value: unknown): ProjectWavetable[] {
   return value.slice(0, MAX_PROJECT_WAVETABLES).flatMap((item: Partial<ProjectWavetable> | null): ProjectWavetable[] => {
     if (!item || typeof item !== "object" || !isSamplePayload(item.audio) || known.has(item.audio)) return [];
     known.add(item.audio);
-    return [{ audio: item.audio, name: typeof item.name === "string" && item.name ? item.name.slice(0, 100) : "Wavetable" }];
+    return [{ audio: item.audio, name: typeof item.name === "string" && item.name ? item.name.slice(0, 100) : "Wavetable",
+      ...(typeof item.recipe === "string" && { recipe: item.recipe.slice(0, 100) }) }];
   });
 }
 /** Adds tables to the menu; one already there takes the new name. */
