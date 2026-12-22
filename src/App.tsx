@@ -3998,7 +3998,7 @@ export default function App() {
               <p>
                 <b>Eigene Wavetables:</b> Mit der Engine Wavetable öffnet <b>ERZEUGEN</b> den Generator. Wähle einen Track und einen Regler, der seinen Klang verändert, oder den zeitlichen Verlauf einer Note.
                 PHASE berechnet daraus 64 Wellen, durch die Position fährt. Der Quelltrack bleibt unverändert. <b>Eignung</b> zeigt, wie viel vom Klang erhalten bleibt; Rauschen, Schwebungen und unharmonische Töne gehen verloren.
-                VORHÖREN oder die Computer-Tastatur spielt das Ergebnis. <b>Unter Eigene speichern</b> stellt es allen Tracks zur Verfügung, ZUWEISEN lädt es sofort in einen Track.
+                VORHÖREN oder die Computer-Tastatur spielt das Ergebnis. <b>Unter Eigene speichern</b> stellt es allen Tracks zur Verfügung, ZUWEISEN lädt es sofort in einen Track.{" "}
                 <b>Import table</b> und <b>ALS WAV SICHERN</b> tauschen Tabellen mit anderen Synthesizern aus (2048 Samples je Welle, höchstens 256 Wellen). Brightness, Formant und Blur gibt es nur für die eingebauten Tabellen.
               </p>
               <p>
