@@ -37,6 +37,8 @@ const LEAD = 12800 / RATE;
 /** Periods one wave is measured over. */
 const PERIODS = 8;
 const BLOCK = PERIODS * WAVE_SIZE;
+/** From here on a note is fully open: its start would blur a wave. */
+const OPEN = .009;
 /** Voices one engine renders without taking any of them away again (see the
  * layer budget in SynthEngine.noteOn). */
 const LAYER_BUDGET = 48;
@@ -80,8 +82,8 @@ export async function generateWavetable(request: TableRequest, signal: AbortSign
   const sound = bareSound(request.patch, filter, modulation);
   const takes: Take[] = [];
   if (path.kind === "time") {
-    const [data] = await renderNotes([sound], note, Math.max(path.from, path.to) + window, signal);
-    for (let i = 0; i < TABLE_WAVES; i++) takes.push({ data, at: Math.max(0, path.from + (path.to - path.from) * i / (TABLE_WAVES - 1) - window / 2) });
+    const [data] = await renderNotes([sound], note, Math.max(path.from, path.to) + OPEN + window, signal);
+    for (let i = 0; i < TABLE_WAVES; i++) takes.push({ data, at: Math.max(OPEN, path.from + (path.to - path.from) * i / (TABLE_WAVES - 1) - window / 2) });
     progress(.5);
   } else {
     // A control with few positions repeats them.

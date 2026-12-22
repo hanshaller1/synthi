@@ -160,7 +160,7 @@ import { HostedPluginWindow, PatternShortcutContext } from "./PluginWindow";
 import { FX_SLOT_TITLES } from "./FxRack";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
-import { adoptAudio, audioDataUrl, backupBeforeAdoption, isAudioRef, MissingAudioError, openAudioStore, storeAudio } from "./sample-store";
+import { adoptAudio, audioDataUrl, backupBeforeAdoption, isAudioRef, MissingAudioError, openAudioStore, readAudio, storeAudio } from "./sample-store";
 import { addProjectSamples, addProjectWavetables, missingNames, OWN_PREFIX, patchAudio, projectAudio, removeProjectSamples, replacePatchAudio, replaceProjectAudio } from "./project-samples";
 import type { ProjectSample, ProjectWavetable, SampleEngine } from "./project-samples";
 import { listCustomSamples } from "./sample-recorder";
@@ -1900,7 +1900,11 @@ export default function App() {
   /** Gives a track the Wavetable engine with an own table, which the project
    * lists from then on. */
   const setWavetable = (table: ProjectWavetable, which: number) => {
-    const before = projectRef.current, target = before.tracks[which];
+    // A recipe computed again, because its audio was gone, can come out as
+    // another file: it takes the old one's place everywhere.
+    const gone = projectRef.current.wavetables.find(({ audio, recipe }) => recipe !== undefined && recipe === table.recipe && audio !== table.audio);
+    const renewed = (p: Project) => gone ? replaceProjectAudio(p, new Map([[gone.audio, table.audio]])) : p;
+    const before = renewed(projectRef.current), target = before.tracks[which];
     const wavetables = addProjectWavetables(before.wavetables, [table]);
     if (!wavetables.some(({ audio }) => audio === table.audio)) {
       notify("Das Projekt kann bis zu 1000 eigene Wavetables verwalten.");
@@ -1910,7 +1914,7 @@ export default function App() {
     if (!patch) return false;
     checkpoint();
     if (patch.engine !== target.patch.engine) engineRef.current?.panic(which);
-    updateProject((p) => ({ ...p, wavetables, tracks: p.tracks.map((t, i) => i === which ? { ...t, patch } : t) }));
+    updateProject((current) => { const p = renewed(current); return { ...p, wavetables, tracks: p.tracks.map((t, i) => i === which ? { ...t, patch } : t) }; });
     // A built-in table locked on the step being edited would keep playing there.
     if (which === track && stepLocks?.wavetable !== undefined) {
       const { wavetable: _, ...locks } = stepLocks;
@@ -1920,10 +1924,10 @@ export default function App() {
   };
   /** Prepares an own table and gives it to the track, unless another one was
    * chosen there meanwhile. */
-  const pickWavetable = async (value: string, prepare: () => ProjectWavetable | Promise<ProjectWavetable>) => {
+  const pickWavetable = async (value: string, prepare: (current: () => boolean) => ProjectWavetable | Promise<ProjectWavetable>) => {
     const which = track, { id } = projectRef.current.tracks[which], pick = beginSamplePick(which, value);
     try {
-      const table = await prepare();
+      const table = await prepare(pick.current);
       await loadWavetable(table.audio);
       const target = projectRef.current.tracks[which];
       if (!pick.current() || target?.id !== id || target.patch.engine !== "wavetable") return;
@@ -1934,10 +1938,16 @@ export default function App() {
   };
   const pickRecipe = async (recipeId: string) => {
     const known = projectRef.current.wavetables.find(({ recipe }) => recipe === recipeId);
-    if (known) return pickWavetable(OWN_PREFIX + known.audio, () => known);
     const name = WAVETABLE_RECIPES.find(({ id }) => id === recipeId)?.name ?? "", computing = { track, name };
-    setComputingTable(computing);
-    try { await pickWavetable(`recipe:${recipeId}`, () => recipeWavetable(recipeId)); }
+    try {
+      await pickWavetable(known ? OWN_PREFIX + known.audio : `recipe:${recipeId}`, async (current) => {
+        // The project's own one, unless its audio is gone.
+        if (known && await readAudio(known.audio).then(() => true, () => false)) return known;
+        if (current()) setComputingTable(computing);
+        const table = await recipeWavetable(recipeId);
+        return known ? { ...table, name: known.name } : table;
+      });
+    }
     finally { setComputingTable((current) => current === computing ? undefined : current); }
   };
   const importWavetables = async (files: File[]) => {

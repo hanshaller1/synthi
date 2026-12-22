@@ -15,13 +15,13 @@ Anlass: Der Nutzer wollte den Generator aus der Analyse vollständig, also alle 
 - **Die 32 eingebauten Tabellen bleiben bei ihren Formeln.** Aus 64 gespeicherten Wellen gespielt weichen Digital, Metal und Texture zwischen den Wellen um bis zu 0 bis +3 dB ab, auch mit 256 Wellen noch um −1 bis −23 dB. Sie klängen also anders.
 - Brightness, Formant und Spectral Blur rechnen mit diesen Formeln und sind bei eigenen Tabellen ausgeblendet.
 - Ein P-Lock wählt weiterhin nur eingebaute Tabellen und gewinnt auf seinem Step gegen eine eigene.
-- Fehlt das Audio einer Tabelle, bleibt sie stumm, wie ein fehlendes Sample. Nach einem Import wird sie ohne Neuladen wieder gelesen.
+- Fehlt das Audio einer Tabelle, bleibt sie stumm, wie ein fehlendes Sample. Nach einem Import wird sie ohne Neuladen wieder gelesen, ein Rezept beim erneuten Auswählen neu berechnet und auf allen Tracks ersetzt.
 
 ## Messung
 
 | Fall | Ergebnis |
 |---|---|
-| Berechnen einer Tabelle | 0,7 bis 2,5 s |
+| Berechnen einer Tabelle | 0,5 bis 2,5 s |
 | Rezepte | Eignung 99,1 bis 100 % |
 | Welle gegen Originalklang: FM, Additive, Säge zu Rechteck | −53 bis −131 dB |
 | Pulsbreite und Cutoff, Stelle zwischen zwei Wellen | −35 bis −53 dB |
@@ -30,10 +30,12 @@ Anlass: Der Nutzer wollte den Generator aus der Analyse vollständig, also alle 
 | Fremde Töne unter 16 kHz, Warp voll, 110 Hz | −57 bis −90 dB |
 | Last je Stimme, eigene gegen eingebaute Tabelle | still 0,16 gegen 0,38 %, bewegt 0,24 bis 0,33 gegen 1,3 %, Warp 1,7 bis 1,9 gegen 3,8 % |
 | Zehn Tabellen berechnet, während das Demo-Projekt spielt | kein Aussetzer |
-| Export von Projekten ohne eigene Tabelle, alt gegen neu | −110 bis −141 dB, wie zwei Läufe der alten Fassung |
+| Export von drei Projekten ohne eigene Tabelle, alt gegen neu | −110 bis −142 dB (alte Fassung gegen sich selbst −109 bis −142 dB) |
+| Eigene Tabelle live gegen Export, vier Steps, zwei mit SHAPE-Lock und einer mit eingebauter Tabelle | Obertöne 1 bis 8 auf 1 dB gleich, soweit sie über −60 dB liegen |
+| Lock auf eine eingebaute Tabelle bei Poly, Mono, Legato mit und ohne Glide, Para | wechselt auf jedem Step die Tabelle |
 
 - Hard Sync springt beim Durchfahren von Position in 64 Stufen durch weit auseinanderliegende Klänge. Ein kleinerer Bereich zwischen Start und Ende macht das glatter.
-- Dabei gefunden und behoben: Der offene Filter hob beim Aufnehmen die höchsten Obertöne um bis zu 1,5 dB an, weil die kleinste Resonanz des Reglers noch leicht anhebt.
+- Dabei gefunden und behoben: Der offene Filter hob beim Aufnehmen die höchsten Obertöne um bis zu 1,5 dB an, weil die kleinste Resonanz des Reglers noch leicht anhebt. Beim Weg über die Zeit enthielten die ersten beiden Wellen noch den Anschlag und wichen um −22 bis −29 dB von einem gleichbleibenden Klang ab; jetzt sind es höchstens −64 dB.
 - Bedienung in Chrome: alle zwölf Demo-Tracks als Quelle, beide Wege, beide Schalter, Abbrechen, Vorhören mit Knopf und Tastatur, stummer Track, P-Lock, Undo, T.Save und Reload, Neuladen, Projektdatei in einem leeren Browser, Preset in Bibliothek und Datei, gelöschtes Audio, Fenster von 420 bis 1920 Pixel Breite. Keine Konsolenfehler außer der gewollten Meldung zum gelöschten Audio.
 
 ## Grenzen
