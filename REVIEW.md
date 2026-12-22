@@ -33,6 +33,7 @@ Abstand der Klänge in dB (Terzen über die Zeit), Fall „3+6 und MAIN Drums“
 - Rechenzeit in Chrome (eine Instanz, zehn Bänder, zwei Läufe, je der kleinste Wert, PC nicht im Leerlauf): BAND mit FB ALL ohne DRIVE 3,7 und 5,4 %, mit DRIVE 8 17,9 und 26,5 %, also rund das Fünffache. COMMON mit FB ALL bei DRIVE 16 4,3 und 5,5 %.
 - PHASE: Die ersten sechs Fehler in Chrome nachgestellt und danach erneut geprüft, der Projektwechsel mit gehaltenem Pad nur am Code. Zu ZIP in ZIP nur geprüft, dass die Packs weiterhin richtig gelesen werden, auch eins mit 14.000 Dateien.
 - MIDI-Dateien mit selbst erzeugten Beispielen: Format 0, 1 und 2, laufender Status, 96 bis 960 Ticks, 3/4 und 6/8, leere Takte am Anfang, fehlendes Track-Ende. 60.000 zufällig beschädigte Dateien ohne Absturz.
+- Echtes MIDI-Pack: free-midi-progressions-20260914 von ldrolez (GitHub, MIT), 11.700 Dateien in einem ZIP. Alle Dateien gelesen, keine ungültige Note. Bei den 1.320 Dateien mit Akkordfolge ohne Stil in Dur und Moll passen die erkannten Akkorde zum Dateinamen, bis auf die unbekannten (unten) und Umkehrungen mit anderem Namen (G6 als Em7/G). In Chrome war das Pack nach 0,3 s da, der Import einer Folge mit 32 Noten klappte, nach dem Neuladen war es noch gespeichert.
 - Ansichten bei 1920 und 1366 px Breite angesehen: SCALE, Step-Dialog, MIDI-Dialog, Performance samt Makro- und Szenen-Dialog. Performance, Step- und MIDI-Dialog auch bei 1024 px. Nichts ragt heraus, keine Konsolenfehler. Unter 1280 px rollt die Seite seitlich, wie überall in PHASE.
 
 ## Nicht geändert
@@ -42,7 +43,7 @@ Abstand der Klänge in dB (Terzen über die Zeit), Fall „3+6 und MAIN Drums“
 - **„Ab Takt“** im MIDI-Import zählt Takte zu 4/4, auch bei Dateien in 3/4 oder 6/8.
 - **Beschädigte MIDI-Dateien** mit unsinnig langen Pausen ergeben eine sehr lange Auswahl „Takte der Datei“ (1.145 der 60.000, bis 18.498 Einträge). Echte Dateien betrifft das nicht.
 - **T und R** wirken auch in Dialogen, so ist es gewollt (`484920f`).
-- Kein MIDI-Pack aus dem Internet geprüft.
+- **Akkordnamen in der Vorschau:** Akkorde, die PHASE nicht kennt, zum Beispiel 6/9 oder Dur mit ♭5, stehen als „?“ da. Im geprüften Pack betrifft das 180 der 11.700 Dateien. Auf die importierten Noten hat das keinen Einfluss.
 
 # Komplettes Review vom 21.12.2026
 
