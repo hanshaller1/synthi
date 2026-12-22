@@ -24,10 +24,11 @@ Anlass: Die Aussetzer waren stärker geworden, am deutlichsten im Projekt „Ind
 | Projekt, dasselbe später, PC nicht im Leerlauf | 2376 bis 2540 µs | 2061 bis 2218 µs |
 | Projekt 107 s, letzter Wert | 2711 µs, Ton fehlt ab 73 s | höchstens 2104 µs, kein Ton fehlt |
 | Dazu zwei schwere Tracks, fehlender Ton in 10 s | 0,42 bis 0,53 s | 0,17 bis 0,21 s |
-| REPEAT 1/16, fehlender Ton | 19 bis 41 % | meist 0, schlechtester Lauf 13 % |
-| REPEAT 1/32 auf allen Tracks, fehlender Ton | 55 % | 7 bis 50 % |
+| REPEAT 1/16, fehlender Ton | 19 bis 41 % | in 8 von 10 Läufen 0, sonst 5 und 13 % |
+| REPEAT 1/32 auf allen Tracks, fehlender Ton | 55 % (ein Lauf) | 7 bis 42 % |
 
-- Klang gegen vorher: 260 Werksklänge, 144 Einstellungen mit Mono-Stimmen, 58 Effektfälle, 12 Sampler-Fälle, 249 Fälle der Elektron-, MI- und Spektral-Engines und jeder klingende Track des Projekts. Sampler und diese Engines sind samplegleich, die übrigen Abweichungen liegen in der Größenordnung, in der Chrome auch zwei Läufe der alten Fassung verschieden rechnet. Zwei Tracks des Projekts weichen durch die Mono-Stimmen fest um −74 und −78 dB ab, weil Chrome den Master-Drive anders rundet; ohne ihn sind es −112,5 dB.
+- REPEAT schwankt stark mit der Stelle im Projekt. Läufe mit ausführlicher Aufzeichnung kosten selbst Zeit und stehen nicht in der Tabelle, dort fehlten nachher bis zu 26 % (1/16) und 50 % (1/32).
+- Klang gegen vorher: 260 Werksklänge, 144 Einstellungen mit Mono-Stimmen, 58 Effektfälle, 12 Sampler-Fälle, 249 Fälle der Elektron-, MI- und Spektral-Engines und jeder klingende Track des Projekts. Sampler und diese Engines sind samplegleich, die übrigen Abweichungen liegen in der Größenordnung, in der Chrome auch zwei Läufe der alten Fassung verschieden rechnet. Der Klang von REPEAT selbst ist nicht verglichen, er ist absichtlich anders. Zwei Tracks des Projekts weichen durch die Mono-Stimmen fest um −74 und −78 dB ab, weil Chrome den Master-Drive anders rundet; ohne ihn sind es −112,5 dB.
 - Zwei gewollte Unterschiede: Wechselt ein Track beim Spielen von Effekten der Version 2 auf einen Klang mit Effekten der Version 1, setzen diese bis zu 45 ms später ein. Umsortieren von Effekten, die alle aus sind, erzeugt keinen Einbruch von 15 ms mehr.
 - Bedienung in Chrome bei laufendem Projekt: Regler auf acht Tracks, Auswahlfelder und Schalter in allen Reitern außer Preset auf fünf Tracks, FILL, REPEAT, DUB, CUT, Pause und Fortsetzen. Keine Konsolenfehler.
 
