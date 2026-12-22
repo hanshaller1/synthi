@@ -10,7 +10,7 @@ import { twinSelection } from "./elektron-config";
 import { DN_DRUM_ROUTES, DN_TONE_ROUTES } from "./elektron-digitone";
 import { oneShotDecay } from "./elektron-controls";
 import { SAMPLE_LIBRARY, sampleData } from "./catalog";
-import { BRAIDS_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
+import { BRAIDS_CHORD_NAMES, BRAIDS_NAMES, BRAIDS_TABLE_NAMES, PLAITS_BANK_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
 import { MI_LPC_WORDS } from "./mi-resources";
 import { renderMiPreview } from "./mi-preview";
 import { ACOUSTIC_ARTICULATIONS, ACOUSTIC_BODIES, ACOUSTIC_MATERIALS, ACOUSTIC_MODELS, ACOUSTIC_PREPARATIONS, ACOUSTIC_TREMOLO, acousticPlayers } from "./acoustic";
@@ -676,11 +676,20 @@ export function miCaption(p: Patch) {
       }
       if (machine === 2) return `${name} · ${p.pmdMode >= .5 ? "CONTINUOUS" : "STRIKE"}`;
       if (machine === 5) return `${name} · ${p.pswTrigger >= .5 ? "FREE" : "BURST"}`;
+      if (machine === 6) {
+        // The banks 1–4 blend, on the way back (4–1) they switch in steps.
+        const bank = Math.round(p.plHarmonics * 6.9999), stepped = bank > 3;
+        return `${name} · ${PLAITS_BANK_NAMES[stepped ? 7 - bank : bank].toUpperCase()}${stepped ? " · STEP" : ""}`;
+      }
       return name;
     }
     case "braids": {
       const machine = Math.round(p.brMachine);
       if (machine === 3) return `QPSK · 0x${Math.min(255, Math.round(p.brColor * 32767) >> 7).toString(16).padStart(2, "0").toUpperCase()}`;
+      if (machine === 4) return `WTBL · ${BRAIDS_TABLE_NAMES[Math.min(19, Math.floor(p.brColor * 20))].toUpperCase()}`;
+      if (machine === 5) return `WMAP · X${Math.round(p.brTimbre * 15) + 1} Y${Math.round(p.brColor * 15) + 1}`;
+      if (machine === 6) return `WLIN · ${Math.min(63, Math.floor(p.brTimbre * 64)) + 1} / 64`;
+      if (machine === 7) return `WTx4 · ${BRAIDS_CHORD_NAMES[Math.min(15, Math.round(p.brColor * 16))]}`;
       return BRAIDS_NAMES[machine];
     }
     case "rings": {

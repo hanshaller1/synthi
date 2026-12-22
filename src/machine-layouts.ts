@@ -371,6 +371,7 @@ const PLAITS_SOURCE: readonly (readonly [string, string, string, string])[] = [
   ["Ratio", "Formant", "Width", "Grain / Z"],
   ["Freq rnd", "Density", "Filter", "Part / dust"],
   ["Pitch rnd", "Density", "Overlap", "Saw / sine"],
+  ["Bank", "Column", "Row", "Clean / bits"],
 ];
 const PLAITS_FULL: readonly (readonly [string, string, string, string])[] = [
   ["Harmonics · terrain selection", "Timbre · path radius", "Morph · path offset", "Output mix · terrain height / phase distortion"],
@@ -379,6 +380,7 @@ const PLAITS_FULL: readonly (readonly [string, string, string, string])[] = [
   ["Harmonics · formant frequency ratio", "Timbre · formant frequency", "Morph · formant width / shape", "Output mix · granular formant / filtered waveform"],
   ["Harmonics · frequency randomization", "Timbre · particle density", "Morph · filter type / resonance", "Output mix · processed particles / raw dust"],
   ["Harmonics · pitch randomization", "Timbre · grain density", "Morph · grain duration / overlap", "Output mix · sawtooth cloud / sine cloud"],
+  ["Harmonics · wave bank", "Timbre · column in the bank", "Morph · row in the bank", "Output mix · clean / reduced bit depth"],
 ];
 function plaitsSpec(p: Patch): MachineSpec {
   const machine = Math.round(p.plMachine);
@@ -409,6 +411,7 @@ function plaitsSpec(p: Patch): MachineSpec {
         ["pptDamp", "Damping"], ["pptStereo", "Stereo"]],
         diffusing ? undefined : "Damping wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0.")] };
     }
+    case 6: return { primary, sections: [one("Wavetable", [["pwtStep", "Stepping"], ["pwtSlew", "Slew"], ["pwtBright", "Brightness"], ["pwtBits", "AUX bits"], ["pwtPhase", "Phase"]])] };
     default: return { primary, sections: [one("Grains", [["pswTrigger", "Note-on"], ["pswDuration", "Duration"], ["pswOverlap", "Overlap"], ["pswJitter", "Jitter"],
       ["pswDist", "Pitch dist"], ["pswPhase", "Phase rnd"], ["pswStereo", "Stereo"]])] };
   }
@@ -418,12 +421,20 @@ const BRAIDS_SOURCE: readonly (readonly [string, string, string, string])[] = [
   ["Pressure", "Geometry", "Timbre · air pressure", "Color · instrument geometry"],
   ["Clock", "Glitch", "Timbre · clock rate / sample reduction", "Color · digital glitches / bit toggling"],
   ["Bit rate", "Data", "Timbre · bit rate", "Color · 8-bit data value"],
+  ["Position", "Table", "Timbre · position in the wavetable", "Color · wavetable selection"],
+  ["Map X", "Map Y", "Timbre · horizontal position on the wave map", "Color · vertical position on the wave map"],
+  ["Wave", "Quality", "Timbre · position in the wave line", "Color · interpolation quality"],
+  ["Wave", "Chord", "Timbre · position in the wave line", "Color · chord"],
 ];
 const BRAIDS_SECTIONS: readonly Section[] = [
   one("Reed / Breath", [["bblStiff", "Stiffness"], ["bblOpen", "Opening"], ["brBreath", "Breath"], ["brDamping", "Damping"], ["brReflection", "Reflection"], ["brVelocity", "Vel → press"]]),
   one("Air Jet / Tube", [["bflJet", "Jet delay"], ["bflOffset", "Jet offset"], ["brBreath", "Breath"], ["brDamping", "Damping"], ["brReflection", "Reflection"], ["brVelocity", "Vel → press"]]),
   one("Digital", [["btyBits", "Bits"], ["btyJitter", "Jitter"], ["btyMask", "Mask"], ["btyFlip", "Bit flip"], ["btySmooth", "Smoothing"]]),
   one("Carrier / Data", [["bqpPhase", "Q phase"], ["bqpJitter", "Rate jitter"], ["bqpDepth", "PM depth"], ["bqpRandom", "Random"], ["bqpSync", "Sync"], ["bqpKeytrack", "Keytrack"]]),
+  one("Wavetable", [["bwtStep", "Stepping"], ["bwtBits", "Table bits"], ["bwtSlew", "Slew"], ["bwtPhase", "Phase"]]),
+  one("Wave Map", [["bwtStep", "Stepping"], ["bwtBits", "Table bits"], ["bwtSlew", "Slew"], ["bwtPhase", "Phase"]]),
+  one("Wave Line", [["bwtBits", "Table bits"], ["bwtSlew", "Slew"], ["bwtPhase", "Phase"]]),
+  one("Chord / Wave", [["bwxDetune", "Detune"], ["bwxLevel", "Chord level"], ["bwxPhase", "Phase rnd"], ["bwxStereo", "Stereo"], ["bwtStep", "Stepping"], ["bwtBits", "Table bits"], ["bwtSlew", "Slew"]]),
 ];
 function braidsSpec(p: Patch): MachineSpec {
   const machine = Math.round(p.brMachine), s = BRAIDS_SOURCE[machine] ?? BRAIDS_SOURCE[0];
@@ -467,6 +478,7 @@ export function inactiveControls(p: Patch): ReadonlyMap<Param, string> {
         }
         case 2: if (p.pmdMode < .5) inactive.set("pmdDust", "wirkt nur im Modus Continuous"); break;
         case 4: if (!(p.plMorph < .5 || p.pptDiff > 0)) inactive.set("pptDamp", "wirkt auf das Diffusionsnetz: MORPH unter 50 % oder Diffusion über 0"); break;
+        case 6: if (p.plOutMix <= 0) inactive.set("pwtBits", "wirkt auf den AUX-Ausgang: Output mix über 0 %"); break;
       }
       break;
     case "riser":

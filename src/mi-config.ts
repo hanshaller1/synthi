@@ -10,13 +10,21 @@ import type { ElektronControl } from "./elektron-controls";
    coefficients the original DSP already computes and leave the original
    sound unchanged at their default values. */
 
-export const PLAITS_NAMES = ["Wave Terrain", "Speech", "Modal Resonator", "Granular Formant", "Particle Noise", "Granular Cloud"] as const;
-export const BRAIDS_NAMES = ["BLOW", "FLUTE", "TOY", "QPSK"] as const;
+export const PLAITS_NAMES = ["Wave Terrain", "Speech", "Modal Resonator", "Granular Formant", "Particle Noise", "Granular Cloud", "Wavetable"] as const;
+export const BRAIDS_NAMES = ["BLOW", "FLUTE", "TOY", "QPSK", "WTBL", "WMAP", "WLIN", "WTx4"] as const;
 export const RINGS_NAMES = ["Modal Resonator", "Inharmonic Strings", "Sympathetic Strings", "Karplusverb"] as const;
 export const RINGS_POLYPHONY = [1, 2, 4] as const;
 /** Western chords of Rings (STRUCTURE selects one): names of the chord
  * tables for polyphony 1 and 2, and of the two-string table for 4. */
 export const RINGS_CHORD_NAMES = ["Octave", "m7", "m", "m9", "m11", "Fifth", "M add11", "M add9", "M", "M7", "sus4"] as const;
+/** The wave banks HARMONICS of Plaits Wavetable runs through, then back. */
+export const PLAITS_BANK_NAMES = ["Additive", "Formant", "Shruthi", "Mix"] as const;
+/** The tables COLOR of Braids WTBL selects, as named in the module's source. */
+export const BRAIDS_TABLE_NAMES = ["Male", "Female", "Choir", "Space voice", "Tampura", "Shamus", "Swept string", "Bowed", "Cello", "Vibes",
+  "Slap", "Piano", "Organ", "Waves", "Digital", "Drone 1", "Drone 2", "Metallic", "Fantasy", "Bell"] as const;
+/** The chords COLOR of Braids WTx4 runs through. */
+export const BRAIDS_CHORD_NAMES = ["Unison", "Detune", "sus2", "m7", "m", "m add9", "m add11", "5th", "5th detuned", "M add11", "M add9", "M",
+  "M7", "sus4", "Power", "Octaves"] as const;
 export const RINGS_DYAD_NAMES = ["Octave down", "Unison", "2nd", "m3", "M3", "4th", "5th", "m7", "M7", "Octave", "±Octave"] as const;
 
 const hint = (control: ElektronControl, text: string): ElektronControl => ({ ...control, hint: text });
@@ -64,6 +72,12 @@ export const MI_CONTROLS = {
   pswStereo: hint(pct("Stereo spread"), "Verteilt die acht Grain-Stimmen im Stereobild."),
   pswTrigger: hint(choice("Note-on", ["Burst", "Free running"]), "Burst: Note-On startet einen Grain-Schauer (Trigger gepatcht). Free running: fortlaufende Grains."),
 
+  pwtStep: hint(pct("Stepping"), "Schaltet die Wellen in TIMBRE und MORPH stufig statt überblendet um (0 % = Original); in der oberen Hälfte von HARMONICS ohnehin stufig."),
+  pwtSlew: hint(pct("Position slew"), "Gleitzeit für TIMBRE, MORPH und HARMONICS, 2 ms bis 1 s (0 % = Original)."),
+  pwtBright: hint(signed("Brightness"), "Grenzfrequenz des Ausgangsfilters, ±3 Oktaven (0 = Original)."),
+  pwtBits: hint(ctl("AUX resolution", [1, 8, 5], "bits"), "Bittiefe des AUX-Ausgangs (5 Bit = Original)."),
+  pwtPhase: hint(phase("Start phase"), "Startphase der Welle beim Note-On."),
+
   /* ------------------------------------------------------------- Braids */
   brMachine: choice("Machine", BRAIDS_NAMES),
   brTimbre: hint(pct("Timbre", .5), "Originalregler TIMBRE."),
@@ -87,6 +101,15 @@ export const MI_CONTROLS = {
   bqpRandom: hint(pct("Data randomization"), "Ersetzt Datenbytes zufällig."),
   bqpSync: hint(choice("Sync frame", ["Off", "On"], 1), "Synchronisationssequenz (0x00, 0x99, 0xCC) vor jedem Datenblock."),
   bqpKeytrack: hint(pct("Bit-rate key tracking"), "0 = Bitrate unabhängig von der Note (Bezug C4), 100 % = Bitrate folgt der Note wie im Modul."),
+
+  bwtStep: hint(pct("Stepping"), "Schaltet benachbarte Wellen stufig statt überblendet um (0 % = Original)."),
+  bwtBits: hint(ctl("Table resolution", [2, 8, 8], "bits"), "Adressbits der Wellentabelle: 8 = Original mit Interpolation, darunter 128 bis 4 Stufen je Periode."),
+  bwtSlew: hint(pct("Position slew"), "Gleitzeit der Wellenposition, 2 ms bis 1 s (0 % = Original)."),
+  bwtPhase: hint(phase("Start phase"), "Startphase der Welle beim Note-On."),
+  bwxDetune: hint(ctl("Voice detune", [0, 50, 0], "cents"), "Verstimmt die drei Akkordstimmen gegen den Grundton (0 = Original)."),
+  bwxLevel: hint(pct("Chord level", 1), "Pegel der drei Akkordstimmen; 0 % lässt nur den Grundton."),
+  bwxPhase: hint(ctl("Phase randomization", [0, 1, 1], undefined, true), "Zufällige Startphasen der vier Stimmen beim Note-On (100 % = Original, 0 % = gleiche Phase)."),
+  bwxStereo: hint(pct("Stereo spread"), "Verteilt die vier Stimmen im Stereobild. Von 0 % aus ab der nächsten Note."),
 
   /* -------------------------------------------------------------- Rings */
   rgMachine: choice("Machine", RINGS_NAMES),
@@ -120,8 +143,8 @@ export type MiParam = keyof typeof MI_CONTROLS;
 type Machine = { name: string; pages: readonly (readonly MiParam[])[]; advanced: readonly MiParam[]; stereo: boolean };
 const plaits = (index: number, advanced: readonly MiParam[], stereo = false): Machine =>
   ({ name: "Plaits " + PLAITS_NAMES[index], pages: [["plHarmonics", "plTimbre", "plMorph", "plOutMix"]], advanced, stereo });
-const braids = (index: number, advanced: readonly MiParam[]): Machine =>
-  ({ name: "Braids " + BRAIDS_NAMES[index], pages: [["brTimbre", "brColor"]], advanced, stereo: false });
+const braids = (index: number, advanced: readonly MiParam[], stereo = false): Machine =>
+  ({ name: "Braids " + BRAIDS_NAMES[index], pages: [["brTimbre", "brColor"]], advanced, stereo });
 const rings = (index: number, advanced: readonly MiParam[]): Machine =>
   ({ name: "Rings " + RINGS_NAMES[index], pages: [["rgStructure", "rgBrightness", "rgDamping", "rgPosition", "rgOutMix", "rgPoly"]], advanced, stereo: true });
 
@@ -132,12 +155,17 @@ export const PLAITS_MACHINES: readonly Machine[] = [
   plaits(3, ["pgfF1", "pgfF2", "pgfL1", "pgfL2", "pgfKey", "pgfPhase"]),
   plaits(4, ["pptAmp", "pptReso", "pptDiff", "pptDamp", "pptStereo"], true),
   plaits(5, ["pswDuration", "pswOverlap", "pswJitter", "pswDist", "pswPhase", "pswStereo", "pswTrigger"], true),
+  plaits(6, ["pwtStep", "pwtSlew", "pwtBright", "pwtBits", "pwtPhase"]),
 ];
 export const BRAIDS_MACHINES: readonly Machine[] = [
   braids(0, ["bblStiff", "bblOpen", "brBreath", "brDamping", "brReflection", "brVelocity"]),
   braids(1, ["bflJet", "bflOffset", "brBreath", "brDamping", "brReflection", "brVelocity"]),
   braids(2, ["btyBits", "btyJitter", "btyMask", "btyFlip", "btySmooth"]),
   braids(3, ["bqpPhase", "bqpJitter", "bqpDepth", "bqpRandom", "bqpSync", "bqpKeytrack"]),
+  braids(4, ["bwtStep", "bwtBits", "bwtSlew", "bwtPhase"]),
+  braids(5, ["bwtStep", "bwtBits", "bwtSlew", "bwtPhase"]),
+  braids(6, ["bwtBits", "bwtSlew", "bwtPhase"]),
+  braids(7, ["bwxDetune", "bwxLevel", "bwxPhase", "bwxStereo", "bwtStep", "bwtBits", "bwtSlew"], true),
 ];
 export const RINGS_MACHINES: readonly Machine[] = [
   rings(0, ["rmdHf", "rmdDetune", "rmdBright", "rgLevel", "rmdMode", "rgStereo"]),

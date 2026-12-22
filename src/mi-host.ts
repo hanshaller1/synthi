@@ -18,8 +18,8 @@ export function createMiHost(core: MiCore, plaits: MiPlaits, braids: MiBraids, r
   // levels near the other PHASE machines (applied after the module's own
   // output stage, so it changes level, not character).
   const TRIM: Record<MiFamily, readonly number[]> = {
-    plaits: [1.5, 1.8, 1.5, 2.4, 1, 1],
-    braids: [2.4, 1.3, 1.4, 1.2],
+    plaits: [1.5, 1.8, 1.5, 2.4, 1, 1, 2],
+    braids: [2.4, 1.3, 1.4, 1.2, 1, 1.2, 1.2, 1.5],
     rings: [2, 2, 1.8, 2],
   };
 

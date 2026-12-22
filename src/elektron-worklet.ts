@@ -23,10 +23,11 @@ const banks = controls.map((keys) => keys.map((name) => {
 export function elektronProcessorOptions(patch: Patch) {
   const machine = elektronMachineIndex(patch);
   // A Tech Kick plays in stereo only with unison voices, Acoustic Instruments
-  // only with an ensemble; without them the voice stays mono and its chain
-  // processes one channel.
+  // only with an ensemble, Braids WTx4 only with its stereo spread; without
+  // them the voice stays mono and its chain processes one channel.
   const stereo = ELEKTRON_MACHINES[machine].stereo && (patch.engine !== "techKick" || patch.tkMatVoices >= .5 || patch.tkSampleVoices >= .5)
-    && (patch.engine !== "acoustic" || patch.acEnsemble >= .5);
+    && (patch.engine !== "acoustic" || patch.acEnsemble >= .5)
+    && (patch.engine !== "braids" || patch.bwxStereo > 0 || patch.mods.some((mod) => mod.target === "bwxStereo"));
   return { machine, keys: controls[machine], stereo };
 }
 
@@ -97,7 +98,7 @@ const elMutable = (family, machine) => ({
   update() { this.mi.update(this.hz, this.release < 0); },
   sample() {
     const value = this.mi.next();
-    this.side = this.mi.side;
+    this.side = this.o.stereo ? this.mi.side : 0;
     return value;
   },
   done() { return this.mi.done; },

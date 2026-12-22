@@ -3,6 +3,7 @@ import { pcmWavHeader, WAV_HEADER_BYTES } from "./wav-header";
 import { MODULATION_PARAMS, MODULATION_LABELS, MOD_SOURCES, LFO_MODES, LFO_SHAPES } from "./modulation-spec";
 import { migrateLfoPatch, migrateLfoLocks } from "./lfo-migration";
 import { TWINSHOT_VERSION, migrateTwinshotPatch, migrateTwinshotLocks } from "./twinshot-migration";
+import { MI_VERSION, migrateMiPatch } from "./mi-migration";
 import type { DynamicParam } from "./modulation-spec";
 import { DYNAMIC_META, DYNAMIC_PARAMS, DYNAMIC_TARGETS, normalizeModulationPatch } from "./parameter-spec";
 import { makeStrip, sanitizeStrip } from "./strip-spec";
@@ -479,6 +480,7 @@ export type Patch = Record<BaseParam, number> & Partial<Record<DynamicParam,numb
     modVersion: 1 | 2;
     lfoVersion: 2;
     twinshotVersion: typeof TWINSHOT_VERSION;
+    miVersion: typeof MI_VERSION;
     fxVersion: 1 | 2;
     wave: Wave;
     wave2: Wave;
@@ -1480,8 +1482,8 @@ export const ENGINES: {
     description:
       "Karplus-Strong-Saitenmodell mit einstellbarer Dämpfung und Anregung.",
   },
-  { id: "plaits", label: "Plaits", short: "PLAITS", description: "Makro-Oszillator: Wave Terrain, Sprachsynthese, Modal-Resonator, Granular-Formant, Partikelrauschen und Granular-Wolke." },
-  { id: "braids", label: "Braids", short: "BRAIDS", description: "Makro-Oszillator: Rohrblatt- und Flötenmodell, Circuit-Bending (TOY) und QPSK-Datenklang." },
+  { id: "plaits", label: "Plaits", short: "PLAITS", description: "Makro-Oszillator: Wave Terrain, Sprachsynthese, Modal-Resonator, Granular-Formant, Partikelrauschen, Granular-Wolke und Wavetable." },
+  { id: "braids", label: "Braids", short: "BRAIDS", description: "Makro-Oszillator: Rohrblatt- und Flötenmodell, Circuit-Bending (TOY), QPSK-Datenklang und vier Wavetable-Machines." },
   { id: "rings", label: "Rings", short: "RINGS", description: "Resonator mit internem Exciter: Modal-Resonator, inharmonische und mitschwingende Saiten, Karplusverb." },
   { id: "techKick", label: "Tech Kick", short: "TECH KICK", description: "Kick aus vier Layern – Kick, Material, Sample und Noise – mit gemeinsamer Verzerrung und phasenstabilem Sub." },
   { id: "riser", label: "Siren & Riser", short: "RISER FX", description: "Riser, Fall, Sirenen und Alarme: ein gemeinsamer Verlauf in Takten steuert Tonhöhe, Lautstärke, Filter und Breite – mit Unison-Stack, Noise, Pulsieren und Verzerrung." },
@@ -1595,7 +1597,7 @@ export function makePatch(overrides: Partial<Patch> = {}): Patch {
     name: "Velvet circuit",
     engine: "subtractive",
     engineVersion: 2,
-    modVersion: 2, fxVersion: 2, lfoVersion: 2, twinshotVersion: TWINSHOT_VERSION,
+    modVersion: 2, fxVersion: 2, lfoVersion: 2, twinshotVersion: TWINSHOT_VERSION, miVersion: MI_VERSION,
     wave: "sawtooth",
     wave2: "triangle",
     filterType: "lowpass",
@@ -2032,7 +2034,7 @@ const num = (v: unknown, min: number, max: number, fallback: number) =>
 const waves: Wave[] = ["sine", "sawtooth", "triangle", "square"];
 export function sanitizePatch(value: unknown): Patch {
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
-  value = migrateTwinshotPatch(migrateLfoPatch(migrateSendKeys(value)));
+  value = migrateMiPatch(migrateTwinshotPatch(migrateLfoPatch(migrateSendKeys(value))));
   if (!isRecord(value)) throw new Error("Ungültiges Preset.");
   const p = makePatch();
   for (const key of Object.keys(BASE_PARAMS) as BaseParam[])

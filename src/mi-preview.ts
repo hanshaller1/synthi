@@ -29,7 +29,7 @@ export function miPreviewKind(p: Patch): MiPreview["kind"] {
   if (p.engine === "braids") return "wave";
   if (p.engine === "rings") return "envelope";
   const machine = Math.round(p.plMachine);
-  return machine === 0 || machine === 3 || machine === 5 || machine === 1 && p.plHarmonics * 6 <= 2 ? "wave" : "envelope";
+  return machine === 0 || machine === 3 || machine === 5 || machine === 6 || machine === 1 && p.plHarmonics * 6 <= 2 ? "wave" : "envelope";
 }
 
 export function renderMiPreview(p: Patch): MiPreview | undefined {
