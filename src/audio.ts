@@ -85,7 +85,8 @@ type Source = OscillatorNode | AudioBufferSourceNode | ConstantSourceNode | Spec
 /** Filled in when a pattern pass is replaced, even if the new pattern is empty. */
 type SequencePass = { end: number };
 type SequenceStart = { source: number; at: number; mode: Track["mode"]; pass?: SequencePass };
-type SequenceArticulation = { accent?: boolean; noteSlide?: "step" | "piano"; endless?: true; start?: SequenceStart };
+/** `repeated`: a note that REPEAT plays again. */
+type SequenceArticulation = { accent?: boolean; noteSlide?: "step" | "piano"; endless?: true; start?: SequenceStart; repeated?: boolean };
 type LayerSound = { track: number; patch: Patch };
 type TriggerOptions = {
   configure?: boolean;
@@ -107,6 +108,7 @@ type Voice = {
   retunable: boolean;
   paraGlide?: number;
   sequenced?: boolean;
+  repeated?: boolean;
   endless?: SequenceStart;
   slideOut?: SequenceArticulation["noteSlide"];
   gateEnd?: number;
@@ -297,6 +299,8 @@ export const MAX_TRACK_VOICES = 8;
 /** Decoded imports the project does not use that stay cached, in bytes. */
 const SPARE_SAMPLE_BYTES = 64 * 1024 * 1024;
 export const MAX_VOICES = 24;
+/** How many repetitions of a note ring at once while REPEAT plays it. */
+const MAX_REPETITIONS = 3;
 /** Factory samples that stay in memory at least (about 0.5 MB each). Making
  * one takes up to 0.13 s on the main thread: never while notes are planned. */
 const MIN_BUILTINS = 40;
@@ -2246,6 +2250,13 @@ export class SynthEngine {
         stealVoice(victim);
       }
     }
+    // REPEAT restarts a note up to twenty times a second. Its long tails would
+    // fill the limits below with copies of one sound, more than the browser
+    // can compute in time; the newest ones cover the older.
+    if (sequence?.repeated) {
+      const copies = sounding.filter((v) => v.track === track && v.note === note && v.repeated && !v.stolen).sort((a, b) => a.time - b.time);
+      for (const victim of copies.slice(0, Math.max(0, copies.length - MAX_REPETITIONS + 1))) stealVoice(victim);
+    }
     // Bounded worst-case load: per track and for the whole engine.
     const sameTrack = sounding.filter((v) => v.track === track && !v.stolen);
     if (sameTrack.length >= MAX_TRACK_VOICES)
@@ -3368,7 +3379,7 @@ export class SynthEngine {
     const meterOutputs=()=>Object.fromEntries(Object.entries(routeOutputs).map(([id,outputs])=>[id,controls.has(id)?[controls.get(id)!.meterSource]:outputs]));
     const triggerIds=[...new Set(patch.mods.filter(r=>r.amount&&PARAMETER_REGISTRY[r.target as Param]?.trigger&&!Object.hasOwn(DYNAMIC_META,r.target)).map(r=>r.target))];
     const sampledModulation:ModulationReading={values:Object.fromEntries(triggerIds.map(id=>[id,getParameter(p,id)])),bases:Object.fromEntries(triggerIds.map(id=>[id,getParameter(patch,id)])),sources:{},time:start};
-    const voice: Voice = { effectId, modulator, control, panSlot: Math.max(0, panSlot), panOffset,
+    const voice: Voice = { effectId, modulator, control, panSlot: Math.max(0, panSlot), panOffset, repeated: sequence?.repeated,
       extendModulation: (next, at) => {
         if (!modulator) return;
         prepareTargets(next, at);
@@ -4493,14 +4504,14 @@ export class Transport {
     const into = (tick - slice.at) % slice.ticks;
     for (const { track, offset, note, division } of slice.notes)
       if (offset >= into - 1e-6 && offset < into + 1 - 1e-6 && repeated?.tracks.has(track))
-        this.planNote(project.tracks[track], note, time + (offset - into) * quantum, quantum * 32 / division);
+        this.planNote(project.tracks[track], note, time + (offset - into) * quantum, quantum * 32 / division, true);
   }
   /** `duration`: seconds per grid position. */
-  private planNote(track: Track, n: SequenceNote, baseTime: number, duration: number) {
+  private planNote(track: Track, n: SequenceNote, baseTime: number, duration: number, repeated = false) {
     const at = Math.max(this.epoch, baseTime + n.offset * duration);
     this.pending.push({ at, nominalAt:baseTime+n.nominalOffset*duration, track: track.id, patch: track.patch,
       note: { track: track.id, note: n.note, velocity: n.velocity, patch: track.patch, locks: n.locks, at,
-        gate: (Number.isFinite(n.duration) ? n.duration : 1) * duration, accent: n.accent, noteSlide: n.noteSlide, endless: n.endless,
+        gate: (Number.isFinite(n.duration) ? n.duration : 1) * duration, accent: n.accent, noteSlide: n.noteSlide, endless: n.endless, repeated,
         start: { source: track.id, at: baseTime + (n.startOffset ?? 0) * duration, mode: track.mode, pass: this.sequencePass } } });
   }
   /** All notes of a track were exchanged, and its voices ended: drops the
