@@ -1,3 +1,41 @@
+# Audio-Aussetzer vom 22.12.2026
+
+Anlass: Die Aussetzer waren stärker geworden, am deutlichsten im Projekt „Industrial Techno“. Gemessen mit einer Kopie dieses Projekts in Chrome bei 44,1 kHz und Latenz „Groß“, Stand vorher `44c479e`. Der Audio-Thread hat 2902 µs je Block von 128 Samples.
+
+## Ursachen
+
+- **Noten hielten Noten fest:** Jede Note merkte sich alle Stimmen, die bei ihrem Anschlag klangen, und diese wieder ihre Vorgänger. Solange sich Noten überlappten, wurde keine freigegeben, und Chrome rechnete die beendeten Worklets weiter. In 107 s stieg ihre Zahl von 135 auf 965 und die Last von 2215 auf 2711 µs, ab Sekunde 73 fehlte Ton.
+- **REPEAT:** Bis zu acht Wiederholungen jedes Tons klangen übereinander aus, auf allen Tracks zugleich. Dabei fehlten je nach Stelle 19 bis 41 % des Tons.
+- Die Performance-Ansicht selbst ist nicht die Ursache. Offen kostet sie nur wenige Prozent, vorher wie nachher.
+
+## Geändert
+
+- **Freigabe:** Noten halten keine anderen mehr fest, und beendete Worklets werden sofort vom Audio-Thread genommen.
+- **REPEAT:** Höchstens drei Wiederholungen eines Tons klingen zugleich. Bei Klängen mit langem Ausklang ist REPEAT dadurch etwas trockener.
+- **Mono-Stimmen** bleiben bis zum Panorama der Stimme mono.
+- **Tech Kick, Plaits-Stimme und Sampler** rechnen dieselben Samples mit einem Viertel bis einem Drittel weniger Aufwand.
+- **Tracks ohne Effekte der Version 1** durchlaufen deren umgangene Stufen nicht mehr.
+
+## Messung
+
+| Fall | vorher | nachher |
+|---|---:|---:|
+| Projekt, je 3 Läufe zu 8 s, ruhiger PC | 2239 bis 2254 µs | 1913 bis 1931 µs |
+| Projekt, dasselbe später, PC nicht im Leerlauf | 2376 bis 2540 µs | 2061 bis 2218 µs |
+| Projekt 107 s, letzter Wert | 2711 µs, Ton fehlt ab 73 s | höchstens 2104 µs, kein Ton fehlt |
+| Dazu zwei schwere Tracks, fehlender Ton in 10 s | 0,42 bis 0,53 s | 0,17 bis 0,21 s |
+| REPEAT 1/16, fehlender Ton | 19 bis 41 % | meist 0, schlechtester Lauf 13 % |
+| REPEAT 1/32 auf allen Tracks, fehlender Ton | 55 % | 7 bis 50 % |
+
+- Klang gegen vorher: 260 Werksklänge, 144 Einstellungen mit Mono-Stimmen, 58 Effektfälle, 12 Sampler-Fälle, 249 Fälle der Elektron-, MI- und Spektral-Engines und jeder klingende Track des Projekts. Sampler und diese Engines sind samplegleich, die übrigen Abweichungen liegen in der Größenordnung, in der Chrome auch zwei Läufe der alten Fassung verschieden rechnet. Zwei Tracks des Projekts weichen durch die Mono-Stimmen fest um −74 und −78 dB ab, weil Chrome den Master-Drive anders rundet; ohne ihn sind es −112,5 dB.
+- Zwei gewollte Unterschiede: Wechselt ein Track beim Spielen von Effekten der Version 2 auf einen Klang mit Effekten der Version 1, setzen diese bis zu 45 ms später ein. Umsortieren von Effekten, die alle aus sind, erzeugt keinen Einbruch von 15 ms mehr.
+- Bedienung in Chrome bei laufendem Projekt: Regler auf acht Tracks, Auswahlfelder und Schalter in allen Reitern außer Preset auf fünf Tracks, FILL, REPEAT, DUB, CUT, Pause und Fortsetzen. Keine Konsolenfehler.
+
+## Offen
+
+- **REPEAT 1/32** auf vielen Tracks überlastet den Audio-Thread an dichten Stellen weiter. Nur zwei statt drei Wiederholungen brachten in der Messung nichts.
+- Das Projekt braucht auf diesem PC weiterhin rund zwei Drittel der verfügbaren Zeit. Schwere Tracks dazu oder andere Last auf dem PC können also immer noch Aussetzer auslösen.
+
 # Review der letzten vier Arbeiten vom 22.12.2026
 
 Durchgesehen: Skala für Keyboard und Step-Dialog (`ba5cc6c`, dazu `a9690a1`), MIDI-Import der Piano Roll (`9a4f1cd`, `42e36ff`), da_resonator 1.2.0 und die Performance-Ansicht (`500dcec` bis `e340773`). Nicht gelesen: Hilfetexte und Hilfe-Dialog.
