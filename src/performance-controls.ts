@@ -258,7 +258,8 @@ class JamControls {
   }
   /** Everything of this view back to the project's own sound. */
   reset() {
-    this.held.clear();
+    // Released, not only forgotten: a mute pad may still wait to be held.
+    this.releaseAll();
     this.withdraw(() => true);
     const { launches } = jam.get();
     if (this.app.cued() !== null) this.app.selectPattern(this.app.project().activePattern, false);
@@ -270,7 +271,7 @@ class JamControls {
   }
   /** Another project opens: nothing of the one before may act on it. */
   forget() {
-    this.held.clear();
+    this.releaseAll();
     this.stage = undefined;
     this.withdraw(() => true);
     jam.reset(true);

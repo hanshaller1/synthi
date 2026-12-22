@@ -3907,7 +3907,8 @@ type Waiting = { id: number; quantize: "bar" | "pass"; pattern?: number };
 /** What plays from `at` on. */
 type Stage = { at: number; project: Project; audible: boolean[] };
 /** The slice of the last bar REPEAT plays over and over: `at` is where the
- * first repetition starts, `notes` lie `offset` ticks into the slice. */
+ * first repetition starts, `notes` lie `offset` ticks into the slice. They are
+ * those of all tracks, as the ones REPEAT plays may change while it runs. */
 type RepeatSlice = { at: number; ticks: number; notes: { track: number; offset: number; note: SequenceNote; division: number }[] };
 type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent; tick: number };
 /** First boundary at or after tick, at least one full interval after start. */
@@ -4206,8 +4207,8 @@ export class Transport {
     const at = this.slice?.at ?? this.patternStart + repeat.ticks * Math.floor((tick - this.patternStart) / repeat.ticks + 1e-9);
     if (!this.slice && at <= tick - 1 + 1e-9) return;
     for (let from = at - repeat.ticks; from >= at - 32; from -= repeat.ticks) {
-      const notes = this.recent.filter((n) => repeat.tracks.has(n.track) && n.tick >= from - 1e-6 && n.tick < from + repeat.ticks - 1e-6);
-      if (!notes.length) continue;
+      const notes = this.recent.filter((n) => n.tick >= from - 1e-6 && n.tick < from + repeat.ticks - 1e-6);
+      if (!notes.some((n) => repeat.tracks.has(n.track))) continue;
       this.slice = { at, ticks: repeat.ticks, notes: notes.map(({ tick, track, note, division }) => ({ track, division, offset: tick - from,
         // Cut to the raster: a held or sliding note would run into the next one.
         note: { ...note, endless: undefined, noteSlide: undefined, duration: Math.min(Number.isFinite(note.duration) ? note.duration : 1, repeat.ticks * division / 32 * .95) } })) };

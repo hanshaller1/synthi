@@ -1,3 +1,49 @@
+# Review der letzten vier Arbeiten vom 22.12.2026
+
+Durchgesehen: Skala für Keyboard und Step-Dialog (`ba5cc6c`, dazu `a9690a1`), MIDI-Import der Piano Roll (`9a4f1cd`, `42e36ff`), da_resonator 1.2.0 und die Performance-Ansicht (`500dcec` bis `e340773`). Nicht gelesen: Hilfetexte und Hilfe-Dialog.
+
+## Behoben in PHASE
+
+- **REPEAT:** Ein Track, der bei laufendem REPEAT dazukam (etwa mit LATCH), wurde stumm, weil der wiederholte Ausschnitt nur die Noten der anfangs gewählten Tracks enthielt. Jetzt enthält er die aller Tracks. Ohne Trig in diesem Ausschnitt bleibt ein Track weiter still, wie ein von Anfang an gewählter.
+- **RESET und Projektwechsel:** Wer ein Track-Pad mit Mute-Timing „Takt“ drückte und binnen 250 ms RESET auslöste, behielt einen stummen Track, der im Projekt nicht als stumm stand. Gehaltene Pads werden jetzt losgelassen.
+- **Vorhören bei aufgedrehtem Makro:** Vorgehörte Steps und Noten der Piano Roll klangen ohne Makros und DUB. Ein vorgehörter Step mit Locks setzte zudem den Track-Klang auf den Stand ohne Makro.
+- **MIDI-Import, Taktart:** Eine beschädigte Taktart (etwa 4/2⁴⁰) beendete die ganze App mit einem Fehler. Nenner über 64 gelten jetzt als beschädigt, es bleibt bei 4/4.
+- **MIDI-Import, Takte der Datei:** Nach einem Wechsel von „Ab Takt“ konnte die Auswahl einen anderen Abschnitt zeigen, als spielte und importiert wurde.
+- **MIDI-Import, Speicherfehler:** Ein Pack, das nicht gespeichert werden konnte, stand neben dem alten gleichen Namens. Es ersetzt jetzt das alte in der Liste.
+- **MIDI-Import, ZIP in ZIP:** Innere ZIP-Dateien (je bis 200 MB) lagen alle zugleich im Speicher, jetzt eine nach der anderen.
+
+Skala: im Code und in der Ansicht keine Fehler gefunden.
+
+## Behoben in da_resonator (1.2.1)
+
+- **FB ALL mit DRIVE:** Der TONE-Tiefpass wirkte auch bei 20 kHz in der Schleife. Das war der systematische Teil des offenen Abstands von knapp 5 dB zu da_filta bei BAND mit FB ALL. Ab 16 kHz blendet TONE ihn jetzt aus, bei 20 kHz ist die Schleife ungefiltert. Ab Werk steht TONE auf 6 kHz, dort bleibt ein Abstand.
+
+## Messung
+
+Abstand der Klänge in dB (Terzen über die Zeit), Fall „3+6 und MAIN Drums“, TONE 20 kHz, je acht Eingangspegel innerhalb von ±3 %, Mitte aller Paare:
+
+| DRIVE | da_filta unter sich | da_filta gegen 1.2.0 | da_filta gegen 1.2.1 |
+|---:|---:|---:|---:|
+| 4 | 0,7 | 1,4 | 0,7 |
+| 8 | 3,5 | 3,5 | 3,3 |
+| 16 | 0,7 | 2,1 | 0,7 |
+
+- Bei DRIVE 8 kippt da_filta selbst je nach Pegel zwischen mehreren Zuständen. Der kleinste Abstand sank dort von 2,5 auf 0,1 dB.
+- Ohne DRIVE 240 Zufallseinstellungen bitgleich zu 1.1.1, mit TONE unter 16 kHz 80 bitgleich zu 1.2.0. 288 Extremeinstellungen bei 44,1 und 48 kHz ohne ungültige Werte.
+- Rechenzeit in Chrome (eine Instanz, zehn Bänder, zwei Läufe, je der kleinste Wert, PC nicht im Leerlauf): BAND mit FB ALL ohne DRIVE 3,7 und 5,4 %, mit DRIVE 8 17,9 und 26,5 %, also rund das Fünffache. COMMON mit FB ALL bei DRIVE 16 4,3 und 5,5 %.
+- PHASE: Die ersten sechs Fehler in Chrome nachgestellt und danach erneut geprüft, der Projektwechsel mit gehaltenem Pad nur am Code. Zu ZIP in ZIP nur geprüft, dass die Packs weiterhin richtig gelesen werden, auch eins mit 14.000 Dateien.
+- MIDI-Dateien mit selbst erzeugten Beispielen: Format 0, 1 und 2, laufender Status, 96 bis 960 Ticks, 3/4 und 6/8, leere Takte am Anfang, fehlendes Track-Ende. 60.000 zufällig beschädigte Dateien ohne Absturz.
+- Ansichten bei 1920 und 1366 px Breite angesehen: SCALE, Step-Dialog, MIDI-Dialog, Performance samt Makro- und Szenen-Dialog. Performance, Step- und MIDI-Dialog auch bei 1024 px. Nichts ragt heraus, keine Konsolenfehler. Unter 1280 px rollt die Seite seitlich, wie überall in PHASE.
+
+## Nicht geändert
+
+- **Rechenzeit von DRIVE** bei BAND mit FB ALL (siehe Messung), der Löser steht in `src/dsp/driveLoop.ts` von da_resonator.
+- **Schmale Fenster:** Bei 1366 bis 1600 px Breite liegt P-LOCK in der Step-Zeile des Sequencers auf ACCENT, bei 1920 px nicht. Das war schon vor diesen vier Arbeiten so.
+- **„Ab Takt“** im MIDI-Import zählt Takte zu 4/4, auch bei Dateien in 3/4 oder 6/8.
+- **Beschädigte MIDI-Dateien** mit unsinnig langen Pausen ergeben eine sehr lange Auswahl „Takte der Datei“ (1.145 der 60.000, bis 18.498 Einträge). Echte Dateien betrifft das nicht.
+- **T und R** wirken auch in Dialogen, so ist es gewollt (`484920f`).
+- Kein MIDI-Pack aus dem Internet geprüft.
+
 # Komplettes Review vom 21.12.2026
 
 Durchgesehen: Transport, Step-Sequencer, Piano Roll, Klang-Engines samt Worklets, Modulation, Effekte, Master, MIDI, Speicherung und alle neun Effekt-Plugins. Nicht gelesen: Sample-Dialog, Sample-Einstellungen, Hilfetexte, Channel-Strip-Ansicht sowie Instrument-, Klangquellen-, Modulations- und Voice-Editor (Oberfläche).

@@ -30,7 +30,8 @@ function readTrack(data: Uint8Array, quarter: number) {
       at += size;
       if (type === TRACK_END) break;
       if (type === TRACK_NAME) name ||= text(body);
-      if (type === TIME_SIGNATURE && body[0]) bar ??= body[0] * 4 / 2 ** body[1];
+      // Down to 64ths: a damaged one would make bars without a length.
+      if (type === TIME_SIGNATURE && body[0] && body[1] <= 6) bar ??= body[0] * 4 / 2 ** body[1];
       continue;
     }
     if (message === SYSEX || message === SYSEX_END) {

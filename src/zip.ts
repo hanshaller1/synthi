@@ -112,9 +112,9 @@ function entryName(bytes: Uint8Array) {
   return name.replaceAll("\\", "/");
 }
 
-/** Reads the wanted files (`limit`: up to this size) from a ZIP of any program,
- * unlike readStoredZip, which accepts only PHASE's own backups. */
-export async function readPackedFiles(zip: Blob, wanted: (path: string) => boolean, limit: number): Promise<PackedFile[]> {
+/** Reads the wanted files (`limit`: up to this size) one after another from a
+ * ZIP of any program, unlike readStoredZip, which accepts only PHASE's own backups. */
+export async function* readPackedFiles(zip: Blob, wanted: (path: string) => boolean, limit: number): AsyncGenerator<PackedFile> {
   // A window over the ZIP: packs hold thousands of tiny files side by side.
   let loaded = new Uint8Array(0), loadedAt = 0;
   const read = async (at: number, length: number) => {
@@ -146,14 +146,12 @@ export async function readPackedFiles(zip: Blob, wanted: (path: string) => boole
     at += 46 + length + records.getUint16(at + 30, true) + records.getUint16(at + 32, true);
   }
   found.sort((a, b) => a.at - b.at);
-  const files: PackedFile[] = [];
   for (const { path, at, size, deflated } of found) {
     const local = view(await read(at, 30));
     if (local.getUint32(0, true) !== LOCAL) throw unreadable("Es ist beschädigt");
     const data = await read(at + 30 + local.getUint16(26, true) + local.getUint16(28, true), size);
-    files.push({ path, data: data.slice(), deflated });
+    yield { path, data: data.slice(), deflated };
   }
-  return files;
 }
 
 /** Unpacks deflated data of at most `limit` bytes. */
