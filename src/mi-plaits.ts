@@ -402,7 +402,9 @@ export function createMiPlaits(core: MiCore) {
     }
     playFrame(frames: Float64Array, frame: number, interpolate: boolean) {
       const i = Math.trunc(frame);
-      this.blend(frames, i, i + 1, interpolate ? frame - i : 0);
+      // The module reads the frame behind the last one here and multiplies it
+      // by 0; in JavaScript that would be NaN and silence the voice.
+      this.blend(frames, i, interpolate ? i + 1 : i, interpolate ? frame - i : 0);
     }
     blend(frames: Float64Array, a: number, b: number, t: number) {
       const A = a * FRAME, B = b * FRAME;
