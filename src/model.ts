@@ -30,8 +30,10 @@ import { isSamplePayload } from "./sample-store";
 import { sanitizeProjectSamples } from "./project-samples";
 import type { ProjectSample } from "./project-samples";
 import type { VoiceBank } from "./voice-model";
-export const TRACK_COUNT = 12;
-export const PATTERN_COUNT = 16;
+import { PATTERN_COUNT, TRACK_COUNT } from "./track-layout";
+import { sanitizePerformance } from "./performance-model";
+import type { PerformanceSetup } from "./performance-model";
+export { PATTERN_COUNT, TRACK_COUNT };
 export const MASTER_LENGTH_MAX = 1024;
 export const patternLabel = (index: number) => `A${String(index + 1).padStart(2, "0")}`;
 export const KEYBOARD_OCTAVES = 4;
@@ -1402,6 +1404,9 @@ export type Project = {
   tracks: Track[];
   /** The own samples loaded into this project's engine menus. */
   samples: ProjectSample[];
+  /** Scenes, macros and punch settings of the Performance view; missing until
+   * one of them is changed (see setupOf). */
+  performance?: PerformanceSetup;
 };
 /** Most entries a pattern chain holds. */
 export const CHAIN_MAX = 64;
@@ -2606,6 +2611,8 @@ export function sanitizeProject(value: unknown): Project {
     for (const track of p.tracks)
       track.patch = { ...track.patch, ...(sendAll.delay && { send1: 1 }), ...(sendAll.reverb && { send2: 1 }) };
   if (Array.isArray(value.tempSaves)) p.tempSaves = sanitizeTempSaves(value.tempSaves, p.tracks.length);
+  const performance = sanitizePerformance(value.performance, (id) => Object.hasOwn(PARAMS, id) || ensurePluginParameter(id));
+  if (performance) p.performance = performance;
   return p;
 }
 export function encodeWav(buffer: AudioBuffer): Blob {

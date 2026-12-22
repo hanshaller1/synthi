@@ -9,6 +9,9 @@ import { FX_DELAY_LIMIT_SECONDS } from "./fx-timing";
 import { ChannelStrip } from "./strip-audio";
 import { STRIP_DYNAMICS, STRIP_MODULES, isStripDynamicsSwitch, isStripSwitch } from "./strip-spec";
 import { PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { performedLocks } from "./performance-patch";
+import { PerformanceFilter } from "./performance-filter";
+import type { FilterPoint } from "./performance-filter";
 import { DYNAMIC_META, modulationRouteKey, removedModulationRoutes } from "./parameter-spec";
 import { getParameter } from "./parameters";
 import { pluginParameterRevision } from "./plugin-parameters";
@@ -89,6 +92,8 @@ type TriggerOptions = {
   chord?: readonly number[];
   audition?: boolean;
   layers?: readonly LayerSound[];
+  /** The grid point the note belongs to, if a launch may lie in between. */
+  beat?: number;
 };
 type PitchAttack = { at: number; notes: readonly number[]; played: number[] };
 type Voice = {
@@ -284,6 +289,8 @@ const slideSteps = (seconds: number) => Math.max(1, Math.min(16, Math.floor(seco
 
 /** Longest scheduling gap, in seconds, the transport works off in time. */
 const MAX_CATCH_UP = 10;
+/** Two times on the beat that differ by less are the same one (rounding). */
+const SAME_TIME = 1e-5;
 /** Voice limits, including voices in their release phase. */
 export const MAX_TRACK_VOICES = 8;
 /** Decoded imports the project does not use that stay cached, in bytes. */
@@ -991,6 +998,13 @@ export class SynthEngine {
       stripAnalysers: this.buses.filter((bus) => bus.strip.spectrumAnalyser).length,
     };
   }
+  /** The filter pad of the Performance view, on the whole mix before the
+   * limiter. It exists only while the pad is away from its middle. */
+  private mixFilter?: PerformanceFilter;
+  setMixFilter(point: FilterPoint | null) {
+    if (this.disposed || !point && !this.mixFilter) return;
+    (this.mixFilter ??= new PerformanceFilter(this.context, this.master, this.limiter.input)).set(point);
+  }
   /** Applies a state-only edit and keeps the latest project for later restores. */
   updateMasterPluginState(project: Project) {
     const previous = this.project;
@@ -1024,7 +1038,7 @@ export class SynthEngine {
       this.context.currentTime,
       0.015,
     );
-    const audible = audibleTracks(project.tracks, this.previewTrack);
+    const audible = this.heard(audibleTracks(project.tracks, this.previewTrack));
     for (const track of project.tracks) {
       const before = previous?.tracks[track.id];
       if (before && (track.mute && !before.mute || !audible[track.id] && this.audible[track.id] ||
@@ -1052,6 +1066,48 @@ export class SynthEngine {
   restore(project: Project) {
     this.trackPatches = [];
     this.update(project);
+  }
+  /** Mutes that change at a time ahead, on the beat (see Transport.launch):
+   * the tracks heard from `at` on, in time order. The project follows once
+   * that time is reached; until then these answer for it. */
+  private switches: { at: number; audible: readonly boolean[] }[] = [];
+  /** How far ahead of a switch its notes may start (microtiming). */
+  private switchLead = 0;
+  private heard(audible: boolean[]) {
+    const now = this.context.currentTime, reached = this.switches.filter(({ at }) => at <= now).at(-1);
+    return reached ? audible.map((on, i) => reached.audible[i] ?? on) : audible;
+  }
+  private audibleAt(track: number, when: number) {
+    for (let i = this.switches.length - 1; i >= 0; i--)
+      if (this.switches[i].at <= when + SAME_TIME) return this.switches[i].audible[track];
+    return this.audible[track];
+  }
+  /** An opening bus is fully open before the first attack. */
+  private opensAt(at: number) { return at - this.switchLead - .02; }
+  private opening(track: number, when: number) {
+    return this.switches.some(({ at, audible }) => audible[track] && when < at && when >= this.opensAt(at));
+  }
+  /** Set anew with every plan: an edit in between may change either side. */
+  setSwitches(switches: { at: number; audible: readonly boolean[] }[], lead = 0) {
+    const before = this.switches;
+    if (!before.length && !switches.length) return;
+    this.switches = switches;
+    this.switchLead = lead;
+    const course = (list: typeof switches, track: number) => list.map(({ at, audible }) => `${at}:${audible[track]}`).join();
+    for (let track = 0; track < this.buses.length; track++)
+      if (course(before, track) !== course(switches, track)) this.scheduleLevel(track, this.context.currentTime);
+  }
+  /** The bus level from `t` on, with the switches still ahead. */
+  private scheduleLevel(track: number, t: number, tau = .003) {
+    const { offset } = this.buses[track].levelControl, fader = this.faders[track] ?? 1;
+    offset.cancelScheduledValues(t);
+    let audible = this.audible[track];
+    offset.setTargetAtTime(audible ? fader : 0, t, tau);
+    for (const next of this.switches) {
+      if (next.at <= t || next.audible[track] === audible) continue;
+      audible = next.audible[track];
+      offset.setTargetAtTime(audible ? fader : 0, audible ? Math.max(t, this.opensAt(next.at)) : next.at, .003);
+    }
   }
   /** The track being sampled: its reverb and delay run inside its bus, not
    * as shared sends, so the recording of the bus carries them. */
@@ -1128,7 +1184,8 @@ export class SynthEngine {
     // take the edited matrix, or a deleted route would return with them.
     const slide = previous && previous.mods !== p.mods ? this.busSlides.get(track.id) : undefined;
     if (slide) for (const step of slide.steps) { step.patch = { ...step.patch, mods: p.mods }; step.previous = { ...step.previous, mods: p.mods }; }
-    if (previous?.level !== p.level || this.audible[track.id] !== audible || this.faders[track.id] !== fader) {
+    const levelled = previous?.level !== p.level || this.audible[track.id] !== audible || this.faders[track.id] !== fader;
+    if (levelled) {
       b.levelControl.offset.cancelScheduledValues(t);
       // The first setting of a bus applies at once: an export starts its notes
       // right away and must not hear the default level glide away. A second
@@ -1146,6 +1203,7 @@ export class SynthEngine {
       for (const voice of this.voices)
         if (voice.track === track.id && voice.sequenced && voice.releaseAt > t && !voice.stolen) this.cutVoice(voice, t);
     this.faders[track.id] = fader;
+    if (levelled && this.switches.length) this.scheduleLevel(track.id, t, .02);
     this.lfoClocks.get(track.id)?.update(p,t,false,removedRoutes);
     if (tempoChanged) this.lfoClocks.get(track.id)?.expression("tempo",this.tempo,t);
     if(previous?.pan!==p.pan||previous?.modVersion!==p.modVersion){b.pan.pan.cancelScheduledValues(t);b.pan.pan.setTargetAtTime(p.modVersion===2?0:p.pan,t,.02);}
@@ -1223,12 +1281,13 @@ export class SynthEngine {
       for (const voice of slides) voice.release(voice.endless ? t : Math.max(t, voice.gateEnd ?? t));
     }
   }
-  scheduleTrack(track: number, patch: Patch, when: number) {
+  /** `beat`: the grid point a note belongs to, which may lie after its start. */
+  scheduleTrack(track: number, patch: Patch, when: number, beat = when) {
     this.busPatches.set(track, patch);
     this.scheduleLfoParameters(track,patch,when);
     const b = this.buses[track];
     const values: [AudioParam, number][] = [
-      [b.levelControl.offset, this.audible[track] ? this.faders[track] ?? 1 : 0],
+      [b.levelControl.offset, this.audibleAt(track, beat) || this.opening(track, when) ? this.faders[track] ?? 1 : 0],
       [b.pan.pan, patch.modVersion===2?0:patch.pan],
       [b.sends[0].gain, patch.send1],
       [b.sends[1].gain, patch.send2],
@@ -1829,14 +1888,14 @@ export class SynthEngine {
    * audible. `configure` also applies the trig's track-level values. */
   trigger(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number, options: TriggerOptions = {}) {
     const start = this.startTime(when);
-    const origin = options.sequence?.endless && options.sequence.start;
-    if (origin && (!this.audible[origin.source] || start >= (origin.pass?.end ?? Infinity))) return undefined;
+    const origin = options.sequence?.endless && options.sequence.start, beat = Math.max(start, options.beat ?? start);
+    if (origin && (!this.audibleAt(origin.source, beat) || start >= (origin.pass?.end ?? Infinity))) return undefined;
     this.choke(track, start, options.sequence && !options.audition ? options.layers : undefined);
-    if (!this.audible[track]) return undefined;
+    if (!this.audibleAt(track, beat)) return undefined;
     this.duck(track, start);
     if (options.configure) {
       this.cutSlide(track, when);
-      this.scheduleTrack(track, patch, when);
+      this.scheduleTrack(track, patch, when, beat);
     }
     const voice = this.noteOn(track, note, velocity, patch, start, duration, options);
     this.applyChoke(voice);
@@ -1847,13 +1906,15 @@ export class SynthEngine {
    * its choke targets. Without `duration` the note is held until release().
    * `played` reports every track that sounded. */
   play(track: number, note: number, velocity: number, patch: Patch, when = this.context.currentTime, duration?: number,
-    options: TriggerOptions & { chords?: ReadonlyMap<number, readonly number[]>; played?: (track: number, held: boolean) => void | ((at: number) => void); scheduledAt?: number } = {}) {
+    options: TriggerOptions & { chords?: ReadonlyMap<number, readonly number[]>; played?: (track: number, held: boolean) => void | ((at: number) => void); scheduledAt?: number;
+      /** The tracks as they are at that time, where a launch lies ahead. */
+      tracks?: Track[] } = {}) {
     if (options.scheduledAt !== undefined && audioBufferLead(this.context))
       this.reportLateNote(track, note, options.scheduledAt);
-    const tracks = this.project?.tracks;
+    const tracks = options.tracks ?? this.project?.tracks;
     const ids = tracks?.[track] ? layeredTracks(tracks, track) : [track];
     const layers = ids.flatMap((id) => {
-      const sound = id === track ? patch : this.trackPatches[id];
+      const sound = id === track ? patch : options.tracks?.[id].patch ?? this.trackPatches[id];
       return sound ? [{ track: id, patch: sound }] : [];
     });
     let failure: unknown;
@@ -1972,7 +2033,7 @@ export class SynthEngine {
     }
   }
   private sequenceCarry(track: number, patch: Patch, at: number, incoming?: SequenceStart) {
-    if (!this.audible[track] || !supportsSequenceLegato(patch)) return undefined;
+    if (!this.audibleAt(track, at) || !supportsSequenceLegato(patch)) return undefined;
     const voice = this.voices.filter((v) =>
       v.track === track && v.time <= at && v.noteAt < at && v.end > at && v.releaseAt > at &&
       !v.stolen && !v.released && v.retunable && (v.sequenced || v.releaseAt === Infinity) &&
@@ -3799,6 +3860,7 @@ export class SynthEngine {
     this.masterProcessor.dispose();
     for(const clock of this.lfoClocks.values())clock.dispose();this.lfoClocks.clear();this.clockSink?.disconnect();
     this.mixInput.disconnect();
+    this.mixFilter?.dispose();
     this.master.disconnect();
     this.limiter.dispose();
     this.analyser.disconnect();
@@ -3817,6 +3879,14 @@ export type PatternEvent = { pattern: number; chainPosition: number; time: numbe
 /** `song`: set by a Song Position Pointer, which may lie in another chain entry. */
 type PlaybackPass = { patternStart: number; phaseStart: number; pattern: number; chainPosition: number; phaseOffsets: number[] };
 type ResumePoint = PlaybackPass & { tick: number; song: boolean };
+/** A change that waits for the next bar line or the end of the pattern's pass
+ * (Performance view). The transport only knows when, and which pattern. */
+type Waiting = { id: number; quantize: "bar" | "pass"; pattern?: number };
+/** What plays from `at` on. */
+type Stage = { at: number; project: Project; audible: boolean[] };
+/** The slice of the last bar REPEAT plays over and over: `at` is where the
+ * first repetition starts, `notes` lie `offset` ticks into the slice. */
+type RepeatSlice = { at: number; ticks: number; notes: { track: number; offset: number; note: SequenceNote; division: number }[] };
 type UiEvent = { kind: "step"; event: StepEvent } | { kind: "pattern"; event: PatternEvent; tick: number };
 /** First boundary at or after tick, at least one full interval after start. */
 function nextBoundary(start: number, interval: number, tick: number) {
@@ -3891,6 +3961,21 @@ export class Transport {
   private origin: ResumePoint | null = null;
   /** Phases ended by a switch or restart in planning, but still audible. */
   private previousPasses: { pass: PlaybackPass; until: number }[] = [];
+  /** Launches in the order they were made; `at` once their time is planned. */
+  private launches: { launch: Waiting; at?: number }[] = [];
+  /** The project as it plays after these launches (the first one first). */
+  launched: (ids: number[]) => Project = () => this.getProject();
+  /** A launch is heard now: the project follows, see launch(). */
+  onLaunch: (id: number, time: number) => void = () => {};
+  /** REPEAT: these tracks play the last notes again and again, every `ticks`
+   * 1/32 notes. Their own sequence runs on silently and is back at its place
+   * the moment this ends. */
+  repeat: { tracks: ReadonlySet<number>; ticks: number } | null = null;
+  private slice: RepeatSlice | null = null;
+  /** The notes of the last bar, for REPEAT. */
+  private recent: { tick: number; track: number; note: SequenceNote; division: number }[] = [];
+  /** The last planned tick and its time: where the audio is, see progress(). */
+  private planned = { tick: 0, time: 0 };
   onStep: (event: StepEvent) => void = () => {};
   /** A pattern switch, when it becomes audible; at start, the first pattern. */
   onPattern: (event: PatternEvent) => void = () => {};
@@ -3992,6 +4077,8 @@ export class Transport {
     this.positions.clear();
     this.uiQueue = [];
     this.previousPasses = [];
+    this.recent = [];
+    this.slice = null;
   }
   private currentPass(): PlaybackPass {
     return { patternStart: this.patternStart, phaseStart: this.phaseStart, pattern: this.patternIndex,
@@ -4022,13 +4109,96 @@ export class Transport {
     this.sequencePass = { end: Infinity };
     this.patternIndex = this.shown = project.activePattern;
     this.chainPosition = activeChain(project)?.indexOf(this.patternIndex) ?? -1;
-    this.cued = null;
+    this.cue(null);
     this.resetCursors(tick);
   }
   /** Plays `pattern` once the current pattern's pass ends; null withdraws it.
    * A pattern from the chain continues the chain from its entry. */
   cue(pattern: number | null) {
+    this.dropLaunchedPattern();
     this.cued = pattern;
+  }
+  /** Only one pattern can come next: the one chosen last. */
+  private dropLaunchedPattern() {
+    for (const item of this.launches) if (item.at === undefined && item.launch.pattern !== undefined) item.launch = { ...item.launch, pattern: undefined };
+  }
+  /** Plays a change from the next bar line, or the end of the pattern's pass,
+   * on. Without a transport running nothing waits: the app applies it at once. */
+  launch(waiting: Waiting) {
+    if (waiting.pattern !== undefined) this.cue(null);
+    this.launches.push({ launch: waiting });
+  }
+  /** Withdraws a launch. One that is already planned plays: false. */
+  withdraw(id: number) {
+    const item = this.launches.find(({ launch }) => launch.id === id);
+    if (item?.at !== undefined) return false;
+    this.launches = this.launches.filter((other) => other !== item);
+    return true;
+  }
+  /** Gives the launches due at `tick` their time. A switch of the pattern is
+   * a downbeat too, wherever the bars of the pattern before would lie. */
+  private placeLaunches(tick: number, time: number, quantum: number, project: Project) {
+    if (this.launches.every(({ at }) => at !== undefined)) return;
+    const line = this.patternStart + 32 * Math.floor((tick - this.patternStart) / 32 + 1e-9);
+    const passEnd = tick >= this.boundary, onLine = line > tick - 1 + 1e-9;
+    const switching = passEnd && !!this.upcoming(project);
+    for (const item of this.launches) {
+      if (item.at !== undefined) continue;
+      const pass = item.launch.quantize === "pass" && Number.isFinite(this.boundary);
+      if (!(pass ? passEnd : onLine || switching)) continue;
+      const due = passEnd && (pass || switching) ? this.boundary : line;
+      item.at = time + (due - tick) * quantum;
+      // The pattern that plays already plays on, unless the chain leaves it.
+      if (item.launch.pattern === undefined || item.launch.pattern === this.patternIndex && !switching) continue;
+      this.cued = item.launch.pattern;
+      this.boundary = due;
+    }
+  }
+  /** What plays now and after each launch that has its time. */
+  private stages(): Stage[] {
+    const project = this.getProject(), stages: Stage[] = [{ at: -Infinity, project, audible: audibleTracks(project.tracks) }];
+    const ahead = this.launches.filter((item): item is { launch: Waiting; at: number } => item.at !== undefined).sort((a, b) => a.at - b.at);
+    ahead.forEach(({ at }, i) => {
+      if (ahead[i + 1]?.at === at) return;
+      const next = this.launched(ahead.slice(0, i + 1).map(({ launch }) => launch.id));
+      stages.push({ at, project: next, audible: audibleTracks(next.tracks) });
+    });
+    return stages;
+  }
+  /** Hands launches that are heard by now to the app, before anything else is
+   * planned with its project. */
+  private commitLaunches(now: number) {
+    const heard = this.launches.filter(({ at }) => at !== undefined && at <= now).sort((a, b) => a.at! - b.at!);
+    if (!heard.length) return;
+    this.launches = this.launches.filter((item) => !heard.includes(item));
+    for (const { launch, at } of heard) this.onLaunch(launch.id, at!);
+    this.engine.setSwitches([]);
+    this.engine.update(this.getProject());
+  }
+  /** Starts, ends or changes REPEAT from the first tick not planned yet. */
+  private updateSlice(tick: number) {
+    const repeat = this.repeat;
+    if (!repeat) { this.slice = null; return; }
+    if (this.slice?.ticks === repeat.ticks) return;
+    // From a raster line on, so that the repetitions stay on the beat.
+    const at = this.slice?.at ?? this.patternStart + repeat.ticks * Math.floor((tick - this.patternStart) / repeat.ticks + 1e-9);
+    if (!this.slice && at <= tick - 1 + 1e-9) return;
+    for (let from = at - repeat.ticks; from >= at - 32; from -= repeat.ticks) {
+      const notes = this.recent.filter((n) => repeat.tracks.has(n.track) && n.tick >= from - 1e-6 && n.tick < from + repeat.ticks - 1e-6);
+      if (!notes.length) continue;
+      this.slice = { at, ticks: repeat.ticks, notes: notes.map(({ tick, track, note, division }) => ({ track, division, offset: tick - from,
+        // Cut to the raster: a held or sliding note would run into the next one.
+        note: { ...note, endless: undefined, noteSlide: undefined, duration: Math.min(Number.isFinite(note.duration) ? note.duration : 1, repeat.ticks * division / 32 * .95) } })) };
+      return;
+    }
+  }
+  /** Where the audio is: ticks (1/32 notes) since the pattern started and
+   * the length of its pass (Infinity: it plays on). */
+  progress(now = this.engine.context.currentTime) {
+    if (!this.running || this.waiting) return null;
+    const project = this.getProject(), heard = this.planned.tick - (this.planned.time - now) / (60 / project.tempo / 8);
+    const pass = this.previousPasses.find(({ until }) => until > now)?.pass ?? this.currentPass();
+    return { ticks: Math.max(0, heard - pass.patternStart), pass: patternTiming(project, pass.pattern).changeTicks };
   }
   /** T.Reload replaces the sound and notes while the transport keeps its count. */
   reloadEndless() {
@@ -4123,7 +4293,8 @@ export class Transport {
   private earliest(project: Project) {
     const current = this.patternIndex < 0 ? project.activePattern : this.patternIndex;
     const canSwitch = Number.isFinite(this.boundary) || Number.isFinite(patternTiming(project, current).changeTicks);
-    const patterns = [...new Set([current, (canSwitch ? this.upcoming(project)?.pattern : undefined) ?? current])];
+    const patterns = [...new Set([current, (canSwitch ? this.upcoming(project)?.pattern : undefined) ?? current,
+      ...this.launches.flatMap(({ launch }) => launch.pattern ?? [])])];
     return Math.max(0, ...project.tracks.flatMap((track) => patterns.map((index) => {
       const pat = track.patterns[index];
       const units = track.mode === "piano"
@@ -4218,6 +4389,8 @@ export class Transport {
       this.masterTicks = masterTicks;
       this.masterBoundary = nextBoundary(this.phaseStart, masterTicks, tick);
     }
+    this.planned = { tick, time };
+    this.placeLaunches(tick, time, quantum, project);
     const switched = tick >= this.boundary && this.passEnds(project, tick, time, quantum);
     if (!switched && tick >= this.masterBoundary) {
       const at = this.masterBoundary;
@@ -4225,6 +4398,8 @@ export class Transport {
       this.restartPhase(at, project);
       this.masterBoundary = at + this.masterTicks;
     }
+    this.updateSlice(tick);
+    const slice = this.slice, repeated = slice && this.repeat;
     for (const track of project.tracks) {
       const pattern = track.patterns[this.patternIndex], cursor = this.cursors[track.id];
       this.engine.setTrackScale(track.id, pattern?.scale, time);
@@ -4237,7 +4412,8 @@ export class Transport {
         cursor.position += frame.advance;
         cursor.next += 32 / pattern.division * frame.advance;
         // The playhead follows the grid; microtiming belongs to notes, not the clock.
-        this.pending.push({ at: baseTime, track: track.id, patch: track.patch, configure: frame.trigger, locks: frame.locks ?? earlyLocks(frame.notes),
+        const silent = !!repeated?.tracks.has(track.id);
+        this.pending.push({ at: baseTime, track: track.id, patch: track.patch, configure: frame.trigger, locks: frame.locks ?? (silent ? undefined : earlyLocks(frame.notes)),
           possibleEndlessCut: frame.possibleEndlessCut ? this.sequencePass : undefined,
           lockTrig: !!frame.locks, slide: frame.slide ? baseTime + duration * frame.advance : undefined,
           head: { track: track.id, step: frame.index, cycle: frame.cycle, time: baseTime } });
@@ -4251,9 +4427,21 @@ export class Transport {
           reverse: pattern.length > 1 && (pattern.direction === "reverse" || (pattern.direction === "pingpong" && position % Math.max(1, pattern.length * 2 - 2) >= pattern.length - 1)) });
         while (frames.length > 1 && frames[1].time <= this.engine.context.currentTime) frames.shift();
         this.positions.set(track.id, frames);
-        for (const n of frame.notes) this.planNote(track, n, baseTime, duration);
+        for (const n of frame.notes) {
+          this.recent.push({ tick: frameTick, track: track.id, note: n, division: pattern.division });
+          if (!silent) this.planNote(track, n, baseTime, duration);
+        }
       }
     }
+    if (!slice) {
+      const old = this.recent.findIndex((n) => n.tick > tick - 40);
+      this.recent.splice(0, old < 0 ? this.recent.length : old);
+      return;
+    }
+    const into = (tick - slice.at) % slice.ticks;
+    for (const { track, offset, note, division } of slice.notes)
+      if (offset >= into - 1e-6 && offset < into + 1 - 1e-6 && repeated?.tracks.has(track))
+        this.planNote(project.tracks[track], note, time + (offset - into) * quantum, quantum * 32 / division);
   }
   /** `duration`: seconds per grid position. */
   private planNote(track: Track, n: SequenceNote, baseTime: number, duration: number) {
@@ -4283,11 +4471,22 @@ export class Transport {
   }
   private flush() {
     const context = this.engine.context, now = context.currentTime, until = now + audioLookahead(context);
+    this.commitLaunches(now);
     this.pending.sort((a,b)=>triggerEventOrder(a,b,this.engine.context.sampleRate));
-    const project = this.getProject(), rate = context.sampleRate, audible = audibleTracks(project.tracks);
+    const rate = context.sampleRate, stages = this.stages();
+    this.engine.setSwitches(stages.slice(1), stages.length > 1 ? this.earliest(stages[0].project) : 0);
+    // A note belongs to its grid point: one pulled ahead of a launch plays as
+    // after it. A retrig running over it plays as after it as well.
+    const beat = (event: PendingEvent) => Math.max(event.at, event.note?.start?.at ?? event.at);
+    const stageOf = (event: PendingEvent) => {
+      let i = stages.length - 1;
+      if (i) { const at = beat(event); while (i && stages[i].at > at + SAME_TIME) i--; }
+      return stages[i];
+    };
     const chords = new Map<number, Map<number, number[]>>();
     for (const event of this.pending) {
       if (event.at >= until + 1 / rate) break;
+      const { project, audible } = stageOf(event);
       if (!event.note || event.at < now - .1 || project.tracks[event.track].mute) continue;
       const frame = controlFrame(Math.max(now, event.at), rate);
       const { endless, start } = event.note;
@@ -4302,7 +4501,7 @@ export class Transport {
     for (const group of chords.values()) for (const tones of group.values()) tones.sort((a, b) => a - b);
     const untilFrame = controlFrame(until, rate);
     while (this.pending.length && controlFrame(this.pending[0].at, rate) < untilFrame) {
-      const event = this.pending.shift()!, track = project.tracks[event.track];
+      const event = this.pending.shift()!, stage = stageOf(event), { project, audible } = stage, track = project.tracks[event.track];
       if (event.at < now - 0.1) continue;
       const at = Math.max(now, event.at);
       this.engine.flushNoteReleases(controlFrame(at, rate) / rate);
@@ -4311,7 +4510,7 @@ export class Transport {
       if (event.head) {
         this.uiQueue.push({ kind: "step", event: event.head });
         if (event.configure) this.engine.scheduleHead(track.id, playedPatch(track.patch, event.locks), at,
-          event.lockTrig ? { locks: event.locks!, slideUntil: event.slide } : undefined);
+          event.lockTrig ? { locks: performedLocks(track.patch, event.locks!), slideUntil: event.slide } : undefined);
       }
       // Mute stops a track's trigs. A track that is silent only because another
       // track is soloed still plays its layers and chokes, see play().
@@ -4320,6 +4519,7 @@ export class Transport {
       if (n.endless && (!audible[track.id] || n.start?.mode !== track.mode || n.patch.engine !== track.patch.engine || n.patch.voiceMode !== track.patch.voiceMode)) continue;
       this.engine.play(track.id, n.note, n.velocity, patch, at, n.gate, {
         configure: true, scheduledAt: event.at, sequence: n, chords: chords.get(controlFrame(at, rate)),
+        beat: beat(event), tracks: stage === stages[0] ? undefined : project.tracks,
         played: (id, slideOut) => this.onNote(id, n.note, n.accent ? 1 : n.velocity, at, slideOut ? Infinity : n.gate) });
     }
     // Slide sub-steps up to the look-ahead, as far as every note is planned.
@@ -4366,6 +4566,8 @@ export class Transport {
     this.timer = undefined;
     this.external = false;
     this.cued = null;
+    this.launches = [];
+    this.engine.setSwitches([]);
     this.tick = 0;
     this.resetCursors(0);
     this.onClock(0xfc, this.engine.context.currentTime);
@@ -4406,7 +4608,7 @@ export function playedPatch(patch: Patch, locks: Partial<Numbers> = NO_LOCKS): P
   if (cache?.revision !== revision) playedPatches.set(patch, (cache = { revision, byLocks: new WeakMap() }));
   if (!Object.keys(locks).length) return (cache.plain ??= lockedPatch(patch, NO_LOCKS));
   let played = cache.byLocks.get(locks);
-  if (!played) cache.byLocks.set(locks, (played = lockedPatch(patch, locks)));
+  if (!played) cache.byLocks.set(locks, (played = lockedPatch(patch, performedLocks(patch, locks))));
   return played;
 }
 function delayTail(time: number, feedback: number) {

@@ -37,6 +37,7 @@ import {
   FolderOpen,
   Headphones,
   Keyboard as KeyboardIcon,
+  Grid2X2,
   Layers3,
   LoaderCircle,
   Pause,
@@ -81,6 +82,8 @@ import { CHORD_INPUT_DEFAULT, expandKey, sanitizeChordInput, scaleLabel } from "
 import type { ChordInput } from "./chords";
 import { ChordInputControls } from "./ChordInput";
 import { ScaleControls } from "./ScaleControls";
+import { jam, performed } from "./performance";
+import { jamControls } from "./performance-controls";
 import { effectiveSwing } from "./swing";
 import { lfoParameterId } from "./lfo-migration";
 import { MidiController } from "./midi";
@@ -199,6 +202,7 @@ const STEP_BACK = "KeyA", STEP_NEXT = "Quote";
 const WORKSPACES = [
   { id: "synthesizer", label: "Synthesizer", icon: AudioLines },
   { id: "sequencer", label: "Sequencer", icon: Layers3 },
+  { id: "performance", label: "Performance", icon: Grid2X2 },
   { id: "master", label: "Master FX", icon: SlidersHorizontal },
 ] as const;
 type Workspace = (typeof WORKSPACES)[number]["id"];
@@ -386,7 +390,10 @@ export default function App() {
     bindingsRef = useRef(bindings),
     externalRef = useRef(externalClock),
     latencyRef = useRef(latencyMode),
-    outputRef = useRef(audioOutput);
+    outputRef = useRef(audioOutput),
+    viewRef = useRef(view),
+    fillRef = useRef(fill),
+    cuedRef = useRef(cuedPattern);
   const toastTimer = useRef<number | undefined>(undefined),
     undoRef = useRef<Project[]>([]),
     keyboardHeld = useRef(new Map<string, { note: number; track: number }>()),
@@ -425,6 +432,7 @@ export default function App() {
     samplePicks.current.clear();
     closeSamples();
     closeMidiImport();
+    jamControls.forget();
   };
   const newProjectSession = () => switchProjectSession(++sessionCounter.current);
   /** A history entry shares immutable project data and owns its session key. */
@@ -453,6 +461,9 @@ export default function App() {
   learnRef.current = midiLearn;
   bindingsRef.current = bindings;
   externalRef.current = externalClock;
+  viewRef.current = view;
+  fillRef.current = fill;
+  cuedRef.current = cuedPattern;
   const notify = useCallback((message: string) => {
     setToast(message);
     clearTimeout(toastTimer.current);
@@ -738,7 +749,7 @@ export default function App() {
   /** What plays: the project, or with the preview of the MIDI import in its
    * pattern. The same object until one of them changes, as playback compares. */
   const played = useRef<{ project: Project; audition: typeof auditionRef.current; result: Project } | null>(null);
-  const playedProject = useCallback(() => {
+  const auditionedProject = useCallback(() => {
     const project = projectRef.current, audition = auditionRef.current;
     if (!audition) return project;
     if (played.current?.project !== project || played.current.audition !== audition) {
@@ -749,6 +760,8 @@ export default function App() {
     }
     return played.current.result;
   }, []);
+  /** The same with what the Performance view does to it at the moment. */
+  const playedProject = useCallback(() => performed(auditionedProject(), jam.get()), [auditionedProject]);
   /** Also drops a preview that still waits for the audio to start. */
   const clearAudition = useCallback(() => {
     auditionRequest.current++;
@@ -779,8 +792,9 @@ export default function App() {
     playRequest.current++;
     transportRef.current?.stop();
     previewRef.current?.stop();
+    jam.halt();
     engineRef.current?.panic();
-    engineRef.current?.restore(projectRef.current);
+    engineRef.current?.restore(playedProject());
     setPlaying(false);
     setCuedPattern(null);
     playheads.clear();
@@ -789,7 +803,7 @@ export default function App() {
     setSelectedStep(0);
     setPage(0);
     setKeyboardPage(0);
-  }, [clearAudition, releaseLiveNotes]);
+  }, [clearAudition, playedProject, releaseLiveNotes]);
   /** A finished sample take stops the sequencer and a playing piano track;
    * the take is complete before, so the stop is not in the recording. */
   const stopAfterSampling = useCallback(() => {
@@ -801,11 +815,12 @@ export default function App() {
     releaseLiveNotes();
     playRequest.current++;
     transportRef.current?.pause();
+    jam.halt();
     engineRef.current?.panic();
-    engineRef.current?.restore(projectRef.current);
+    engineRef.current?.restore(playedProject());
     setPlaying(false);
     setCuedPattern(null);
-  }, [clearAudition, releaseLiveNotes]);
+  }, [clearAudition, playedProject, releaseLiveNotes]);
   /** Releases the audio context and everything that runs on it. */
   const closeAudio = useCallback(() => {
     audioRecording.interruptAudio();
@@ -813,6 +828,7 @@ export default function App() {
     clearAudition();
     transportRef.current?.stop();
     previewRef.current?.stop(false);
+    jam.halt();
     releaseLiveNotes();
     engineRef.current?.dispose();
     if (context instanceof AudioContext) {
@@ -844,14 +860,15 @@ export default function App() {
         preview.onState = (state) => {
           if (state.state === "stopped" && auditionRef.current?.solo) {
             clearAudition();
-            engine.restore(projectRef.current);
+            engine.restore(playedProject());
           }
           setPreview(state);
           if (state.state === "stopped") playheads.clear(state.track);
         };
         preview.onSilence = releaseLiveNotes;
         preview.onPosition = (track, step) => playheads.set(track, step);
-        engine.update(projectRef.current);
+        engine.update(playedProject());
+        jamControls.attach(transport);
         transport.onStep = (e) => playheads.set(e.track, e.step);
         transport.onPlaybackStart = audioRecording.transportStart;
         transport.onPlaybackStop = audioRecording.transportStop;
@@ -908,7 +925,7 @@ export default function App() {
         // Already fallen back: try switching once.
         const routed = switched && (!output || playsOn(context, output) || await applyAudioOutput(context, output));
         if (!routed) outputMissing();
-        engine.update(projectRef.current);
+        engine.update(playedProject());
       }
       const engine = engineRef.current!;
       if (
@@ -970,14 +987,14 @@ export default function App() {
       await ensureAudio();
       await audioRecording.waitForArm();
       if (request !== playRequest.current || !transportRef.current) return;
-      transportRef.current.fill = fill;
+      jamControls.sync();
       transportRef.current.start(externalRef.current, true);
       setPlaying(true);
       if (externalRef.current) notify("Bereit für eingehende MIDI Clock.");
     } catch {
       /* Audio error is displayed at its source. */
     }
-  }, [audioRecording, ensureAudio, fill, notify, stop]);
+  }, [audioRecording, ensureAudio, notify, stop]);
   const playTrack = async (which: number) => {
     const resume = previewRef.current?.state === "paused" && previewRef.current.track === which;
     if (!resume) stop();
@@ -1034,7 +1051,7 @@ export default function App() {
           t = p.tracks[which];
         const buffered = audioBufferLead(engine.context) > 0;
         const time = group ? (group.time ??= engine.context.currentTime) : buffered ? engine.context.currentTime : undefined;
-        engine.play(which, note, velocity, t.patch, time, undefined, { chord: group?.chord });
+        engine.play(which, note, velocity, playedProject().tracks[which].patch, time, undefined, { chord: group?.chord });
         setActiveNotes((prev) => new Set(prev).add(note));
         liveVoices.current.set(note, which);
         const midi = midiRef.current;
@@ -1103,7 +1120,7 @@ export default function App() {
         notify(`Audio: ${errorMessage(error)}`);
       }
     },
-    [ensureAudio, changeStep, selectedStep, notify, checkpoint, updateProject],
+    [ensureAudio, changeStep, selectedStep, notify, checkpoint, updateProject, playedProject],
   );
   const noteOff = useCallback(
     (
@@ -1414,11 +1431,12 @@ export default function App() {
           notify(`Sample konnte nicht geladen werden: ${errorMessage(e)}`),
         );
     }
+    jamControls.sync();
     transportRef.current?.plan();
     previewRef.current?.plan();
   }, [project, notify, playedProject]);
   useEffect(() => {
-    if (transportRef.current) transportRef.current.fill = fill;
+    jamControls.sync();
     if (previewRef.current) previewRef.current.fill = fill;
   }, [fill]);
   useEffect(() => {
@@ -1587,6 +1605,8 @@ export default function App() {
         return;
       const key = e.code;
       const noteIndex = KEYBOARD_KEYS.indexOf(key), octaveKey = key === OCTAVE_DOWN || key === OCTAVE_UP;
+      // The Performance view plays its pads with these keys, see Performance.
+      if (viewRef.current === "performance" && key !== "Space" && e.key !== "Escape") return;
       // Also from a focused slider: turn, next step, turn.
       if ((key === STEP_BACK || key === STEP_NEXT) && jumpStepRef.current) {
         e.preventDefault();
@@ -2310,6 +2330,31 @@ export default function App() {
   useEffect(() => { if (windowGone) setPluginWindow(undefined); }, [windowGone]);
   const session = projectSession.current;
   const pianoZoomKey = `${track}:${project.activePattern}`;
+  /** While running, a pattern follows at the end of the playing one. */
+  const selectPattern = (activePattern: number, immediate: boolean) => {
+    const transport = transportRef.current;
+    jamControls.withdrawPattern();
+    if (transport?.running && !immediate) {
+      const cued = activePattern === projectRef.current.activePattern ? null : activePattern;
+      transport.cue(cued);
+      setCuedPattern(cued);
+      return;
+    }
+    setLockMode(false);
+    setCuedPattern(null);
+    updateProject((p) => ({ ...p, activePattern }));
+  };
+  jamControls.app = {
+    engine: () => engineRef.current, transport: () => transportRef.current,
+    project: () => projectRef.current, base: auditionedProject,
+    commit: (next) => { projectRef.current = next; setProject(next); },
+    selectPattern, cued: () => cuedRef.current, fill: () => fillRef.current, setFill,
+    refresh: () => {
+      engineRef.current?.update(playedProject());
+      transportRef.current?.plan();
+      previewRef.current?.plan();
+    },
+  };
   /** The step sequencer: the whole view or, with `dock`, the selected track's
    * steps in the keyboard panel. Never both at once. */
   const sequencer = (dock: boolean) => (
@@ -2352,19 +2397,7 @@ export default function App() {
       onPatternTiming={editPatternTiming}
       onPatternMode={changePatternMode}
       onCheckpoint={checkpoint}
-      onSelectPattern={(activePattern, immediate) => {
-        const transport = transportRef.current;
-        // While running, a pattern follows at the end of the playing one.
-        if (transport?.running && !immediate) {
-          const cued = activePattern === projectRef.current.activePattern ? null : activePattern;
-          transport.cue(cued);
-          setCuedPattern(cued);
-          return;
-        }
-        setLockMode(false);
-        setCuedPattern(null);
-        updateProject((p) => ({ ...p, activePattern }));
-      }}
+      onSelectPattern={selectPattern}
       cuedPattern={cuedPattern}
       chainPosition={playing ? chainPosition : -1}
       onChain={(patch) => {
