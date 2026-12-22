@@ -146,7 +146,7 @@ Vom Nutzer am 10. Dezember 2026 aufgenommen; erst auf ausdrückliche Aufforderun
   - **Alte Projekte und Presets klingen unverändert:** Sample und Richtung werden beim Laden aufgeteilt, auch in Step- und Noten-Locks. Wer nur das Sample auf eine Reverse-Variante gelockt hat, bekommt den passenden Loop-Modus als Lock dazu. Modulationen und MIDI-Zuordnungen auf das Sample-Menü an den halben Wertebereich anpassen.
   - **Reihenfolge:** vor Etappe 3 von SMP-03, damit eigene Samples gleich einfach im Menü stehen. Unabhängig davon umsetzbar.
 
-## JAM – Live-Ansicht (offen)
+## JAM – Live-Ansicht (umgesetzt als „Performance“; offen: JAM-13, JAM-15)
 
 Vom Nutzer am 15. Dezember 2026 aufgenommen (Vorschlag von Codex, mit dem Stand 1731bf6 abgeglichen und überarbeitet); erst auf ausdrückliche Aufforderung umsetzen, laut Nutzer „irgendwann“. Ziel: ein eigenes Register JAM, in dem Pattern, Mutes, Szenen, Makros und Punch-Effekte bei laufendem Transport in einem Griff liegen, spielbar mit Maus und Computertastatur, später auch mit MIDI-Controller. Aufwand: S klein, M mittel, L groß.
 
@@ -154,29 +154,39 @@ Vorhanden und wiederzuverwenden: 16 Pattern A01–A16 mit Vormerken auf Pattern-
 
 ### Priorität 1: Grundlage und Kern
 
-- [ ] **JAM-01 – Override-Schicht (M):** Eine Ebene für vorübergehende Eingriffe über Pattern, Locks und Szene. Beim Loslassen fällt sie weg, und es gilt, was inzwischen vorgegeben ist; es springt kein alter Wert zurück. Grundlage für FILL, DUB, CUT, gehaltene Pads und JAM RESET.
-- [ ] **JAM-02 – Register JAM mit Pattern-Feld (M):** A01–A16 als 4×4-Feld (nicht A01–A08); laufendes Pattern leuchtet, vorgemerktes blinkt. Wechselzeitpunkt wählbar: Pattern-Ende bzw. Change Length (vorhanden) oder neu „nächster Takt“. „Nächste Eins“ bezieht sich auf das Taktraster des Transports, nicht auf die Pattern-Länge, damit es im Track-Modus mit unterschiedlichen Längen eindeutig bleibt.
-- [ ] **JAM-03 – Zwölf Track-Pads (S–M):** Name, Pegel-LED und Mute je Spur. Mute wahlweise sofort oder auf der nächsten Eins. Pad halten = Mute nur solange gedrückt. Derselbe Mute-Zustand wie im Sequencer, keine zweite Mute-Ebene.
-- [ ] **JAM-04 – FILL halten (S):** Zusätzlich zum vorhandenen Umschalter wirkt FILL, solange Taste oder Klickfläche gehalten wird.
-- [ ] **JAM-05 – JAM RESET (S):** Sichtbarer Knopf, leert die Override-Schicht und löst eingerastete Punch-Effekte; der Transport läuft weiter.
-- [ ] **JAM-06 – Tastatur-Layout in JAM (S–M):** A bis Ö sind heute das Computer-Piano, Y/X die Oktave, die Leertaste Play/Stop. In JAM ist das Piano aus; Ziffern und Buchstabenreihen liegen auf Pattern, Szenen, Pads und Punch-Tasten. 1–8 allein reichen für 16 Pattern nicht. Alle Aktionen zusätzlich als große Klickflächen.
+- [x] **JAM-01 – Override-Schicht (M):** Eine Ebene für vorübergehende Eingriffe über Pattern, Locks und Szene. Beim Loslassen fällt sie weg, und es gilt, was inzwischen vorgegeben ist; es springt kein alter Wert zurück. Grundlage für FILL, DUB, CUT, gehaltene Pads und JAM RESET.
+- [x] **JAM-02 – Register JAM mit Pattern-Feld (M):** A01–A16 als 4×4-Feld (nicht A01–A08); laufendes Pattern leuchtet, vorgemerktes blinkt. Wechselzeitpunkt wählbar: Pattern-Ende bzw. Change Length (vorhanden) oder neu „nächster Takt“. „Nächste Eins“ bezieht sich auf das Taktraster des Transports, nicht auf die Pattern-Länge, damit es im Track-Modus mit unterschiedlichen Längen eindeutig bleibt.
+- [x] **JAM-03 – Zwölf Track-Pads (S–M):** Name, Pegel-LED und Mute je Spur. Mute wahlweise sofort oder auf der nächsten Eins. Pad halten = Mute nur solange gedrückt. Derselbe Mute-Zustand wie im Sequencer, keine zweite Mute-Ebene.
+- [x] **JAM-04 – FILL halten (S):** Zusätzlich zum vorhandenen Umschalter wirkt FILL, solange Taste oder Klickfläche gehalten wird.
+- [x] **JAM-05 – JAM RESET (S):** Sichtbarer Knopf, leert die Override-Schicht und löst eingerastete Punch-Effekte; der Transport läuft weiter.
+- [x] **JAM-06 – Tastatur-Layout in JAM (S–M):** A bis Ö sind heute das Computer-Piano, Y/X die Oktave, die Leertaste Play/Stop. In JAM ist das Piano aus; Ziffern und Buchstabenreihen liegen auf Pattern, Szenen, Pads und Punch-Tasten. 1–8 allein reichen für 16 Pattern nicht. Alle Aktionen zusätzlich als große Klickflächen.
 
 ### Priorität 2: Form und Instrument
 
-- [ ] **JAM-07 – Vier Jam-Makros (M):** Pro Projekt benennbar, setzen auf den Spurmakros 1–4 auf, mit Bereich und Richtung je Ziel. Als Ziele zusätzlich Spurpegel und Send 1/2 je Spur, sonst gehen Beispiele wie SPACE nicht. Regelung zu `parameterId`/`PARAMETER_REGISTRY` bei der Umsetzung klären.
-- [ ] **JAM-08 – Acht Szenen mit Teilmaske (M–L):** Speichern Mutes, ausgewählte Pegel und Jam-Makrostellungen, aus dem aktuellen Jam-Zustand anlegbar; je Szene wählbar, welche Spuren und Makros sie anfasst; optional ein Ziel-Pattern. Ohne Pattern-Wechsel bleiben die Track-Loops in ihrer Phase. Neu: Übergangszeit je Szene (z. B. über 4 Takte), damit etwa ein Filter im Break langsam aufgeht. Gespeichert pro Projekt.
-- [ ] **JAM-09 – DUB (S–M):** Hebt den Send-Pegel einer gewählten Spur nur vorübergehend an; beim Loslassen geht der Send zurück, die Echo-Fahne klingt aus. Setzt Delay oder Hall auf dem Send voraus.
-- [ ] **JAM-10 – CUT (S):** Eine gewählte Spurgruppe vorübergehend stummschalten, entspricht mehreren gehaltenen Pads.
-- [ ] **JAM-11 – REPEAT (M):** Im Sequencer umsetzen: Die Trigs der gewählten Spur wiederholen sich im Raster 1/16 oder 1/8 (Retrig-Logik vorhanden), auf jeder Spur und ohne zusätzliche Rechenlast. Die Audio-Variante bleibt für Spuren, auf denen Beat Repeat im Delay-Slot liegt.
-- [ ] **JAM-12 – Einrasten mit der Maus (S):** Eigener Schalter LATCH, damit ein Punch-Effekt stehen bleibt, während die Maus ein Makro bewegt. Nicht über Shift-Klick (vormerkt im Sequencer schon Mutes) und nicht über Rechtsklick (MIDI Learn).
+- [x] **JAM-07 – Vier Jam-Makros (M):** Pro Projekt benennbar, setzen auf den Spurmakros 1–4 auf, mit Bereich und Richtung je Ziel. Als Ziele zusätzlich Spurpegel und Send 1/2 je Spur, sonst gehen Beispiele wie SPACE nicht. Regelung zu `parameterId`/`PARAMETER_REGISTRY` bei der Umsetzung klären.
+- [x] **JAM-08 – Acht Szenen mit Teilmaske (M–L):** Speichern Mutes, ausgewählte Pegel und Jam-Makrostellungen, aus dem aktuellen Jam-Zustand anlegbar; je Szene wählbar, welche Spuren und Makros sie anfasst; optional ein Ziel-Pattern. Ohne Pattern-Wechsel bleiben die Track-Loops in ihrer Phase. Neu: Übergangszeit je Szene (z. B. über 4 Takte), damit etwa ein Filter im Break langsam aufgeht. Gespeichert pro Projekt.
+- [x] **JAM-09 – DUB (S–M):** Hebt den Send-Pegel einer gewählten Spur nur vorübergehend an; beim Loslassen geht der Send zurück, die Echo-Fahne klingt aus. Setzt Delay oder Hall auf dem Send voraus.
+- [x] **JAM-10 – CUT (S):** Eine gewählte Spurgruppe vorübergehend stummschalten, entspricht mehreren gehaltenen Pads.
+- [x] **JAM-11 – REPEAT (M):** Im Sequencer umsetzen: Die Trigs der gewählten Spur wiederholen sich im Raster 1/16 oder 1/8 (Retrig-Logik vorhanden), auf jeder Spur und ohne zusätzliche Rechenlast. Die Audio-Variante bleibt für Spuren, auf denen Beat Repeat im Delay-Slot liegt.
+- [x] **JAM-12 – Einrasten mit der Maus (S):** Eigener Schalter LATCH, damit ein Punch-Effekt stehen bleibt, während die Maus ein Makro bewegt. Nicht über Shift-Klick (vormerkt im Sequencer schon Mutes) und nicht über Rechtsklick (MIDI Learn).
 
 ### Priorität 3: Hardware und später
 
 - [ ] **JAM-13 – MIDI Learn für Jam-Aktionen (M):** Jede Aktion per Rechtsklick oder Lernmodus belegbar. Absolute Regler greifen erst, wenn sie die App-Stellung erreichen (Pickup). Loslassen am Controller wirkt wie in der App. Eigener MIDI-Kanal für Jam-Aktionen. Auf einem Controller mit acht Pads braucht es für 16 Pattern zwei Pattern-Bänke.
-- [ ] **JAM-14 – AUDIO REC in JAM (S):** Den vorhandenen Aufnahmeknopf auch in JAM anzeigen.
+- [x] **JAM-14 – AUDIO REC in JAM (S):** Den vorhandenen Aufnahmeknopf auch in JAM anzeigen.
 - [ ] **JAM-15 – Jam-Mitschnitt als Ereignisse (L, später):** Szenen-, Mute- und Makro-Aktionen aufzeichnen, damit sich ein Jam als Arrangement erneut abspielen lässt.
 
-**Offene Entscheidungen:** Jam-Aktionen landen nicht in der Undo-Liste. Szenen und Jam-Makros werden im Projekt gespeichert, der laufende Jam-Zustand bleibt flüchtig.
+**Umsetzung (22. Dezember 2026):** Register **Performance** zwischen Sequencer und Master FX, Gestaltung vom Nutzer freigestellt. Jam-Aktionen landen nicht in der Undo-Liste, Änderungen an Szenen, Makrozielen und Punch-Gruppen schon. Szenen und Makros werden im Projekt gespeichert (Feld `performance`, Formatversion bleibt 4), der laufende Zustand bleibt flüchtig und fehlt im WAV-Export.
+
+Abweichungen vom Vorschlag:
+
+- JAM-07: Die vier Makros setzen nicht auf den Spurmakros 1–4 auf, sondern bewegen die Zielparameter selbst. So brauchen sie keine freien Plätze in der Modulationsmatrix und wirken auch auf Fader und Send 1/2.
+- JAM-08: Szenen speichern keine Pegel; ein Makro mit dem Ziel Fader übernimmt das.
+- JAM-11: REPEAT hat zusätzlich das Raster 1/32 und gilt für eine Gruppe von Tracks statt für eine Spur.
+- JAM-14: Der Knopf AUDIO REC der Kopfzeile ist in jeder Sicht zu sehen, ein eigener war nicht nötig.
+- Zusätzlich: ein Filter-Pad (Low-Pass/High-Pass mit Resonanz) für den ganzen Mix vor dem Limiter.
+
+Vorbilder der Oberfläche: Spalten und Titel wie Master FX, Pattern-Felder wie die Pattern-Leiste im Sequencer, Track-Pads und Pegel wie das Instrument Rack, Track-Gruppen wie die Felder der Track Relations, Start-Umschalter wie „Latenz“ in den Studio-Einstellungen, Dialogzeilen wie dort.
 
 **Gestrichen gegenüber dem Vorschlag:** Pattern-Feld A01–A08 (jetzt A01–A16) und das Makro-Beispiel STRIP, weil es dasselbe tut wie die Szene STRIP.
 

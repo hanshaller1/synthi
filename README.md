@@ -260,9 +260,9 @@ Aus einem getippten Satz wird ein spielbares Instrument: als Ansage, als Wort-Pe
 
 ## Arbeitsbereiche
 
-Alle drei Panels verwenden denselben kompakten Header mit Titel, Kontext und Aktionen nach dem Sequencer-Aufbau. Hintergrund, Rahmen, Schrift und Akzente folgen gemeinsam dem Synthesizer-Design; Master FX besitzt keine eigene gelb-grüne Gestaltung oder kursive Titelzeile mehr.
+Alle vier Panels verwenden denselben kompakten Header mit Titel, Kontext und Aktionen nach dem Sequencer-Aufbau. Hintergrund, Rahmen, Schrift und Akzente folgen gemeinsam dem Synthesizer-Design; Master FX besitzt keine eigene gelb-grüne Gestaltung oder kursive Titelzeile mehr.
 
-**Synthesizer**, **Sequencer** und **Master FX** sind getrennte Hauptregister; die Wiedergabe läuft beim Umschalten weiter. Das Studio ist für Desktop ab 1280 × 600 CSS-Pixeln ausgelegt. Auf kleineren Fenstern bleibt die Desktop-Struktur erhalten. Smartphone-Layouts, Touch-Anpassungen und mobile Unterregister sind entfernt. Die Panels nutzen die frei gewordene Fläche ohne Studio-/Sequencer-Footer. Alle Shortcuts stehen im **?** in der Topbar; MIDI steht direkt vor den Studio-Einstellungen.
+**Synthesizer**, **Sequencer**, **Performance** und **Master FX** sind getrennte Hauptregister; die Wiedergabe läuft beim Umschalten weiter. Das Studio ist für Desktop ab 1280 × 600 CSS-Pixeln ausgelegt. Auf kleineren Fenstern bleibt die Desktop-Struktur erhalten. Smartphone-Layouts, Touch-Anpassungen und mobile Unterregister sind entfernt. Die Panels nutzen die frei gewordene Fläche ohne Studio-/Sequencer-Footer. Alle Shortcuts stehen im **?** in der Topbar; MIDI steht direkt vor den Studio-Einstellungen.
 
 Synthesis, Modulation und Effects stehen direkt im Synthesizer-Header. Der Würfel oben rechts in Synthese/Maschine, Character, Filter, Amplifier, LFO 1–3 und Mod Envelope 1+2 setzt alle Regler dieses Panels auf Zufallswerte; zur Synthese-Spalte gehört der Voice-Block (Noise, Unison, Drift, Glide), die Character-Spalte hat ihren eigenen Würfel. **Shift + Klick** auf den Synthese-Würfel würfelt beide Spalten. Engine und gewählte Maschine (LKTRN, Drum-Maschinen), Samples und Sample-Grundton bleiben unverändert, Transpose springt nur in Oktaven. Ein Wechsel etwa des Filtertyps oder von Tempo-Sync würfelt die dadurch erscheinenden Regler gleich mit; Regler, die ein gewürfelter Schalter wieder ausblendet, behalten ihren Wert. Der Pfeil vor jedem Würfel setzt die Regler des Panels auf ihre Standardwerte zurück: Drehregler auf den Wert, den auch ein Doppelklick setzt, Auswahlen (Wellenform, Filtermodell, LFO-Form, -Modus und -Sync) auf die eines neuen Sounds. Ist ein Step im P-Lock-Modus gewählt, setzen Würfel und Pfeil ihre Werte als Locks dieses Steps. Undo stellt den vorherigen Klang wieder her. Modulation zeigt drei LFOs, darunter zwei Mod-Envelopes und Macros/Random, anschließend die Matrix über die volle Breite. Die Desktop-Seite scrollt im Panel und verwendet das gemeinsame Moduldesign. Master-FX zeigt Drive, EQ, Sends, Dynamics/Stereo und Output nebeneinander in der Reihenfolge des Signalwegs, mit Send 1 und Send 2, Mono-Bass bzw. Resonator und Limiter untereinander; der Ausgangspegel steht in der Output-Spalte. Filter- und Amp-Hüllkurve verwenden dieselbe normierte 0–100-%-Grafik mit identischer Geometrie, Höhe, Farbe, Linien, Prozentachse und A/D/S/R-Wertezeile. Beide zeigen die jeweiligen Parameter einschließlich Locks; die Filteranzeige berücksichtigt zusätzlich ihre Kurven. Attack, Decay und Release bleiben proportional zu ihren Zeiten; 20 % der Filter-Hüllkurvenhöhe stehen zusätzlich der Response-Anzeige zur Verfügung.
 
@@ -446,9 +446,31 @@ Ist die Datei länger als das Pattern, wird es verlängert, im Pattern-Modus auf
 
 Die Live-Wiedergabe und der WAV-Export verwenden dieselben musikalischen Ereignisse und planen sie zeitlich sortiert. Negative Microtiming-Werte erweitern intern den Vorlauf; Änderungen an bereits vorgemerkten Ereignissen können daher verzögert hörbar werden. Bei externer MIDI-Clock lassen sich unvorhersehbare zukünftige Clock-Impulse nicht vorwegnehmen; zu frühe Trigs werden auf den verfügbaren Audiotermin begrenzt. Überlappende gleich hohe Sequencer-Noten am MIDI-Ausgang erhalten erst nach der letzten Freigabe ein Note-off.
 
+## Performance
+
+Das dritte Hauptregister ist zum Spielen da: Pattern, Tracks, Szenen, Punch-Effekte, Makros und ein Filter liegen als große Flächen nebeneinander, mit der Maus oder der Computertastatur. Presets, Trigs und Undo-Verlauf bleiben dabei unberührt. Nur das gewählte Pattern und die Mutes bleiben im Projekt stehen; Makros, Punch-Effekte und Filter gelten, solange sie wirken, und fehlen im WAV-Export (AUDIO REC nimmt sie auf). Wirkt noch etwas, leuchtet im Register ein Punkt, auch aus den anderen Sichten sichtbar.
+
+- **Start:** je Bereich **Sofort**, **Takt** (nächste Eins) oder **Pattern-Ende**. Wartendes blinkt, noch einmal drücken nimmt es zurück.
+- **Pattern:** A01–A16. „Takt“ und „Pattern-Ende“ wechseln ohne Lücke, eine eingeschaltete Kette läuft vom gewählten Pattern aus weiter.
+- **Tracks:** Tippen schaltet um, länger drücken nur, solange gedrückt wird. Es ist derselbe Mute wie im Rack.
+- **Szenen:** acht Plätze. Ein leeres Pad speichert Mutes und Makros, wie sie gerade zu hören sind; **Beispiele** legt sieben Szenen aus den Tracks des Projekts an. Der Stift (oder Rechtsklick) öffnet Name, Pattern, **Makro-Fahrt** über 1–8 Takte und je Track und Makro, ob die Szene es ändert.
+- **Punch-Effekte:** **FILL**, **REPEAT** (wiederholt die letzten Trigs der gewählten Tracks in 1/8, 1/16 oder 1/32, die Sequenz läuft unhörbar weiter), **DUB** (hebt Send 1 oder 2 an, der Effekt klingt aus) und **CUT** (stummschalten) wirken, solange sie gedrückt sind. **LATCH** hält sie fest, **RESET** nimmt alles Vorübergehende zurück.
+- **Makros:** vier Regler je Projekt mit bis zu zwölf Zielen, je Track oder für alle Tracks, samt Fader und Sends. Sie gehen von der Stellung im Sound oder vom P-Lock des Steps aus und sind unabhängig von den Track-Makros 1–4 der Modulationsmatrix.
+- **Filter:** links Low-Pass, rechts High-Pass, nach oben mehr Resonanz, für den ganzen Mix vor dem Limiter. Beim Loslassen öffnet es wieder.
+
+In dieser Sicht spielen die Tasten die Pads statt des Computer-Pianos, das Keyboard ist ausgeblendet; ein MIDI-Keyboard spielt weiter den gewählten Track.
+
+| Taste (Performance)     | Funktion                             |
+| ----------------------- | ------------------------------------ |
+| 1 … 9, 0, ß, ´          | Track 1–12                           |
+| Q W E Z U I O P         | Pattern A01–A08, mit Umschalt A09–A16 |
+| A S D F G H J K         | Szene 1–8                            |
+| Y / X / C / V           | FILL / REPEAT / DUB / CUT            |
+| B / N                   | LATCH / RESET                        |
+
 ## Master FX
 
-Das dritte Hauptregister bearbeitet den gesamten Stereo-Bus. Der Schalter **ON / BYPASS** im Kopf schaltet die Master-Verarbeitung um. Der Ausgangslimiter bleibt dabei aktiv; er hat einen eigenen ON/BYPASS-Schalter. Jede der fünf Spalten hat rechts im Titel ein **?** mit einer Hilfe zu ihren Reglern, Wertebereichen und Visualisierungen (Kennlinien, EQ-Verlauf, Effektvorschau der Sends sowie die Live-Anzeigen Pegel, Spektrum, Stereobild, Gain Reduction und Ausgang). In schmalen Spalten zeigen die ON/BYPASS-Schalter nur ihr Power-Symbol, das bei ON leuchtet, damit Titel, Schalter und **?** in eine Zeile passen. Reglerreihen mit weniger als drei Reglern (Mono-Bass) stehen zentriert im Raster der anderen Reihen.
+Das vierte Hauptregister bearbeitet den gesamten Stereo-Bus. Der Schalter **ON / BYPASS** im Kopf schaltet die Master-Verarbeitung um. Der Ausgangslimiter bleibt dabei aktiv; er hat einen eigenen ON/BYPASS-Schalter. Jede der fünf Spalten hat rechts im Titel ein **?** mit einer Hilfe zu ihren Reglern, Wertebereichen und Visualisierungen (Kennlinien, EQ-Verlauf, Effektvorschau der Sends sowie die Live-Anzeigen Pegel, Spektrum, Stereobild, Gain Reduction und Ausgang). In schmalen Spalten zeigen die ON/BYPASS-Schalter nur ihr Power-Symbol, das bei ON leuchtet, damit Titel, Schalter und **?** in eine Zeile passen. Reglerreihen mit weniger als drei Reglern (Mono-Bass) stehen zentriert im Raster der anderen Reihen.
 
 - **Heat / Drive:** acht eigene Kennlinien – Clean Boost, Saturation, Enhancement, Mid Drive, Rough Crunch, Classic Distortion, Round Fuzz und High Gain – mit Drive, Bias, Tone, Low Cut, Dry/Wet und Output. Die Sektion ist vom Bedienkonzept des Analog Heat MK II inspiriert, keine Emulation der Hardware. Tone und Low Cut wirken nur im Heat-Signal; Output gehört zur Stufe und wird bei ihrem BYPASS mit umgangen.
 - **Equalizer:** umschaltbar zwischen 2-Band (Low-/High-Shelf), 3-Band (Low-Shelf, Mitten-Bell, High-Shelf) und 8-Band (63 Hz bis 8 kHz). Jeder Modus behält seine eigenen Gain-Werte; Doppelklick auf einen Fader setzt ihn auf 0 dB.
@@ -535,6 +557,8 @@ PHASE ist freie Software unter der **GNU General Public License, Version 3 oder 
 - `src/PianoRoll.tsx`, `src/piano.css`: Piano-Roll-Bearbeitung, Auswahl, Zwischenablage, Bereichsmarker und Inspector.
 - `src/MidiImport.tsx`, `src/midi-file.ts`, `src/midi-import.ts`, `src/midi-packs.ts`: MIDI-Import der Piano Roll mit Dialog, Lesen der MIDI-Dateien, Einpassen in das Pattern und den im Browser gespeicherten Packs.
 - `src/track-playback.ts`: unabhängige Piano-Track-Wiedergabe mit Pause und markiertem Loop-Bereich.
+- `src/PerformanceView.tsx`, `src/PerformanceDialogs.tsx`, `src/performance.css`: Performance-Sicht mit Dialogen für Szenen und Makros.
+- `src/performance-model.ts` (Szenen, Makros und Einstellungen im Projekt), `src/performance.ts` (flüchtiger Zustand und seine Anwendung auf das Projekt), `src/performance-patch.ts` (Makros auf Patches und Locks), `src/performance-controls.ts` (Pads, Tasten, Starts auf dem Takt), `src/performance-filter.ts` (Filter vor dem Limiter).
 - `src/ParameterLocks.tsx`: gemeinsame Lock-Auswahl, Maus-Slider und Zahlenfelder.
 - `src/filter-config.ts`: Filterparameter, neutrale Defaults, Envelope-Kurven und Kompatibilität.
 - `src/filter-dsp.ts`: geteilte DSP-/Frequenzgangberechnung; `advanced-filter-worklet.ts` bettet sie samplegenau ein.

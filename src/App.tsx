@@ -2798,7 +2798,8 @@ export default function App() {
               role="tablist"
               aria-label="Arbeitsbereich"
               onKeyDown={(event) => {
-                if (event.code === "Space") event.stopPropagation();
+                // The Performance view is played: Space is Play right away.
+                if (event.code === "Space" && view !== "performance") event.stopPropagation();
                 const current = WORKSPACES.findIndex(({ id }) => id === view);
                 const last = WORKSPACES.length - 1;
                 const index = event.key === "Home" ? 0 : event.key === "End" ? last
@@ -3784,6 +3785,9 @@ export default function App() {
               </p>
               <p>
                 <kbd>Esc</kbd> Alle Noten stoppen
+              </p>
+              <p>
+                In der Sicht <b>Performance</b> spielen die Tasten die Pads: <kbd>1</kbd> bis <kbd>´</kbd> Tracks, <kbd>Q</kbd> bis <kbd>P</kbd> Pattern, <kbd>A</kbd> bis <kbd>K</kbd> Szenen, <kbd>Y X C V</kbd> Punch-Effekte. Mehr im <b>?</b> dort.
               </p>
               <p>
                 <kbd>Shift</kbd> + Regler ziehen: fein einstellen

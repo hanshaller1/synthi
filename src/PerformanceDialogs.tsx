@@ -107,7 +107,7 @@ export function SceneDialog({ project, scene, macros, index, onChange, onCapture
           {Array.from({ length: PATTERN_COUNT }, (_, i) => <option key={i} value={i}>{patternLabel(i)}</option>)}
         </Select>
       </div>
-      <div className="toggle-row latency-row">
+      <div className="toggle-row">
         <span><strong>Makro-Fahrt</strong><small>So viele Takte brauchen die Makros bis zu ihrem Wert</small></span>
         <SettingsSegments label="Makro-Fahrt in Takten" value={scene.bars} options={SCENE_BARS.map((bars) => ({ id: bars as number, label: bars ? `${bars} ${bars === 1 ? "Takt" : "Takte"}` : "Sofort" }))}
           onChange={(bars) => onChange({ ...scene, bars })} />

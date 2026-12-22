@@ -30,6 +30,13 @@ const TIMINGS = [{ id: "now", label: "Sofort" }, { id: "bar", label: "Takt" }, {
 
 /** A pad that acts from the moment it is pressed until it is released. Enter
  * plays it from the keyboard; Space stays play and stop. */
+/** A pad takes no focus: a second finger would take it from a held one, and
+ * Enter would press it again. Space must reach Play, so nobody else keeps it. */
+const unfocus = (event: { preventDefault: () => void }) => {
+  event.preventDefault();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+};
+
 function Pad({ id, onPress, className = "", style, pressed, label, title, disabled, children }: {
   id: string;
   onPress: () => ((cancelled: boolean) => void) | void;
@@ -43,8 +50,7 @@ function Pad({ id, onPress, className = "", style, pressed, label, title, disabl
 }) {
   const key = `pad:${id}`;
   return <button type="button" className={`jam-pad ${className}`} style={style} aria-label={label} aria-pressed={pressed} title={title ?? label} disabled={disabled}
-    // The focus stays where it is, so that Enter and Space cannot trigger the pad again.
-    onMouseDown={(event) => event.preventDefault()}
+    onMouseDown={unfocus}
     onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -103,7 +109,7 @@ function FilterPad() {
   const text = !filter ? "OFFEN" : filter.x < 0 ? `LOW-PASS ${formatHz(low)}` : `HIGH-PASS ${formatHz(high)}`;
   return <div className={`jam-filter ${filter ? "on" : ""}`} role="img" aria-label={`Filter-Pad: ${text}`}
     title="Links Low-Pass, rechts High-Pass, nach oben mehr Resonanz. Loslassen öffnet wieder, mit LATCH bleibt die Stellung."
-    onMouseDown={(event) => event.preventDefault()}
+    onMouseDown={unfocus}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -221,9 +227,13 @@ export default function Performance({ project, engine, playing, progress, cuedPa
     dub: { name: "DUB", text: "Schickt die gewählten Tracks in einen Send-Effekt", options: <>
       <SettingsSegments label="Send von DUB" value={setup.dub.send} options={[{ id: 0 as 0 | 1, label: "Send 1" }, { id: 1 as 0 | 1, label: "Send 2" }]}
         onChange={(id) => onSetup({ dub: { ...setup.dub, send: id } }, true)} />
-      {sendOff ? <button type="button" className="small-button" title={`Send ${setup.dub.send + 1} ist in Master FX ausgeschaltet, DUB ist so nicht zu hören`} onClick={() => onSend(setup.dub.send)}>Send einschalten</button>
-        : <Slider modulation={false} aria-label="Stärke von DUB" value={setup.dub.amount} defaultValue={.8} onChange={(amount) => onSetup({ dub: { ...setup.dub, amount } }, false)} />}
-      {group("dub", "DUB")}</> },
+      {sendOff ? <>
+        <button type="button" className="small-button" onClick={() => onSend(setup.dub.send)}>Send einschalten</button>
+        <p className="module-note">Send {setup.dub.send + 1} ist in Master FX aus, DUB ist so nicht zu hören.</p>
+      </> : <>
+        <Slider modulation={false} aria-label="Stärke von DUB" value={setup.dub.amount} defaultValue={.8} onChange={(amount) => onSetup({ dub: { ...setup.dub, amount } }, false)} />
+        {group("dub", "DUB")}
+      </>}</> },
     cut: { name: "CUT", text: "Schaltet die gewählten Tracks stumm", options: group("cut", "CUT") },
   };
   const timing = (kind: keyof PerformanceSetup["timing"], name: string) => <SettingsSegments label={`Start: ${name}`} value={setup.timing[kind]}

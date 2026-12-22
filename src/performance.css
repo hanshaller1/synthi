@@ -44,7 +44,7 @@
   user-select: none;
 }
 .jam-pad strong { max-width: 100%; overflow: hidden; font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-.jam-pad small { color: var(--muted); font: 9px var(--mono); }
+.jam-pad small { max-width: 100%; overflow: hidden; color: var(--muted); font: 9px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
 .jam-pad > kbd { position: absolute; top: 5px; right: 7px; }
 .jam-pad:hover:not(:disabled) { border-color: #6a7062; color: var(--text); }
 .jam-pad:active:not(:disabled) { background: var(--surface-raised); }
@@ -99,5 +99,25 @@
 .jam-target .select-wrap, .jam-target select { width: 100%; }
 .jam-target output { text-align: right; font: 10px var(--mono); }
 .jam-scene-tracks { flex: 1; }
+.studio-viewport .modal .jam-scene-tracks .relation-track small { margin: 0; color: #7c8278; font: 8px var(--mono); }
+.studio-viewport .modal .jam-scene-tracks .relation-track[aria-pressed="true"] small { color: var(--text); }
 .jam-dialog-actions { display: flex; justify-content: space-between; margin-top: 18px; }
 .workspace-tabs .jam-light { flex: 0 0 7px; margin-left: 2px; }
+
+/* Small windows: the names stay, what they say in other ways goes. */
+@media (max-width: 1500px) {
+  .studio-viewport .master-editor.performance-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr) minmax(0, .95fr); }
+  .jam-punch > .jam-pad { flex-basis: 104px; }
+  .jam-punch { gap: 8px; }
+  .jam-punch > .parameter-slider { flex-basis: 50px; min-width: 40px; }
+  .jam-group { gap: 2px; }
+  .jam-patterns .jam-pad { align-items: flex-start; padding: 4px 6px; }
+  .jam-patterns .jam-pad strong { font-size: 11px; }
+  .jam-pad > kbd { top: 4px; right: 5px; padding: 0; border: 0; background: none; }
+  .jam-scenes .jam-pad strong { padding-right: 14px; }
+}
+@media (max-height: 760px) {
+  .jam-tracks .jam-pad { padding: 5px 9px; }
+  .jam-tracks .jam-pad > small, .jam-scenes .jam-pad > small, .jam-macro .module-note { display: none; }
+  .jam-macro { gap: 5px; }
+}
