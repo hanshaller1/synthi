@@ -4,6 +4,9 @@ import { KICK_CONTROLS, isKickParameter } from "./kick-config";
 import { SNARE_CONTROLS, isSnareParameter } from "./snare-config";
 import { HAT_CONTROLS, isHatParameter } from "./hat-config";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
+import { ENGINE_DISCRETE } from "./engine-config";
+import { FILTER_DISCRETE } from "./filter-config";
+import { FM_KEYS } from "./fm-config";
 import { PARAMS, MOD_TARGETS } from "./model";
 import type { Modulation, Numbers, Param, Patch } from "./model";
 import { DYNAMIC_META, getParameter, isDynamicParameter, normalizeModulationPatch, setParameters } from "./parameter-spec";
@@ -27,6 +30,8 @@ export const PARAMETER_REGISTRY = Object.fromEntries(Object.entries(PARAMS).map(
 // Effect plugin parameters are registered at run time (plugin-parameters.ts);
 // Knob/Slider still check every id against this registry.
 addPluginParameterSink((id,meta)=>{(PARAMETER_REGISTRY as Record<string,ParameterMeta>)[id]=meta;});
+/** Parameters with whole-number values only, besides those with options. */
+export const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "harmonics", "wavetable", "sampleReverse", ...FILTER_DISCRETE, ...ENGINE_DISCRETE, ...FM_KEYS.filter((key) => /(?:Wave|Mode)$/.test(key))]);
 export function parameterEdits(p:Patch,partial:Partial<Patch>):Patch {
   const values=Object.fromEntries(Object.entries(partial).filter(([id,value])=>isDynamicParameter(id)&&typeof value==="number")) as Partial<Numbers>;
   const base={...p,...partial};for(const id of Object.keys(values))delete base[id as Param];

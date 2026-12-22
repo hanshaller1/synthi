@@ -1,10 +1,8 @@
 import { ModulationPatchScope, useParameterLocked } from "./modulation-ui";
-import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { getParameter, integral, PARAMETER_REGISTRY, setParameters } from "./parameters";
 import { lockCatalog, lockableTarget, modulationTargetCategories, targetNames } from "./machine-modulation-targets";
 import { TargetPicker } from "./target-picker";
-import { ENGINE_DISCRETE, sampleSliceSelection } from "./engine-config";
-import { FILTER_DISCRETE } from "./filter-config";
-import { FM_KEYS } from "./fm-config";
+import { sampleSliceSelection } from "./engine-config";
 import { useEffect, useRef, useState } from "react";
 import { LockKeyhole, X } from "lucide-react";
 import { IconButton, P_LOCK_DESCRIPTION, Select, Slider, entryText } from "./components";
@@ -12,8 +10,6 @@ import { PARAMS, PARAM_LABELS, clamp } from "./model";
 import { sliceLabel, visibleSlices } from "./voice-model";
 import type { Numbers, Param, Patch } from "./model";
 
-/** Parameters with whole-number values only. */
-export const integral = new Set<Param>(["tune", "osc2Tune", "sampleRoot", "unison", "harmonics", "wavetable", "sampleReverse", ...FILTER_DISCRETE, ...ENGINE_DISCRETE, ...FM_KEYS.filter((key) => /(?:Wave|Mode)$/.test(key))]);
 function LockValue({ parameterId, label, value, min, max, integral, onChange }: {
   parameterId: Param; label: string; value: number; min: number; max: number; integral: boolean; onChange: (value: number) => void;
 }) {
