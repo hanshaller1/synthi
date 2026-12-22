@@ -6,7 +6,9 @@ import { createMiRings } from "./mi-rings";
 import { createMiHost } from "./mi-host";
 import type { MiHost } from "./mi-host";
 import { MI_FAMILIES, isMiEngine } from "./mi-config";
+import { moduleTable } from "./mi-table";
 import type { Patch } from "./model";
+import type { Wavetable } from "./wavetable-file";
 
 /* The machine displays of Plaits, Braids and Rings show what the voice DSP
    actually renders for the current settings: two periods of C4 for the
@@ -24,6 +26,9 @@ const getHost = () => {
 export type MiPreview = { kind: "wave" | "envelope"; points: Float32Array };
 const RATE = 48000, PIXELS = 240, C4 = 261.6256;
 const cache = new Map<string, MiPreview>();
+/** Tells own tables apart in the cache. */
+const tableIds = new WeakMap<Wavetable, number>();
+let lastTable = 0;
 
 export function miPreviewKind(p: Patch): MiPreview["kind"] {
   if (p.engine === "braids") return "wave";
@@ -32,17 +37,20 @@ export function miPreviewKind(p: Patch): MiPreview["kind"] {
   return machine === 0 || machine === 3 || machine === 5 || machine === 6 || machine === 1 && p.plHarmonics * 6 <= 2 ? "wave" : "envelope";
 }
 
-export function renderMiPreview(p: Patch): MiPreview | undefined {
+/** `table`: the own table the machine plays. */
+export function renderMiPreview(p: Patch, table?: Wavetable): MiPreview | undefined {
   if (!isMiEngine(p.engine)) return undefined;
   const family = MI_FAMILIES[p.engine];
   const machine = Math.min(family.machines.length - 1, Math.max(0, Math.round(p[family.select]) || 0));
   const keys = [...new Set([...family.machines[machine].pages.flat(), ...family.machines[machine].advanced])];
   const kind = miPreviewKind(p);
-  const key = `${p.engine}|${machine}|${kind}|${keys.map((k) => p[k].toFixed(4)).join("|")}`;
+  if (table && !tableIds.has(table)) tableIds.set(table, ++lastTable);
+  const key = `${p.engine}|${machine}|${kind}|${table ? tableIds.get(table) : 0}|${keys.map((k) => p[k].toFixed(4)).join("|")}`;
   const cached = cache.get(key);
   if (cached) return cached;
   const values: Record<string, number> = Object.fromEntries(keys.map((k) => [k, p[k]]));
-  const voice = new (getHost().MiVoice)(p.engine, machine, values, { seed: 1, velocity: .8, slot: 0 }, RATE);
+  const voice = new (getHost().MiVoice)(p.engine, machine, values, { seed: 1, velocity: .8, slot: 0,
+    table: table && (p.engine === "plaits" || p.engine === "braids") ? moduleTable(table, p.engine) : undefined }, RATE);
   voice.update(C4, true);
   const points = new Float32Array(PIXELS);
   if (kind === "wave") {

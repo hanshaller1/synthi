@@ -13,6 +13,8 @@ import { SAMPLE_LIBRARY, sampleData } from "./catalog";
 import { BRAIDS_CHORD_NAMES, BRAIDS_NAMES, BRAIDS_TABLE_NAMES, PLAITS_BANK_NAMES, PLAITS_NAMES, RINGS_CHORD_NAMES, RINGS_DYAD_NAMES, RINGS_NAMES, RINGS_POLYPHONY, speechWordBank } from "./mi-config";
 import { MI_LPC_WORDS } from "./mi-resources";
 import { renderMiPreview } from "./mi-preview";
+import { playsTables } from "./engine-config";
+import { useWavetable } from "./wavetable-view";
 import { ACOUSTIC_ARTICULATIONS, ACOUSTIC_BODIES, ACOUSTIC_MATERIALS, ACOUSTIC_MODELS, ACOUSTIC_PREPARATIONS, ACOUSTIC_TREMOLO, acousticPlayers } from "./acoustic";
 import { KEYS_FOOTAGES, KEYS_MALLETS, KEYS_MALLET_MODES, KEYS_MODELS, KEYS_PIANOS, KEYS_PICKUPS, KEYS_REGISTERS, KEYS_STOPS } from "./keys";
 import { BEATS_PER_BAR, RISER_BARS, RISER_MODES, RISER_PULSES, RISER_RATES, riserCurve, riserGate, riserPulse, riserSeconds } from "./riser";
@@ -655,8 +657,8 @@ export function DrumOperatorGraph({ patch: p, op }: { patch: Patch; op: "A" | "B
 /** What the voice DSP renders (mi-preview.ts): two periods of C4 for the
  * oscillators, the amplitude over 1.2 s for resonators, words and noise. */
 export function MiDisplay({ patch }: { patch: Patch }) {
-  const deferred = useDeferredValue(patch);
-  const preview = useMemo(() => renderMiPreview(deferred), [deferred]);
+  const deferred = useDeferredValue(patch), own = playsTables(deferred) ? deferred.wtTable : null, table = useWavetable(own);
+  const preview = useMemo(() => own && !table ? undefined : renderMiPreview(deferred, table), [deferred, own, table]);
   if (!preview) return null;
   const points = Array.from(preview.points, (v, i): Point => [i / (preview.points.length - 1) * W,
     preview.kind === "wave" ? H / 2 - clamp(v, -1, 1) * (H / 2 - 7) : H - 4 - clamp(v) * (H - 12)]);
@@ -679,7 +681,8 @@ export function miCaption(p: Patch) {
       if (machine === 6) {
         // The banks 1–4 blend, on the way back (4–1) they switch in steps.
         const bank = Math.round(p.plHarmonics * 6.9999), stepped = bank > 3;
-        return `${name} · ${PLAITS_BANK_NAMES[stepped ? 7 - bank : bank].toUpperCase()}${stepped ? " · STEP" : ""}`;
+        const at = stepped ? 7 - bank : bank;
+        return `${name} · ${at === 3 && p.wtTable ? p.wtTableName : PLAITS_BANK_NAMES[at].toUpperCase()}${stepped ? " · STEP" : ""}`;
       }
       return name;
     }

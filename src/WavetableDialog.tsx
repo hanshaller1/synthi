@@ -3,6 +3,7 @@ import type { MutableRefObject } from "react";
 import { Headphones, Trash2 } from "lucide-react";
 import type { SynthEngine } from "./audio";
 import { formatHz, formatTime, IconButton, Knob, Modal, percent, Select, SettingsSegments } from "./components";
+import { playsTables } from "./engine-config";
 import { controlDef, controlFormat } from "./machine-ui";
 import { lockCatalog, modulationTargetCategories, targetName } from "./machine-modulation-targets";
 import type { TargetCatalog } from "./machine-modulation-targets";
@@ -328,7 +329,7 @@ export default function WavetableDialog({ tracks, selectedTrack, octave, tables,
             </Select>
           </label>
           <button type="button" className="small-button" disabled={busy || running || !made} onClick={() => { stopNotes(); void store((table) => onAssign(table, target), assigned); }}
-            title="Den Track auf die Wavetable-Engine mit dieser Wavetable umstellen">ZUWEISEN</button>
+            title="Dem Track diese Wavetable geben. Er wechselt auf die Wavetable-Engine, wenn er nicht schon sie, Plaits Wavetable oder Braids WLIN spielt">ZUWEISEN</button>
         </div>
       </section>
       <section className="custom-library">
@@ -336,7 +337,7 @@ export default function WavetableDialog({ tracks, selectedTrack, octave, tables,
         {tables.length === 0 ? <p>Noch keine eigenen Wavetables.</p> : (
           <ul>
             {tables.map((item) => {
-              const users = tracks.flatMap(({ patch }, index) => patch.engine === "wavetable" && patch.wtTable === item.audio ? `T${String(index + 1).padStart(2, "0")}` : []);
+              const users = tracks.flatMap(({ patch }, index) => playsTables(patch) && patch.wtTable === item.audio ? `T${String(index + 1).padStart(2, "0")}` : []);
               return <li key={item.audio} className={item.audio === made?.audio ? "current" : ""}>
                 <span>{item.name}</span>
                 <small>{users.join(" ")}</small>

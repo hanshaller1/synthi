@@ -6,7 +6,7 @@ import { getParameter, parameterEdits, PARAMETER_REGISTRY, setParameters, withLo
 import { defaultPanelValues, randomPanelValues } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
-import { enginePatchEdits, lengthChoice, needsEngineWorklet, sampleSliceSelection } from "./engine-config";
+import { enginePatchEdits, lengthChoice, needsEngineWorklet, playsTables, sampleSliceSelection } from "./engine-config";
 import { filterPatchEdits, needsAdvancedFilter } from "./filter-config";
 import { FM_ALGORITHMS, randomizeFmPatch, fmPatchEdits } from "./fm-config";
 import { randomizeKickPatch } from "./kick-config";
@@ -1897,8 +1897,8 @@ export default function App() {
     checkpoint();
     updateProject(p => ({ ...p, samples: next }));
   };
-  /** Gives a track the Wavetable engine with an own table, which the project
-   * lists from then on. */
+  /** Gives a track an own table, which the project lists from then on. A track
+   * whose sound plays none gets the Wavetable engine. */
   const setWavetable = (table: ProjectWavetable, which: number) => {
     // A recipe computed again, because its audio was gone, can come out as
     // another file: it takes the old one's place everywhere.
@@ -1910,7 +1910,10 @@ export default function App() {
       notify("Das Projekt kann bis zu 1000 eigene Wavetables verwalten.");
       return false;
     }
-    const patch = editedPatch(target.patch, { ...(target.patch.engine !== "wavetable" && { engine: "wavetable" }), wtTable: table.audio, wtTableName: table.name });
+    // Plaits plays it as its fourth bank: HARMONICS goes there if it is elsewhere.
+    const elsewhere = target.patch.engine === "plaits" && Math.abs(target.patch.plHarmonics - .5) > .5 / 7;
+    const patch = editedPatch(target.patch, { ...(!playsTables(target.patch) ? { engine: "wavetable" } : elsewhere && { plHarmonics: .43 }),
+      wtTable: table.audio, wtTableName: table.name });
     if (!patch) return false;
     checkpoint();
     if (patch.engine !== target.patch.engine) engineRef.current?.panic(which);
@@ -1930,7 +1933,7 @@ export default function App() {
       const table = await prepare(pick.current);
       await loadWavetable(table.audio);
       const target = projectRef.current.tracks[which];
-      if (!pick.current() || target?.id !== id || target.patch.engine !== "wavetable") return;
+      if (!pick.current() || target?.id !== id || !playsTables(target.patch)) return;
       setWavetable(projectRef.current.wavetables.find(({ audio }) => audio === table.audio) ?? table, which);
     } catch (error) {
       if (pick.current()) notify(`Wavetable: ${errorMessage(error)}`);
@@ -1961,7 +1964,7 @@ export default function App() {
     if (!sameProject(session, "Wavetables laden")) return;
     const target = projectRef.current.tracks[which];
     if (tables.length) {
-      const plays = target?.id === id && target.patch.engine === "wavetable";
+      const plays = target?.id === id && playsTables(target.patch);
       if (plays && !setWavetable(tables[0], which)) return;
       if (!plays) checkpoint();
       updateProject((p) => ({ ...p, wavetables: addProjectWavetables(p.wavetables, tables) }));

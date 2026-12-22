@@ -1076,13 +1076,8 @@ export function createMiPlaits(core: MiCore) {
     value = new Float64Array(3); lp = new Float64Array(3);
     constructor(private own?: ModuleTable) {}
     start(c: Record<string, number>) { this.phase = c.pwtPhase ?? 0; }
-    /** The bank at place `z` (0–7) of HARMONICS. */
-    bank(z: number, corner: number, xf: number, yf: number, index: number, t: number) {
-      return this.own && (z === 3 || z === 4) ? readOwn(this.own, corner, this.piece, xf, yf, index, t)
-        : readPlane(waveBank(z) + corner, xf, yf, index, t);
-    }
     render(p: PlaitsParameters, out: Float32Array, aux: Float32Array, size: number) {
-      const { target, slewed, pre, value, lp } = this, c = p.c;
+      const { target, slewed, pre, value, lp, own } = this, c = p.c;
       const f0Target = noteToFrequency(p.note), started = this.started, stepping = c.pwtStep ?? 0;
       target[0] = p.timbre * 6.9999; target[1] = p.morph * 6.9999; target[2] = p.harmonics * 6.9999;
       // Character "Position slew": a glide in front of the module's smoothing.
@@ -1117,10 +1112,12 @@ export function createMiPlaits(core: MiCore) {
         const xi = Math.min(6, Math.trunc(xl)), yi = Math.min(6, Math.trunc(yl)), zi = Math.min(6, Math.trunc(zl));
         const xf = xl - xi, yf = yl - yi, zf = zl - zi;
         phase += f0;
-        if (phase >= 1) { phase -= 1; if (this.own) this.piece = (this.piece + 1) % this.own.periods; }
+        if (phase >= 1) { phase -= 1; if (own) this.piece = (this.piece + 1) % own.periods; }
         const position = phase * WAVE_SIZE, index = Math.trunc(position), t = position - index, corner = xi + yi * 8;
-        let mix = this.bank(zi, corner, xf, yf, index, t);
-        if (zf > 0) mix += (this.bank(zi + 1, corner, xf, yf, index, t) - mix) * zf;
+        let mix = own && (zi === 3 || zi === 4) ? readOwn(own, corner, this.piece, xf, yf, index, t)
+          : readPlane(waveBank(zi) + corner, xf, yf, index, t);
+        if (zf > 0) mix += ((own && (zi === 2 || zi === 3) ? readOwn(own, corner, this.piece, xf, yf, index, t)
+          : readPlane(waveBank(zi + 1) + corner, xf, yf, index, t)) - mix) * zf;
         if (!this.started) { this.started = true; previous = mix; }
         differentiated += Math.min(WAVE_SIZE * f0 * bright, 1) * (mix - previous - differentiated);
         previous = mix;

@@ -9,6 +9,9 @@ import {
   metalCaption, snareCaption, tonalCaption, twinSampleName, utilityCaption, wavetoneCaption, MiDisplay, miCaption,
 } from "./machine-displays";
 import { MI_FAMILIES } from "./mi-config";
+import { playsTables } from "./engine-config";
+import { WavetableSelect } from "./WavetableMenu";
+import type { WavetableMenu } from "./sample-actions";
 import { AcousticDisplay, KeysDisplay, RiserDisplay, acousticCaption, keysCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
 import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
@@ -18,7 +21,7 @@ import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
 import type { Param } from "./model";
 
-type Props = TechKickProps;
+type Props = TechKickProps & { wavetables: WavetableMenu };
 export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "acoustic" | "keys" | "plaits" | "braids" | "rings";
 
 
@@ -54,7 +57,7 @@ function slots(props: Props): Slot[] {
     case "plaits": case "braids": case "rings": {
       const family = MI_FAMILIES[p.engine];
       return [{ label: `${family.label}: berechnete Wellenform bzw. Hüllkurve`, caption: miCaption(p), display: <MiDisplay patch={p} />,
-        selector: machine(family.select, `${family.label}-Machine`) }];
+        selector: machine(family.select, `${family.label}-Machine`, playsTables(p) && <ModuleWaves props={props} />) }];
     }
     case "riser": return [{ label: "Gemeinsamer Verlauf: Lautstärke, Tonhöhe und Filter über die Länge", caption: riserCaption(p, props.tempo),
       display: <RiserDisplay patch={p} tempo={props.tempo} />, selector: machine("rsMode", "Modus", <RiserDesignSelect props={props} />) }];
@@ -65,6 +68,17 @@ function slots(props: Props): Slot[] {
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
+}
+
+/** The waves of Plaits Wavetable and Braids WLIN: the module's or an own
+ * wavetable in their place. */
+function ModuleWaves({ props }: { props: Props }) {
+  return <WavetableSelect patch={props.patch} wavetables={props.wavetables} values={["module"]} current="module"
+    onBuiltIn={() => { props.onCheckpoint(); props.onPatch?.({ wtTable: null }); }}>
+    <optgroup label="Original">
+      <option value="module">{props.patch.engine === "plaits" ? "Mix · Bank 4" : "Wave line · 64 waves"}</option>
+    </optgroup>
+  </WavetableSelect>;
 }
 
 /** Sound designs of the Siren & Riser for the selected mode; a patch that
