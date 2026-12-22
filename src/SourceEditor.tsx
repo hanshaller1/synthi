@@ -622,6 +622,7 @@ export default function SourceEditor({
           </div>
         </div>
         <div className="character-content">
+          {playsTables(p) && <WavetableTools patch={p} wavetables={wavetables} />}
           {machine && <MachineCharacter {...machineEditor} />}
           {p.engine === "fm" && <FmCharacter patch={p} op={fmEnv} setOp={setFmEnv} onParam={onParam} knob={knob} onLearn={onLearn} onCheckpoint={onCheckpoint} onAlgorithm={(fmAlgorithm) => { onCheckpoint(); onPatch({ fmAlgorithm }); }} />}
           {isSample && (
@@ -649,7 +650,6 @@ export default function SourceEditor({
               )}
             </div>
           )}
-          {playsTables(p) && <WavetableTools patch={p} wavetables={wavetables} />}
           {p.engine === "voice" && (
             <div className="source-sample-tools">
               <button className="small-button on" onClick={() => setVoiceOpen(true)}>TEXT &amp; STIMMEN</button>
