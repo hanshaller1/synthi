@@ -265,6 +265,7 @@ export default function App() {
   /** Its preview plays in place of the pattern, the project stays as it is.
    * `solo`: the track alone, as the sequencer is stopped. */
   const auditionRef = useRef<{ track: number; slot: number; solo: boolean; preview: MidiPreview } | null>(null);
+  const auditionRequest = useRef(0);
   const [auditioning, setAuditioning] = useState(false);
   const samplePicks = useRef(new Map<string, { value: string; session: number }>());
   useEffect(() => {
@@ -741,30 +742,32 @@ export default function App() {
     const project = projectRef.current, audition = auditionRef.current;
     if (!audition) return project;
     if (played.current?.project !== project || played.current.audition !== audition) {
-      const { track, slot, solo, preview } = audition;
+      const { track, slot, solo, preview } = audition, heard = solo || project.activePattern === slot;
       const next = withPattern(project, track, slot, (pat) => ({ ...preview.edit(pat), pianoPlayback: preview.range }));
       played.current = { project, audition, result: { ...next, activePattern: solo ? slot : project.activePattern,
-        tracks: next.tracks.map((t) => t.id === track ? { ...t, mute: false, solo: next.tracks.some(({ solo }) => solo) } : t) } };
+        tracks: next.tracks.map((t) => t.id === track && heard ? { ...t, mute: false, solo: next.tracks.some(({ solo }) => solo) } : t) } };
     }
     return played.current.result;
   }, []);
+  /** Also drops a preview that still waits for the audio to start. */
   const clearAudition = useCallback(() => {
+    auditionRequest.current++;
     auditionRef.current = played.current = null;
     setAuditioning(false);
   }, []);
-  /** Swaps what a track plays while the sequencer runs. */
-  const swapAudition = useCallback((track: number) => {
-    const engine = engineRef.current!;
-    for (const id of layeredTracks(playedProject().tracks, track)) engine.panic(id);
+  /** Swaps what a track plays while the sequencer runs. Another pattern plays on. */
+  const swapAudition = useCallback(({ track, slot }: { track: number; slot: number }) => {
+    const engine = engineRef.current!, heard = projectRef.current.activePattern === slot;
+    if (heard) for (const id of layeredTracks(playedProject().tracks, track)) engine.panic(id);
     engine.update(playedProject());
-    transportRef.current!.exchangeNotes(track);
+    if (heard) transportRef.current!.exchangeNotes(track);
   }, [playedProject]);
   const endAudition = useCallback(() => {
     const audition = auditionRef.current;
-    if (!audition) return;
     clearAudition();
+    if (!audition) return;
     if (audition.solo) previewRef.current?.stop();
-    else if (transportRef.current?.running) swapAudition(audition.track);
+    else if (transportRef.current?.running) swapAudition(audition);
   }, [clearAudition, swapAudition]);
   const closeMidiImport = useCallback(() => {
     endAudition();
@@ -991,13 +994,13 @@ export default function App() {
    * sequencer, else the track alone. */
   const audition = async (track: number, slot: number, preview: MidiPreview | null) => {
     if (!preview) { endAudition(); return; }
-    const request = ++playRequest.current;
+    const request = ++playRequest.current, wanted = ++auditionRequest.current;
     try { await ensureAudio(); } catch { return; /* ensureAudio displays the error. */ }
-    if (request !== playRequest.current) return;
+    if (request !== playRequest.current || wanted !== auditionRequest.current) return;
     const solo = !transportRef.current!.running;
     auditionRef.current = { track, slot, solo, preview };
     setAuditioning(true);
-    if (!solo) { swapAudition(track); return; }
+    if (!solo) { swapAudition({ track, slot }); return; }
     previewRef.current!.stop(false);
     previewRef.current!.fill = fill;
     previewRef.current!.start(track);
