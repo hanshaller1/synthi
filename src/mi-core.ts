@@ -304,7 +304,8 @@ export function createMiCore(R: MiResources) {
     ratio: number; bypass: boolean; width = 0; table: Float32Array; steps = 256;
     ringL = new Float32Array(512); ringR = new Float32Array(512);
     written = 0; position = 0;
-    constructor(public inRate: number, outRate: number) {
+    /** `mono`: both channels are always the same. */
+    constructor(public inRate: number, outRate: number, public mono = false) {
       this.ratio = inRate / outRate;
       this.bypass = Math.abs(inRate - outRate) < 0.5;
       const lower = Math.min(1, outRate / inRate);
@@ -342,15 +343,16 @@ export function createMiCore(R: MiResources) {
         out[0] = this.ringL[i]; out[1] = this.ringR[i];
         this.position++;
       } else {
+        const { width, steps, table, ringL, ringR, mono } = this;
         const base = Math.floor(this.position), frac = this.position - base;
         let l = 0, r = 0, norm = 0;
-        for (let k = base - this.width + 1; k <= base + this.width; k++) {
-          let d = Math.abs(k - base - frac) * this.steps;
-          const i = Math.trunc(d); d -= i;
-          const h = this.table[i] + (this.table[i + 1] - this.table[i]) * d;
-          const j = k & 511;
-          l += this.ringL[j] * h; r += this.ringR[j] * h; norm += h;
+        for (let n = 1 - width; n <= width; n++) {
+          const d = Math.abs(n - frac) * steps, i = d | 0, a = table[i];
+          const h = a + (table[i + 1] - a) * (d - i), j = (base + n) & 511;
+          l += ringL[j] * h; norm += h;
+          if (!mono) r += ringR[j] * h;
         }
+        if (mono) r = l;
         const scale = norm > 0 ? 1 / norm : 0;
         out[0] = l * scale; out[1] = r * scale;
         this.position += this.ratio;

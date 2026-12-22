@@ -552,6 +552,7 @@ export function createMiPlaits(core: MiCore) {
   /** plaits/dsp/physical_modelling/resonator: 24 band-pass modes. */
   class ModalResonator {
     amplitude = new Float64Array(24); s1 = new Float64Array(24); s2 = new Float64Array(24);
+    g = new Float64Array(24); rg = new Float64Array(24); h = new Float64Array(24); a = new Float64Array(24);
     position = -1;
     setPosition(position: number) {
       if (position === this.position) return;
@@ -579,21 +580,32 @@ export function createMiPlaits(core: MiCore) {
         if (f >= 0.499) f = 0.499;
         const attenuation = 1 - f * 2;
         const g = core.tan(f, FAST), r = 1 / (1 + f * q), h = 1 / (1 + r * g + g * g), rg = r + g;
-        const a = this.amplitude[m] * attenuation;
-        let s1 = this.s1[m], s2 = this.s2[m];
-        for (let i = 0; i < size; i++) {
-          const hp = (input[i] - rg * s1 - s2) * h;
-          const bp = g * hp + s1;
-          s1 = g * hp + bp;
-          const lp = g * bp + s2;
-          s2 = g * bp + lp;
-          out[i] += a * bp;
-        }
-        this.s1[m] = s1; this.s2[m] = s2;
+        this.g[m] = g; this.rg[m] = rg; this.h[m] = h; this.a[m] = this.amplitude[m] * attenuation;
         stretchFactor += stiffness;
         stiffness *= stiffness < 0 ? 0.93 : 0.98;
         harmonic += f0;
         q *= qLoss;
+      }
+      // Each sample of a mode waits for the one before it, so the processor
+      // finishes four modes side by side almost as fast as one. The sum is
+      // rounded after every mode, as when they are added one after the other.
+      const { g, rg, h, a, s1, s2 } = this, round = Math.fround;
+      for (let m = 0; m < 24; m += 4) {
+        const n = m + 1, o = m + 2, p = m + 3;
+        const gm = g[m], gn = g[n], go = g[o], gp = g[p], rm = rg[m], rn = rg[n], ro = rg[o], rp = rg[p];
+        const hm = h[m], hn = h[n], ho = h[o], hp = h[p], am = a[m], an = a[n], ao = a[o], ap = a[p];
+        let xm = s1[m], xn = s1[n], xo = s1[o], xp = s1[p], ym = s2[m], yn = s2[n], yo = s2[o], yp = s2[p];
+        for (let i = 0; i < size; i++) {
+          const x = input[i];
+          const um = gm * ((x - rm * xm - ym) * hm), un = gn * ((x - rn * xn - yn) * hn);
+          const uo = go * ((x - ro * xo - yo) * ho), up = gp * ((x - rp * xp - yp) * hp);
+          const bm = um + xm, bn = un + xn, bo = uo + xo, bp = up + xp;
+          xm = um + bm; xn = un + bn; xo = uo + bo; xp = up + bp;
+          const vm = gm * bm, vn = gn * bn, vo = go * bo, vp = gp * bp;
+          ym = vm + (vm + ym); yn = vn + (vn + yn); yo = vo + (vo + yo); yp = vp + (vp + yp);
+          out[i] = round(round(round(out[i] + am * bm) + an * bn) + ao * bo) + ap * bp;
+        }
+        s1[m] = xm; s1[n] = xn; s1[o] = xo; s1[p] = xp; s2[m] = ym; s2[n] = yn; s2[o] = yo; s2[p] = yp;
       }
     }
   }
@@ -1117,7 +1129,11 @@ export function createMiPlaits(core: MiCore) {
     terrain?: WaveTerrainEngine; speech?: SpeechEngine; modal?: ModalEngine; grain?: GrainEngine;
     particle?: ParticleEngine; swarm?: SwarmEngine; wavetable?: WavetableEngine;
     readonly blockSize = BLOCK; readonly sampleRate = SAMPLE_RATE;
+    /** Whether left and right are always the same: only the particle and
+     * swarm engines write a side signal. */
+    readonly mono: boolean;
     constructor(public machine: number, rng: Rng, extra: Rng, c: Record<string, number>) {
+      this.mono = machine !== 4 && machine !== 5;
       this.params = { trigger: TRIGGER_UNPATCHED, note: 60, timbre: 0.5, morph: 0.5, harmonics: 0.5, accent: 0.8, c };
       switch (machine) {
         case 0: this.terrain = new WaveTerrainEngine(); this.terrain.start(c); break;

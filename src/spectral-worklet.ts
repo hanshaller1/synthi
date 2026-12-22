@@ -20,6 +20,8 @@ const descriptors = SPECTRAL_KEYS.map((key) => ({
 export const spectralProcessor = `
 const phaseSpectrum = ${wavetableSpectrum.toString()};
 const phaseSpectralKeys = ${JSON.stringify(SPECTRAL_KEYS)};
+// Shared by all oscillators: a note must not compute it on the audio thread.
+const phaseSpectralSines = Float32Array.from({length:2048},(_,i)=>Math.sin(i*2*Math.PI/2048));
 class PhaseSpectralOscillator extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
@@ -37,7 +39,6 @@ class PhaseSpectralOscillator extends AudioWorkletProcessor {
     this.position = options.processorOptions.position || 0;
     this.elapsed = 0; this.phaseInitialized = false;
     this.seeds = Float64Array.from({length:33},()=>Math.random()*2-1);
-    this.sines = Float32Array.from({length:2048},(_,i)=>Math.sin(i*2*Math.PI/2048));
     this.rawWeights = new Float64Array(33);
     this.decays = new Float64Array(33); this.steps = new Float64Array(33);
     this.size = 1024;
@@ -182,7 +183,7 @@ class PhaseSpectralOscillator extends AudioWorkletProcessor {
           if (freq >= sampleRate * .45) continue;
           this.phases[n] = (this.phases[n] + freq / sampleRate) % 1;
           const point=this.phases[n]*2048,k=Math.floor(point),t=point-k;
-          value += this.weights[n]*this.decays[n]*(this.sines[k]+(this.sines[(k+1)&2047]-this.sines[k])*t);
+          value += this.weights[n]*this.decays[n]*(phaseSpectralSines[k]+(phaseSpectralSines[(k+1)&2047]-phaseSpectralSines[k])*t);
         }
         out[i] = value / Math.max(1, energy);
       } else {

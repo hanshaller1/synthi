@@ -123,12 +123,17 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
     this.machine = o.machine;
     this.p = {};
     this.keys = ["frequency", "pitch", "tempo", ...o.keys];
+    // The parameters with a value per frame in this block, and whether any
+    // parameter differs from the last update.
+    this.moving = [];
+    this.changed = true;
     this.phase = new Float64Array(8);
     this.steps = new Float64Array(8);
     this.values = new Float64Array(8);
     this.last = new Float64Array(8);
     this.age = new Float64Array(8);
     this.rates = new Float64Array(8);
+    this.ages = 0;
     this.low = new Float64Array(12);
     this.z = new Float64Array(12);
     this.weights = new Float64Array(8);
@@ -187,6 +192,22 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
       : mode === 0 ? (currentFrame + frame) * this.steps[i] : 0));
   }
 
+  // Takes over the parameters at frame i. Within a block only those with a
+  // value per frame can change after the first time.
+  read(parameters, i, first) {
+    const p = this.p, moving = this.moving, keys = first ? this.keys : moving;
+    let changed = false;
+    if (first) moving.length = 0;
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k], values = parameters[key], varies = values.length > 1;
+      const value = values[varies ? i : 0];
+      if (first && varies) moving.push(key);
+      if (p[key] !== value) { p[key] = value; changed = true; }
+    }
+    this.changed = changed;
+    if (changed) this.hz = p.frequency * 2 ** (p.pitch / 1200);
+  }
+
   write(i, channel, value, fade, ignoreDc) {
     if (ignoreDc) { channel[i] = value * fade; return; }
     const index = channel === this.left ? 0 : 1;
@@ -211,6 +232,7 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
       this.dsp.dispose?.call(this);
       return false;
     }
+    let first = true;
     for (let i = 0; i < left.length; i++) {
       if (!active[active.length === 1 ? 0 : i]) continue;
       const time = this.frames * drumSeconds;
@@ -219,20 +241,21 @@ class PhaseElektronVoice extends AudioWorkletProcessor {
       this.side = 0;
       if (!this.tail) {
         if (this.frames % 16 === 0) {
-          for (const key of this.keys) {
-            const values = parameters[key];
-            this.p[key] = values[values.length === 1 ? 0 : i];
-          }
-          this.hz = this.p.frequency * 2 ** (this.p.pitch / 1200);
+          this.read(parameters, i, first);
+          first = false;
           this.dsp.update.call(this, time);
           if (!this.frames) this.dsp.start?.call(this, i);
+          // Most machines leave the ages alone.
+          let ages = this.rates.length;
+          while (ages && !this.rates[ages - 1]) ages--;
+          this.ages = ages;
         }
         if (!this.dsp.done?.call(this, time)) {
           output = this.dsp.sample.call(this, time);
-          for (let j = 0; j < this.rates.length; j++) this.age[j] += this.rates[j];
+          for (let j = 0; j < this.ages; j++) this.age[j] += this.rates[j];
         } else this.tail = 1;
       }
-      const fade = .84 * drumSmooth(Math.min(1, time / .00036))
+      const fade = .84 * (time < .00036 ? drumSmooth(time / .00036) : 1)
         * (this.tail ? Math.max(0, 1 - this.tail * drumSeconds / .012) : 1);
       if (!Number.isFinite(output)) output = 0;
       if (!Number.isFinite(this.side)) this.side = 0;

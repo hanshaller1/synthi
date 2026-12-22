@@ -81,9 +81,15 @@ const elTkHigh = (state, i, x, g) => {
 };
 // First-order antiderivative antialiasing for every waveshaper
 // (Parker, Zavalishin, Le Bivic 2016). Each stage adds half a sample of delay.
-const elTkAdaa = (f, F, x, previous) => {
+// F(x) is the F(previous) of the next sample: a stage hands it back as known
+// (NaN: not computed) and takes the new one from elTkKnown afterwards.
+let elTkKnown = NaN;
+const elTkAdaa = (f, F, x, previous, known) => {
   const d = x - previous;
-  return Math.abs(d) < 1e-5 ? f(.5 * (x + previous)) : (F(x) - F(previous)) / d;
+  if (Math.abs(d) < 1e-5) { elTkKnown = NaN; return f(.5 * (x + previous)); }
+  const before = known === known ? known : F(previous), now = F(x);
+  elTkKnown = now;
+  return (now - before) / d;
 };
 const elTkLogCosh = (x) => { const a = Math.abs(x); return a + Math.log1p(Math.exp(-2 * a)) - Math.LN2; };
 // Asymmetric tanh: even harmonics, zero output for zero input.
@@ -94,10 +100,23 @@ const elTkClipF = (x) => elClamp(x, -1, 1);
 const elTkClipI = (x) => Math.abs(x) <= 1 ? .5 * x * x : Math.abs(x) - .5;
 const elTkFoldF = (x) => Math.sin(x);
 const elTkFoldI = (x) => -Math.cos(x);
-const elTkTanh = (x, previous) => elTkAdaa(Math.tanh, elTkLogCosh, x, previous);
-const elTkAsym = (x, previous) => elTkAdaa(elTkAsymF, elTkAsymI, x, previous);
-const elTkClip = (x, previous) => elTkAdaa(elTkClipF, elTkClipI, x, previous);
-const elTkFold = (x, previous) => elTkAdaa(elTkFoldF, elTkFoldI, x, previous);
+const elTkTanh = (x, previous, known) => elTkAdaa(Math.tanh, elTkLogCosh, x, previous, known);
+const elTkAsym = (x, previous, known) => elTkAdaa(elTkAsymF, elTkAsymI, x, previous, known);
+const elTkClip = (x, previous, known) => elTkAdaa(elTkClipF, elTkClipI, x, previous, known);
+const elTkFold = (x, previous, known) => elTkAdaa(elTkFoldF, elTkFoldI, x, previous, known);
+// Runs modes from … end of a bank with the input x and adds their band outputs to sum.
+const elTkRing = (modes, k, end, x, G, D, gain, sum) => {
+  for (; k < end; k++) {
+    const i = 2 * k, g = G[k], ic1 = modes[i], ic2 = modes[i + 1];
+    const v1 = (ic1 + g * (x - ic2)) / D[k], v2 = ic2 + g * v1;
+    modes[i] = 2 * v1 - ic1;
+    modes[i + 1] = 2 * v2 - ic2;
+    sum += v1 * gain[k];
+  }
+  return sum;
+};
+// A layer whose envelope has fallen below −240 dB is over.
+const elTkSilent = 1e-12;
 const elTkWave = (type, phase, step) => {
   const s = Math.sin(drumTau * phase);
   if (type === 0) return s;
@@ -131,7 +150,7 @@ const elTech = {
       // Resonators: the object's modes, the hammer's ring and up to four
       // unison voices; two state values each.
       modes: new Float64Array(2 * elTkBankSize), modeHz: new Float64Array(elTkBankSize), modeT60: new Float64Array(elTkBankSize),
-      modeAmp: new Float64Array(elTkBankSize), modeG: new Float64Array(elTkBankSize), modeK: new Float64Array(elTkBankSize),
+      modeAmp: new Float64Array(elTkBankSize), modeG: new Float64Array(elTkBankSize), modeD: new Float64Array(elTkBankSize),
       modeGain: new Float64Array(elTkBankSize), modeCount: 0, hammerCount: 0, extraCount: 0, bloomFrom: 0,
       matKey: new Float64Array(9).fill(NaN), bend: 1.5, glide: .5, bloom: .5, hammer: elTkHammers[1],
       contactLength: 2, contactCoef: .5, contactLow: .5, noiseAmp: .5, noiseTau: .5, crack: .5,
@@ -150,7 +169,7 @@ const elTech = {
       sampleRatio: new Float64Array(7), samplePan: new Float64Array(7), sampleDelay: new Float64Array(7), sampleReverse: false,
       spreadG: .5, noiseG: .5, noiseK: .5, sampleHpG: .5, crossG: .5, preStrength: .5, preHigh: false, preG: .5,
       focusG: .5, focusK: .5, focusBoost: .5, clipGain: .5, crush: .5, holdStep: .5, postG: .5, output: .5,
-      drive1: .5, drive2: .5, held: .5, holdPhase: 1.5, cleanDelay: .5, sideDelay: .5, minEnd: .5, quiet: 0,
+      drive1: .5, drive2: .5, driveF: .5, clipF: .5, gritLF: .5, gritRF: .5, driveType: -1, amount: .5, driveGain: .5, held: .5, holdPhase: 1.5, cleanDelay: .5, sideDelay: .5, minEnd: .5, quiet: 0,
       rumble: null, rumbleLength, lineLength, diffuseLength, linePos: new Int32Array(8), diffusePos: new Int32Array(2),
       lineLow: new Float64Array(8), lineGain: new Float64Array(8), rumbleX: new Float64Array(8), rumbleLevel: .5,
       rumbleG: .5, rumbleHighG: .5, rumbleDamp: .5, rumbleGain: .5, rumbleNorm: .5,
@@ -160,12 +179,19 @@ const elTech = {
     const tk = this.tk;
     tk.phase = tk.contactLow = tk.gritL = tk.gritR = tk.matSide = tk.roomLow = tk.sampleSide = tk.sampleAge = 0;
     tk.drive1 = tk.drive2 = tk.held = tk.cleanDelay = tk.sideDelay = tk.minEnd = tk.rumbleLevel = tk.roomLevel = tk.grit = tk.bloom = tk.glide = 0;
+    tk.driveF = tk.clipF = tk.gritLF = tk.gritRF = tk.amount = NaN;
     tk.holdPhase = 1;
     tk.bend = 1;
   },
 
   update(t) {
     const p = this.p, tk = this.tk;
+    if (!this.changed) {
+      // The same controls give the same coefficients. Only the pitch fall of
+      // the material moves on.
+      if (tk.modeCount && tk.bend !== 1) elTech.materialUpdate.call(this, t);
+      return;
+    }
     const ratio = drumRatio(p.tkTune);
     tk.base = elClamp(p.tkPitchMode >= .5 ? p.tkFreq * ratio : p.tkFreq * this.hz / 130.8128 * ratio, 8, drumMaxHz);
     const solo = Math.round(p.tkSolo);
@@ -299,7 +325,8 @@ const elTech = {
       const g = elFilterG(hz);
       tk.modeG[j] = g;
       // Decay e^(-k·ω·t / 2) reaches −60 dB after T60 seconds.
-      tk.modeK[j] = elClamp(2 * elTkT60 / (drumTau * hz * tk.modeT60[j]), 1e-5, 2);
+      // Kept as the divisor of the filter's solution.
+      tk.modeD[j] = 1 + g * (g + elClamp(2 * elTkT60 / (drumTau * hz * tk.modeT60[j]), 1e-5, 2));
       // An impulse of unit sum rings at about 2g in the band output.
       tk.modeGain[j] = hz < drumMaxHz ? 1.6 * tk.modeAmp[j] / (2 * g) : 0;
     }
@@ -329,13 +356,14 @@ const elTech = {
   },
 
   kick(t) {
-    const p = this.p, tk = this.tk;
+    const p = this.p, tk = this.tk, envelope = elTech.kickEnvelope(p, t);
+    if (envelope < elTkSilent) return 0;
     const sweep = p.tkPunchDepth * Math.exp(-t / p.tkPunchTime) + p.tkDropDepth * Math.exp(-t / p.tkDropTime);
     const hz = Math.min(drumMaxHz, tk.base * drumRatio(sweep));
     const step = hz * drumSeconds;
     const value = elTkWave(Math.round(p.tkWave), tk.phase, step);
     tk.phase = elFract(tk.phase + step);
-    return value * elTech.kickEnvelope(p, t);
+    return value * envelope;
   },
 
   kickEnvelope(p, t) {
@@ -343,7 +371,7 @@ const elTech = {
   },
 
   material(t) {
-    const tk = this.tk, p = this.p, modes = tk.modes, G = tk.modeG, K = tk.modeK, gain = tk.modeGain;
+    const tk = this.tk, p = this.p, modes = tk.modes, G = tk.modeG, D = tk.modeD, gain = tk.modeGain;
     // Contact force: a raised-cosine pulse of unit sum over the contact
     // time, plus the noise of the contact, low-passed by the hardness.
     const n = tk.n, length = tk.contactLength;
@@ -354,22 +382,11 @@ const elTech = {
       force += tk.contactLow;
     }
     // Low modes, then the high ones: thin metal passes energy upwards (bloom).
-    let low = 0, high = 0;
     const count = tk.modeCount, from = Math.min(tk.bloomFrom, count);
-    for (let k = 0; k < from; k++) {
-      elTkSvf(modes, 2 * k, force, G[k], K[k]);
-      low += elTkOut[0] * gain[k];
-    }
-    const upper = force + tk.bloom * low * low;
-    for (let k = from; k < count; k++) {
-      elTkSvf(modes, 2 * k, upper, G[k], K[k]);
-      high += elTkOut[0] * gain[k];
-    }
+    const low = elTkRing(modes, 0, from, force, G, D, gain, 0);
+    const high = elTkRing(modes, from, count, force + tk.bloom * low * low, G, D, gain, 0);
     let mid = low + high + (t < 10 * tk.noiseTau ? tk.crack * tk.contactLow / Math.max(1e-9, tk.noiseAmp) : 0), side = 0;
-    for (let k = elTkModes; k < elTkModes + tk.hammerCount; k++) {
-      elTkSvf(modes, 2 * k, force, G[k], K[k]);
-      mid += elTkOut[0] * gain[k];
-    }
+    mid = elTkRing(modes, elTkModes, elTkModes + tk.hammerCount, force, G, D, gain, mid);
     const voices = 2 * tk.matPairs;
     if (voices) {
       // Further voices, detuned, a fraction of a millisecond late and spread
@@ -378,11 +395,8 @@ const elTech = {
       for (let v = 1; v <= voices; v++) {
         const m = n - tk.extraDelay[v];
         const x = (m >= 0 && m < length ? (1 - Math.cos(drumTau * m / length)) / length : 0) + (t < 10 * tk.noiseTau ? tk.contactLow : 0);
-        let value = 0;
-        for (let k = 0, j = elTkExtraBase + (v - 1) * elTkSpreadModes; k < tk.extraCount; k++, j++) {
-          elTkSvf(modes, 2 * j, x, G[j], K[j]);
-          value += elTkOut[0] * gain[j];
-        }
+        const j = elTkExtraBase + (v - 1) * elTkSpreadModes;
+        const value = elTkRing(modes, j, j + tk.extraCount, x, G, D, gain, 0);
         sumMid += value;
         sumSide += tk.extraPan[v] * value;
       }
@@ -406,7 +420,12 @@ const elTech = {
     // Grit saturates both channels, so the spread voices distort alike.
     if (tk.grit > 0) {
       const left = tk.gritGain * (mid + side), right = tk.gritGain * (mid - side);
-      const l = elTkAsym(left, tk.gritL) * tk.gritNorm, r = elTkAsym(right, tk.gritR) * tk.gritNorm;
+      // Without spread voices both channels are the same.
+      const same = left === right && tk.gritL === tk.gritR;
+      const l = elTkAsym(left, tk.gritL, tk.gritLF) * tk.gritNorm;
+      tk.gritLF = elTkKnown;
+      const r = same ? l : elTkAsym(right, tk.gritR, tk.gritRF) * tk.gritNorm;
+      tk.gritRF = elTkKnown;
       tk.gritL = left;
       tk.gritR = right;
       mid += tk.grit * (.5 * (l + r) - mid);
@@ -464,13 +483,13 @@ const elTech = {
   noise(t) {
     const p = this.p, tk = this.tk;
     tk.seed = drumRandom(tk.seed);
-    const white = drumWhite(tk.seed);
+    const white = drumWhite(tk.seed), age = t - p.tkNoiseDelay;
+    const env = age < p.tkNoiseAttack ? drumSmooth(Math.max(0, age) / p.tkNoiseAttack)
+      : Math.exp(-elTkT60 * (age - p.tkNoiseAttack) / p.tkNoiseDecay);
+    if (env < elTkSilent && age >= p.tkNoiseAttack) return 0;
     // The filter runs from the trig on, so its resonance has settled when the noise opens.
     elTkSvf(tk.filters, 0, white, tk.noiseG, tk.noiseK);
-    const age = t - p.tkNoiseDelay;
     if (age < 0) return 0;
-    const env = age < p.tkNoiseAttack ? drumSmooth(age / p.tkNoiseAttack)
-      : Math.exp(-elTkT60 * (age - p.tkNoiseAttack) / p.tkNoiseDecay);
     const mode = Math.round(p.tkNoiseFilter);
     const band = elTkOut[0], low = elTkOut[1];
     const colored = mode === 0 ? low : mode === 1 ? 1.5 * tk.noiseK * band : white - tk.noiseK * band - low;
@@ -481,19 +500,23 @@ const elTech = {
   // trim that keeps the types at a similar loudness.
   drive(x, amount) {
     const tk = this.tk, type = Math.round(this.p.tkDriveType);
-    let driven, y;
+    if (type !== tk.driveType) { tk.driveType = type; tk.driveF = tk.amount = NaN; }
+    if (amount !== tk.amount) {
+      tk.amount = amount;
+      tk.driveGain = type === 2 ? 1.2 + 10 * amount : elTkDb(type === 3 ? 6 + 42 * amount : 42 * amount);
+    }
+    const driven = tk.driveGain * x;
+    let y;
     if (type === 2) {
       // Fold: up to about four folds of a full-scale input.
-      driven = (1.2 + 10 * amount) * x;
-      y = elTkFold(driven, tk.drive1) * .8;
+      y = elTkFold(driven, tk.drive1, tk.driveF) * .8;
     } else if (type === 3) {
       // Gabber: a hard clip with up to +48 dB, close to a square wave.
-      driven = elTkDb(6 + 42 * amount) * x;
-      y = elTkClip(driven, tk.drive1) * (.72 - .22 * amount);
+      y = elTkClip(driven, tk.drive1, tk.driveF) * (.72 - .22 * amount);
     } else {
-      driven = elTkDb(42 * amount) * x;
-      y = type === 1 ? elTkAsym(driven, tk.drive1) * (.95 - .3 * amount) : elTkTanh(driven, tk.drive1) * (1 - .3 * amount);
+      y = type === 1 ? elTkAsym(driven, tk.drive1, tk.driveF) * (.95 - .3 * amount) : elTkTanh(driven, tk.drive1, tk.driveF) * (1 - .3 * amount);
     }
+    tk.driveF = elTkKnown;
     tk.drive1 = driven;
     return y;
   },
@@ -569,14 +592,16 @@ const elTech = {
       x += (filtered - x) * tk.preStrength;
     }
     // Drive: the attack drive moves to the tail drive after the onset time.
-    const amount = p.tkDrive + (p.tkTailDrive - p.tkDrive) * (1 - Math.exp(-t / p.tkTailTime));
+    const move = p.tkTailDrive - p.tkDrive;
+    const amount = move ? p.tkDrive + move * (1 - Math.exp(-t / p.tkTailTime)) : p.tkDrive;
     let y = elTech.drive.call(this, x, amount);
     // Resonant focus EQ between the stages: a peak of up to +18 dB.
     elTkSvf(tk.filters, 8, y, tk.focusG, tk.focusK);
     y += tk.focusBoost * tk.focusK * elTkOut[0];
     // Second clip.
     const clipped = tk.clipGain * y;
-    y = elTkClip(clipped, tk.drive2) * (1 - .45 * p.tkClip);
+    y = elTkClip(clipped, tk.drive2, tk.clipF) * (1 - .45 * p.tkClip);
+    tk.clipF = elTkKnown;
     tk.drive2 = clipped;
     // Dirt: sample-and-hold downsampling, then a mid-tread quantizer (silence stays silent).
     if (tk.holdStep < .999) {
@@ -601,6 +626,7 @@ const elTech = {
       if (tk.rumble) tk.rumble.fill(0);
       if (tk.room) tk.room.fill(0);
       tk.drive1 = tk.drive2 = tk.cleanDelay = tk.sideDelay = tk.held = tk.gritL = tk.gritR = tk.contactLow = tk.roomLow = 0;
+      tk.driveF = tk.clipF = tk.gritLF = tk.gritRF = NaN;
       this.side = 0;
       return 0;
     }
