@@ -665,6 +665,8 @@ export class SynthEngine {
     this.buses.forEach((bus,id)=>{if(track===undefined||id===track)bus.alignModulation(at);});
     if(track===undefined)this.masterProcessor.align(at);
   }
+  /** Export: the master compressor is open from `at` on. */
+  openMaster(project:Project,at:number){this.masterProcessor.openCompressor(project.masterFx,at);}
   /** Tempo-related effects and plugins start on beat 1 at `at`. */
   alignEffects(at:number){for(const bus of this.buses)bus.alignModulation(at);this.masterProcessor.align(at);}
   /** The master's resonator slot (its plugin window reads and commands it). */
@@ -4683,8 +4685,8 @@ function effectTail(patch: Patch,tempo:number) {
 const MAX_RENDER_SECONDS = 30 * 60;
 /** An export plays its first beat this many seconds into the render, and the
  * file begins there. At the very start gains, effects and voices still settle,
- * and a native compressor begins at full reduction and takes up to 200 ms to
- * open, also with ratio 1. Whole render quanta: 100 of 128 frames. */
+ * and a native compressor begins at full reduction and first has to open, also
+ * with ratio 1. Whole render quanta: 100 of 128 frames. */
 const EXPORT_LEAD = 12800 / 44100;
 const renderTooLong = (seconds: number) =>
   new Error(`Der Export wäre ${Math.ceil(seconds / 60)} Minuten lang, möglich sind höchstens ${MAX_RENDER_SECONDS / 60}. Weniger Takte oder eine kürzere Kette wählen.`);
@@ -4920,6 +4922,7 @@ export async function renderProject(
     engine.update(project);
     await engine.prepare(project);
     if (missing) for (const id of exportPlugins(project)) if (!loadedPlugin(id) || engine.failedPlugins.has(id)) missing.push(loadedPlugin(id)?.manifest.name ?? id);
+    engine.openMaster(project,EXPORT_LEAD/2);
     engine.resetLfoClocks(EXPORT_LEAD);
     // Voice limits and shared paraphonic articulation depend on note order.
     // A full track or a long ratchet must not be scheduled ahead of earlier notes.

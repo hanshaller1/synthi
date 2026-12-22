@@ -355,6 +355,16 @@ export class MasterProcessor {
     }
     if (this.cross) this.level(this.cross.gain, p.send1To2, time);
   }
+  /** Export: opens the native compressor in the silence before the first
+   * beat. It starts at full reduction and would open with its release time,
+   * up to a second and longer. The real times are back at `until`. */
+  openCompressor(p: MasterFx, until: number) {
+    for (const [param, open, value] of [[this.compressor.attack, 1, p.attack], [this.compressor.release, 0, p.release]] as const) {
+      param.cancelScheduledValues(0);
+      param.setValueAtTime(open, 0);
+      param.setValueAtTime(value, until);
+    }
+  }
   /** Transport start: synced effects and plugins start on beat 1. */
   align(at: number) {
     this.resonator.align(at);
