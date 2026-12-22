@@ -47,7 +47,10 @@ const FAVOURITES: readonly Param[] = ["fmIndex21", "plTimbre", "brTimbre", "rgSt
 /** Whole-number controls with a scale; the others choose between kinds. */
 const COUNTS = new Set<Param>(["harmonics", "osc2Tune", "wavetable"]);
 const POINTLESS = /(?:Release|ReleaseCurve|Reset|RandomPhase)$|^(?:wtPhase|wtSpread)$/;
-const RANGES: Partial<Record<Param, readonly [number, number]>> = { cutoff: [80, 12000], pulseWidth: [.5, .95], pulseWidth2: [.5, .95] };
+/** Where 64 waves keep up with the sound; the whole range of these controls
+ * jumps from wave to wave. */
+const RANGES: Partial<Record<Param, readonly [number, number]>> = { cutoff: [80, 12000], pulseWidth: [.5, .95], pulseWidth2: [.5, .95],
+  syncAmount: [0, .5], fmIndex21: [0, 8], fmIndex31: [0, 8], fmIndex32: [0, 8] };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** The controls a table can follow: those of the engine and the filter that
