@@ -78,8 +78,9 @@ export function createMiCore(R: MiResources) {
   const interpolate = (table: ArrayLike<number>, index: number, size: number) => {
     index *= size;
     const i = Math.trunc(index), f = index - i;
-    const a = table[i], b = table[i + 1];
-    return a + (b - a) * f;
+    const a = table[i];
+    // At the end of the table nothing follows.
+    return f ? a + (table[i + 1] - a) * f : a;
   };
   const softLimit = (x: number) => x * (27 + x * x) / (27 + 9 * x * x);
   const thisBlep = (t: number) => 0.5 * t * t;

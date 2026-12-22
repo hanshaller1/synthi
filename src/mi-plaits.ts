@@ -135,7 +135,9 @@ export function createMiPlaits(core: MiCore) {
           auxS += y + height;
         }
         out[i] = kScale * outS;
-        aux[i] = sine(1 + 0.5 * kScale * auxS);
+        // A deeper terrain than the module's can turn the phase back beyond 0.
+        const turn = 1 + 0.5 * kScale * auxS;
+        aux[i] = sine(turn < 0 ? turn + 4 : turn);
       }
       this.offset = offset; this.terrain = z;
     }
