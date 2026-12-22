@@ -2489,6 +2489,14 @@ export class SynthEngine {
       osc.start(start);
     };
     const layers = voiceExtras ? voiceUnison(p) : 1;
+    // A single layer sits in the middle. There its panner passes stereo as it
+    // is and turns mono into stereo at -3 dB, which doubles the work of the
+    // whole chain after it. A mono layer gets that level from its gain instead
+    // and stays mono up to the voice panner, which always takes two channels,
+    // so that it pans as before.
+    const centred = layers === 1 && !routed("unisonWidth");
+    panner.channelCount = 2;
+    panner.channelCountMode = "explicit";
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
     const enhanced = needsEngineWorklet(p);
@@ -2542,13 +2550,13 @@ export class SynthEngine {
       const position = layers === 1 ? 0 : (layer / (layers - 1)) * 2 - 1;
       const layerDetune =
         position * p.unisonDetune + (Math.random() - 0.5) * p.drift;
-      const layerSink = c.createGain(),
-        layerPan = c.createStereoPanner();
+      const layerSink = c.createGain();
       layerSink.gain.value = 1 / layers;
-      layerPan.pan.value = position * p.unisonWidth;
-      layerSink.connect(layerPan).connect(drive);
-      nodes.push(layerSink, layerPan);
-      bindLive("unisonWidth", layerPan.pan, position);
+      nodes.push(layerSink);
+      // What the layer's sources deliver. "steady" is a processor's stereo; the
+      // channels of recordings come and go with them, and a filter restarts
+      // when its channel count changes.
+      let channels: "mono" | "steady" | "stereo" = "mono";
       const applyLayerPitch = (param: AudioParam, offset = 0, grain?: { at: number; end: number }) => {
         applyPitch(param, offset + layerDetune, grain);
         bind("unisonDetune", param, position);
@@ -2600,7 +2608,9 @@ export class SynthEngine {
         return osc;
       };
       const makeEngine = (sample?: AudioBuffer) => {
-        const source = new EngineSource(c, p, sample, velocity, elektronPlayback);
+        const source = new EngineSource(c, p, sample, velocity, elektronPlayback, centred);
+        // The sampler counts as stereo: a mono recording keeps its full level.
+        if (source.stereo || sample) channels = "steady";
         source.frequency.value = frequency;
         applyLayerPitch(source.detune);
         // Ratio references glide; fixed-Hz modulators retain their independent pitch.
@@ -2823,6 +2833,7 @@ export class SynthEngine {
           }
         } else if (p.engine === "sampler") {
           const source = c.createBufferSource();
+          if (sample.numberOfChannels > 1) channels = "stereo";
           source.buffer =
             p.sampleReverse >= 0.5 ? this.reverse(sample) : sample;
           source.playbackRate.value = rate * 2 ** (p.sampleFine / 1200);
@@ -2858,6 +2869,7 @@ export class SynthEngine {
             p.sampleLoop ? undefined : sampleEnd - sampleStart,
           );
         } else {
+          channels = "stereo";
           // Live clouds are replenished with a short lookahead, without accumulating ended grains.
           let cursor = start, scanOffset = 0, scanAt = start;
           let deadline=duration===undefined || deferRelease
@@ -2981,6 +2993,16 @@ export class SynthEngine {
             grainTimers.push(timer);
           }
         }
+      }
+      if (centred && channels !== "stereo") {
+        if (channels === "mono") layerSink.gain.value = Math.SQRT1_2;
+        layerSink.connect(drive);
+      } else {
+        const layerPan = c.createStereoPanner();
+        layerPan.pan.value = position * p.unisonWidth;
+        layerSink.connect(layerPan).connect(drive);
+        nodes.push(layerPan);
+        bindLive("unisonWidth", layerPan.pan, position);
       }
     }
     if (subAllowed && (p.sub > 0.001 || routed("sub"))) buildSub(p, start, false);

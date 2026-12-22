@@ -110,6 +110,8 @@ class PhaseSamplePlayer extends AudioWorkletProcessor {
       // Keep cursor precision stable during indefinite loops (grain heads too).
       if(this.loop&&this.cursor>this.loopEnd+this.o.sampleRate*3600){const span=(this.loopEnd-this.loopStart)*(p.samplePingPong>=.5?2:1)- (p.samplePingPong>=.5?0:Math.min((this.loopEnd-this.loopStart)*.45,p.sampleLoopCrossfade*this.o.sampleRate));const shift=Math.floor((this.cursor-this.loopEnd)/span)*span;this.cursor-=shift;for(const g of this.grains)g.position-=shift;}
     }
+    // Past its end the recording stays silent, however long the release lasts.
+    if(this.done&&!this.grains.length){this.port.postMessage('ended');return false;}
     return true;
   }
 }
