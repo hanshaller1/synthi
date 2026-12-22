@@ -7,6 +7,7 @@ import { FILTER_AUDIO_PARAMS } from "./advanced-filter-worklet";
 import { FILTER_KEYS, needsAdvancedFilter } from "./filter-config";
 import { createFilterDsp } from "./filter-dsp";
 import type { FilterDspSettings } from "./filter-dsp";
+import { parkWorklet } from "./worklet-module";
 
 type Context = AudioContext | OfflineAudioContext;
 type Branch = { input: AudioNode; gain: GainNode; nodes: AudioNode[]; connections: [AudioNode, AudioNode | AudioParam][]; worklet?: AudioWorkletNode; id:number; bounds?:NativeFrequencyBounds; meter?:NativeFilterFrequencyMeter; reading?:FilterFrequencyReading };
@@ -144,6 +145,7 @@ export class VoiceFilter {
       if (target instanceof AudioParam) source.disconnect(target); else source.disconnect(target);
     }
     for (const node of branch.nodes) node.disconnect();
+    if (branch.worklet) { branch.worklet.port.close(); parkWorklet(branch.worklet); }
   }
   private setShape(p: Patch, when: number) {
     if (this.bypass || this.disposed) return false;

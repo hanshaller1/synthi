@@ -1,5 +1,6 @@
 import { FM_PARAMS, FM_ALGORITHMS, FM_OP_KEYS, fmCurve } from "./fm-config";
 import type { FmParam } from "./fm-config";
+import { parkWorklet } from "./worklet-module";
 import type { Patch } from "./model";
 
 const descriptors = Object.entries(FM_PARAMS).map(([name, [minValue, maxValue, defaultValue]]) => ({
@@ -187,5 +188,5 @@ export class FmSource extends EventTarget {
   start(time: number) { this.param("active").setValueAtTime(1, time); this.param("gate").setValueAtTime(1, time); }
   release(time: number) { this.param("gate").cancelScheduledValues(time); this.param("gate").setValueAtTime(0, time); }
   stop(time = this.context.currentTime) { this.param("active").cancelScheduledValues(time); this.param("active").setValueAtTime(0, time); }
-  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); }
+  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); parkWorklet(this.node); }
 }

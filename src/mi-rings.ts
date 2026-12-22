@@ -325,7 +325,7 @@ export function createMiRings(core: MiCore) {
   const dust = (rng: Rng, frequency: number) => { const u = rng.float(); return u < frequency ? u / frequency : 0; };
 
   class RingsVoice {
-    readonly blockSize = BLOCK; readonly sampleRate = SAMPLE_RATE;
+    readonly blockSize = BLOCK; readonly sampleRate = SAMPLE_RATE; readonly mono = false;
     polyphony: number; resonator?: Resonator; strings: RingsString[] = []; lfos: InstanceType<typeof CosineOscillator>[] = [];
     plucker = new Plucker(); excitationFilter = new Svf(); dcBlocker = new DCBlocker(1 - 10 / SAMPLE_RATE);
     reverb?: Reverb; limiter = new StereoLimiter();

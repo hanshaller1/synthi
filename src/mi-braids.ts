@@ -122,7 +122,9 @@ export function createMiBraids(core: MiCore) {
     slewed = new Float64Array(2); previousColor = 0; previousScan = 0; smoothedScan = 0;
     phases = new Uint32Array(4); steps = new Uint32Array(4); side = new Float32Array(BLOCK); stereo = 0;
     buffer = new Int16Array(BLOCK);
-    constructor(public machine: number, private rng: Rng, private extra: Rng, private velocity: number) {}
+    /** Whether left and right are always the same: only WTx4 spreads. */
+    readonly mono: boolean;
+    constructor(public machine: number, private rng: Rng, private extra: Rng, private velocity: number) { this.mono = machine !== 7; }
 
     render(pitch: number, timbre: number, color: number, c: BraidsCharacter, left: Float32Array, right: Float32Array) {
       this.pitch = pitch;

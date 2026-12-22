@@ -6,6 +6,7 @@ import { snareProcessorOptions } from "./snare-worklet";
 import { hatProcessorOptions } from "./hat-worklet";
 import { elektronProcessorOptions } from "./elektron-worklet";
 import { isElektronEngine } from "./elektron-config";
+import { parkWorklet } from "./worklet-module";
 import type { Param, Patch } from "./model";
 
 type Context = AudioContext | OfflineAudioContext;
@@ -251,7 +252,10 @@ export class EngineSource extends EventTarget {
   readonly frequency: AudioParam;
   readonly detune: AudioParam;
   readonly keys: readonly Param[];
-  constructor(private context: Context, p: Patch, sample?: AudioBuffer, velocity = 1, playback?: ElektronPlayback) {
+  /** Whether the processor renders two channels. */
+  readonly stereo: boolean;
+  /** `mono`: a mono recording may play in one channel. */
+  constructor(private context: Context, p: Patch, sample?: AudioBuffer, velocity = 1, playback?: ElektronPlayback, mono = false) {
     super();
     const drum = p.engine === "kicks" ? kickProcessorOptions(p) : p.engine === "snare" ? snareProcessorOptions(p)
       : p.engine === "hats" ? hatProcessorOptions(p) : undefined;
@@ -295,7 +299,7 @@ export class EngineSource extends EventTarget {
     }
     const processor = elektron ? "phase-elektron-" + elektron.machine : p.engine === "kicks" ? "phase-kick-voice" : p.engine === "snare" ? "phase-snare-voice"
       : p.engine === "hats" ? "phase-hat-voice-" + p.hatMachine : sample ? "phase-sample-player" : "phase-engine-voice";
-    const stereo = elektron?.stereo || sample || (p.engine === "snare" && p.snareMachine === 9);
+    const stereo = this.stereo = !!elektron?.stereo || (sample ? !mono || sample.numberOfChannels > 1 : p.engine === "snare" && p.snareMachine === 9);
     this.node = new AudioWorkletNode(context, processor, {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [stereo ? 2 : 1],
       processorOptions: elektron ? { ...elektron, seed: options.seed, twin: options.twin,
@@ -315,6 +319,6 @@ export class EngineSource extends EventTarget {
   start(time: number) { this.param("active").setValueAtTime(1, time); this.param("gate").setValueAtTime(1, time); }
   release(time: number) { this.param("gate").cancelScheduledValues(time); this.param("gate").setValueAtTime(0, time); }
   stop(time = this.context.currentTime) { this.param("active").cancelScheduledValues(time); this.param("active").setValueAtTime(0, time); }
-  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); }
+  disconnect() { this.node.port.postMessage("dispose"); this.node.port.close(); this.node.disconnect(); parkWorklet(this.node); }
 }
 export const sampleDescriptors = descriptors(SAMPLE_DSP_KEYS);

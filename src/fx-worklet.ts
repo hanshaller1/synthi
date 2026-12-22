@@ -2,6 +2,7 @@ import { PARAMS } from "./model";
 import { FX_CONTROLS, FX_SLOT_MODES, fxValues } from "./fx-spec";
 import { fxDsp } from "./fx-dsp";
 import type { FxSlot, Patch } from "./model";
+import { parkWorklet } from "./worklet-module";
 const controls=Object.entries(FX_SLOT_MODES).flatMap(([slot,modes])=>modes.flatMap(mode=>FX_CONTROLS[mode].map(c=>({name:`fx.${slot}.${mode}.${c.key}`,defaultValue:c.param?PARAMS[c.param][2]:c.default,minValue:c.min,maxValue:c.max,automationRate:c.event&&!c.sampleAccurate?"k-rate":"a-rate"}))));
 export const fxProcessor=fxDsp+`
 const phaseFxModes=${JSON.stringify(FX_SLOT_MODES)};
@@ -152,6 +153,6 @@ export class WorkletFxStage {
     const direct=this.input.parameters.get(id);if(direct)return [direct];
     return FX_SLOT_MODES[this.slot].flatMap(mode=>FX_CONTROLS[mode].filter(c=>c.param===id).map(c=>this.input.parameters.get(`fx.${this.slot}.${mode}.${c.key}`)!));
   }
-  dispose(){this.input.port.postMessage("dispose");this.input.port.onmessage=null;this.input.disconnect();}
+  dispose(){this.input.port.postMessage("dispose");this.input.port.onmessage=null;this.input.port.close();this.input.disconnect();parkWorklet(this.input);}
   get time(){return this.context.currentTime;}
 }

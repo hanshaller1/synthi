@@ -87,29 +87,38 @@ class PhaseSamplePlayer extends AudioWorkletProcessor {
     if(this.disposed)return false;const output=outputs[0],frames=output[0]?.length||0;
     if(params.active.length===1&&params.active[0]===0){for(const ch of output)ch.fill(0);if(this.started){this.port.postMessage('ended');return false;}return true;}
     const p=this.p,varying=this.varying;varying.length=0;for(const key of this.keys){p[key]=params[key][0];if(params[key].length>1)varying.push(key);}
+    const channels=output.length,increment=1/sampleRate;
+    let fresh=true,ratio=1,rate=1,tailFrames=1;
     for(let i=0;i<frames;i++){
       for(const key of varying)p[key]=params[key][i];
       if(p.active<.5||!this.length){for(const ch of output)ch[i]=0;continue;}
       if(!this.started){this.initialize(p);this.started=true;}
-      const ratio=p.frequency/(440*Math.pow(2,(p.sampleRoot-69)/12))*Math.pow(2,(p.pitch+p.sampleFine)/1200),rate=phaseSampleClamp(ratio,.001,256)*this.o.sampleRate/sampleRate;
-      const stretched=p.sampleStretchMode>=.5;
+      const stretched=p.sampleStretchMode>=.5,fade=p.sampleFade;
+      // Without values per frame the rates hold for the whole block.
+      if(fresh||varying.length){
+        fresh=false;
+        ratio=p.frequency/(440*Math.pow(2,(p.sampleRoot-69)/12))*Math.pow(2,(p.pitch+p.sampleFine)/1200);
+        rate=phaseSampleClamp(ratio,.001,256)*this.o.sampleRate/sampleRate;
+        tailFrames=this.o.sampleRate*fade*(stretched?1/Math.max(.25,p.sampleStretch):Math.max(.001,ratio));
+      }
       if(stretched&&this.hop<=0&&!this.done){this.grains.push({position:this.aligned(this.cursor,rate,p),age:0});this.hop=this.window/4;}
       let sum=0;if(stretched)for(const g of this.grains)sum+=phaseSampleWindow[g.age];
-      for(let ch=0;ch<output.length;ch++){
+      const edge=fade>0?Math.min(1,this.elapsed/fade):1,tail=!this.loop&&fade>0?Math.min(1,Math.max(0,this.end-this.cursor)/tailFrames):1;
+      for(let ch=0;ch<channels;ch++){
         const data=this.channels[Math.min(ch,this.channels.length-1)];let value=0;
         if(stretched){for(const g of this.grains){const w=phaseSampleWindow[g.age];value+=this.read(data,g.position,p)*w;}value/=Math.max(1e-6,sum);}
         else if(!this.done)value=this.read(data,this.cursor,p);
-        const fade=p.sampleFade,edge=fade>0?Math.min(1,this.elapsed/fade):1;
-        const tail=!this.loop&&fade>0?Math.min(1,Math.max(0,this.end-this.cursor)/(this.o.sampleRate*fade*(stretched?1/Math.max(.25,p.sampleStretch):Math.max(.001,ratio)))):1;
         output[ch][i]=Number.isFinite(value)?value*edge*tail:0;
       }
       this.cursor+=stretched?this.o.sampleRate/sampleRate/Math.max(.25,p.sampleStretch):rate;
       if(stretched){for(const g of this.grains){g.position+=rate;g.age++;}while(this.grains.length&&this.grains[0].age>=this.window)this.grains.shift();this.hop--;}
       if(!this.loop&&this.cursor>=this.end)this.done=true;
-      this.elapsed+=1/sampleRate;
+      this.elapsed+=increment;
       // Keep cursor precision stable during indefinite loops (grain heads too).
       if(this.loop&&this.cursor>this.loopEnd+this.o.sampleRate*3600){const span=(this.loopEnd-this.loopStart)*(p.samplePingPong>=.5?2:1)- (p.samplePingPong>=.5?0:Math.min((this.loopEnd-this.loopStart)*.45,p.sampleLoopCrossfade*this.o.sampleRate));const shift=Math.floor((this.cursor-this.loopEnd)/span)*span;this.cursor-=shift;for(const g of this.grains)g.position-=shift;}
     }
+    // Past its end the recording stays silent, however long the release lasts.
+    if(this.done&&!this.grains.length){this.port.postMessage('ended');return false;}
     return true;
   }
 }

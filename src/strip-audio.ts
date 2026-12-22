@@ -5,6 +5,7 @@ import { STRIP_MODULES, isStripDynamicsSwitch } from "./strip-spec";
 import type { StripDynamicsSwitch, StripParam, StripSettings, StripSwitch } from "./strip-spec";
 import { STRIP_DYNAMICS_PROCESSOR, stripDynamicsParameters } from "./strip-worklet";
 import { SHELF_SHAPE, STRIP_FILTER_Q } from "./strip-eq";
+import { parkWorklet } from "./worklet-module";
 
 type Context = AudioContext | OfflineAudioContext;
 type TargetChange = (id: StripParam, param: AudioParam, connected: boolean) => void;
@@ -239,6 +240,7 @@ class StripStage {
       this.dynamics.port.close();
     }
     for (const node of this.nodes) node.disconnect();
+    if (this.dynamics) parkWorklet(this.dynamics);
   }
 }
 

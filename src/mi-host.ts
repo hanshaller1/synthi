@@ -54,7 +54,7 @@ export function createMiHost(core: MiCore, plaits: MiPlaits, braids: MiBraids, r
       this.left = new Float32Array(this.engine.blockSize);
       this.right = new Float32Array(this.engine.blockSize);
       this.position = this.engine.blockSize;
-      this.resampler = new core.Resampler(this.engine.sampleRate, this.outRate);
+      this.resampler = new core.Resampler(this.engine.sampleRate, this.outRate, this.engine.mono);
     }
 
     renderBlock() {
