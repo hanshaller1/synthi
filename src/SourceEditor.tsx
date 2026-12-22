@@ -7,7 +7,8 @@ import { VOICE_FIRST_KEY, VOICE_SOUNDS, VOICE_START, VOICE_VOICE, makeVoiceBank,
 import type { KnobFn } from "./machine-ui";
 import type { VoiceBankWriter } from "./voice-model";
 import { hasElektronVoiceExtras, isElektronEngine } from "./elektron-config";
-import type { SampleMenuProps } from "./sample-actions";
+import type { SampleMenuProps, WavetableMenu } from "./sample-actions";
+import { WAVETABLE_RECIPES } from "./wavetable-recipes";
 import type { SampleEngine } from "./project-samples";
 import { OWN_PREFIX } from "./project-samples";
 import { decodeTake, recordingSeconds, wavePeaks } from "./sample-recorder";
@@ -20,7 +21,7 @@ import { FmOscillator, FmCharacter } from "./FmEditor";
 import type { FmOperator } from "./fm-config";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { AudioLines, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { AudioLines, Download, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { Disclosure, IconButton, P_LOCK_DESCRIPTION, ParameterButton, Select, Slider, Waveform, formatHz, formatTime, percent } from "./components";
 import { MONO_GLIDE_DEFAULT, PARAMS, PARAM_LABELS, clamp, noteName } from "./model";
 import { EngineMenu } from "./EngineMenu";
@@ -38,7 +39,10 @@ import {
 } from "./catalog";
 /** Option values of the Custom group, see sample-recorder.ts. */
 const CUSTOM_PREFIX = "custom:";
+/** Option values of the wavetables that are computed from an engine's sound. */
+const RECIPE_PREFIX = "recipe:";
 type Props = SampleMenuProps & {
+  wavetables: WavetableMenu;
   patch: Patch;
   onPatch: (p: Partial<Patch>) => void;
   onCheckpoint: () => void;
@@ -192,6 +196,7 @@ export default function SourceEditor({
   onPatch,
   onParam,
   onSamples, ownSamples, onOwnSample, onRemoveOwnSample, pendingSample, cancelSample,
+  wavetables,
   customSamples,
   onCustomSample,
   onEditSample,
@@ -257,7 +262,7 @@ export default function SourceEditor({
       <>
         {knob("shape", "Position")}
         {knob("detune", "Detune", cents)}
-        {knob("brightness", "Brightness")}
+        {!p.wtTable && knob("brightness", "Brightness")}
       </>
     ),
     fm: null,
@@ -317,7 +322,7 @@ export default function SourceEditor({
     wavetable: (
       <>
         {knob("wtWarp", "Warp amount", number)}
-        {knob("wtFormant", "Formant")}
+        {!p.wtTable && knob("wtFormant", "Formant")}
         {knob("sub", "Sub level")}
       </>
     ),
@@ -465,17 +470,36 @@ export default function SourceEditor({
       </Select>
     </ListStepper>
   );
+  const ownTable = p.engine === "wavetable" && p.wtTable ? wavetables.own.find(({ audio }) => audio === p.wtTable) : undefined;
+  const currentTable = wavetables.computing ? "computing" : !p.wtTable ? String(Math.round(p.wavetable)) : ownTable ? OWN_PREFIX + ownTable.audio : "uploaded";
+  const pickTable = (value: string) => {
+    if (value.startsWith(RECIPE_PREFIX)) { wavetables.onRecipe(value.slice(RECIPE_PREFIX.length)); return; }
+    if (value.startsWith(OWN_PREFIX)) {
+      const table = wavetables.own.find(({ audio }) => OWN_PREFIX + audio === value);
+      if (table) wavetables.onPick(table);
+      return;
+    }
+    wavetables.cancel();
+    onCheckpoint();
+    onParam("wavetable", +value);
+  };
   const singleSelector = p.engine === "voice" ? voiceSelector : p.engine === "wavetable" ? (
     <ListStepper label="Wavetable"
-      values={WAVETABLE_TYPES.flatMap((type) => WAVETABLES.filter((table) => table.family === type).map((table) => String(table.id)))}
-      current={String(Math.round(p.wavetable))} onPick={(value) => { onCheckpoint(); onParam("wavetable", +value); }}>
+      values={[...wavetables.own.map(({ audio }) => OWN_PREFIX + audio),
+        ...WAVETABLE_TYPES.flatMap((type) => WAVETABLES.filter((table) => table.family === type).map((table) => String(table.id)))]}
+      current={currentTable} pending={wavetables.pending} onPick={pickTable}>
     <Select
       label="Wavetable auswählen"
       lockParameterId="wavetable"
       hasLockLabel
-      value={p.wavetable}
-      onChange={(value) => onParam("wavetable", +value)}
+      value={currentTable}
+      onChange={pickTable}
     >
+      {wavetables.computing && <option value="computing">{wavetables.computing} · wird berechnet …</option>}
+      {wavetables.own.length > 0 && <optgroup label="Eigene">
+        {wavetables.own.map(({ audio, name }) => <option key={audio} value={OWN_PREFIX + audio}>{name}</option>)}
+      </optgroup>}
+      {p.wtTable && !ownTable && <option value="uploaded">Imported · {p.wtTableName}</option>}
       {WAVETABLE_TYPES.map((type) => (
         <optgroup label={type} key={type}>
           {WAVETABLES.filter((table) => table.family === type).map((table) => (
@@ -483,6 +507,9 @@ export default function SourceEditor({
           ))}
         </optgroup>
       ))}
+      <optgroup label="Aus PHASE-Engines berechnen">
+        {WAVETABLE_RECIPES.map(({ id, name }) => <option value={RECIPE_PREFIX + id} key={id}>{name}</option>)}
+      </optgroup>
     </Select>
     </ListStepper>
   ) : isSample ? sampleSelector : p.engine === "physical" ? (
@@ -652,6 +679,23 @@ export default function SourceEditor({
                   >REVERSE</ParameterButton>
                 </>
               )}
+            </div>
+          )}
+          {p.engine === "wavetable" && (
+            <div className="source-sample-tools">
+              <label className="small-button upload" tabIndex={0} role="button" title="Wavetables als WAV laden: 2048 Samples je Welle, wie sie Serum, Vital oder Hive schreiben"
+                onKeyDown={(event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); event.currentTarget.querySelector("input")?.click(); } }}>
+                <Upload size={12} /> Import table
+                <input type="file" multiple accept=".wav,audio/wav" onChange={(event) => {
+                  const files = [...(event.currentTarget.files ?? [])];
+                  event.currentTarget.value = "";
+                  if (files.length) wavetables.onImport(files);
+                }} />
+              </label>
+              <button type="button" className="small-button" title="Aus dem Klang eines Tracks eine eigene Wavetable machen" onClick={wavetables.onCreate}>ERZEUGEN</button>
+              {p.wtTable && <IconButton label={`„${ownTable?.name ?? p.wtTableName}“ als WAV sichern`}
+                onClick={() => wavetables.onExport({ audio: p.wtTable!, name: ownTable?.name ?? p.wtTableName })}><Download size={12} /></IconButton>}
+              {ownTable && <IconButton label={`„${ownTable.name}“ aus dem Menü entfernen`} onClick={() => wavetables.onRemove(ownTable)}><Trash2 size={12} /></IconButton>}
             </div>
           )}
           {p.engine === "voice" && (

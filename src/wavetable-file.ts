@@ -201,3 +201,17 @@ export function waveAt(table: Wavetable, place: number, points = 256): Float32Ar
     return value(wave) * (1 - blend) + value(next) * blend;
   });
 }
+
+/** Where in the wave a warped phase reads: the formulas of the oscillators. */
+export function warpPhase(at: number, warp: number, mode: number) {
+  const amount = Math.abs(warp), phase = warp < 0 ? 1 - at : at;
+  let bent = phase;
+  if (amount > 0) switch (Math.round(mode)) {
+    case 0: bent = phase ** (1 + amount * 3); break;
+    case 1: bent = phase * (1 - amount) + (Math.asin(Math.sin(Math.sin(2 * Math.PI * phase) * (1 + amount * 7))) + Math.PI / 2) / Math.PI * amount; break;
+    case 2: bent = phase * (1 + amount * 7) % 1; break;
+    default: bent = phase * (1 - amount) + (phase < .5 ? phase * 2 : 2 - phase * 2) * amount;
+  }
+  if (warp < 0) bent = 1 - bent;
+  return bent - Math.floor(bent);
+}

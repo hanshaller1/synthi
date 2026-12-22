@@ -50,10 +50,12 @@ function classicCategory(p: Patch): TargetCategory | undefined {
       section("Phase / Sub", [["osc1Phase", "OSC 1 phase"], ["osc2Phase", "OSC 2 phase"], ["oscPhaseReset", "Oscillator phase"],
         ["subWave", "Sub waveform"], ["subOctave", "Sub octave"]]),
     ]);
+    // An own table is chosen in the source column only, and the controls that
+    // shape the partials of the built-in ones do not apply to it.
     case "wavetable": return category(name, [
-      section("Wavetable", [["wavetable", "Wavetable"], ["shape", "Position"], ["detune", "Detune"], ["brightness", "Brightness"],
-        ["wtWarp", "Warp amount"], ["wtFormant", "Formant"], ["sub", "Sub level"]]),
-      section("Warp / Spectrum", [["wtWarpMode", "Warp mode"], ["wtSpread", "Table spread"], ["wtMorphSkew", "Morph skew"], ["wtBlur", "Spectral blur"]]),
+      section("Wavetable", [!p.wtTable && ["wavetable", "Wavetable"], ["shape", "Position"], ["detune", "Detune"], !p.wtTable && ["brightness", "Brightness"],
+        ["wtWarp", "Warp amount"], !p.wtTable && ["wtFormant", "Formant"], ["sub", "Sub level"]]),
+      section("Warp / Spectrum", [["wtWarpMode", "Warp mode"], ["wtSpread", "Table spread"], ["wtMorphSkew", "Morph skew"], !p.wtTable && ["wtBlur", "Spectral blur"]]),
       section("Phase", [["wtPhase", "Start phase"], ["wtPhaseReset", "Phase reset"], ["wtRandomPhase", "Random phase"]]),
       section("Sub Oscillator", [["subWave", "Sub waveform"], ["subOctave", "Sub octave"]]),
     ]);

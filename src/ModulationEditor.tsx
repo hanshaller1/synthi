@@ -17,7 +17,7 @@ import {
   MOD_CURVES,
   SYNC_DIVISIONS,
 } from "./modulation-spec";
-import { getParameter, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { getParameter, PARAMETER_REGISTRY, withLocks } from "./parameters";
 import { lfoId, validModulationRoutes } from "./parameter-spec";
 import { appendModulation } from "./parameter-menu";
 import { modulationTargetCategories } from "./machine-modulation-targets";
@@ -308,7 +308,7 @@ export default function ModulationEditor({
   random,
 }: Props) {
   const [overview, setOverview] = useState(false);
-  const p = setParameters(patch, locks);
+  const p = withLocks(patch, locks);
   const destinations = modulationTargetCategories(p);
   const control = (id: Param, label?: string): ReactNode => {
     const m = PARAMETER_REGISTRY[id],

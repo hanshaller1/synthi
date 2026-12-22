@@ -46,7 +46,7 @@ type Props = {
 const SETTINGS_KEY = "sampling-settings";
 const ROOTS = [36, 48, 60, 72];
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const trackLabel = (track: Track, index: number) => `T${String(index + 1).padStart(2, "0")} · ${track.name}`;
+export const trackLabel = (track: Track, index: number) => `T${String(index + 1).padStart(2, "0")} · ${track.name}`;
 const lengthLabel = (steps: number, tempo: number) => steps === 0 ? `Max · ${MAX_SAMPLE_SECONDS} s`
   : `${steps} ${steps === 1 ? "Step" : "Steps"} · ${formatTime(Math.min(MAX_SAMPLE_SECONDS, steps * 15 / tempo))}`;
 /** Times in the editor to 10 µs, half a sample at 48 kHz. */

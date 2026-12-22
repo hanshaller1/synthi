@@ -4662,6 +4662,8 @@ export function lockedPatch(patch: Patch, locks: Partial<Numbers>): Patch {
   p=setParameters(p,dynamic);
   if(Object.keys(migrated).some(id=>id.startsWith("fx.")||FX_PARAMETERS.has(id as Param)&&!["chorus","delay","delayTime","feedback","reverb"].includes(id)))p.fxVersion=2;
   if (patch.engineVersion === 1 && locks.pulseWidth !== undefined && locks.pulseWidth2 === undefined) p.pulseWidth2 = p.pulseWidth;
+  // A locked built-in wavetable plays instead of the sound's own one.
+  if (migrated.wavetable !== undefined) p.wtTable = null;
   return Object.assign(p, sampleSliceSelection(p.sampleSlices, p.sampleSlice));
 }
 /** The factory samples a sound plays, including those its steps lock. */

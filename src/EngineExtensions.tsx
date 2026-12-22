@@ -88,7 +88,8 @@ export default function EngineExtensions({ patch: p, onParam, onCheckpoint, onLe
   const hint = hints[p.engine];
   const panels = groups.map((group) => {
     const pitch = group.title === "Pitch" && p.engine === "ring", depth = group.title === "Depth" && p.engine === "ring";
-    const keys = group.keys.filter((key) => !primaryControls.has(key));
+    // Spectral blur works on the partials of the built-in wavetables.
+    const keys = group.keys.filter((key) => !primaryControls.has(key) && !(key === "wtBlur" && p.wtTable));
     const options = keys.filter((key) => ENGINE_OPTIONS[key]);
     const knobs = keys.filter((key) => !ENGINE_OPTIONS[key]);
     const adsr = pitch ? knobs.slice(1) : knobs;

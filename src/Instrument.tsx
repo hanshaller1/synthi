@@ -3,11 +3,11 @@ import type { ComponentProps, ReactNode } from "react";
 import { PanelHelp } from "./HelpDialog";
 import ModulationEditor from "./ModulationEditor";
 import { MOD_SOURCES } from "./modulation-spec";
-import { getParameter, setParameters } from "./parameters";
+import { getParameter, withLocks } from "./parameters";
 import { sampleSliceSelection } from "./engine-config";
 import SourceEditor from "./SourceEditor";
 import { ELEKTRON_CONTROLS, isElektronParameter } from "./elektron-config";
-import type { SampleMenuProps } from "./sample-actions";
+import type { SampleMenuProps, WavetableMenu } from "./sample-actions";
 import type { SampleEngine } from "./project-samples";
 import type { CustomSample } from "./sample-recorder";
 import type { VoiceBankWriter } from "./voice-model";
@@ -52,6 +52,7 @@ import type {
 } from "./model";
 
 type Props = SampleMenuProps & {
+  wavetables: WavetableMenu;
   patch: Patch;
   strip?: StripAudio;
   color: string;
@@ -164,7 +165,7 @@ type DomKnobUnit = NonNullable<ComponentProps<typeof Knob>["units"]>;
 export default function Instrument(props: Props) {
   const { patch: p, onPatch, onParam, tab, setTab } = props;
   /** The patch with the selected step's locks, as the panels show it. */
-  const shown = useMemo(() => setParameters(p, props.locks), [p, props.locks]);
+  const shown = useMemo(() => withLocks(p, props.locks), [p, props.locks]);
   /** Track effect slots switched on, shown on the Effects tab. */
   const activeEffects = Object.values(p.fxEnabled).filter(Boolean).length;
   const activeStripModules = p.strip.enabled ? STRIP_MODULES.filter(({ on }) => (props.locks[on] ?? getParameter(p, on)) >= .5).length : 0;
@@ -314,6 +315,7 @@ export default function Instrument(props: Props) {
               onParam={onParam}
               onSamples={props.onSamples} ownSamples={props.ownSamples} onOwnSample={props.onOwnSample}
               onRemoveOwnSample={props.onRemoveOwnSample} pendingSample={props.pendingSample} cancelSample={props.cancelSample}
+              wavetables={props.wavetables}
               customSamples={props.customSamples}
               onCustomSample={props.onCustomSample}
               onEditSample={props.onEditSample}

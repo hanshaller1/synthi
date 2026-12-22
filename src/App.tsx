@@ -2,7 +2,7 @@ import { ModulationProvider } from "./modulation-ui";
 import { appendModulation, ParameterMenuProvider } from "./parameter-menu";
 import InstrumentRack from "./InstrumentRack";
 import TrackRelations from "./TrackRelations";
-import { getParameter, parameterEdits, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { getParameter, parameterEdits, PARAMETER_REGISTRY, setParameters, withLocks } from "./parameters";
 import { defaultPanelValues, randomPanelValues } from "./panel-random";
 import type { RandomPanel } from "./panel-random";
 import { normalizeTrackSampleLocks } from "./model";
@@ -109,6 +109,7 @@ import {
   endlessLength,
   refreshEndlessLengths,
   playedStepNotes,
+  KEYBOARD_KEYS,
   KEYBOARD_OCTAVE_MAX,
   KEYBOARD_OCTAVE_MIN,
   SCALES,
@@ -136,6 +137,11 @@ import Sampling from "./Sampling";
 import type { SampleEditRequest } from "./Sampling";
 import SamplesDialog from "./SamplesDialog";
 import MidiImport from "./MidiImport";
+import WavetableDialog from "./WavetableDialog";
+import type { WavetableDraft } from "./WavetableDialog";
+import { exportWavetable, importWavetable, recipeWavetable } from "./wavetable-library";
+import { WAVETABLE_RECIPES } from "./wavetable-recipes";
+import { loadWavetable } from "./wavetable-store";
 import type { MidiPreview } from "./MidiImport";
 import type { PickedFile } from "./midi-packs";
 import type { SampleChanges, SamplesRequest } from "./sample-actions";
@@ -155,8 +161,8 @@ import { FX_SLOT_TITLES } from "./FxRack";
 const pluginVersion = (id: string) => loadedPlugin(id)?.manifest.version;
 import { ensurePluginParameter, pluginParameterId, pluginParameterMeta } from "./plugin-parameters";
 import { adoptAudio, audioDataUrl, backupBeforeAdoption, isAudioRef, MissingAudioError, openAudioStore, storeAudio } from "./sample-store";
-import { addProjectSamples, missingNames, OWN_PREFIX, patchAudio, projectAudio, removeProjectSamples, replacePatchAudio, replaceProjectAudio } from "./project-samples";
-import type { ProjectSample, SampleEngine } from "./project-samples";
+import { addProjectSamples, addProjectWavetables, missingNames, OWN_PREFIX, patchAudio, projectAudio, removeProjectSamples, replacePatchAudio, replaceProjectAudio } from "./project-samples";
+import type { ProjectSample, ProjectWavetable, SampleEngine } from "./project-samples";
 import { listCustomSamples } from "./sample-recorder";
 import { isPhaseSample, startPhaseFolder, usePhaseFolder } from "./phase-folder";
 import { readSampleFile } from "./sample-files";
@@ -185,16 +191,6 @@ const LATENCY_MODES = [
   { id: "large", latencyHint: 0.2, fallback: "playback", label: "Groß", hint: "Rund 180 ms Puffer für dichte Projekte. Live-Spiel reagiert deutlich später." },
 ] as const;
 type LatencyMode = (typeof LATENCY_MODES)[number]["id"];
-/** The computer piano by key position (KeyboardEvent.code), so it plays the
- * same on any layout, like a tracker: the lower letter row from Y is C to E
- * an octave higher (Y X C V B N M , . -), the middle row holds the black
- * keys (S D G H J L Ö). On a German keyboard "KeyZ" is Y, "Semicolon" Ö and
- * "Slash" the minus key. The upper letter row stays free (T and R are the
- * pattern save and reload shortcuts). */
-const KEYBOARD_KEYS = [
-  "KeyZ", "KeyS", "KeyX", "KeyD", "KeyC", "KeyV", "KeyG", "KeyB", "KeyH",
-  "KeyN", "KeyJ", "KeyM", "Comma", "KeyL", "Period", "Semicolon", "Slash",
-];
 /** Octave down and up: Q and W. */
 const OCTAVE_DOWN = "KeyQ", OCTAVE_UP = "KeyW";
 /** Previous and next trig in P-LOCK (Shift: any step): the free keys at both
@@ -274,6 +270,11 @@ export default function App() {
   const auditionRequest = useRef(0);
   const [auditioning, setAuditioning] = useState(false);
   const samplePicks = useRef(new Map<string, { value: string; session: number }>());
+  const [wavetableOpen, setWavetableOpen] = useState(false);
+  const closeWavetables = useCallback(() => setWavetableOpen(false), []);
+  const wavetableDraft = useRef<WavetableDraft>(undefined);
+  /** The table from a PHASE engine that is being computed, and for which track. */
+  const [computingTable, setComputingTable] = useState<{ track: number; name: string }>();
   useEffect(() => {
     let current = true;
     void startPhaseFolder();
@@ -432,6 +433,9 @@ export default function App() {
     importRequest.current++;
     setPianoZooms({});
     samplePicks.current.clear();
+    setComputingTable(undefined);
+    wavetableDraft.current = undefined;
+    closeWavetables();
     closeSamples();
     closeMidiImport();
     jamControls.forget();
@@ -1798,7 +1802,7 @@ export default function App() {
       return;
     }
     const step = lockMode && project.tracks[track].mode === "step" ? playedPattern(lockedPattern).steps[selectedStep] : undefined;
-    const values = draw(step ? setParameters(patch, step.locks) : patch);
+    const values = draw(step ? withLocks(patch, step.locks) : patch);
     checkpoint();
     if (!step) {
       changePatch(values as Partial<Patch>);
@@ -1892,6 +1896,80 @@ export default function App() {
     if (next === before) return;
     checkpoint();
     updateProject(p => ({ ...p, samples: next }));
+  };
+  /** Gives a track the Wavetable engine with an own table, which the project
+   * lists from then on. */
+  const setWavetable = (table: ProjectWavetable, which: number) => {
+    const before = projectRef.current, target = before.tracks[which];
+    const wavetables = addProjectWavetables(before.wavetables, [table]);
+    if (!wavetables.some(({ audio }) => audio === table.audio)) {
+      notify("Das Projekt kann bis zu 1000 eigene Wavetables verwalten.");
+      return false;
+    }
+    const patch = editedPatch(target.patch, { ...(target.patch.engine !== "wavetable" && { engine: "wavetable" }), wtTable: table.audio, wtTableName: table.name });
+    if (!patch) return false;
+    checkpoint();
+    if (patch.engine !== target.patch.engine) engineRef.current?.panic(which);
+    updateProject((p) => ({ ...p, wavetables, tracks: p.tracks.map((t, i) => i === which ? { ...t, patch } : t) }));
+    // A built-in table locked on the step being edited would keep playing there.
+    if (which === track && stepLocks?.wavetable !== undefined) {
+      const { wavetable: _, ...locks } = stepLocks;
+      changeStep(which, selectedStep, { locks });
+    }
+    return true;
+  };
+  /** Prepares an own table and gives it to the track, unless another one was
+   * chosen there meanwhile. */
+  const pickWavetable = async (value: string, prepare: () => ProjectWavetable | Promise<ProjectWavetable>) => {
+    const which = track, { id } = projectRef.current.tracks[which], pick = beginSamplePick(which, value);
+    try {
+      const table = await prepare();
+      await loadWavetable(table.audio);
+      const target = projectRef.current.tracks[which];
+      if (!pick.current() || target?.id !== id || target.patch.engine !== "wavetable") return;
+      setWavetable(projectRef.current.wavetables.find(({ audio }) => audio === table.audio) ?? table, which);
+    } catch (error) {
+      if (pick.current()) notify(`Wavetable: ${errorMessage(error)}`);
+    } finally { pick.finish(); }
+  };
+  const pickRecipe = async (recipeId: string) => {
+    const name = WAVETABLE_RECIPES.find(({ id }) => id === recipeId)?.name ?? "", computing = { track, name };
+    setComputingTable(computing);
+    try { await pickWavetable(`recipe:${recipeId}`, () => recipeWavetable(recipeId)); }
+    finally { setComputingTable((current) => current === computing ? undefined : current); }
+  };
+  const importWavetables = async (files: File[]) => {
+    const which = track, { id } = projectRef.current.tracks[which], session = projectSession.current;
+    const tables: ProjectWavetable[] = [], problems: string[] = [];
+    for (const file of files) {
+      try { tables.push(await importWavetable(file)); }
+      catch (error) { problems.push(`„${file.name}“: ${errorMessage(error)}`); }
+    }
+    if (tables.length) await loadWavetable(tables[0].audio);
+    if (!sameProject(session, "Wavetables laden")) return;
+    const target = projectRef.current.tracks[which];
+    if (tables.length) {
+      const plays = target?.id === id && target.patch.engine === "wavetable";
+      if (plays && !setWavetable(tables[0], which)) return;
+      if (!plays) checkpoint();
+      updateProject((p) => ({ ...p, wavetables: addProjectWavetables(p.wavetables, tables) }));
+    }
+    notify(problems.length ? `Wavetable: ${problems[0]}${problems.length > 1 ? ` (und ${problems.length - 1} weitere)` : ""}`
+      : tables.length === 1 ? `Wavetable „${tables[0].name}“ geladen.` : `${tables.length} Wavetables geladen.`);
+  };
+  const saveWavetable = (table: ProjectWavetable) => {
+    const wavetables = addProjectWavetables(projectRef.current.wavetables, [table]);
+    if (!wavetables.some(({ audio }) => audio === table.audio)) {
+      notify("Das Projekt kann bis zu 1000 eigene Wavetables verwalten.");
+      return false;
+    }
+    checkpoint();
+    updateProject((p) => ({ ...p, wavetables }));
+    return true;
+  };
+  const removeWavetable = (table: ProjectWavetable) => {
+    checkpoint();
+    updateProject((p) => ({ ...p, wavetables: p.wavetables.filter(({ audio }) => audio !== table.audio) }));
   };
   /** Puts a saved Custom sample into a track's sampler (switching the track
    * to the sampler): the whole sample, its loop and crossfade, original
@@ -2039,7 +2117,8 @@ export default function App() {
         if (!current()) return;
         const imported = replacePatchAudio(sanitized, map);
         const engine = engineRef.current;
-        if (engine) await Promise.all(patchSamplePayloads(imported).map((data) => engine.loadSample(data)));
+        if (engine) await Promise.all([...patchSamplePayloads(imported).map((data) => engine.loadSample(data)),
+          ...(imported.wtTable ? [loadWavetable(imported.wtTable)] : [])]);
         if (!current()) return;
         loadPreset(imported, which);
         setModal(null);
@@ -2992,6 +3071,15 @@ export default function App() {
               onRemoveOwnSample={removeOwnSample}
               pendingSample={(slot) => samplePicks.current.get(pickKey(track, slot))?.value}
               cancelSample={(slot) => samplePicks.current.delete(pickKey(track, slot))}
+              wavetables={{
+                own: project.wavetables, onPick: (table) => void pickWavetable(OWN_PREFIX + table.audio, () => table),
+                onRecipe: (id) => void pickRecipe(id), onRemove: removeWavetable, onImport: (files) => void importWavetables(files),
+                onExport: (table) => void exportWavetable(table).catch((e) => notify(`WAV: ${errorMessage(e)}`)),
+                onCreate: () => setWavetableOpen(true),
+                pending: () => samplePicks.current.get(pickKey(track))?.value,
+                computing: computingTable?.track === track ? computingTable.name : undefined,
+                cancel: () => { samplePicks.current.delete(pickKey(track)); setComputingTable(undefined); },
+              }}
               customSamples={librarySamples}
               bindVoiceBank={bindVoiceBank}
               onVoicePreview={(audio, start = 0, end = 0) => {
@@ -3137,6 +3225,9 @@ export default function App() {
           onImported(notes, `${notes.length} ${notes.length === 1 ? "Note" : "Noten"} aus „${name}“ importiert.`);
         }}
         onClose={closeMidiImport} notify={notify} />}
+
+      {wavetableOpen && <WavetableDialog tracks={project.tracks} selectedTrack={track} octave={octave} tables={project.wavetables} draft={wavetableDraft}
+        ensureAudio={ensureAudio} onSave={saveWavetable} onAssign={setWavetable} onRemove={removeWavetable} notify={notify} onClose={closeWavetables} />}
 
       {modal === "library" && (
         <Modal

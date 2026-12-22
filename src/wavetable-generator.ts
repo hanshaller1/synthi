@@ -29,7 +29,7 @@ export type TableRequest = {
  * Noise, beating and inharmonic partials are the rest, which a table loses. */
 export type GeneratedTable = { frames: WaveFrames; suitability: number };
 export const MOMENT_RANGE = [.02, 2] as const;
-export const NOTE_RANGE = [24, 84] as const;
+export const TIME_RANGE = [.01, 8] as const;
 
 const RATE = 44100;
 /** Before the notes start, gains and effects of the fresh graph settle. */
@@ -45,7 +45,7 @@ const FILTER_OFF = {
   filterType: "lowpass", filterVersion: 2, cutoff: PARAMS.cutoff[1], resonance: .707, filterAmount: 0, filterVelocity: 0, drive: 0, drivePosition: 0,
 } satisfies Partial<Patch>;
 /** Level, place and pitch are not part of a table. */
-const LEFT_OUT = new Set<string>(["level", "amplitude", "pan", "panSpread", "tune", "glide", "unison", "unisonDetune", "unisonWidth", "detune", "drift", "noise", "send1", "send2"]);
+export const LEFT_OUT: ReadonlySet<string> = new Set(["level", "amplitude", "pan", "panSpread", "tune", "glide", "unison", "unisonDetune", "unisonWidth", "detune", "drift", "noise", "send1", "send2"]);
 /** The sound alone: no effects, no mix, no second voice, an open envelope. */
 function bareSound(patch: Patch, filter: boolean, modulation: boolean): Patch {
   return {
@@ -74,7 +74,7 @@ const aborted = () => new DOMException("Abgebrochen", "AbortError");
 export async function generateWavetable(request: TableRequest, signal: AbortSignal, progress: (share: number) => void): Promise<GeneratedTable> {
   const { path, note, moment, modulation } = request, check = () => { if (signal.aborted) throw aborted(); };
   const hz = midiHz(note), window = PERIODS / hz * 1.06 + .003;
-  const filter = request.filter || path.kind === "parameter" && FILTER_GROUPS.has(PARAMETER_REGISTRY[path.key].group);
+  const filter = request.filter || path.kind === "parameter" && sweepsFilter(path.key);
   const sound = bareSound(request.patch, filter, modulation);
   const takes: Take[] = [];
   if (path.kind === "time") {
@@ -104,7 +104,8 @@ export async function generateWavetable(request: TableRequest, signal: AbortSign
   check();
   return analyse(takes, hz, check, (share) => progress(.7 + .3 * share));
 }
-const FILTER_GROUPS = new Set(["Filter", "Filter envelope"]);
+/** A way along a control of the filter always takes the filter along. */
+export const sweepsFilter = (key: Param) => /filter/i.test(PARAMETER_REGISTRY[key].group);
 
 /** One note per patch, each on a track of its own, so none rings into the
  * next. The result starts with the note. */

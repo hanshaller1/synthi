@@ -44,6 +44,16 @@ export const KEYBOARD_OCTAVES = 4;
 export const KEYBOARD_OCTAVE_MIN = 2;
 export const KEYBOARD_VIEW_MAX = 4;
 export const KEYBOARD_OCTAVE_MAX = KEYBOARD_VIEW_MAX + KEYBOARD_OCTAVES - 1;
+/** The computer piano by key position (KeyboardEvent.code), so it plays the
+ * same on any layout, like a tracker: the lower letter row from Y is C to E
+ * an octave higher (Y X C V B N M , . -), the middle row holds the black
+ * keys (S D G H J L Ö). On a German keyboard "KeyZ" is Y, "Semicolon" Ö and
+ * "Slash" the minus key. The upper letter row stays free (T and R are the
+ * pattern save and reload shortcuts). */
+export const KEYBOARD_KEYS = [
+  "KeyZ", "KeyS", "KeyX", "KeyD", "KeyC", "KeyV", "KeyG", "KeyB", "KeyH",
+  "KeyN", "KeyJ", "KeyM", "Comma", "KeyL", "Period", "Semicolon", "Slash",
+];
 
 export type Engine =
   | "subtractive"

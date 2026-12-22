@@ -1,5 +1,5 @@
 import { ModulationPatchScope, useParameterLocked } from "./modulation-ui";
-import { getParameter, integral, PARAMETER_REGISTRY, setParameters } from "./parameters";
+import { getParameter, integral, PARAMETER_REGISTRY, withLocks } from "./parameters";
 import { lockCatalog, lockableTarget, modulationTargetCategories, targetNames } from "./machine-modulation-targets";
 import { TargetPicker } from "./target-picker";
 import { sampleSliceSelection } from "./engine-config";
@@ -44,7 +44,7 @@ export function LockControls({ locks, patch, onSet, showHeading = true, adding =
   const [choosing, setChoosing] = useState(false);
   // Same catalog as LFO, mod envelope and macro routes, limited to numeric
   // parameters: the active machine's panel plus the shared modules.
-  const catalog = modulationTargetCategories(setParameters(patch, locks), true);
+  const catalog = modulationTargetCategories(withLocks(patch, locks), true);
   const lockable = lockCatalog(catalog), names = targetNames(catalog);
   const lockName = (key: Param) => names.get(key) ?? PARAM_LABELS[key];
   const selectedLock = lockable.byTarget.has(addLock) ? addLock : undefined;

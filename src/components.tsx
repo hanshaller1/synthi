@@ -2,6 +2,7 @@ import { PARAMETER_REGISTRY } from "./parameters";
 import { parameterPosition, parameterAt } from "./parameter-scale";
 import { ModulationOverlay, useParameterLocked } from "./modulation-ui";
 import { useParameterMenu } from "./parameter-menu";
+import { ownWave, useWavetable } from "./wavetable-view";
 import type { Param } from "./model";
 import { filterCurve } from "./filter-config";
 import { FM_ALGORITHMS } from "./fm-config";
@@ -630,8 +631,10 @@ export function Waveform({
   /** Duty cycle for the square wave (0–1); omitted draws 50 %. */
   pulseWidth?: number;
 }) {
+  const table = useWavetable(patch.engine === "wavetable" ? patch.wtTable : null);
+  const own = table && ownWave(table, patch, 241);
   const spectrum = (() => {
-    if (patch.engine === "wavetable")
+    if (patch.engine === "wavetable" && !patch.wtTable)
       return wavetableSpectrum(
         patch.wavetable,
         patch.shape,
@@ -653,7 +656,8 @@ export function Waveform({
   const points = Array.from({ length: 241 }, (_, i) => {
     const t = (i / 240) * 4 * Math.PI;
     let value = 0;
-    if (patch.engine === "fm") {
+    if (patch.engine === "wavetable" && patch.wtTable) value = own?.[i] ?? 0;
+    else if (patch.engine === "fm") {
       const a = FM_ALGORITHMS.find((a) => a.id === patch.fmAlgorithm)!;
       const signals = [0, 0, 0];
       for (let op = 3; op >= 1; op--) {
