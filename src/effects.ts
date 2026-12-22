@@ -668,41 +668,84 @@ class FxStage {
     this.wet.disconnect();
   }
 }
-/** A true serial, reorderable rack. Each stage has its own dry/wet path and bypass. */
+const RACK_FADE_SECONDS = .015;
+/** A true serial, reorderable rack. Each stage has its own dry/wet path and
+ * bypass. The stages are built with the first patch that has version 1
+ * effects. Until then one gain carries the signal: effects of version 2 run in
+ * the worklet rack, and the browser would still run the gains of all four
+ * bypassed stages in every render quantum. */
 class LegacyEffectRack {
-  private stages: Record<FxSlot, FxStage>;
+  private stages?: Record<FxSlot, FxStage>;
   private order: FxSlot[] = [];
   private out: GainNode;
+  /** Signal path without stages; it closes once they take over. */
+  private direct: GainNode;
+  /** When the rack opened with its first patch. */
+  private opened = 0;
+  private audible = true;
   constructor(
-    context: Context,
+    private context: Context,
     private rackInput: AudioNode,
     output: AudioNode,
-    sharing?: FxSharing,
+    private sharing?: FxSharing,
   ) {
-    this.stages = Object.fromEntries(
-      ["saturationMode", "modulationMode", "delayMode", "reverbMode"].map(
-        (slot) => [slot, new FxStage(context, slot as FxSlot, sharing)],
-      ),
-    ) as Record<FxSlot, FxStage>;
     this.out = context.createGain();
     this.out.connect(output);
+    this.direct = context.createGain();
+    this.rackInput.connect(this.direct).connect(output);
+  }
+  private get all() { return this.stages ? Object.values(this.stages) : []; }
+  /** Fades the signal in on `gain` from `at` on. */
+  private open(gain: GainNode, at: number) {
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(1, at + RACK_FADE_SECONDS);
+  }
+  private wire() {
+    const stages = this.stages!;
+    this.rackInput.connect(stages[this.order[0]].input);
+    this.order.forEach((slot, i) => stages[slot].output.connect(i === 3 ? this.out : stages[this.order[i + 1]].input));
+  }
+  private build(order: readonly FxSlot[]) {
+    const c = this.context;
+    this.stages = Object.fromEntries(
+      ["saturationMode", "modulationMode", "delayMode", "reverbMode"].map(
+        (slot) => [slot, new FxStage(c, slot as FxSlot, this.sharing)],
+      ),
+    ) as Record<FxSlot, FxStage>;
+    if (!this.audible) for (const stage of this.all) stage.setAudible(false, c.currentTime);
+    if (!this.order.length) this.order = [...order];
+    if (c.currentTime <= this.opened + RACK_FADE_SECONDS) {
+      // Nothing has sounded yet: the stages carry the signal from the start.
+      this.direct.gain.cancelScheduledValues(0);
+      this.direct.gain.setValueAtTime(0, c.currentTime);
+      this.open(this.out, this.opened);
+    } else {
+      // Bypassed stages pass the signal as it is, so the two ramps add up to
+      // the unchanged signal. They start late enough to be planned.
+      const from = c.currentTime + .03;
+      this.open(this.out, from);
+      this.out.gain.value = 0;
+      this.direct.gain.setValueAtTime(1, from);
+      this.direct.gain.linearRampToValueAtTime(0, from + RACK_FADE_SECONDS);
+    }
+    this.wire();
   }
   updateEffects(p: Patch, previous: Patch | undefined, at: number) {
-    if (!previous)
-      for (const stage of Object.values(this.stages)) stage.invalidate();
+    if (!previous) for (const stage of this.all) stage.invalidate();
     if (this.order.join() !== p.fxOrder.join()) {
-      if (this.order.length)
+      const first = !this.order.length;
+      if (this.stages) {
         this.rackInput.disconnect(this.stages[this.order[0]].input);
-      for (const stage of Object.values(this.stages)) stage.output.disconnect();
+        for (const stage of this.all) stage.output.disconnect();
+      }
       this.order = [...p.fxOrder];
-      this.rackInput.connect(this.stages[this.order[0]].input);
-      this.order.forEach((slot, i) =>
-        this.stages[slot].output.connect(
-          i === 3 ? this.out : this.stages[this.order[i + 1]].input,
-        ),
-      );
-      this.out.gain.setValueAtTime(0, at);
-      this.out.gain.linearRampToValueAtTime(1, at + 0.015);
+      if (this.stages) {
+        this.wire();
+        this.open(this.out, at);
+      } else if (first) {
+        this.opened = at;
+        this.open(this.direct, at);
+      }
     }
     this.updateStages(p, at, false);
   }
@@ -712,33 +755,39 @@ class LegacyEffectRack {
   /** Slots whose effect may run as a send, see EffectRack.setSendPolicy. */
   sendPolicy: Partial<Record<FxSlot, boolean>> = {};
   private updateStages(p: Patch, at: number, scheduled: boolean) {
-    const order = this.order.length ? this.order : p.fxOrder;
+    if (!this.stages) {
+      if (p.fxVersion === 2) return;
+      this.build(p.fxOrder);
+    }
+    const order = this.order;
     // Switched-on later stages process this stage's output, whatever their mix.
     const last = [...order].reverse().find((slot) => p.fxEnabled[slot]);
     // Version 2 voices pan individually; their bus panner stays centred.
     const centred = p.modVersion === 2 || p.pan === 0;
-    for (const stage of Object.values(this.stages))
+    for (const stage of this.all)
       stage.update(p, at, scheduled, stage.slot === last && centred && !!this.sendPolicy[stage.slot]);
   }
   /** Another rack took over: release all processing graphs once faded out. */
   suspend(at: number) {
-    for (const stage of Object.values(this.stages)) stage.suspend(at);
+    for (const stage of this.all) stage.suspend(at);
   }
   setAudible(audible: boolean, at: number) {
-    for (const stage of Object.values(this.stages)) stage.setAudible(audible, at);
+    this.audible = audible;
+    for (const stage of this.all) stage.setAudible(audible, at);
   }
   /** Number of stages with a processing graph (diagnostics/benchmarks). */
   get builtStages() {
-    return Object.values(this.stages).filter((stage) => stage.built).length;
+    return this.all.filter((stage) => stage.built).length;
   }
   disposeEffects() {
-    if (this.order.length)
+    if (this.stages)
       try {
         this.rackInput.disconnect(this.stages[this.order[0]].input);
       } catch {
         /* External input may already be disconnected. */
       }
-    for (const stage of Object.values(this.stages)) stage.dispose();
+    for (const stage of this.all) stage.dispose();
+    this.direct.disconnect();
     this.out.disconnect();
   }
 }
