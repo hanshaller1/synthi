@@ -1615,11 +1615,8 @@ export default function App() {
         jumpStepRef.current(key === STEP_BACK ? -1 : 1, e.shiftKey);
         return;
       }
-      // The focused slider keeps its own keys while the computer piano (and
-      // its octave keys) can play.
-      // In the Performance view, only Space and Escape get here: Play and Stop
-      // work right after a macro was turned.
-      if (noteIndex < 0 && !octaveKey && viewRef.current !== "performance" && el.closest('input[type="range"],[role="slider"]')) return;
+      // A focused slider only uses the arrows, Home, End, Enter and F2, none of
+      // which is handled below: Play, Stop and the piano work right after a turn.
       // The piano roll has its own keys; the octave keys still switch.
       if (el.closest("[data-piano-roll]") && e.code !== "Space" && e.key !== "Escape" && !octaveKey) return;
       if (e.code === "Space") {

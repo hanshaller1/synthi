@@ -173,7 +173,8 @@ export default function InstrumentRack({ tracks, activePattern, selected, engine
   const audible = useMemo(() => audibleTracks(tracks), [tracks]);
   const free = useMemo(() => tracks.map((_, i) => isFreeTrack(tracks, i)), [tracks]);
   return <div className="rack-tracks" ref={root} onKeyDown={(event) => {
-    if (event.code === "Space") event.stopPropagation();
+    // Space presses the focused button here; a fader has no use for it.
+    if (event.code === "Space" && !(event.target as HTMLElement).closest('input[type="range"]')) event.stopPropagation();
   }}>
     {tracks.map((track, i) => {
       const title = trackTitle(track);
