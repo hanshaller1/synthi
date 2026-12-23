@@ -1260,7 +1260,7 @@ export class SynthEngine {
     if (grand && p.engine === "keys") {
       grand.update(p, t, "edit", previous?.engine === "keys" ? previous : undefined);
       if (tempoChanged) grand.filter.expression("tempo", this.tempo, t);
-      if (this.voices.some((v) => v.track === track.id && v.grand)) grand.filter.set(p, t);
+      if (this.voices.some((v) => v.track === track.id && v.grand)) grand.filter.set(p, t, true);
       if (previous?.kyPedal !== p.kyPedal) this.moveGrandPedal(track.id, p.kyPedal, t);
     } else if (grand && !this.voices.some((v) => v.track === track.id && v.grand) && (this.lastVoiceEnd[track.id] ?? 0) + 4 < t) this.dropGrandStage(track.id);
     b.strip.update(p, t, t === 0 || previous === undefined);
@@ -1362,7 +1362,7 @@ export class SynthEngine {
     stage.connect(p.voiceMode === "para" ? bus.paraFilter.input : bus.input);
     // The common filter follows the sound of the track, not the locks of a step.
     const sound = this.trackPatches[track];
-    stage.filter.set(sound && isGrand(sound) ? sound : p, at);
+    stage.filter.set(sound && isGrand(sound) ? sound : p, at, this.voices.some((v) => v.track === track && !!v.grand && v.end > at));
     return stage;
   }
   /** The pedal of a track's grand is where a step or an edit puts it: it

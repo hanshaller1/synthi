@@ -69,8 +69,9 @@ export class GrandFilter {
   }
   get reading() { return this.moving?.modulator.reading; }
   /** Follows the sound of the track. Where its keys differ, the keys that
-   * ring here keep what they have. */
-  set(p: Patch, at: number) {
+   * ring here keep what they have. Only for a key that rings already does a new
+   * filter fade in: the next stroke would pass it with its first 12 ms. */
+  set(p: Patch, at: number, ringing: boolean) {
     const key = filterKey(p);
     if (!key || key === this.key || p.mods.some(movesFilter) && !this.clock()) return;
     this.key = key;
@@ -82,10 +83,12 @@ export class GrandFilter {
       this.input.connect(filter.input);
       filter.connect(through).connect(this.target);
       through.gain.value = 0;
-      through.gain.setValueAtTime(0, at);
-      through.gain.linearRampToValueAtTime(1, at + .012);
-      this.around.gain.setValueAtTime(1, at);
-      this.around.gain.linearRampToValueAtTime(0, at + .012);
+      through.gain.setValueAtTime(ringing ? 0 : 1, at);
+      this.around.gain.setValueAtTime(ringing ? 1 : 0, at);
+      if (ringing) {
+        through.gain.linearRampToValueAtTime(1, at + .012);
+        this.around.gain.linearRampToValueAtTime(0, at + .012);
+      }
       filter.setReporting(this.reporting, this.sink);
       this.since = at;
     } else {
