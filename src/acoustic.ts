@@ -169,7 +169,7 @@ export const ACOUSTIC_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, AC_C
 /** The track's voice: the engine shapes its own onset and tail, so the
  * track's envelope stays open and its release lets the body ring out. */
 export const ACOUSTIC_VOICE = {
-  cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
+  filterType: "lowpass", baseWidthEnabled: 0, cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .002, decay: .3, sustain: 1, release: 2.5,
   ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 } satisfies Partial<Patch>;

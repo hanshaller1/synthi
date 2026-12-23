@@ -152,9 +152,10 @@ export const KEYS_LOWEST_HZ = 20;
 
 export const KEYS_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, KY_CONTROLS[key].range[2]])) as Record<KeysParam, number>;
 /** The track's voice: the instruments shape their own onset and tail (the
- * dampers, a ringing glockenspiel), so the track's envelope stays open. */
+ * dampers, a ringing glockenspiel), so the track's envelope stays open. So
+ * does its filter: a highpass left from the sound before would mute them. */
 export const KEYS_VOICE = {
-  cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
+  filterType: "lowpass", baseWidthEnabled: 0, cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .001, decay: .3, sustain: 1, release: 4,
   ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 } satisfies Partial<Patch>;

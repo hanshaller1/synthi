@@ -150,7 +150,7 @@ export const RISER_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, RS_CONT
 /** Amplifier and filter of the voice: the engine shapes its own level and
  * filter, so the track's envelope stays open for the whole length. */
 export const RISER_VOICE = {
-  cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
+  filterType: "lowpass", baseWidthEnabled: 0, cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .002, decay: .3, sustain: 1, release: .1,
   ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 } satisfies Partial<Patch>;

@@ -127,7 +127,14 @@ function AcousticDesignSelect({ props }: { props: Props }) {
  * cannot reach them, the file is imported once. */
 function GrandFile() {
   const { phase, error } = useGrand(), [busy, setBusy] = useState(false), [failure, setFailure] = useState<string>();
-  useEffect(() => { void loadGrand(); }, []);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { void loadGrand(undefined, true); }, []);
+  useEffect(() => {
+    if (phase !== "loading") return;
+    const timer = window.setTimeout(() => setSlow(true), 700);
+    return () => { window.clearTimeout(timer); setSlow(false); };
+  }, [phase]);
+  if (phase === "loading" && slow) return <p className="engine-hint" role="status">Die Aufnahmen des Flügels werden geladen (22 MB). Solange bleibt er stumm.</p>;
   if (phase !== "missing") return null;
   return <>
     <p className="engine-hint" role="status">{failure ?? error ?? `Die Aufnahmen des Flügels fehlen hier: die Datei ${GRAND_FILE} einmal importieren, sie bleibt in diesem Browser.`}</p>

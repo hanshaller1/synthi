@@ -181,7 +181,7 @@ export function voiceSoundEdit(patch: { fxEnabled: Record<string, boolean>; fxSe
 /** Every switch to DA_VOICE, as for the other engines that shape their own
  * level: open filter and envelope, so a word is heard whole. */
 export const VOICE_VOICE = {
-  filterType: "lowpass" as const, cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
+  filterType: "lowpass" as const, baseWidthEnabled: 0, cutoff: 20000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .002, decay: .3, sustain: 1, release: .08,
   ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 };

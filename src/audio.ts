@@ -559,6 +559,8 @@ function layerClass(p: Patch): LayerClass {
   if (!layerClasses.has(p)) layerClasses.set(p, needsEngineWorklet(p) ? "worklet" : undefined);
   return layerClasses.get(p);
 }
+/** How long the start of a live engine waits for the grand's recordings, ms. */
+const GRAND_PATIENCE = 1500;
 /** Frames a WaveShaperNode with oversample "2x" delays its signal (Chromium). */
 const SHAPER_2X_LATENCY = 128;
 /** The identity curve: clips at ±1 like every drive curve. */
@@ -1681,6 +1683,7 @@ export class SynthEngine {
     this.sampleLoads.set(data, load);
     return load;
   }
+  private grandPatience?: Promise<void>;
   prepare(project: Project): Promise<void> {
     if (this.preparation?.project === project) return this.preparation.promise;
     const promise = this.prepareProject(project);
@@ -1705,6 +1708,14 @@ export class SynthEngine {
   }
   /** Whether the project plays the grand, whose recordings are not there. */
   lacksGrand(project: Project) { return !grandBank() && this.usesGrand(this.preparedTrackSounds(project)); }
+  /** The recordings are 22 MB. The other tracks do not wait for a slow line:
+   * past GRAND_PATIENCE the grand joins them once it is loaded. */
+  private prepareGrand() {
+    const loaded = loadGrand(this.context.sampleRate);
+    if (!(this.context instanceof AudioContext)) return loaded;
+    this.grandPatience ??= new Promise<void>((resolve) => window.setTimeout(resolve, GRAND_PATIENCE));
+    return Promise.race([loaded, this.grandPatience]);
+  }
   private async prepareProject(project: Project) {
     const sounds = this.preparedTrackSounds(project);
     let workletError: unknown;
@@ -1778,7 +1789,7 @@ export class SynthEngine {
     await Promise.all([
       ...[...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))].map((data) => this.loadSample(data)),
       ...[...new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? []))].map(loadWavetable),
-      ...this.usesGrand(sounds) ? [loadGrand(this.context.sampleRate)] : [],
+      ...this.usesGrand(sounds) ? [this.prepareGrand()] : [],
     ]);
   }
   /** The priority voice of a paraphonic track modulates the shared filter:

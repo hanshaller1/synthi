@@ -243,7 +243,7 @@ export function techKickLength(p: Patch, varies: (key: TechKickParam) => boolean
 export const TECH_KICK_DEFAULTS = Object.fromEntries(KEYS.map((key) => [key, TK_CONTROLS[key].range[2]])) as Record<TechKickParam, number>;
 /** Amplifier and filter settings of a Tech Kick sound: the kick shapes itself. */
 export const TECH_KICK_VOICE = {
-  cutoff: 18000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
+  filterType: "lowpass", baseWidthEnabled: 0, cutoff: 18000, resonance: .707, drive: 0, filterAmount: 0, noise: 0, sub: 0, unison: 1,
   attack: .001, decay: .45, sustain: 1, release: .06,
   ampHold: .001, ampAttackCurve: 0, ampDecayCurve: 0, ampReleaseCurve: 0,
 } satisfies Partial<Patch>;
