@@ -23,9 +23,10 @@ import { hatDuration } from "./hat-config";
 import { ELEKTRON_DISCRETE, elektronLayerCost, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import { RINGS_POLYPHONY } from "./mi-config";
 import { KEYS_VOICE, isGrand } from "./keys";
-import { GRAND_STRUCK, GRAND_TONE, GRAND_TRACK_VOICES, GRAND_VOICES, GrandVoice, grandRelease, reachesGrand } from "./grand";
+import { GRAND_FILTERED, GRAND_STRUCK, GRAND_TONE, GRAND_TRACK_VOICES, GRAND_VOICES, GrandVoice, grandRelease, reachesGrand } from "./grand";
 import type { GrandStruck } from "./grand";
 import { GrandStage, grandTail } from "./grand-stage";
+import { filterKey, movesFilter, opensFilter } from "./grand-filter";
 import { grandBank, loadGrand, releaseGrand } from "./grand-bank";
 import type { GrandBank } from "./grand-bank";
 import { EPS, holdParameter } from "./audio-param";
@@ -171,6 +172,8 @@ type Voice = {
   /** The recorded grand this voice plays, and what follows from a change of
    * its dampers: when the voice ends. */
   grand?: GrandVoice;
+  /** Whether this key of the grand runs a filter of its own. */
+  filtered?: () => boolean;
   settle?: () => void;
   cleanupTimer?: number;
   /** Follows live patch edits on the native modulation path, see noteOn. */
@@ -558,11 +561,6 @@ function layerClass(p: Patch): LayerClass {
 }
 /** Frames a WaveShaperNode with oversample "2x" delays its signal (Chromium). */
 const SHAPER_2X_LATENCY = 128;
-const FILTER_ROUTES: ReadonlySet<string> = new Set(["cutoff", "resonance", "drive", "filterAmount", "combFeedback", "combDamping", "combMix", ...FILTER_KEYS]);
-/** Whether filter and drive pass a voice as it is: an open low-pass, no drive
- * and no route that could change it. */
-const opensFilter = (p: Patch) => p.voiceMode !== "para" && p.filterType === "lowpass" && p.cutoff >= 19999 && p.resonance <= .75 &&
-  p.filterAmount > -.001 && p.drive < .0005 && !needsAdvancedFilter(p) && !p.mods.some((route) => route.amount && FILTER_ROUTES.has(route.target));
 /** The identity curve: clips at ±1 like every drive curve. */
 const CLIP_CURVE = new Float32Array([-1, 1]);
 /**
@@ -745,6 +743,7 @@ export class SynthEngine {
     for (const bus of this.buses) bus.effectExpression("wheel",this.wheel,this.context.currentTime);
     for(const voice of this.voices){if(voice.modulator)voice.modulator.expression("wheel",this.wheel);else voice.control?.expression("wheel",this.wheel,this.context.currentTime);}
     for(const clock of this.lfoClocks.values())clock.expression("wheel",this.wheel);
+    for(const stage of this.grandStages.values())stage.filter.expression("wheel",this.wheel,this.context.currentTime);
     for (const voice of this.voices)
       for (const param of voice.modwheelParams)
         if (voice.basePatch.modVersion === 2) param.setValueAtTime(this.wheel, Math.max(voice.time, this.context.currentTime));
@@ -1258,6 +1257,8 @@ export class SynthEngine {
     const grand = this.grandStages.get(track.id);
     if (grand && p.engine === "keys") {
       grand.update(p, t, "edit", previous?.engine === "keys" ? previous : undefined);
+      if (tempoChanged) grand.filter.expression("tempo", this.tempo, t);
+      if (this.voices.some((v) => v.track === track.id && v.grand)) grand.filter.set(p, t);
       if (previous?.kyPedal !== p.kyPedal) this.moveGrandPedal(track.id, p.kyPedal, t);
     } else if (grand && !this.voices.some((v) => v.track === track.id && v.grand) && (this.lastVoiceEnd[track.id] ?? 0) + 4 < t) this.dropGrandStage(track.id);
     b.strip.update(p, t, t === 0 || previous === undefined);
@@ -1349,12 +1350,17 @@ export class SynthEngine {
   private grandStage(track: number, bank: GrandBank, p: Patch, at: number) {
     let stage = this.grandStages.get(track);
     if (!stage) {
-      this.grandStages.set(track, stage = new GrandStage(this.context, bank, p, at));
+      this.grandStages.set(track, stage = new GrandStage(this.context, { spaces: bank.spaces, pedal: bank.pedal }, p, at, () => this.combAvailable ? this.lfoClocks.get(track) : undefined,
+        () => ({ tempo: this.tempo, wheel: this.modwheel, bend: this.bends[track] / 200 })));
+      stage.filter.setReporting(this.observedModulationTrack === track, this.clockSink);
       this.grandPedals.set(track, p.kyPedal);
       if (this.sustained === track) stage.setFoot(1, at);
     }
     const bus = this.buses[track];
     stage.connect(p.voiceMode === "para" ? bus.paraFilter.input : bus.input);
+    // The common filter follows the sound of the track, not the locks of a step.
+    const sound = this.trackPatches[track];
+    stage.filter.set(sound && isGrand(sound) ? sound : p, at);
     return stage;
   }
   /** The pedal of a track's grand is where a step or an edit puts it: it
@@ -1827,6 +1833,7 @@ export class SynthEngine {
     voice.setModulationReporting(false);voice.grainReadings.clear();voice.modulator?.dispose();voice.control?.dispose();
     voice.filter.dispose();
     voice.grand?.dispose();
+    if (voice.grand && !this.voices.some((v) => v.track === voice.track && v.grand)) this.grandStages.get(voice.track)?.filter.rest();
     for (const source of voice.sources) {
       try {
         source.stop();
@@ -2340,10 +2347,15 @@ export class SynthEngine {
       const copies = sounding.filter((v) => v.track === track && v.note === note && v.repeated && !v.stolen).sort((a, b) => a.time - b.time);
       for (const victim of copies.slice(0, Math.max(0, copies.length - MAX_REPETITIONS + 1))) stealVoice(victim);
     }
-    // Bounded worst-case load: per track and for the whole engine. The keys of
-    // a grand cost little and count among themselves.
-    const alike = sounding.filter((v) => !!v.grand === recorded), trackLimit = recorded ? GRAND_TRACK_VOICES : MAX_TRACK_VOICES,
-      limit = recorded ? GRAND_VOICES : MAX_VOICES;
+    // A key of the grand goes past filter and drive as long as they would pass
+    // it as it is, or do what the common filter of its track does.
+    const stage = recordings && this.grandStage(track, recordings, p, start), key = stage && filterKey(p);
+    let past = !stage || !key ? undefined : key === stage.filter.key && (!emphasis || opensFilter(p)) ? { gain: c.createGain(), common: true }
+      : opensFilter(p) ? { gain: c.createGain(), common: false } : undefined, pastFrom: AudioNode | undefined;
+    // Bounded worst-case load: per track and for the whole engine. Such keys
+    // cost little and count among themselves.
+    const light = (v: Voice) => !!v.grand && !v.filtered?.(), alike = sounding.filter((v) => light(v) === !!past),
+      trackLimit = past ? GRAND_TRACK_VOICES : recorded ? GRAND_FILTERED : MAX_TRACK_VOICES, limit = past ? GRAND_VOICES : MAX_VOICES;
     const sameTrack = alike.filter((v) => v.track === track && !v.stolen);
     if (sameTrack.length >= trackLimit)
       for (const victim of sameTrack.slice(0, sameTrack.length - trackLimit + 1)) stealVoice(victim);
@@ -2373,24 +2385,32 @@ export class SynthEngine {
     preDriveGain.connect(filter.input);
     drive.connect(driveBypass).connect(filter.input);
     filter.setNote(note, start);
-    // As long as filter and drive would pass a key of the grand as it is, it
-    // goes past them: that halves its load. The first setting that needs them
-    // fades them in, also on a held key.
-    let past = recorded && opensFilter(p) ? c.createGain() : undefined, pastFrom: AudioNode | undefined;
-    (past ?? filter).connect(amp);
+    (past?.gain ?? filter).connect(amp);
+    /** The first setting that asks for a filter of its own fades it in, also on a held key. */
     const passFilter = (next: Patch, at: number) => {
-      if (!past || opensFilter(next)) return;
-      const gate = c.createGain(), from = Math.max(at, c.currentTime);
-      gate.gain.value = 0;
-      gate.gain.setValueAtTime(0, from);
-      gate.gain.linearRampToValueAtTime(1, from + .012);
-      past.gain.setValueAtTime(1, from);
-      past.gain.linearRampToValueAtTime(0, from + .012);
-      filter.connect(gate).connect(amp);
+      if (!past || (past.common ? filterKey(next) === stage!.filter.key : opensFilter(next))) return;
+      const from = Math.max(at, c.currentTime), fade = (up: boolean) => {
+        const gate = c.createGain();
+        gate.gain.value = up ? 0 : 1;
+        gate.gain.setValueAtTime(up ? 0 : 1, from);
+        gate.gain.linearRampToValueAtTime(up ? 1 : 0, from + .012);
+        nodes.push(gate);
+        return gate;
+      };
+      past.gain.gain.setValueAtTime(1, from);
+      past.gain.gain.linearRampToValueAtTime(0, from + .012);
+      filter.connect(fade(true)).connect(amp);
       pastFrom?.connect(drive);
-      nodes.push(gate);
+      if (past.common) {
+        panner.disconnect();
+        panner.connect(fade(false)).connect(stage!.filter.input);
+        panner.connect(fade(true)).connect(stage!.input);
+      }
       past = undefined;
+      targets.cutoff.params = [filter.frequency];
     };
+    /** The sound without the routes the common filter follows. */
+    const own = (config: Patch) => past ? { ...config, mods: config.mods.filter((route) => !movesFilter(route)) } : config;
     volume.gain.value = p.level;
     // Voice pan spread: a note takes the first free position among the notes
     // still held on this track (not their release tails), so a single line
@@ -2407,8 +2427,7 @@ export class SynthEngine {
     if (p.modVersion === 2 || panOffset !== 0) panner.pan.setValueAtTime(Math.max(-1, Math.min(1, (p.modVersion === 2 ? p.pan : 0) + panOffset)), start);
     // Modulation multiplies the envelope: it cannot reopen a silent/released note.
     amp.connect(tremolo).connect(volume).connect(panner);
-    const stage = recordings && this.grandStage(track, recordings, p, start);
-    panner.connect(stage ? stage.input : isPara ? bus.paraFilter.input : bus.input);
+    panner.connect(stage ? past?.common ? stage.filter.input : stage.input : isPara ? bus.paraFilter.input : bus.input);
     const env = ampShape(p);
     const sustainAttack = legato && !accent;
     const heldAmp = (at: number) => Math.max(EPS, (isPara ? 1 : sustainAttack ? p.sustain : envelopeAt(env, at - start)) * ampScale);
@@ -2471,7 +2490,7 @@ export class SynthEngine {
     if (driveWorklet)
       driveWorklet.parameters.forEach((param, key) => { if (key === "active") gates.push(param); });
     const sources: Source[] = [],
-      nodes: AudioNode[] = [drive, ...driveWorklet ? [driveWorklet] : [], ...past ? [past] : [], preDriveGain, driveBypass, amp, tremolo, volume, panner],
+      nodes: AudioNode[] = [drive, ...driveWorklet ? [driveWorklet] : [], ...past ? [past.gain] : [], preDriveGain, driveBypass, amp, tremolo, volume, panner],
       pitch: AudioParam[] = [];
     const pitchOffsets = new Map<AudioParam, number>(),
       modwheelParams: AudioParam[] = [],
@@ -3130,7 +3149,7 @@ export class SynthEngine {
       }
       if (centred && channels !== "stereo") {
         if (channels === "mono") layerSink.gain.value = Math.SQRT1_2;
-        layerSink.connect(past ?? drive);
+        layerSink.connect(past?.gain ?? drive);
         pastFrom = layerSink;
       } else {
         const layerPan = c.createStereoPanner();
@@ -3166,13 +3185,17 @@ export class SynthEngine {
     const activeFilter = isPara ? bus.paraFilter : filter;
     // Filter controls are only bound when routed: an unused control then
     // needs no running source in the filter (see VoiceFilter).
-    if (routed("resonance")) bind("resonance", busParam(activeFilter.Q));
-    if (routed("drive")) bind("drive", busParam(activeFilter.parameter("drive")!));
-    for (const key of FILTER_KEYS) {
-      if (FILTER_TARGETS[key].trigger || !routed(key)) continue;
-      const param = activeFilter.parameter(key); if (param) bind(key, busParam(param));
-    }
-    for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (routed(key)) bind(key, busParam(activeFilter[key]));
+    const bindFilter = (wanted: (key: string) => boolean) => {
+      if (past) return;
+      if (wanted("resonance")) bind("resonance", busParam(activeFilter.Q));
+      if (wanted("drive")) bind("drive", busParam(activeFilter.parameter("drive")!));
+      for (const key of FILTER_KEYS) {
+        if (FILTER_TARGETS[key].trigger || !wanted(key)) continue;
+        const param = activeFilter.parameter(key); if (param) bind(key, busParam(param));
+      }
+      for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (wanted(key)) bind(key, busParam(activeFilter[key]));
+    };
+    bindFilter(routed);
     bind("level", volume.gain);
     const bindStage = (wanted: (key: string) => boolean) => {
       for (const [key, params] of Object.entries(stage?.routes ?? {}))
@@ -3215,13 +3238,13 @@ export class SynthEngine {
     if(p.engine==="granular"){bindings.tune??=[];bindings.sampleRoot??=[];}
     const futureGrainTarget=(id:string)=>p.engine==="granular"&&["pitch","tune","sampleRoot"].includes(id);
     const clockReady = this.combAvailable && this.lfoClocks.has(track);
-    const nativeV2 = p.modVersion === 2 && this.combAvailable && nativeVoiceMatrix(p, clockReady, velocity, accent, panOffset);
+    const nativeV2 = p.modVersion === 2 && this.combAvailable && nativeVoiceMatrix(own(p), clockReady, velocity, accent, panOffset);
     const targets: Record<string, { params: Destination[]; scale: number }> = {
       ...Object.fromEntries(Object.entries(bindings).map(([key, values]) => [
         key, { params: values.map((value) => value.param), scale: modulationScale(key as ModTarget) },
       ])),
       cutoff: {
-        params: [isPara ? busParam(bus.paraFilter.frequency) : filter.frequency],
+        params: past ? [] : [isPara ? busParam(bus.paraFilter.frequency) : filter.frequency],
         scale: Math.min(6000, p.cutoff * 2),
       },
       pitch: { params: pitch, scale: NATIVE_V2_TARGETS.pitch.scale },
@@ -3327,7 +3350,7 @@ export class SynthEngine {
       }
       nativeLfos.clear();
     };
-    const usesWorklet = (p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length > 0 && this.combAvailable && !(nativeV2 || nativeMatrix(p, clockReady, velocity, accent));
+    const usesWorklet = (p.modVersion === 2 || p.mods.some(r=>r.source.startsWith("lfo"))) && p.mods.length > 0 && this.combAvailable && !(nativeV2 || nativeMatrix(own(p), clockReady, velocity, accent));
     const ids = usesWorklet ? modulationIds(p) : [];
     if (usesWorklet) {
       if (ids.length) startModulator(p, ids);
@@ -3378,16 +3401,9 @@ export class SynthEngine {
     const prepareTargets = (next: Patch, at: number) => {
       const wanted = new Set<string>(next.mods.filter((m) => m.amount !== 0 && !MOD_TARGETS[m.target].trigger).map((m) => m.target));
       const gates = busGates.length, built = sources.length;
-      passFilter(next, at);
       bindStage((key) => wanted.has(key));
-      if (wanted.has("resonance") && !bindings.resonance) bind("resonance", busParam(activeFilter.Q));
-      if (wanted.has("drive") && !bindings.drive) bind("drive", busParam(activeFilter.parameter("drive")!));
-      for (const key of FILTER_KEYS) {
-        if (FILTER_TARGETS[key].trigger || !wanted.has(key) || bindings[key]) continue;
-        const param = activeFilter.parameter(key); if (param) bind(key, busParam(param));
-      }
-      for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (wanted.has(key) && !bindings[key]) bind(key, busParam(activeFilter[key]));
-      if (wanted.has("filterAmount") && !bindings.filterAmount) buildEnvDepth(at);
+      bindFilter((key) => wanted.has(key) && !bindings[key]);
+      if (!past && wanted.has("filterAmount") && !bindings.filterAmount) buildEnvDepth(at);
       if (at < voice.releaseAt) {
         if (wanted.has("noise") && !noiseBuilt && noiseAllowed) buildNoise(next.noise, next.noiseColor, at, true);
         if (wanted.has("sub") && !subBuilt && subAllowed) buildSub(next, at, true);
@@ -3421,7 +3437,7 @@ export class SynthEngine {
       // The panner's intrinsic base ramps after a knob edit. A direct route
       // would then clamp around that ramp instead of the kernel's new base.
       const needsWorklet = nativeV2
-        ? !nativeVoiceMatrix(next, clockReady, velocity, accent, panOffset) ||
+        ? !nativeVoiceMatrix(own(next), clockReady, velocity, accent, panOffset) ||
           (next.pan !== voice.modulationPatch.pan && next.mods.some((r) => r.target === "pan" && r.amount !== 0)) ||
           // A shared FREE tap cannot be disconnected or attached at a future frame.
           (at > c.currentTime && [...nativeLfos].some(([index, { settings }]) => {
@@ -3429,7 +3445,7 @@ export class SynthEngine {
             return (settings.mode === "free" || lfo.mode === "free") &&
               (settings.mode !== lfo.mode || lfoCurveKey(settings) !== lfoCurveKey(lfo));
           }))
-        : next.modVersion === 2 || next.mods.some((r) => r.source.startsWith("lfo")) && !nativeMatrix(next, clockReady, velocity, accent);
+        : next.modVersion === 2 || next.mods.some((r) => r.source.startsWith("lfo")) && !nativeMatrix(own(next), clockReady, velocity, accent);
       if (canSwitch && (added || needsWorklet)) {
         const nextIds = modulationIds(next);
         if (!nextIds.length) return;
@@ -3543,7 +3559,7 @@ export class SynthEngine {
       nativeReading:()=>nativeMeter?.reading,
       updateModulationMeter:at=>nativeMeter?.update(meterConfig(),at),
       setModulationReporting:enabled=>{
-        modulator?.setReporting(enabled);filter.setReporting(enabled,this.clockSink);
+        modulator?.setReporting(enabled);filter.setReporting(enabled&&!past,this.clockSink);
         if(!enabled){nativeMeter?.dispose();nativeMeter=undefined;}
         else if(!modulator&&!nativeMeter&&c instanceof AudioContext&&this.combAvailable&&this.clockSink){
           const config=meterConfig();if(config.length)nativeMeter=new NativeModulationMeter(c,config,meterOutputs(),this.clockSink);
@@ -3572,7 +3588,7 @@ export class SynthEngine {
         }
       },
       updateFilter: (next, previous, time) => {
-        passFilter(next, time);
+        if (!previous || filterKey(previous) !== filterKey(next)) passFilter(next, time);
         const peakControl = legacyControl("filterPeakGain");
         if (peakControl && previous?.legacyPeakModulation !== next.legacyPeakModulation)
           peakControl.clamp.curve = next.legacyPeakModulation
@@ -3699,6 +3715,7 @@ export class SynthEngine {
       gates,
       grainTimers,
       grand,
+      filtered: grand && (() => !past),
       patch: p,
       basePatch: patch,
       reglide: previousNote === undefined ? undefined : (from) => {
@@ -3930,6 +3947,7 @@ export class SynthEngine {
     this.bends[track] = clamp(value, -1, 1) * 200;
     this.buses[track].effectExpression("bend",value,this.context.currentTime);
     this.lfoClocks.get(track)?.expression("bend",value,this.context.currentTime);
+    this.grandStages.get(track)?.filter.expression("bend",value,this.context.currentTime);
     for(const voice of this.voices)if(voice.track===track){if(voice.modulator)voice.modulator.expression("bend",value);else voice.control?.expression("bend",value,this.context.currentTime);}
     for (const voice of this.voices)
       if (voice.track === track)
@@ -3955,7 +3973,7 @@ export class SynthEngine {
     if(this.observedModulationTrack===track||this.disposed&&track!==null)return;
     this.observedModulationTrack=track;
     for(const [id,clock]of this.lfoClocks)clock.setReporting(id===track);
-    for(let id=0;id<this.buses.length;id++){this.buses[id].setModulationReporting(id===track);this.buses[id].paraFilter.setReporting(id===track,this.clockSink);}
+    for(let id=0;id<this.buses.length;id++){this.buses[id].setModulationReporting(id===track);this.buses[id].paraFilter.setReporting(id===track,this.clockSink);this.grandStages.get(id)?.filter.setReporting(id===track,this.clockSink);}
     for(const voice of this.voices)voice.setModulationReporting(voice.track===track);
   }
   releaseModulationReading(track:number){if(this.observedModulationTrack===track)this.observeModulation(null);}
@@ -3973,6 +3991,9 @@ export class SynthEngine {
     for(const v of active)if(v.patch.voiceMode!=="para")appendFilter(v.filter,v.modulationPatch,v.filterEnvelope,v.velocity,v.time,v.effectId,v.note);
     const para=active.filter(v=>v.patch.voiceMode==="para"),bus=this.buses[track];
     if(para.length)appendFilter(bus.paraFilter,para.at(-1)!.modulationPatch,bus.paraPatch??para[0].filterEnvelope,bus.paraVelocity,bus.paraStart);
+    // The keys of a grand that share its filter show what that one does.
+    const common=this.grandStages.get(track)?.filter,follows=(v:Voice)=>!!v.grand&&!v.filtered?.();
+    if(common?.filter&&common.patch&&active.some(follows))appendFilter(common.filter,common.patch,common.patch,1,common.since);
     const voices=active.map(v=>{
       v.updateModulationMeter(now);
       const grains:GrainModulationReading[]=[];
@@ -3981,7 +4002,8 @@ export class SynthEngine {
         if(end<=now){v.grainReadings.delete(source);continue;}
         if(grain.start<=now)grains.push({...grain,end});
       }
-      const actual=v.modulator?.reading??v.nativeReading();
+      const alone=v.modulator?.reading??v.nativeReading(),moved=follows(v)?common?.reading:undefined;
+      const actual=moved&&moved.time>=v.time?{...moved,...alone,values:{...moved.values,...alone?.values},time:Math.max(moved.time,alone?.time??0)}:alone;
       return {id:v.effectId,note:v.note,released:v.releaseAt<=now,patch:v.modulationPatch,sampledPatch:v.basePatch,reading:actual&&actual.time>=v.time?actual:undefined,sampled:v.sampledModulation,grains};
     });
     return {time:now,running:this.context.state==="running",voices,filters,sampleRate:this.context.sampleRate,clock:this.lfoClocks.get(track)?.reading,fx:this.buses[track].effectReading};

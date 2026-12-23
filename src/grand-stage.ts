@@ -1,4 +1,5 @@
 import type { GrandBank, GrandSpace } from "./grand-bank";
+import { GrandFilter } from "./grand-filter";
 import { clamp } from "./model";
 import type { Patch } from "./model";
 import type { KeysParam } from "./keys";
@@ -40,6 +41,8 @@ export const grandTail = (p: Patch) => {
 
 export class GrandStage {
   readonly input: GainNode;
+  /** For the keys that need no filter of their own. */
+  readonly filter: GrandFilter;
   /** Modulation of the shared controls: parameter and what 1 of the control moves it by. */
   readonly routes: Partial<Record<KeysParam, { param: AudioParam; weight: number }[]>>;
   private readonly output: BiquadFilterNode;
@@ -65,7 +68,7 @@ export class GrandStage {
    * strings ring along as with the Pedal control. */
   private foot = 0;
   private patch: Patch;
-  constructor(private readonly context: Context, private readonly bank: GrandBank, patch: Patch, at: number) {
+  constructor(private readonly context: Context, private readonly bank: Pick<GrandBank, "spaces" | "pedal">, patch: Patch, at: number, ...sources: [clock: ConstructorParameters<typeof GrandFilter>[2], expressions: ConstructorParameters<typeof GrandFilter>[3]]) {
     const c = context, gain = (value = 0) => { const node = c.createGain(); node.gain.value = value; this.nodes.push(node); return node; };
     const filter = (type: BiquadFilterType, hz: number) => {
       const node = c.createBiquadFilter();
@@ -77,6 +80,7 @@ export class GrandStage {
     const decibels = () => filter("lowshelf", c.sampleRate / 2);
     this.patch = patch;
     this.input = gain(1);
+    this.filter = new GrandFilter(c, this.input, ...sources);
     const air = filter("highshelf", 2600), body = this.body = filter("peaking", 280);
     body.Q.value = .7;
     const split = c.createChannelSplitter(2), merge = c.createChannelMerger(2), side = [gain(), gain(), gain(), gain()];
@@ -192,6 +196,7 @@ export class GrandStage {
   /** Fades the instrument out at once (Stop, another engine). */
   silence(at: number) { this.noise.gain.setTargetAtTime(0, at, .005); this.post.gain.setTargetAtTime(0, at, .005); }
   dispose() {
+    this.filter.dispose();
     this.input.disconnect();
     this.output.disconnect();
     for (const node of this.nodes) node.disconnect();

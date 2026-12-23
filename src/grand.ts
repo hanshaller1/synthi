@@ -26,6 +26,8 @@ type Context = AudioContext | OfflineAudioContext;
  * needs more than the eight notes of a track, and they cost little. */
 export const GRAND_TRACK_VOICES = 32;
 export const GRAND_VOICES = 64;
+/** Keys per track that need a filter of their own; they count among the voices of all engines. */
+export const GRAND_FILTERED = 16;
 
 /** Whether a track can play the grand: its sound, a lock or a route to the model. */
 export function reachesGrand(patch: Patch, patterns: Track["patterns"] = []) {

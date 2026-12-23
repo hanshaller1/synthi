@@ -11,7 +11,7 @@ import { readStored, writeStored } from "./storage";
    Every third key has six strokes from soft to hard, each scaled to the same
    peak; the head says how loud and how bright it was. Where a stroke rings
    for longer than its recording, the end of it repeats: from `flat` on the
-   decay was taken out of it, and playing puts it back (grand-voice.ts). */
+   decay was taken out of it, and playing puts it back (grand.ts). */
 
 export const GRAND_FILE = "salamander-grand.phasepiano";
 const URL_PATH = "instruments/" + GRAND_FILE, STORE_KEY = "salamander-grand";
