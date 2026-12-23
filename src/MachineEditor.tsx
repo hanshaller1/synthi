@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Upload } from "lucide-react";
 import { ChoiceCell, DesignStepper, DisplaySlot, MachineStepper, ParamGrid, SectionStack, SectionTabs } from "./machine-ui";
@@ -15,7 +16,8 @@ import type { WavetableMenu } from "./sample-actions";
 import { AcousticDisplay, KeysDisplay, RiserDisplay, acousticCaption, keysCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
 import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
-import { KEYS_DESIGNS, KEYS_VOICE, keysDesignValues, matchingKeysDesign } from "./keys";
+import { KEYS_DESIGNS, KEYS_VOICE, isGrand, keysDesignValues, matchingKeysDesign } from "./keys";
+import { GRAND_FILE, importGrand, loadGrand, useGrand } from "./grand-bank";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
@@ -64,7 +66,7 @@ function slots(props: Props): Slot[] {
     case "acoustic": return [{ label: "Druckverlauf des Spielers und Vibrato über einen gehaltenen Ton", caption: acousticCaption(p),
       display: <AcousticDisplay patch={p} tempo={props.tempo} />, selector: machine("acModel", "Modell", <AcousticDesignSelect props={props} />) }];
     case "keys": return [{ label: Math.round(p.kyModel) >= 3 && Math.round(p.kyModel) <= 6 ? "Zugriegel bzw. Register des Instruments" : "Ausklang des mittleren C, Taste nach 2 s losgelassen", caption: keysCaption(p),
-      display: <KeysDisplay patch={p} />, selector: machine("kyModel", "Modell", <KeysDesignSelect props={props} />) }];
+      display: <KeysDisplay patch={p} />, selector: machine("kyModel", "Modell", <><KeysDesignSelect props={props} />{isGrand(p) && <GrandFile />}</>) }];
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
@@ -119,6 +121,27 @@ function AcousticDesignSelect({ props }: { props: Props }) {
         <option key={index} value={index} title={ACOUSTIC_DESIGNS[index].description}>{ACOUSTIC_DESIGNS[index].name}</option>)}
     </optgroup>)}
   </DesignStepper>;
+}
+
+/** The recordings of the grand: loaded as soon as it is chosen; where PHASE
+ * cannot reach them, the file is imported once. */
+function GrandFile() {
+  const { phase, error } = useGrand(), [busy, setBusy] = useState(false), [failure, setFailure] = useState<string>();
+  useEffect(() => { void loadGrand(); }, []);
+  if (phase !== "missing") return null;
+  return <>
+    <p className="engine-hint" role="status">{failure ?? error ?? `Die Aufnahmen des Flügels fehlen hier: die Datei ${GRAND_FILE} einmal importieren, sie bleibt in diesem Browser.`}</p>
+    <label className="small-button upload" title={`${GRAND_FILE} aus dem Ordner „instruments“ neben PHASE auswählen`}>
+      <Upload size={12} /> {busy ? "Importiere …" : "Flügel importieren"}
+      <input type="file" accept=".phasepiano" disabled={busy} onChange={(e) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (!file) return;
+        setBusy(true); setFailure(undefined);
+        void importGrand(file).catch((x) => setFailure(x instanceof Error ? x.message : String(x))).finally(() => setBusy(false));
+      }} />
+    </label>
+  </>;
 }
 
 /** Sound designs of the Keys for the selected model. */

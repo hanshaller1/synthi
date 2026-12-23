@@ -1503,7 +1503,7 @@ export const ENGINES: {
   { id: "rings", label: "Rings", short: "RINGS", description: "Resonator mit internem Exciter: Modal-Resonator, inharmonische und mitschwingende Saiten, Karplusverb." },
   { id: "techKick", label: "Tech Kick", short: "TECH KICK", description: "Kick aus vier Layern – Kick, Material, Sample und Noise – mit gemeinsamer Verzerrung und phasenstabilem Sub." },
   { id: "riser", label: "Siren & Riser", short: "RISER FX", description: "Riser, Fall, Sirenen und Alarme: ein gemeinsamer Verlauf in Takten steuert Tonhöhe, Lautstärke, Filter und Breite – mit Unison-Stack, Noise, Pulsieren und Verzerrung." },
-  { id: "keys", label: "Keys", short: "KEYS", description: "Modellierte Tasteninstrumente: Tine-, Reed-E-Piano und Clavinet, Tonewheel-, Transistor-, Pfeifen- und Harmonium-Orgel, Cembalo, Celesta und Spieluhr sowie ein Flügel aus Saiten, Hämmern und Resonanzboden – mit Rotary-Speaker und Tremolo." },
+  { id: "keys", label: "Keys", short: "KEYS", description: "Der aufgenommene Salamander-Konzertflügel und modellierte Tasteninstrumente: Tine-, Reed-E-Piano und Clavinet, Tonewheel-, Transistor-, Pfeifen- und Harmonium-Orgel, Cembalo, Celesta und Spieluhr sowie ein Klavier aus Saiten, Hämmern und Resonanzboden – mit Rotary-Speaker und Tremolo." },
   { id: "acoustic", label: "Acoustic Instruments", short: "ACOUSTIC", description: "Physikalisch modellierte Streicher und Bläser – Bogen, Rohrblatt, Luftstrahl und Lippen – dazu gestrichenes Metall und Glas sowie präparierte Saiten, mit Korpus, Vibrato und Ensemble." },
   { id: "voice", label: "DA_VOICE", short: "DA_VOICE", description: "Sprache als Instrument: Text mit Stimmen rendern, als Ansage spielen, Phrasen, Wörter und Silben als Slices auf die Tasten legen." },
   {

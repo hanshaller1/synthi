@@ -22,6 +22,13 @@ import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
 import { ELEKTRON_DISCRETE, elektronLayerCost, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import { RINGS_POLYPHONY } from "./mi-config";
+import { KEYS_VOICE, isGrand } from "./keys";
+import { GRAND_STRUCK, GRAND_TONE, GRAND_TRACK_VOICES, GRAND_VOICES, GrandVoice, grandRelease, reachesGrand } from "./grand";
+import type { GrandStruck } from "./grand";
+import { GrandStage, grandTail } from "./grand-stage";
+import { grandBank, loadGrand, releaseGrand } from "./grand-bank";
+import type { GrandBank } from "./grand-bank";
+import { EPS, holdParameter } from "./audio-param";
 import { moduleTable } from "./mi-table";
 import type { GrainControl } from "./grain-tools";
 import { grainEnvelope, quantizeGrain, GRAIN_BEATS, GRAIN_CONTROL_SET, GRAIN_CLOCK_CONTROLS } from "./grain-tools";
@@ -161,6 +168,10 @@ type Voice = {
   updateModulationMeter: (at:number) => void;
   effectId: number;
   grainTimers: number[];
+  /** The recorded grand this voice plays, and what follows from a change of
+   * its dampers: when the voice ends. */
+  grand?: GrandVoice;
+  settle?: () => void;
   cleanupTimer?: number;
   /** Follows live patch edits on the native modulation path, see noteOn. */
   updateNative?: (patch: Patch, time: number) => void;
@@ -204,7 +215,6 @@ type LockSlideStep = {
 /** One planned duck of a track: down from `at` (within `attack`), held until
  * `end`, then back to full level within `release`. */
 type DuckEvent = { at: number; end: number; floor: number; attack: number; release: number };
-const EPS = 0.00001;
 const NOISE_GAIN = 0.1;
 /** The FX slot a lock belongs to ("fx.<slot>.…" or a common FX parameter). */
 const FX_LOCK_SLOTS = new Map<string, FxSlot>(Object.entries(FX_SLOT_MODES).flatMap(([slot, modes]) =>
@@ -271,7 +281,7 @@ function supportsSequenceLegato(p: Patch) {
 function sameVoiceGraph(a: Patch, b: Patch, keys: readonly string[]) {
   // Step locks clone patches. Continuous parameters can move the existing graph;
   // sampled voice parameters and changes to the source or routing need a new one.
-  return a.engine === b.engine && a.engineVersion === b.engineVersion && a.voiceMode === b.voiceMode &&
+  return a.engine === b.engine && isGrand(a) === isGrand(b) && a.engineVersion === b.engineVersion && a.voiceMode === b.voiceMode &&
     a.wave === b.wave && a.wave2 === b.wave2 && a.fmAlgorithm === b.fmAlgorithm &&
     a.excitation === b.excitation && a.sampleId === b.sampleId && a.sample === b.sample &&
     a.sampleLoop === b.sampleLoop && a.grainSampleId === b.grainSampleId && a.voiceBank === b.voiceBank &&
@@ -354,28 +364,6 @@ function scheduleFilterRelease(param: AudioParam, p: Patch, at: number, held: nu
     param.linearRampToValueAtTime(value, at + p.filterRelease * x);
   }
   if (hz) param.setTargetAtTime(p.cutoff, at + p.filterRelease, Math.max(.005, p.filterRelease / 4));
-}
-// Removing a future ramp endpoint also removes the ramp before that endpoint.
-// Hold it first so releasing during attack/decay does not rewrite the attack.
-function holdParameter(
-  param: AudioParam,
-  time: number,
-  fallback: number,
-  exponential = false,
-  anchor = false,
-) {
-  if (typeof param.cancelAndHoldAtTime === "function") {
-    param.cancelAndHoldAtTime(time);
-    // Without a later event, cancelAndHoldAtTime inserts no point at `time`.
-    // A following ramp would then start at the end of the attack/decay and
-    // already fade the held sustain. Anchor the known held value explicitly.
-    if (anchor) param.setValueAtTime(exponential ? Math.max(EPS, fallback) : fallback, time);
-  } else {
-    param.cancelScheduledValues(time);
-    if (exponential)
-      param.exponentialRampToValueAtTime(Math.max(EPS, fallback), time);
-    else param.linearRampToValueAtTime(fallback, time);
-  }
 }
 /** Attack, hold and decay of the amplifier from `now` on, for a note that
  * started at `origin` (later for a paraphonic key joining a held chord);
@@ -560,6 +548,8 @@ const layerClasses = new WeakMap<Patch, LayerClass>();
 function layerClass(p: Patch): LayerClass {
   if (p.engine === "fm") return "fm";
   if (isDrumEngine(p.engine)) return "drums";
+  // A recorded grand runs no machine: it has limits of its own.
+  if (isGrand(p)) return undefined;
   if (isElektronEngine(p.engine)) return "elektron";
   if (p.engine === "sampler") return "worklet";
   if (!["subtractive", "wavetable", "additive", "ring", "physical"].includes(p.engine)) return undefined;
@@ -568,6 +558,11 @@ function layerClass(p: Patch): LayerClass {
 }
 /** Frames a WaveShaperNode with oversample "2x" delays its signal (Chromium). */
 const SHAPER_2X_LATENCY = 128;
+const FILTER_ROUTES: ReadonlySet<string> = new Set(["cutoff", "resonance", "drive", "filterAmount", "combFeedback", "combDamping", "combMix", ...FILTER_KEYS]);
+/** Whether filter and drive pass a voice as it is: an open low-pass, no drive
+ * and no route that could change it. */
+const opensFilter = (p: Patch) => p.voiceMode !== "para" && p.filterType === "lowpass" && p.cutoff >= 19999 && p.resonance <= .75 &&
+  p.filterAmount > -.001 && p.drive < .0005 && !needsAdvancedFilter(p) && !p.mods.some((route) => route.amount && FILTER_ROUTES.has(route.target));
 /** The identity curve: clips at ±1 like every drive curve. */
 const CLIP_CURVE = new Float32Array([-1, 1]);
 /**
@@ -757,6 +752,11 @@ export class SynthEngine {
   }
   bends = Array(TRACK_COUNT).fill(0) as number[];
   private attacks: PitchAttack[][] = Array.from({ length: TRACK_COUNT }, () => []);
+  /** Per track that has played it: the parts of the grand its keys share. */
+  private grandStages = new Map<number, GrandStage>();
+  /** The pedal of each track's grand as last planned. */
+  private grandPedals = new Map<number, number>();
+  private sustained?: number;
   /** Rings: the next voice's place in the track's round robin (odd / even output). */
   private ringsSlots = Array(TRACK_COUNT).fill(0) as number[];
   private monoHeld: { note: number; velocity: number; patch: Patch }[][] =
@@ -986,7 +986,7 @@ export class SynthEngine {
       if (voice.end <= now) continue;
       perTrack[voice.track]++;
       if (voice.releaseAt > now) held++; else releasing++;
-      if (isElektronEngine(voice.patch.engine)) layers += elektronLayerCost(voice.patch);
+      if (isElektronEngine(voice.patch.engine) && !voice.grand) layers += elektronLayerCost(voice.patch);
       sources += voice.sources.length;
       nodes += voice.nodes.length;
     }
@@ -1073,6 +1073,7 @@ export class SynthEngine {
   private pruneSamples(project: Project) {
     const sounds = this.preparedTrackSounds(project);
     pruneWavetables(new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? [])));
+    if (!this.usesGrand(sounds)) releaseGrand();
     const used = new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)));
     let spare = 0;
     for (const [data, buffer] of [...this.sampleCache].reverse()) {
@@ -1254,6 +1255,11 @@ export class SynthEngine {
         else gain.setTargetAtTime(p[id], t, 0.02);
       }
     if (tempoChanged) b.effectExpression("tempo",this.tempo,t);
+    const grand = this.grandStages.get(track.id);
+    if (grand && p.engine === "keys") {
+      grand.update(p, t, "edit", previous?.engine === "keys" ? previous : undefined);
+      if (previous?.kyPedal !== p.kyPedal) this.moveGrandPedal(track.id, p.kyPedal, t);
+    } else if (grand && !this.voices.some((v) => v.track === track.id && v.grand) && (this.lastVoiceEnd[track.id] ?? 0) + 4 < t) this.dropGrandStage(track.id);
     b.strip.update(p, t, t === 0 || previous === undefined);
     b.updateEffects(p, previous, t, removedRoutes);
     if (this.filtersReady && p.voiceMode === "para")
@@ -1331,11 +1337,45 @@ export class SynthEngine {
       [b.sends[1].gain, patch.send2],
     ];
     for (const [param, value] of values) param.setTargetAtTime(value, when, .003);
+    if (patch.engine === "keys") {
+      this.grandStages.get(track)?.update(patch, when, "step");
+      if (this.grandStages.has(track)) this.moveGrandPedal(track, patch.kyPedal, when);
+    }
     b.strip.schedule(patch, when);
     b.scheduleEffects(patch, when);
   }
   /** Voices a lock trig changed, per track, with the patch last applied. */
   private stepLocked = new Map<number, Map<Voice, Patch>>();
+  private grandStage(track: number, bank: GrandBank, p: Patch, at: number) {
+    let stage = this.grandStages.get(track);
+    if (!stage) {
+      this.grandStages.set(track, stage = new GrandStage(this.context, bank, p, at));
+      this.grandPedals.set(track, p.kyPedal);
+      if (this.sustained === track) stage.setFoot(1, at);
+    }
+    const bus = this.buses[track];
+    stage.connect(p.voiceMode === "para" ? bus.paraFilter.input : bus.input);
+    return stage;
+  }
+  /** The pedal of a track's grand is where a step or an edit puts it: it
+   * holds and drops every key of the instrument, also those struck before. */
+  private moveGrandPedal(track: number, pedal: number, at: number) {
+    if (this.grandPedals.get(track) === pedal) return;
+    this.grandPedals.set(track, pedal);
+    for (const voice of this.voices)
+      if (voice.track === track && voice.grand && !voice.stolen && voice.end > at && voice.grand.setPedal(at, pedal)) voice.settle?.();
+  }
+  /** The sustain pedal of a MIDI keyboard, pressed for a track or released.
+   * The app holds the keys itself; the grand's open strings ring along. */
+  sustain(track?: number) {
+    this.sustained = track;
+    for (const [index, stage] of this.grandStages) stage.setFoot(index === track ? 1 : 0, this.context.currentTime);
+  }
+  private dropGrandStage(track: number) {
+    this.grandStages.get(track)?.dispose();
+    this.grandStages.delete(track);
+    this.grandPedals.delete(track);
+  }
   /** What was last written to each track's bus, by a grid point or a note
    * trig (both are scheduled in time order): where a slide starts. */
   private busPatches = new Map<number, Patch>();
@@ -1654,6 +1694,11 @@ export class SynthEngine {
   private preparedTrackSounds(project: Project) {
     return [...project.tracks, ...(this.activeTempSave(project)?.tracks ?? [])];
   }
+  private usesGrand(sounds: ReturnType<SynthEngine["preparedTrackSounds"]>) {
+    return sounds.some((sound) => reachesGrand(sound.patch, "patterns" in sound ? sound.patterns : [sound.pattern]));
+  }
+  /** Whether the project plays the grand, whose recordings are not there. */
+  lacksGrand(project: Project) { return !grandBank() && this.usesGrand(this.preparedTrackSounds(project)); }
   private async prepareProject(project: Project) {
     const sounds = this.preparedTrackSounds(project);
     let workletError: unknown;
@@ -1727,6 +1772,7 @@ export class SynthEngine {
     await Promise.all([
       ...[...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))].map((data) => this.loadSample(data)),
       ...[...new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? []))].map(loadWavetable),
+      ...this.usesGrand(sounds) ? [loadGrand(this.context.sampleRate)] : [],
     ]);
   }
   /** The priority voice of a paraphonic track modulates the shared filter:
@@ -1780,6 +1826,7 @@ export class SynthEngine {
     for(const dispose of voice.disposers.splice(0))dispose();
     voice.setModulationReporting(false);voice.grainReadings.clear();voice.modulator?.dispose();voice.control?.dispose();
     voice.filter.dispose();
+    voice.grand?.dispose();
     for (const source of voice.sources) {
       try {
         source.stop();
@@ -1821,9 +1868,11 @@ export class SynthEngine {
     holdParameter(victim.amp.gain, at, victim.ampAt(at));
     // A Tech Kick's long, low tail fades a little slower, so a new hit with
     // a soft start (reversed sample, delayed layers) does not reveal a click.
+    // The ring of a grand's string is longer still, and mostly low, too.
     const soft = victim.patch.engine === "techKick" || victim.patch.engine === "riser" || victim.patch.engine === "keys";
-    victim.amp.gain.setTargetAtTime(EPS, at, soft ? .005 : .002);
-    victim.end = at + (soft ? .035 : .015);
+    victim.amp.gain.setTargetAtTime(EPS, at, victim.grand ? .015 : soft ? .005 : .002);
+    victim.end = at + (victim.grand ? .1 : soft ? .035 : .015);
+    victim.grand?.hush(at, .1);
     for (const source of victim.sources) {
       try { source.stop(victim.end); } catch { /* Already finished. */ }
     }
@@ -2080,7 +2129,8 @@ export class SynthEngine {
       v.track === track && v.time <= at && v.noteAt < at && v.end > at && v.releaseAt > at &&
       !v.stolen && !v.released && v.retunable && (v.sequenced || v.releaseAt === Infinity) &&
       (!v.endless || !incoming || v.endless.source !== incoming.source || v.endless.at < incoming.at - 1e-9)).at(-1);
-    if (!voice || !patch.legato && voice.slideOut !== "step") return undefined;
+    // Every key of the grand strikes its own string; only a slide bends one.
+    if (!voice || !(patch.legato && !isGrand(patch)) && voice.slideOut !== "step") return undefined;
     const keys = patchDifferences(voice.basePatch, patch);
     if (sameVoiceGraph(voice.basePatch, patch, keys)) return { voice, keys };
     return undefined;
@@ -2155,10 +2205,18 @@ export class SynthEngine {
     const effectId = ++this.voiceSerial;
     // Granular voices always keep a planner: the grain scheduler samples it for
     // every new grain, including routes added while the note is held.
-    let control=patch.engine==='granular'||patch.engine==='voice'&&Math.round(patch.voiceSource)===2||patch.mods.some(r=>MOD_TARGETS[r.target].trigger)
+    const strikes = reachesGrand(patch), struckRoutes = strikes ? GRAND_STRUCK.filter((key) => !MOD_TARGETS[key].trigger && patch.mods.some((r) => r.target === key && r.amount)) : [];
+    let control=patch.engine==='granular'||patch.engine==='voice'&&Math.round(patch.voiceSource)===2||struckRoutes.length>0||patch.mods.some(r=>MOD_TARGETS[r.target].trigger)
       ?new ControlPlanner(c,patch,start,note,velocity,attackSeed,this.lfoClocks.get(track)?.control,track+1,false,false,accent):undefined;
     for(const [key,value]of Object.entries({tempo:this.tempo,wheel:this.modwheel,pressure:this.pressures[track],bend:this.bends[track]/200}))control?.expression(key,value,start);
     const p=this.voiceSampler(triggerPatch(patch,start,note,velocity,this.modwheel,this.tempo,this.combAvailable,{accent,pressure:this.pressures[track],pitchbend:this.bends[track]/200,seed:attackSeed,control:control?.snapshot.bind(control)}),track,note),frequency=midiHz(note+p.tune);
+    const recorded = strikes && isGrand(p), recordings = recorded ? grandBank() : undefined;
+    // Without its recordings the grand is silent. They may just be loading.
+    if (recorded && !recordings) void loadGrand(c.sampleRate);
+    const struck = recorded ? Object.fromEntries(GRAND_STRUCK.map((key) => [key, struckRoutes.includes(key)
+      ? modulatedNumber(patch, key, start, start, note, velocity, this.modwheel, this.tempo, Infinity,
+        { accent, pressure: this.pressures[track], pitchbend: this.bends[track] / 200, seed: attackSeed, control: control?.snapshot.bind(control) })
+      : p[key]])) as GrandStruck : undefined;
     // Only grains need further CPU snapshots after the attack. Other voices
     // release their temporary planner instead of retaining a parent history.
     if(p.engine!=="granular"){control?.dispose();control=undefined;}
@@ -2192,7 +2250,7 @@ export class SynthEngine {
       );
       this.monoHeld[track].push({ note, velocity, patch });
     }
-    const legato = !drums && !oneShotEngine && p.engine !== "dnTone" && p.voiceMode === "mono" && p.legato && held.length > 0;
+    const legato = !drums && !oneShotEngine && !recorded && p.engine !== "dnTone" && p.voiceMode === "mono" && p.legato && held.length > 0;
     const livePrevious = held.at(-1);
     const previousNote = this.glideFrom(track, note, start, p, glideHeld, options.chord);
     // A held voice has followed the edits since its trig (see updateTrack).
@@ -2222,14 +2280,17 @@ export class SynthEngine {
         old.endMidiSlide = undefined;
         old.release(start);
         holdParameter(old.amp.gain, start, old.ampAt(start));
-        old.amp.gain.setTargetAtTime(EPS, start, 0.006);
+        // Low strings of a grand swing slowly and need a longer fade.
+        const fade = old.grand ? .1 : .035;
+        old.amp.gain.setTargetAtTime(EPS, start, fade / 6);
+        old.grand?.hush(start, fade);
         for (const source of old.sources)
           try {
-            source.stop(start + 0.035);
+            source.stop(start + fade);
           } catch {
             /* already stopped */
           }
-        old.end = start + 0.035;
+        old.end = start + fade;
         old.stolen = true;
         for (const gate of old.gates) {
           gate.cancelScheduledValues(start);
@@ -2239,6 +2300,15 @@ export class SynthEngine {
         old.released = true;
         this.queueCleanup(old);
       }
+    if (recorded) for (const old of sounding) {
+      if (old.track !== track || !old.grand || old.stolen || old.time >= start) continue;
+      // A hammer lands on the string that still rings: the new sound takes its
+      // place. A renewed pedal lets go of the keys no finger holds.
+      if (old.note === note) {
+        old.grand.replace(start);
+        if (old.releaseAt > start) old.release(start); else old.settle?.();
+      } else if (Math.round(p.kyPedalMode) === 1 && p.kyPedal > .01 && old.releaseAt <= start + 1e-4 && old.grand.renew(start)) old.settle?.();
+    }
     const stealVoice = (victim: Voice) => this.cutVoice(victim, start);
     // Steal order: voices already in their release first (the one furthest
     // into it first), then held voices from the oldest.
@@ -2270,10 +2340,13 @@ export class SynthEngine {
       const copies = sounding.filter((v) => v.track === track && v.note === note && v.repeated && !v.stolen).sort((a, b) => a.time - b.time);
       for (const victim of copies.slice(0, Math.max(0, copies.length - MAX_REPETITIONS + 1))) stealVoice(victim);
     }
-    // Bounded worst-case load: per track and for the whole engine.
-    const sameTrack = sounding.filter((v) => v.track === track && !v.stolen);
-    if (sameTrack.length >= MAX_TRACK_VOICES)
-      for (const victim of sameTrack.slice(0, sameTrack.length - MAX_TRACK_VOICES + 1)) stealVoice(victim);
+    // Bounded worst-case load: per track and for the whole engine. The keys of
+    // a grand cost little and count among themselves.
+    const alike = sounding.filter((v) => !!v.grand === recorded), trackLimit = recorded ? GRAND_TRACK_VOICES : MAX_TRACK_VOICES,
+      limit = recorded ? GRAND_VOICES : MAX_VOICES;
+    const sameTrack = alike.filter((v) => v.track === track && !v.stolen);
+    if (sameTrack.length >= trackLimit)
+      for (const victim of sameTrack.slice(0, sameTrack.length - trackLimit + 1)) stealVoice(victim);
     // Rings: polyphony 1, 2 or 4 voices per track, as on the module; the
     // oldest (released first) voice makes room.
     if (p.engine === "rings") {
@@ -2281,9 +2354,9 @@ export class SynthEngine {
       const ringing = sounding.filter((v) => v.track === track && !v.stolen && v.patch.engine === "rings");
       if (ringing.length >= limit) for (const victim of ringing.slice(0, ringing.length - limit + 1)) stealVoice(victim);
     }
-    const remaining = sounding.filter((v) => !v.stolen);
-    if (remaining.length >= MAX_VOICES)
-      for (const victim of remaining.slice(0, remaining.length - MAX_VOICES + 1)) stealVoice(victim);
+    const remaining = alike.filter((v) => !v.stolen);
+    if (remaining.length >= limit)
+      for (const victim of remaining.slice(0, remaining.length - limit + 1)) stealVoice(victim);
     filter.schedule(p, start);
     // A paraphonic voice bypasses its own filter; the bus filter is shared.
     if (p.voiceMode !== "para") filter.Q.value = p.resonance;
@@ -2300,7 +2373,24 @@ export class SynthEngine {
     preDriveGain.connect(filter.input);
     drive.connect(driveBypass).connect(filter.input);
     filter.setNote(note, start);
-    filter.connect(amp);
+    // As long as filter and drive would pass a key of the grand as it is, it
+    // goes past them: that halves its load. The first setting that needs them
+    // fades them in, also on a held key.
+    let past = recorded && opensFilter(p) ? c.createGain() : undefined, pastFrom: AudioNode | undefined;
+    (past ?? filter).connect(amp);
+    const passFilter = (next: Patch, at: number) => {
+      if (!past || opensFilter(next)) return;
+      const gate = c.createGain(), from = Math.max(at, c.currentTime);
+      gate.gain.value = 0;
+      gate.gain.setValueAtTime(0, from);
+      gate.gain.linearRampToValueAtTime(1, from + .012);
+      past.gain.setValueAtTime(1, from);
+      past.gain.linearRampToValueAtTime(0, from + .012);
+      filter.connect(gate).connect(amp);
+      pastFrom?.connect(drive);
+      nodes.push(gate);
+      past = undefined;
+    };
     volume.gain.value = p.level;
     // Voice pan spread: a note takes the first free position among the notes
     // still held on this track (not their release tails), so a single line
@@ -2317,7 +2407,8 @@ export class SynthEngine {
     if (p.modVersion === 2 || panOffset !== 0) panner.pan.setValueAtTime(Math.max(-1, Math.min(1, (p.modVersion === 2 ? p.pan : 0) + panOffset)), start);
     // Modulation multiplies the envelope: it cannot reopen a silent/released note.
     amp.connect(tremolo).connect(volume).connect(panner);
-    panner.connect(isPara ? bus.paraFilter.input : bus.input);
+    const stage = recordings && this.grandStage(track, recordings, p, start);
+    panner.connect(stage ? stage.input : isPara ? bus.paraFilter.input : bus.input);
     const env = ampShape(p);
     const sustainAttack = legato && !accent;
     const heldAmp = (at: number) => Math.max(EPS, (isPara ? 1 : sustainAttack ? p.sustain : envelopeAt(env, at - start)) * ampScale);
@@ -2380,7 +2471,7 @@ export class SynthEngine {
     if (driveWorklet)
       driveWorklet.parameters.forEach((param, key) => { if (key === "active") gates.push(param); });
     const sources: Source[] = [],
-      nodes: AudioNode[] = [drive, ...driveWorklet ? [driveWorklet] : [], preDriveGain, driveBypass, amp, tremolo, volume, panner],
+      nodes: AudioNode[] = [drive, ...driveWorklet ? [driveWorklet] : [], ...past ? [past] : [], preDriveGain, driveBypass, amp, tremolo, volume, panner],
       pitch: AudioParam[] = [];
     const pitchOffsets = new Map<AudioParam, number>(),
       modwheelParams: AudioParam[] = [],
@@ -2400,8 +2491,9 @@ export class SynthEngine {
     // modulate it, see renderParaOwnership(); otherwise every held note
     // would add its own modulation to the shared filter.
     const busGates: GainNode[] = [], gatedParams = new Map<AudioParam, GainNode>();
-    const busParam = (param: AudioParam): Destination => {
-      if (p.voiceMode !== "para") return param;
+    // The parts a grand's keys share are such parameters in every voice mode.
+    const busParam = (param: AudioParam, shared = p.voiceMode === "para"): Destination => {
+      if (!shared) return param;
       let gate = gatedParams.get(param);
       if (!gate) {
         gate = c.createGain();
@@ -2434,8 +2526,8 @@ export class SynthEngine {
     const routed = (key: string) => p.mods.some((m) => m.target === key && m.amount !== 0);
     // Linear base values (param = value × weight) that knob edits update on a
     // held voice; modulation adds its offset to them (see boundedControl).
-    const liveBases: { key: Param; param: AudioParam; weight: number }[] = [];
-    const bindLive = (key: Param, param: AudioParam, weight = 1) => { liveBases.push({ key, param, weight }); bind(key, param, weight); };
+    const liveBases: { key: Param; param: AudioParam; weight: number; offset: number }[] = [];
+    const bindLive = (key: Param, param: AudioParam, weight = 1, offset = 0) => { liveBases.push({ key, param, weight, offset }); bind(key, param, weight); };
     const grainReadings=new Map<AudioBufferSourceNode,GrainModulationReading>();
     const grainTargets=new Set(p.mods.filter(r=>r.amount&&GRAIN_CONTROL_SET.has(r.target)).map(r=>r.target));
     const captureGrains=c instanceof AudioContext&&grainTargets.size>0;
@@ -2523,7 +2615,8 @@ export class SynthEngine {
     panner.channelCountMode = "explicit";
     let fmSource: FmSource | undefined;
     const engineSources: EngineSource[] = [];
-    const enhanced = needsEngineWorklet(p);
+    let grand: GrandVoice | undefined;
+    const enhanced = !recorded && needsEngineWorklet(p);
     // Drums in envelope mode Gate follow the note like any other voice.
     let oneShotDuration = drums && drumGate(p) ? undefined : p.engine === "kicks" ? kickDuration(p)
       : p.engine === "snare" ? snareDuration(p, c instanceof AudioContext)
@@ -2577,9 +2670,13 @@ export class SynthEngine {
       const position = layers === 1 ? 0 : (layer / (layers - 1)) * 2 - 1;
       const layerDetune =
         position * p.unisonDetune + (Math.random() - 0.5) * p.drift;
-      const layerSink = c.createGain();
-      layerSink.gain.value = 1 / layers;
-      nodes.push(layerSink);
+      // Every gain counts while many keys of the grand ring: its own is the sink.
+      if (recordings) grand = new GrandVoice(c, recordings, struck!, note + p.tune, velocity, start);
+      const layerSink = grand?.output ?? c.createGain();
+      if (!grand) {
+        layerSink.gain.value = 1 / layers;
+        nodes.push(layerSink);
+      }
       // What the layer's sources deliver. "steady" is a processor's stereo; the
       // channels of recordings come and go with them, and a filter restarts
       // when its channel count changes.
@@ -2652,6 +2749,16 @@ export class SynthEngine {
         return source;
       };
       if (enhanced && (drums || elektron || ["subtractive", "ring", "physical"].includes(p.engine))) makeEngine();
+      if (grand) {
+        channels = "steady";
+        for (const { param, cents } of grand.pitch) applyLayerPitch(param, cents);
+        sources.push(...grand.sources);
+        nodes.push(...grand.nodes);
+        grand.tail.connect(volume);
+        const neutral = grand.shelfBase - GRAND_TONE / 2;
+        grand.shelf.value = neutral + GRAND_TONE * p.kyTone;
+        bindLive("kyTone", grand.shelf, GRAND_TONE, neutral);
+      }
       if (p.engine === "subtractive" && !enhanced) {
         const add = (wave: Patch["wave"], second: boolean) => {
           const gain = second ? p.mix * .7 : 1 - p.mix * .5;
@@ -3023,7 +3130,8 @@ export class SynthEngine {
       }
       if (centred && channels !== "stereo") {
         if (channels === "mono") layerSink.gain.value = Math.SQRT1_2;
-        layerSink.connect(drive);
+        layerSink.connect(past ?? drive);
+        pastFrom = layerSink;
       } else {
         const layerPan = c.createStereoPanner();
         layerPan.pan.value = position * p.unisonWidth;
@@ -3066,6 +3174,11 @@ export class SynthEngine {
     }
     for (const key of ["combFeedback", "combDamping", "combMix"] as const) if (routed(key)) bind(key, busParam(activeFilter[key]));
     bind("level", volume.gain);
+    const bindStage = (wanted: (key: string) => boolean) => {
+      for (const [key, params] of Object.entries(stage?.routes ?? {}))
+        if (wanted(key) && !bindings[key]) for (const { param, weight } of params) bind(key, busParam(param, true), weight);
+    };
+    bindStage(routed);
     /** The filter envelope in cents for an Env depth route, which scales it
      * onto the filter detune: built at the note start, or at `at` when the
      * route is added on the held voice (prepareTargets), then continuing from
@@ -3265,6 +3378,8 @@ export class SynthEngine {
     const prepareTargets = (next: Patch, at: number) => {
       const wanted = new Set<string>(next.mods.filter((m) => m.amount !== 0 && !MOD_TARGETS[m.target].trigger).map((m) => m.target));
       const gates = busGates.length, built = sources.length;
+      passFilter(next, at);
+      bindStage((key) => wanted.has(key));
       if (wanted.has("resonance") && !bindings.resonance) bind("resonance", busParam(activeFilter.Q));
       if (wanted.has("drive") && !bindings.drive) bind("drive", busParam(activeFilter.parameter("drive")!));
       for (const key of FILTER_KEYS) {
@@ -3457,6 +3572,7 @@ export class SynthEngine {
         }
       },
       updateFilter: (next, previous, time) => {
+        passFilter(next, time);
         const peakControl = legacyControl("filterPeakGain");
         if (peakControl && previous?.legacyPeakModulation !== next.legacyPeakModulation)
           peakControl.clamp.curve = next.legacyPeakModulation
@@ -3497,10 +3613,10 @@ export class SynthEngine {
         // Only a change of the noise level itself builds it, never another edit.
         if (!noiseBuilt && noiseAllowed && previous && previous.noise !== next.noise && next.noise > 0.001 && time < voice.releaseAt) buildNoise(next.noise, next.noiseColor, time, true);
         if (!subBuilt && subAllowed && previous && previous.sub !== next.sub && next.sub > 0.001 && time < voice.releaseAt) buildSub(next, time, true);
-        for (const { key, param, weight } of liveBases) {
+        for (const { key, param, weight, offset } of liveBases) {
           const value = getParameter(next, key);
           if (previous && getParameter(previous, key) === value) continue;
-          param.cancelScheduledValues(time); param.setTargetAtTime(value * weight, time, .015);
+          param.cancelScheduledValues(time); param.setTargetAtTime(value * weight + offset, time, .015);
           const control = legacyControl(key);
           if (control) {
             const [min, max] = PARAMS[key], half = (max - min) / 2;
@@ -3582,6 +3698,7 @@ export class SynthEngine {
       nodes,
       gates,
       grainTimers,
+      grand,
       patch: p,
       basePatch: patch,
       reglide: previousNote === undefined ? undefined : (from) => {
@@ -3664,13 +3781,17 @@ export class SynthEngine {
           v.releaseAt > releaseAt,
       );
       const releaseLength = isPara && others.length ? 0.025 : p.release;
+      // The dampers and the pedal end a key of the grand. A shorter release of
+      // the track does so earlier; the one the Keys come with leaves it to them.
+      const damped = !!grand && !isPara && p.release >= KEYS_VOICE.release - .001;
       holdParameter(amp.gain, releaseAt, Math.max(EPS, value), false, true);
       // The final paraphonic voice is released by the shared bus envelope.
       // Releasing both gains would square the envelope and shorten its decay.
       if (!isPara || others.length) {
-        ampRelease = { at: releaseAt, level: value, length: releaseLength, curve: isPara ? 0 : p.ampReleaseCurve };
+        ampRelease = { at: releaseAt, level: value, length: damped ? Infinity : releaseLength, curve: isPara ? 0 : p.ampReleaseCurve };
         // A paraphonic key handing over to the held chord fades in 25 ms.
-        if (isPara) amp.gain.exponentialRampToValueAtTime(EPS, releaseAt + releaseLength);
+        if (damped) { /* Held at its level, see above. */ }
+        else if (isPara) amp.gain.exponentialRampToValueAtTime(EPS, releaseAt + releaseLength);
         else scheduleAmpRelease(amp.gain, releaseAt, value, releaseLength, p.ampReleaseCurve);
       }
       if (isPara) {
@@ -3711,15 +3832,25 @@ export class SynthEngine {
       for (const { param, scale } of filterEnvParams)
         scheduleFilterRelease(param, p, releaseAt, Math.max(EPS, filterAdsrAt(p, releaseAt - start)) * scale, false);
       // A paraphonic voice keeps its full release: the shared bus envelope may still carry it.
-      const end = releaseAt + (isPara ? releaseLength : audibleRelease(value, releaseLength, p.ampReleaseCurve)) + 0.05;
+      const ampEnd = damped ? Infinity : releaseAt + (isPara ? releaseLength : audibleRelease(value, releaseLength, p.ampReleaseCurve)) + 0.05;
+      grand?.release(releaseAt);
+      const end = grand ? grand.stop(ampEnd) : ampEnd;
+      if (grand) voice.settle = () => {
+        voice.end = grand!.stop(ampEnd);
+        for (const gate of gates) { gate.cancelScheduledValues(releaseAt); gate.setValueAtTime(0, voice.end); }
+        for (const source of sources) if (!grand!.plays(source)) try { source.stop(voice.end); } catch { /* Already ended. */ }
+        if (isPara || busGates.length) this.renderParaOwnership(track);
+        this.queueCleanup(voice);
+      };
       voice.end = end;grainVoiceEnd=end;
       for (const schedule of grainSchedulers) schedule(Math.min(end, releaseAt + p.release));
-      if (isPara) this.renderParaOwnership(track, releaseAt);
+      if (isPara || busGates.length) this.renderParaOwnership(track, releaseAt);
       for (const gate of gates) {
         gate.cancelScheduledValues(end);
         gate.setValueAtTime(0, end);
       }
       for (const source of sources) {
+        if (grand?.plays(source)) continue;
         try {
           source.stop(Math.min(end, fixedEnds.get(source) ?? end));
         } catch {
@@ -3743,8 +3874,9 @@ export class SynthEngine {
     if (isPara && !this.renderParaKeytrack(track, start)) bus.paraFilter.setNote(note, start);
     if (busGates.length) this.renderParaOwnership(track, start);
     if ((p.engine === "snare" || p.engine === "hats" || elektron) && c instanceof AudioContext) {
-      let activeLayers = engineSources.length;
-      for (const source of engineSources) source.addEventListener("ended", () => {
+      const finite = grand?.sources ?? engineSources;
+      let activeLayers = finite.length;
+      for (const source of finite) source.addEventListener("ended", () => {
         if (--activeLayers === 0 && !voice.stolen && this.voices.includes(voice)) voice.release(c.currentTime);
       }, { once: true });
     }
@@ -3892,6 +4024,7 @@ export class SynthEngine {
             /* Already stopped. */
           }
         v.end = now + 0.025;
+        v.grand?.hush(now, .025);
         for (const gate of v.gates) {
           gate.cancelScheduledValues(now);
           gate.setValueAtTime(0, v.end);
@@ -3902,6 +4035,16 @@ export class SynthEngine {
       if (track !== undefined && index !== track) return;
       bus.paraAmp.gain.cancelScheduledValues(now);
       bus.paraAmp.gain.setTargetAtTime(0, now, 0.005);
+      // Room and strings of the grand end like the effects: the next note
+      // builds them anew.
+      const stage = this.grandStages.get(index);
+      if (stage) {
+        this.grandStages.delete(index);
+        this.grandPedals.delete(index);
+        stage.silence(now);
+        if (this.disposed || !(this.context instanceof AudioContext)) stage.dispose();
+        else window.setTimeout(() => stage.dispose(), 80);
+      }
       bus.effectPanic(now);
       bus.strip.stop(now);
       bus.paraFilter.reset();
@@ -4731,7 +4874,8 @@ function effectTail(patch: Patch,tempo:number) {
   // the last echo of a delay): the tails add up, as delay and reverb do.
   const plugins=Object.entries(patch.fxPlugins??{}).reduce((sum,[slot,choice])=>patch.fxEnabled[slot as keyof Patch["fxEnabled"]]||routed(`fx.${slot}.bypass`)?sum+(loadedPlugin(choice!.id)?.manifest.tail??0)+.05:sum,0);
   // The modulation delay itself also retains a short signal tail.
-  return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0);
+  // Room and open strings of the grand come before them.
+  return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0)+(reachesGrand(patch)?grandTail(patch):0);
 }
 /** Longest WAV export. Its float render buffer and the 16-bit file take
  * about 12 bytes per stereo frame: 30 minutes are close to 1 GB. */
@@ -4871,7 +5015,10 @@ export async function renderProject(
   // notes still sounding feed that patch's effects, a lock trig also edits the
   // notes it holds (see lockVoice), and what already rings lasts longer only
   // if the new patch rings longer. `tail`: the effect tail of the bus patch.
-  const releaseTime=(p:Patch)=>p.mods.some(m=>m.target==="release"&&m.amount!==0)?PARAMS.release[1]:p.release;
+  const releaseTime=(p:Patch)=>{
+    const release=p.mods.some(m=>m.target==="release"&&m.amount!==0)?PARAMS.release[1]:p.release;
+    return reachesGrand(p)?release>=KEYS_VOICE.release?grandRelease(p):Math.max(2,Math.min(release,grandRelease(p))):release;
+  };
   const ringing=new Map<number,{voices:{gateEnd:number;release:number}[];ring:number;tail:number}>();
   try {
     for(const event of sounding){
@@ -4975,6 +5122,7 @@ export async function renderProject(
     engine.update(project);
     await engine.prepare(project);
     if (missing) for (const id of exportPlugins(project)) if (!loadedPlugin(id) || engine.failedPlugins.has(id)) missing.push(loadedPlugin(id)?.manifest.name ?? id);
+    if (missing && engine.lacksGrand(project)) missing.push("Salamander grand");
     engine.openMaster(project,EXPORT_LEAD/2);
     engine.resetLfoClocks(EXPORT_LEAD);
     // Voice limits and shared paraphonic articulation depend on note order.

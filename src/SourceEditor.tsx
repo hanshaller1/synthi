@@ -27,7 +27,8 @@ import { MONO_GLIDE_DEFAULT, PARAMS, PARAM_LABELS, clamp, noteName } from "./mod
 import { EngineMenu } from "./EngineMenu";
 import { RISER_VOICE } from "./riser";
 import { ACOUSTIC_VOICE } from "./acoustic";
-import { KEYS_VOICE } from "./keys";
+import { GRAND_START, KEYS_VOICE, freshKeys, keysDesignValues } from "./keys";
+import { grandExpected } from "./grand-bank";
 import type { MidiTarget, Param, Patch, Wave } from "./model";
 import {
   WAVETABLES,
@@ -532,7 +533,7 @@ export default function SourceEditor({
               // Instruments their own onset and tail: the track's envelope
               // opens fully, so a low sustain cannot cut them short.
               onPatch(engine === "riser" ? { engine, ...RISER_VOICE } : engine === "acoustic" ? { engine, ...ACOUSTIC_VOICE }
-                : engine === "keys" ? { engine, ...KEYS_VOICE } : engine === "voice" ? { engine, ...VOICE_VOICE, ...(p.voiceBank ? {} : { ...VOICE_START, voiceBank: makeVoiceBank() }) } : { engine: engine as Patch["engine"] });
+                : engine === "keys" ? { engine, ...KEYS_VOICE, ...(freshKeys(p) && grandExpected() ? keysDesignValues(GRAND_START) : {}) } : engine === "voice" ? { engine, ...VOICE_VOICE, ...(p.voiceBank ? {} : { ...VOICE_START, voiceBank: makeVoiceBank() }) } : { engine: engine as Patch["engine"] });
             }}
           />
           <div className="module-actions">

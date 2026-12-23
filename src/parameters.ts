@@ -22,7 +22,10 @@ export const PARAMETER_REGISTRY = Object.fromEntries(Object.entries(PARAMS).map(
     : isSnareParameter(id) ? SNARE_CONTROLS[id].options
     : isHatParameter(id) ? HAT_CONTROLS[id].options
     : isElektronParameter(id) ? ELEKTRON_CONTROLS[id].options : undefined;
-  if (drumOptions) return [id, { ...meta, options: drumOptions.map((label, value) => ({ label, value })) }];
+  if (drumOptions) {
+    const options = drumOptions.map((label, value) => ({ label, value })), order = isElektronParameter(id) ? ELEKTRON_CONTROLS[id].order : undefined;
+    return [id, { ...meta, options: order?.map((value) => options[value]) ?? options }];
+  }
   if(GRAIN_CONTROL_SET.has(id))return [id,{...meta,evaluation:"grain"}];
   if(meta.canonical){const canonical=PARAMS[meta.canonical as Param];return [id,{...meta,min:canonical[0],max:canonical[1],default:canonical[2],scale:FX_PARAMETER_META[meta.canonical]?.log?"log":"linear"}];}
   return [id,meta];

@@ -54,7 +54,7 @@ export function describeControl(p: Patch, id: string): string | undefined {
 function controlDetail(id: Param): string | undefined {
   const def = controlDef(id);
   if (!def) return undefined;
-  if (def.options) return def.options.length > 16 ? `${def.options.length} Optionen im Menü` : def.options.join(" · ");
+  if (def.options) return def.options.length > 16 ? `${def.options.length} Optionen im Menü` : (def.order?.map((value) => def.options![value]) ?? def.options).join(" · ");
   const format = controlFormat(id);
   return `${format(def.range[0])} … ${format(def.range[1])}`;
 }

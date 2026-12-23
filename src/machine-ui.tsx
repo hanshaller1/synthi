@@ -27,7 +27,7 @@ export type MachineEditor = Partial<SampleMenuProps> & {
   onLearn: (key: MidiTarget) => void;
   knob: KnobFn;
 };
-type ControlDef = { label: string; range: readonly [number, number, number]; unit?: string; options?: readonly string[]; hint?: string };
+type ControlDef = { label: string; range: readonly [number, number, number]; unit?: string; options?: readonly string[]; order?: readonly number[]; hint?: string };
 
 /** A grid cell: a parameter, an optional short label for the panel and an
  * optional full name that replaces the control's label in the tooltip. */
@@ -121,10 +121,12 @@ function MachineSelectOptions({ id, patch, hideImport }: { id: Param; patch: Pat
     {!hideImport && <optgroup label="Import"><option value={TECH_IMPORTED_INDEX}>{patch.techSampleName ? `Imported · ${patch.techSampleName}` : "Imported sample"}</option></optgroup>}
   </>;
   const imported = id === "twSample1" ? patch.twinSampleName1 : id === "twSample2" ? patch.twinSampleName2 : "";
-  return <>{def?.options?.map((name, value) => hideImport && value === twinImportedIndex ? null : <option key={value} value={value}>
-    {imported && value === twinImportedIndex ? `Imported · ${imported}` : name}
+  return <>{menuOrder(def).map((value) => hideImport && value === twinImportedIndex ? null : <option key={value} value={value}>
+    {imported && value === twinImportedIndex ? `Imported · ${imported}` : def?.options?.[value]}
   </option>)}</>;
 }
+/** The options of a menu from top to bottom. */
+const menuOrder = (def: ControlDef | undefined): readonly number[] => def?.order ?? def?.options?.map((_, value) => value) ?? [];
 
 /** Full-width menu for long option lists (chords, chip waves, samples). */
 export function ChoiceCell({ id, label, editor, className = "" }: { id: Param; label?: string; editor: MachineEditor; className?: string }) {
@@ -289,9 +291,9 @@ export function SectionStack({ sections, editor }: { sections: readonly Section[
 
 /** Machine menu with previous / next buttons for quick auditioning. */
 export function MachineStepper({ id, label, editor }: { id: Param; label: string; editor: MachineEditor }) {
-  const count = controlDef(id)?.options?.length ?? 1;
+  const order = menuOrder(controlDef(id));
   const value = Math.round(editor.patch[id] ?? 0);
-  const step = (delta: number) => { editor.onCheckpoint(); editor.onParam(id, (value + delta + count) % count); };
+  const step = (delta: number) => { editor.onCheckpoint(); editor.onParam(id, order[(order.indexOf(value) + delta + order.length) % order.length] ?? 0); };
   return <div className="machine-stepper">
     <IconButton label={`${label}: vorherige`} onClick={() => step(-1)}><ChevronLeft size={14} /></IconButton>
     <Select label={label} parameterId={id} showModulation value={value} onLearn={() => editor.onLearn(id)}

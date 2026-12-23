@@ -1,5 +1,6 @@
 import type { Cell, Section } from "./machine-ui";
 import type { Param, Patch } from "./model";
+import { GRAND_MODEL } from "./keys";
 import { MI_FAMILIES, isMiEngine, speechSupports } from "./mi-config";
 
 /* Panel layout per machine. Column 01 holds the playing controls in the
@@ -332,6 +333,19 @@ function keysSpec(p: Patch): MachineSpec {
     [["kyPiano", "Piano"], ["kyHardness", "Hammer", "Hammer hardness"], ["kyTone", "Tone"], ["kyDecay", "Decay"],
       ["kyResonance", "Resonance", "String resonance"], ["kyUnaCorda", "Una corda"], ["kyDetune", "Detune", "String detune"], ["kyNoise", "Mechanics"]],
   ];
+  // The recorded grand: hammer, instrument and dampers; its strings, where it
+  // stands and what it runs through behind the tabs.
+  if (model === GRAND_MODEL) return {
+    tabs: true,
+    primary: [["kyHardness", "Hammer", "Hammer hardness"], ["kyTone", "Tone"], ["kyColor", "Size", "Size of the instrument"], ["kyFelt", "Felt", "Felt strip on the strings"],
+      ["kyDecay", "Decay"], ["kyRelease", "Damper", "Damper time"], ["kyUnaCorda", "Una corda"], ["kyPedal", "Pedal", "Sustain pedal"]],
+    sections: [
+      sec("Play", { title: "Strings", cells: [["kyResonance", "Resonance", "String resonance"], ["kyPedalMode", "Pedal mode"], ["kyDetune", "Detune", "String detune"], ["kyStretch", "Stretch", "Stretch tuning"]] },
+        { title: "Keys", cells: [["kyVelocity", "Velocity"], ["kyNoise", "Mechanics", "Key, damper and pedal noise"]] }),
+      sec("Room", { title: "Lid and microphones", cells: [["kyLid", "Lid", "Lid: closed to open"], ["kyDistance", "Distance", "Distance of the microphones"], ["kyWidth", "Width"]] }),
+      sec("Out", { title: "Output", cells: [["kyDrive", "Drive"], ["kyDriveType", "Type"], ["kyLevel", "Level"]] }),
+    ],
+  };
   const primary = layouts[model] ?? [];
   const shown = new Set(primary.map((cell) => typeof cell === "string" ? cell : cell[0]));
   const rest = (cells: readonly Cell[]) => cells.filter((cell) => !shown.has(typeof cell === "string" ? cell : cell[0]));
@@ -493,6 +507,10 @@ export function inactiveControls(p: Patch): ReadonlyMap<Param, string> {
       break;
     case "keys": {
       const model = Math.round(p.kyModel);
+      if (model === GRAND_MODEL) {
+        if (p.kyPedal <= .01) inactive.set("kyPedalMode", "wirkt nur mit Pedal über 0");
+        break;
+      }
       if (p.kyTrem <= 0) for (const id of ["kyTremRate", "kyTremMode"] as const) inactive.set(id, "wirkt erst mit Tremolo über 0");
       if (Math.round(p.kyRotary) < 1) for (const id of ["kyRotor", "kyRotorMix"] as const) inactive.set(id, "wirkt nur mit eingeschaltetem Rotary-Speaker");
       if (Math.round(p.kyPerc) < 1) for (const id of ["kyPercDecay", "kyPercVolume"] as const) inactive.set(id, "wirkt nur mit eingeschalteter Percussion");

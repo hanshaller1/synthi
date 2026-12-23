@@ -1530,6 +1530,7 @@ export default function App() {
         engineRef.current?.panic();
       }
       if (cc === 64) {
+        engineRef.current?.sustain(value >= 0.5 ? trackRef.current : undefined);
         if (value >= 0.5) sustainRef.current.add(midiKey(port, ch));
         else {
           sustainRef.current.delete(midiKey(port, ch));
@@ -2171,7 +2172,7 @@ export default function App() {
         `${project.name.replace(/[^a-z0-9_-]/gi, "-")}-${chain ? "chain-" : ""}${bars ? `${bars}bars` : "once"}.wav`,
       );
       notify(missing.length
-        ? `Stereo-WAV exportiert · 44,1 kHz / 16 Bit, aber ohne ${missing.join(", ")}: Plugin fehlt oder ließ sich nicht laden, sein Slot wurde umgangen.`
+        ? `Stereo-WAV exportiert · 44,1 kHz / 16 Bit, aber ohne ${missing.join(", ")}: fehlt oder ließ sich nicht laden.`
         : "Stereo-WAV exportiert · 44,1 kHz / 16 Bit.");
       setModal(null);
     } catch (e) {

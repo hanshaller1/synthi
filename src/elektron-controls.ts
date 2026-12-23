@@ -3,6 +3,8 @@ export type ElektronControl = {
   range: readonly [number, number, number];
   unit?: "time" | "st" | "hz" | "ratio" | "phase" | "number" | "cents" | "bits" | "db";
   options?: readonly string[];
+  /** The options in menu order, where it differs from the stored positions. */
+  order?: readonly number[];
   trigger?: boolean;
   /** Tooltip text after the label (German, like the help). */
   hint?: string;

@@ -4,7 +4,7 @@ import { oneShotDecay } from "./elektron-controls";
 import { TECH_KICK_MACHINE, TK_CONTROLS, randomizeTechKick, techKickLength } from "./tech-kick";
 import { RISER_MACHINE, RS_CONTROLS, randomizeRiser, riserLength } from "./riser";
 import { ACOUSTIC_MACHINE, AC_CONTROLS, acousticPlayers, randomizeAcoustic } from "./acoustic";
-import { KEYS_MACHINE, KY_CONTROLS, keysLayerCost, randomizeKeys } from "./keys";
+import { KEYS_MACHINE, KY_CONTROLS, keysControl, keysLayerCost, randomizeKeys } from "./keys";
 import { MI_CONTROLS, MI_FAMILIES, isMiEngine, miMaxUnison, miVoiceCost } from "./mi-config";
 import type { MiEngine } from "./mi-config";
 import type { Engine, Numbers, Patch } from "./model";
@@ -49,7 +49,8 @@ export const elektronMachine = (p: Patch) => ELEKTRON_MACHINES[elektronMachineIn
 export const ELEKTRON_PARAMS = Object.fromEntries(paramKeys.map((key) => [key, ELEKTRON_CONTROLS[key].range])) as
   Record<ElektronParam, (typeof ELEKTRON_CONTROLS)[ElektronParam]["range"]>;
 export const ELEKTRON_DISCRETE = paramKeys.filter((key) => ELEKTRON_CONTROLS[key].options || key === "ddPhaseC");
-const keysFor = ({ pages, advanced }: (typeof ELEKTRON_MACHINES)[number]): readonly ElektronParam[] => [...pages.flat(), ...advanced];
+const keysFor = (machine: (typeof ELEKTRON_MACHINES)[number]): readonly ElektronParam[] =>
+  [...machine.pages.flat(), ...machine.advanced, ..."native" in machine ? machine.native : []];
 export const ELEKTRON_TARGETS = Object.fromEntries(paramKeys.map((id) => {
   const { label, trigger } = ELEKTRON_CONTROLS[id];
   const machines = ELEKTRON_MACHINE_LIST.filter(({ machine }) => keysFor(machine).includes(id));
@@ -89,6 +90,7 @@ export function visibleElektronTarget(id: string, p: Patch, locks?: Partial<Numb
   if (!isElektronEngine(engine)) return false;
   const select = familySelect(engine);
   if (id === select) return true;
+  if (engine === "keys" && !keysControl(locks?.kyModel ?? p.kyModel, id)) return false;
   const family = engine === "tonal" ? TONAL_MACHINES : engine === "utility" ? UTILITY_MACHINES
     : isMiEngine(engine) ? MI_FAMILIES[engine].machines : undefined;
   const machine = select && family && locks?.[select] !== undefined ? family[Math.round(locks[select]!)] : elektronMachine(p);

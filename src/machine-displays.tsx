@@ -16,7 +16,9 @@ import { renderMiPreview } from "./mi-preview";
 import { playsTables } from "./engine-config";
 import { useWavetable } from "./wavetable-view";
 import { ACOUSTIC_ARTICULATIONS, ACOUSTIC_BODIES, ACOUSTIC_MATERIALS, ACOUSTIC_MODELS, ACOUSTIC_PREPARATIONS, ACOUSTIC_TREMOLO, acousticPlayers } from "./acoustic";
-import { KEYS_FOOTAGES, KEYS_MALLETS, KEYS_MALLET_MODES, KEYS_MODELS, KEYS_PIANOS, KEYS_PICKUPS, KEYS_REGISTERS, KEYS_STOPS } from "./keys";
+import { damperTime } from "./grand";
+import { useGrand } from "./grand-bank";
+import { GRAND_MODEL, KEYS_FOOTAGES, KEYS_MALLETS, KEYS_MALLET_MODES, KEYS_MODELS, KEYS_PIANOS, KEYS_PICKUPS, KEYS_REGISTERS, KEYS_STOPS } from "./keys";
 import { BEATS_PER_BAR, RISER_BARS, RISER_MODES, RISER_PULSES, RISER_RATES, riserCurve, riserGate, riserPulse, riserSeconds } from "./riser";
 import type { Patch } from "./model";
 
@@ -808,7 +810,7 @@ export function acousticCaption(p: Patch) {
  * the ring of middle C over 3 s with the key released at 2 s, as the voice
  * computes it (keys-dsp.ts); electric pianos draw their bell above it. */
 export function KeysDisplay({ patch: p }: { patch: Patch }) {
-  const model = Math.round(p.kyModel);
+  const model = Math.round(p.kyModel), recordings = useGrand();
   const organ = model >= 3 && model <= 6;
   const plot = useMemo(() => {
     if (organ) return null;
@@ -818,6 +820,7 @@ export function KeysDisplay({ patch: p }: { patch: Patch }) {
       : model === 2 ? clamp(4 * (220 / f) ** .4, .4, 9) * decay * (1 - .88 * p.kyMute)
       : model === 7 ? clamp(6 * (220 / f) ** .5, .8, 12) * decay * (variant === 3 ? .22 : 1)
       : model === 8 ? (KEYS_MALLET_MODES[variant]?.[0][1] ?? 1) * (440 / f) ** .45 * decay
+      : model === GRAND_MODEL ? 7.5 * decay
       : clamp(16 * (110 / f) ** .62, 1.2, 26) * decay * [1, .65, .7, .8][variant];
     const damped = model !== 8 || variant === 0;
     const env: Point[] = [], bell: Point[] = [];
@@ -825,7 +828,12 @@ export function KeysDisplay({ patch: p }: { patch: Patch }) {
       const t = i / n * seconds, x = i / n * W;
       let level = model <= 1 ? .35 * Math.exp(-6.91 * t / (t60 / 6)) + .65 * Math.exp(-6.91 * t / t60) : Math.exp(-6.91 * t / t60);
       const after = t - off;
-      if (after > 0 && damped) level *= Math.exp(-3 * after / rel);
+      // The recorded grand: a fast first decay, then the long one; the pedal holds the dampers up.
+      if (model === GRAND_MODEL) {
+        level = .55 * Math.exp(-6.91 * t / (t60 / 4)) + .45 * Math.exp(-6.91 * t / t60);
+        if (p.kyUnaCorda > 0) level *= 1 - .33 * p.kyUnaCorda * Math.max(0, 1 - t / 1.2);
+        if (after > 0 && p.kyPedal < .95) level *= Math.exp(-6.91 * after / (damperTime(p.kyRelease, 60) * 10 ** (1.6 * p.kyPedal)));
+      } else if (after > 0 && damped) level *= Math.exp(-3 * after / rel);
       env.push([x, H - 4 - clamp(level) * (H - 12)]);
       if (model <= 1) {
         let b = p.kyBell * Math.exp(-6.91 * t / (clamp(.25 * (440 / f) ** .3, .05, 1) * (model === 0 ? 1 : .6)));
@@ -852,7 +860,9 @@ export function KeysDisplay({ patch: p }: { patch: Patch }) {
         })}
       </Plot></>;
   }
-  return <><span className="display-legend"><i className="body" />RING{model <= 1 && <><i className="pitch" />BELL</>}</span>
+  const status = model !== GRAND_MODEL || recordings.phase === "ready" || recordings.phase === "idle" ? "RING"
+    : recordings.phase === "loading" ? `LOADING ${Math.round(recordings.progress * 100)} %` : "NO RECORDINGS";
+  return <><span className="display-legend"><i className="body" />{status}{model <= 1 && <><i className="pitch" />BELL</>}</span>
     <Plot>
       <line className="plot-axis" x1={plot!.off} x2={plot!.off} y1={4} y2={H - 4} />
       <g className="plot-body"><path className="plot-fill" d={area(plot!.env)} /><path className="plot-line" d={line(plot!.env)} /></g>
@@ -868,5 +878,7 @@ export function keysCaption(p: Patch) {
     : model === 9 ? KEYS_PIANOS[Math.round(p.kyPiano)]
     : model === 3 && Math.round(p.kyPerc) > 0 ? `Perc ${["", "2nd", "3rd"][Math.round(p.kyPerc)]}` : "";
   const rotary = Math.round(p.kyRotary) >= 1 ? `Rotary ${p.kyRotor <= .02 ? "stop" : p.kyRotor < 1.5 ? "slow" : "fast"}` : p.kyTrem > 0 ? "Tremolo" : "";
+  if (model === GRAND_MODEL) return [KEYS_MODELS[model], p.kyFelt > .01 ? "Felt" : "", p.kyUnaCorda > .5 ? "Una corda" : "",
+    p.kyPedal >= .5 ? "Pedal" : ""].filter(Boolean).join(" · ").toUpperCase();
   return [KEYS_MODELS[model] ?? "", part, rotary].filter(Boolean).join(" · ").toUpperCase();
 }

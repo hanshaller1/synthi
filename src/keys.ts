@@ -2,8 +2,8 @@ import { choice, ctl, pct, time } from "./elektron-controls";
 import type { ElektronControl } from "./elektron-controls";
 import type { Patch } from "./model";
 
-/* Keys: modelled keyboard instruments. Nothing is sampled (a sampled grand
-   alone would be hundreds of megabytes); every model computes its sound:
+/* Keys: keyboard instruments. The Salamander grand plays recordings of a real
+   grand piano (grand.ts); every other model computes its sound:
 
    - Electric pianos. Tine piano: a hammered tine (a clamped bar with a fast
      decaying "bell" mode) in front of an electromagnetic pickup whose
@@ -33,7 +33,12 @@ import type { Patch } from "./model";
    chord is held (mod wheel to switch the rotor). */
 
 export const KEYS_MODELS = ["Tine piano", "Reed piano", "Clavinet", "Tonewheel organ", "Transistor organ", "Pipe organ", "Reed organ",
-  "Harpsichord", "Mallet keys", "Acoustic piano"] as const;
+  "Harpsichord", "Mallet keys", "Acoustic piano", "Salamander grand"] as const;
+/** The recorded grand, see grand.ts. */
+export const GRAND_MODEL = 10;
+/** The menu starts with the grand. Its place in KEYS_MODELS stays the last
+ * one: patches and locks store the position. */
+const MODEL_ORDER = [GRAND_MODEL, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 export const KEYS_PIANOS = ["Grand", "Upright", "Honky-tonk", "Felt"] as const;
 export const KEYS_MALLETS = ["Celesta", "Toy piano", "Glockenspiel", "Music box"] as const;
 export const KEYS_REGISTERS = ["8′", "8′ + 8′", "8′ + 4′", "Lute"] as const;
@@ -49,7 +54,7 @@ const drawbar = (index: number, initial: number) => ctl(`Drawbar ${KEYS_FOOTAGES
 
 export const KY_CONTROLS = {
   // Model and playing
-  kyModel: choice("Model", KEYS_MODELS),
+  kyModel: { ...choice("Model", KEYS_MODELS), order: MODEL_ORDER },
   kyTone: pct("Tone", .5),
   kyHardness: pct("Hardness", .5),
   // Read only when a key is struck: sampled at the trig like a choice, so a
@@ -82,6 +87,14 @@ export const KY_CONTROLS = {
   kyChiff: pct("Chiff", .3),
   kyPressure: pct("Wind", .6),
   kyDetune: ctl("Detune", [0, 40, 2], "cents"),
+  // Salamander grand. Size, felt, stretch and pedal are read when a key is struck.
+  kyColor: ctl("Size", [-1, 1, 0], undefined, true),
+  kyFelt: ctl("Felt", [0, 1, 0], undefined, true),
+  kyLid: pct("Lid", 1),
+  kyDistance: pct("Distance", 0),
+  kyStretch: ctl("Stretch", [0, 1, .5], undefined, true),
+  kyPedal: ctl("Pedal", [0, 1, 0], undefined, true),
+  kyPedalMode: choice("Pedal mode", ["Hold", "Renew"]),
   // Tremolo and rotary speaker
   kyTrem: pct("Tremolo", 0),
   kyTremRate: ctl("Tremolo rate", [.5, 12, 5], "number"),
@@ -108,8 +121,18 @@ export const KEYS_MACHINE = {
     ["kyChiff", "kyPressure", "kyDetune", "kyTrem", "kyTremRate", "kyTremMode", "kyRotary", "kyRotor"],
   ],
   advanced: ["kyRotorMix", "kyWidth", "kyDrive", "kyDriveType", "kyLevel"],
+  // The grand has no worklet: these are not parameters of the Keys processor.
+  native: ["kyColor", "kyFelt", "kyLid", "kyDistance", "kyStretch", "kyPedal", "kyPedalMode"],
   stereo: true,
-} as const satisfies { name: string; pages: readonly (readonly KeysParam[])[]; advanced: readonly KeysParam[]; stereo: boolean };
+} as const satisfies { name: string; pages: readonly (readonly KeysParam[])[]; advanced: readonly KeysParam[]; native: readonly KeysParam[]; stereo: boolean };
+/** The controls the Salamander grand answers to. */
+export const GRAND_CONTROLS: ReadonlySet<string> = new Set<KeysParam>(["kyModel", "kyTone", "kyHardness", "kyVelocity", "kyDecay", "kyRelease", "kyNoise",
+  "kyResonance", "kyUnaCorda", "kyDetune", "kyColor", "kyFelt", "kyLid", "kyDistance", "kyStretch", "kyPedal", "kyPedalMode", "kyWidth", "kyDrive", "kyDriveType", "kyLevel"]);
+const GRAND_ONLY: ReadonlySet<string> = new Set<KeysParam>(KEYS_MACHINE.native);
+/** Whether a Keys model answers to a control: the grand to its own ones, the
+ * others to everything but those. */
+export const keysControl = (model: number, id: string) => Math.round(model) === GRAND_MODEL ? GRAND_CONTROLS.has(id) : !GRAND_ONLY.has(id);
+export const isGrand = (p: Patch) => p.engine === "keys" && Math.round(p.kyModel) === GRAND_MODEL;
 
 /* Mallet keys: modes as frequency ratio, T60 in seconds at A4 and decay 0.5,
    and level at the hammer. Bars and tines follow the free and the clamped
@@ -144,9 +167,55 @@ const bars = (setting: string): Partial<Record<KeysParam, number>> => {
   const digits = setting.replace(/\s/g, "");
   return Object.fromEntries([...digits].map((digit, i) => [`kyDb${i + 1}`, +digit]));
 };
-const EP = "E-Pianos", ORGAN = "Orgeln", STRUCK = "Cembalo & Glocken", PIANO = "Klavier", TECHNO = "Techno / House";
+const GRAND = "Salamander-Flügel", EP = "E-Pianos", ORGAN = "Orgeln", STRUCK = "Cembalo & Glocken", PIANO = "Klavier", TECHNO = "Techno / House";
 /** Sound designs (Klangentwürfe). Each is complete: unlisted controls take their defaults. */
 export const KEYS_DESIGNS: readonly Design[] = [
+  design(GRAND, "Konzertflügel natur", "Die Aufnahme, wie sie ist: offener Deckel, nah mikrofoniert, natürlich gestimmt.", {
+    kyModel: GRAND_MODEL, kyVelocity: 1, kyRelease: .16, kyNoise: .5, kyResonance: .5, kyDetune: 0, kyStretch: 1, kyDistance: 0, kyLevel: -1, kyWidth: .67,
+  }),
+  design(GRAND, "Studio nah", "Trocken und direkt über den Saiten: für dichte Mixe, gestimmt wie die Synths.", {
+    kyModel: GRAND_MODEL, kyTone: .54, kyVelocity: .9, kyRelease: .12, kyNoise: .45, kyResonance: .35, kyDetune: 0, kyStretch: .3, kyDistance: 0, kyWidth: .55,
+  }),
+  design(GRAND, "Konzertsaal", "Aus dem Publikum gehört: Abstand, Raum, lange Töne.", {
+    kyModel: GRAND_MODEL, kyVelocity: 1, kyDecay: .55, kyRelease: .2, kyNoise: .25, kyResonance: .55, kyDetune: 0, kyStretch: 1, kyDistance: .65, kyWidth: .5, kyLevel: 1,
+  }),
+  design(GRAND, "Pop-Flügel hell", "Harte Hämmer, viel Glanz und breites Bild.", {
+    kyModel: GRAND_MODEL, kyTone: .64, kyHardness: .72, kyVelocity: .75, kyRelease: .12, kyNoise: .35, kyResonance: .3, kyDetune: 0, kyStretch: .5, kyDistance: 0, kyWidth: .85, kyDrive: .1, kyLevel: -4,
+  }),
+  design(GRAND, "Jazz-Club", "Halb geschlossener Deckel, weicher Anschlag, kleiner Raum.", {
+    kyModel: GRAND_MODEL, kyTone: .46, kyHardness: .42, kyVelocity: 1, kyRelease: .14, kyNoise: .6, kyResonance: .45, kyDetune: 1.5, kyStretch: .8, kyLid: .45, kyDistance: .3, kyWidth: .4, kyLevel: 2.5,
+  }),
+  design(GRAND, "Nocturne", "Una corda und Pedal, das mit jeder Harmonie neu greift: weich und singend.", {
+    kyModel: GRAND_MODEL, kyTone: .45, kyHardness: .4, kyVelocity: 1, kyDecay: .55, kyRelease: .2, kyNoise: .4, kyResonance: .6, kyUnaCorda: .8, kyDetune: 0, kyStretch: 1,
+    kyLid: .8, kyDistance: .3, kyPedal: 1, kyPedalMode: 1, kyLevel: 4,
+  }),
+  design(GRAND, "Offenes Pedal", "Alle Dämpfer gehoben: die Töne fließen ineinander, die Saiten singen mit.", {
+    kyModel: GRAND_MODEL, kyTone: .48, kyVelocity: 1, kyRelease: .2, kyNoise: .4, kyResonance: .85, kyDetune: 0, kyStretch: 1, kyDistance: .3, kyPedal: 1, kyLevel: 1, kyWidth: .67,
+  }),
+  design(GRAND, "Filz-Flügel", "Filzstreifen zwischen Hammer und Saiten, nah aufgenommen, mit hörbarer Mechanik.", {
+    kyModel: GRAND_MODEL, kyTone: .48, kyHardness: .35, kyVelocity: .8, kyRelease: .22, kyNoise: .9, kyResonance: .5, kyFelt: .65, kyDetune: 1, kyStretch: .8,
+    kyLid: .9, kyDistance: 0, kyWidth: .55, kyLevel: 0,
+  }),
+  design(GRAND, "Großer dunkler Flügel", "Längere Saiten, größerer Resonanzboden: tief, rund, lang ausklingend.", {
+    kyModel: GRAND_MODEL, kyColor: .7, kyTone: .46, kyHardness: .48, kyVelocity: 1, kyDecay: .6, kyRelease: .24, kyNoise: .4, kyResonance: .6, kyDetune: 0, kyStretch: .8,
+    kyDistance: .2, kyWidth: .55, kyLevel: -1,
+  }),
+  design(GRAND, "Stutzflügel", "Kleiner Flügel mit zugeklapptem Deckel: kerniger, kürzer, etwas nasal.", {
+    kyModel: GRAND_MODEL, kyColor: -.75, kyTone: .56, kyHardness: .55, kyVelocity: .9, kyDecay: .4, kyRelease: .12, kyNoise: .6, kyResonance: .3, kyDetune: 2.5, kyStretch: .7,
+    kyLid: .3, kyDistance: .2, kyWidth: .35, kyLevel: 1.5,
+  }),
+  design(GRAND, "Saloon", "Lange nicht gestimmt, harte Hämmer: Ragtime und Honky-Tonk.", {
+    kyModel: GRAND_MODEL, kyColor: -.45, kyTone: .56, kyHardness: .7, kyVelocity: .7, kyDecay: .42, kyRelease: .12, kyNoise: .7, kyResonance: .25, kyDetune: 16, kyStretch: .5,
+    kyLid: .5, kyDistance: .2, kyWidth: .4, kyLevel: -.5,
+  }),
+  design(GRAND, "House-Piano", "Hart, hell, knapp und fast mono: Akkorde für die Tanzfläche.", {
+    kyModel: GRAND_MODEL, kyTone: .68, kyHardness: .85, kyVelocity: .45, kyDecay: .4, kyRelease: .06, kyNoise: .15, kyResonance: .1, kyDetune: 0, kyStretch: 0,
+    kyDistance: 0, kyWidth: .25, kyDrive: .3, kyLevel: -3,
+  }),
+  design(GRAND, "Lo-Fi-Kassette", "Dunkel, leicht verstimmt und gesättigt, mit Filz und Mechanik.", {
+    kyModel: GRAND_MODEL, kyTone: .34, kyHardness: .4, kyVelocity: .7, kyDecay: .45, kyRelease: .18, kyNoise: .8, kyResonance: .4, kyFelt: .3, kyDetune: 7, kyStretch: .5,
+    kyLid: .5, kyDistance: 0, kyWidth: .3, kyDrive: .4, kyLevel: -1,
+  }),
   design(EP, "Tine Classic", "Warmes Tine-E-Piano: runder Ton, bellt erst bei hartem Anschlag.", {
     kyModel: model("Tine piano"), kyTone: .45, kyHardness: .45, kyVelocity: .8, kyPickup: .45, kyBell: .45, kyDecay: .5, kyRelease: .12, kyNoise: .25,
   }),
@@ -285,6 +354,8 @@ export const KEYS_DESIGNS: readonly Design[] = [
     kyTrem: .35, kyTremRate: 3, kyDrive: .3, kyWidth: .8,
   }),
 ];
+/** The design a Keys sound that was never set up starts with. */
+export const GRAND_START = 0;
 export const keysDesignValues = (index: number): Partial<Record<KeysParam, number>> => {
   const values: Partial<Record<KeysParam, number>> = {};
   for (const key of KEYS) values[key] = KEYS_DESIGNS[index].values[key] ?? KEYS_DEFAULTS[key];
@@ -297,13 +368,20 @@ export function matchingKeysDesign(p: Patch) {
   });
 }
 
+/** Whether the Keys of a sound were never touched. */
+export const freshKeys = (p: Patch) => KEYS.every((key) => p[key] === KY_CONTROLS[key].range[2]);
+
 /** Random variation around the current sound; the model and its variant
  * (piano, mallet, register, stop) stay, so the instrument keeps its identity. */
 export function randomizeKeys(p: Patch): Partial<Patch> {
   const result: Partial<Patch> = {};
-  const keep: readonly KeysParam[] = ["kyModel", "kyPiano", "kyMallet", "kyRegister", "kyStop", "kyRotary", "kyLevel"];
+  const grand = isGrand(p);
+  // Of the grand the pedal stays too: it is a way to play, not a sound.
+  const keep: readonly KeysParam[] = ["kyModel", "kyPiano", "kyMallet", "kyRegister", "kyStop", "kyRotary", "kyLevel", "kyPedal", "kyPedalMode"];
   for (const key of KEYS) {
-    if (keep.includes(key)) continue;
+    if (keep.includes(key) || !keysControl(p.kyModel, key)) continue;
+    // Honky-tonk is a rare find, not the result of a few rolls.
+    if (grand && key === "kyDetune") { result[key] = Math.random() < .12 ? 5 + Math.random() * 14 : Math.random() * 2; continue; }
     const { range: [min, max, initial], options, unit } = KY_CONTROLS[key] as ElektronControl;
     const spread = .35;
     if (options) result[key] = Math.random() < spread / 2 ? Math.floor(Math.random() * options.length) : p[key];

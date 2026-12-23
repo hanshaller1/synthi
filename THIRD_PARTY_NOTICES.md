@@ -74,3 +74,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Salamander Grand Piano (Keys, Modell „Salamander grand“)
+
+`public/instruments/salamander-grand.phasepiano` (gleich `instruments/salamander-grand.phasepiano`) enthält Aufnahmen aus „Salamander Grand Piano V3“ von Alexander Holm.
+
+- Quelle: <https://github.com/sfzinstruments/SalamanderGrandPiano>
+- Lizenz: Creative Commons Attribution 3.0 Unported (CC BY 3.0), <https://creativecommons.org/licenses/by/3.0/>
+- Änderungen (Dezember 2026): sechs der sechzehn Anschlagstärken ausgewählt, Einsätze beschnitten, auf gleiche Spitzenpegel gebracht, lange Töne nach dem ersten Ausklang gekürzt und mit einer Schleife versehen, als Ogg Opus in eine Datei gepackt. Der Raum und die mitschwingenden Saiten in derselben Datei sind berechnet und stammen nicht aus den Aufnahmen.
