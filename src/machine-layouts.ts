@@ -1,6 +1,6 @@
 import type { Cell, Section } from "./machine-ui";
 import type { Param, Patch } from "./model";
-import { GRAND_MODEL } from "./keys";
+import { UPRIGHT_MODEL, recordedModel } from "./keys";
 import { MI_FAMILIES, isMiEngine, speechSupports } from "./mi-config";
 
 /* Panel layout per machine. Column 01 holds the playing controls in the
@@ -333,12 +333,12 @@ function keysSpec(p: Patch): MachineSpec {
     [["kyPiano", "Piano"], ["kyHardness", "Hammer", "Hammer hardness"], ["kyTone", "Tone"], ["kyDecay", "Decay"],
       ["kyResonance", "Resonance", "String resonance"], ["kyUnaCorda", "Una corda"], ["kyDetune", "Detune", "String detune"], ["kyNoise", "Mechanics"]],
   ];
-  // The recorded grand: hammer, instrument and dampers; its strings, where it
-  // stands and what it runs through behind the tabs.
-  if (model === GRAND_MODEL) return {
+  // The recorded pianos: hammer, instrument and dampers; their strings, where
+  // they stand and what they run through behind the tabs.
+  if (recordedModel(model)) return {
     tabs: true,
     primary: [["kyHardness", "Hammer", "Hammer hardness"], ["kyTone", "Tone"], ["kyColor", "Size", "Size of the instrument"], ["kyFelt", "Felt", "Felt strip on the strings"],
-      ["kyDecay", "Decay"], ["kyRelease", "Damper", "Damper time"], ["kyUnaCorda", "Una corda"], ["kyPedal", "Pedal", "Sustain pedal"]],
+      ["kyDecay", "Decay"], ["kyRelease", "Damper", "Damper time"], model === UPRIGHT_MODEL ? ["kyUnaCorda", "Soft pedal"] : ["kyUnaCorda", "Una corda"], ["kyPedal", "Pedal", "Sustain pedal"]],
     sections: [
       sec("Play", { title: "Strings", cells: [["kyResonance", "Resonance", "String resonance"], ["kyPedalMode", "Pedal mode"], ["kyDetune", "Detune", "String detune"], ["kyStretch", "Stretch", "Stretch tuning"]] },
         { title: "Keys", cells: [["kyVelocity", "Velocity"], ["kyNoise", "Mechanics", "Key, damper and pedal noise"]] }),
@@ -507,7 +507,7 @@ export function inactiveControls(p: Patch): ReadonlyMap<Param, string> {
       break;
     case "keys": {
       const model = Math.round(p.kyModel);
-      if (model === GRAND_MODEL) {
+      if (recordedModel(model)) {
         if (p.kyPedal <= .01) inactive.set("kyPedalMode", "wirkt nur mit Pedal über 0");
         break;
       }

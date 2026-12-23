@@ -22,8 +22,9 @@ import { snareDuration } from "./snare-config";
 import { hatDuration } from "./hat-config";
 import { ELEKTRON_DISCRETE, elektronLayerCost, elektronOneShot, hasElektronVoiceExtras, isElektronEngine, patchSamplePayloads, twinPayload, twinSelection } from "./elektron-config";
 import { RINGS_POLYPHONY } from "./mi-config";
-import { KEYS_VOICE, isGrand } from "./keys";
-import { GRAND_FILTERED, GRAND_STRUCK, GRAND_TONE, GRAND_TRACK_VOICES, GRAND_VOICES, GrandVoice, grandRelease, reachesGrand } from "./grand";
+import { KEYS_MODELS, KEYS_VOICE, RECORDED_MODELS, recordedPiano } from "./keys";
+import type { RecordedModel } from "./keys";
+import { GRAND_FILTERED, GRAND_STRUCK, GRAND_TONE, GRAND_TRACK_VOICES, GRAND_VOICES, GrandVoice, grandRelease, reachedPianos } from "./grand";
 import type { GrandStruck } from "./grand";
 import { GrandStage, grandTail } from "./grand-stage";
 import { filterKey, movesFilter, opensFilter } from "./grand-filter";
@@ -284,7 +285,7 @@ function supportsSequenceLegato(p: Patch) {
 function sameVoiceGraph(a: Patch, b: Patch, keys: readonly string[]) {
   // Step locks clone patches. Continuous parameters can move the existing graph;
   // sampled voice parameters and changes to the source or routing need a new one.
-  return a.engine === b.engine && isGrand(a) === isGrand(b) && a.engineVersion === b.engineVersion && a.voiceMode === b.voiceMode &&
+  return a.engine === b.engine && recordedPiano(a) === recordedPiano(b) && a.engineVersion === b.engineVersion && a.voiceMode === b.voiceMode &&
     a.wave === b.wave && a.wave2 === b.wave2 && a.fmAlgorithm === b.fmAlgorithm &&
     a.excitation === b.excitation && a.sampleId === b.sampleId && a.sample === b.sample &&
     a.sampleLoop === b.sampleLoop && a.grainSampleId === b.grainSampleId && a.voiceBank === b.voiceBank &&
@@ -551,15 +552,15 @@ const layerClasses = new WeakMap<Patch, LayerClass>();
 function layerClass(p: Patch): LayerClass {
   if (p.engine === "fm") return "fm";
   if (isDrumEngine(p.engine)) return "drums";
-  // A recorded grand runs no machine: it has limits of its own.
-  if (isGrand(p)) return undefined;
+  // A recorded piano runs no machine: it has limits of its own.
+  if (recordedPiano(p)) return undefined;
   if (isElektronEngine(p.engine)) return "elektron";
   if (p.engine === "sampler") return "worklet";
   if (!["subtractive", "wavetable", "additive", "ring", "physical"].includes(p.engine)) return undefined;
   if (!layerClasses.has(p)) layerClasses.set(p, needsEngineWorklet(p) ? "worklet" : undefined);
   return layerClasses.get(p);
 }
-/** How long the start of a live engine waits for the grand's recordings, ms. */
+/** How long the start of a live engine waits for the recordings of the pianos, ms. */
 const GRAND_PATIENCE = 1500;
 /** Frames a WaveShaperNode with oversample "2x" delays its signal (Chromium). */
 const SHAPER_2X_LATENCY = 128;
@@ -1074,7 +1075,8 @@ export class SynthEngine {
   private pruneSamples(project: Project) {
     const sounds = this.preparedTrackSounds(project);
     pruneWavetables(new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? [])));
-    if (!this.usesGrand(sounds)) releaseGrand();
+    const played = this.playedPianos(sounds);
+    for (const model of RECORDED_MODELS) if (!played.includes(model)) releaseGrand(model);
     const used = new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)));
     let spare = 0;
     for (const [data, buffer] of [...this.sampleCache].reverse()) {
@@ -1352,17 +1354,18 @@ export class SynthEngine {
   private grandStage(track: number, bank: GrandBank, p: Patch, at: number) {
     let stage = this.grandStages.get(track);
     if (!stage) {
-      this.grandStages.set(track, stage = new GrandStage(this.context, { spaces: bank.spaces, pedal: bank.pedal }, p, at, () => this.combAvailable ? this.lfoClocks.get(track) : undefined,
+      this.grandStages.set(track, stage = new GrandStage(this.context, bank, p, at, () => this.combAvailable ? this.lfoClocks.get(track) : undefined,
         () => ({ tempo: this.tempo, wheel: this.modwheel, bend: this.bends[track] / 200 })));
       stage.filter.setReporting(this.observedModulationTrack === track, this.clockSink);
       this.grandPedals.set(track, p.kyPedal);
       if (this.sustained === track) stage.setFoot(1, at);
     }
+    stage.use(bank, at);
     const bus = this.buses[track];
     stage.connect(p.voiceMode === "para" ? bus.paraFilter.input : bus.input);
     // The common filter follows the sound of the track, not the locks of a step.
     const sound = this.trackPatches[track];
-    stage.filter.set(sound && isGrand(sound) ? sound : p, at, this.voices.some((v) => v.track === track && !!v.grand && v.end > at));
+    stage.filter.set(sound && recordedPiano(sound) ? sound : p, at, this.voices.some((v) => v.track === track && !!v.grand && v.end > at));
     return stage;
   }
   /** The pedal of a track's grand is where a step or an edit puts it: it
@@ -1703,16 +1706,17 @@ export class SynthEngine {
   private preparedTrackSounds(project: Project) {
     return [...project.tracks, ...(this.activeTempSave(project)?.tracks ?? [])];
   }
-  private usesGrand(sounds: ReturnType<SynthEngine["preparedTrackSounds"]>) {
-    return sounds.some((sound) => reachesGrand(sound.patch, "patterns" in sound ? sound.patterns : [sound.pattern]));
+  /** The recorded pianos these sounds can play. */
+  private playedPianos(sounds: ReturnType<SynthEngine["preparedTrackSounds"]>): RecordedModel[] {
+    return [...new Set(sounds.flatMap((sound) => reachedPianos(sound.patch, "patterns" in sound ? sound.patterns : [sound.pattern])))];
   }
-  /** Whether the project plays the grand, whose recordings are not there. */
-  lacksGrand(project: Project) { return !grandBank() && this.usesGrand(this.preparedTrackSounds(project)); }
-  /** The recordings are 22 MB. The other tracks do not wait for a slow line:
-   * past GRAND_PATIENCE the grand joins them once it is loaded. */
-  private prepareGrand() {
-    const loaded = loadGrand(this.context.sampleRate);
-    if (!(this.context instanceof AudioContext)) return loaded;
+  /** The recorded pianos a project plays whose recordings are not there. */
+  missingPianos(project: Project) { return this.playedPianos(this.preparedTrackSounds(project)).filter((model) => !grandBank(model)); }
+  /** The recordings are 13 and 22 MB. The other tracks do not wait for a slow
+   * line: past GRAND_PATIENCE the pianos join them once they are loaded. */
+  private preparePianos(models: readonly RecordedModel[]) {
+    const loaded = Promise.all(models.map((model) => loadGrand(model, this.context.sampleRate)));
+    if (!models.length || !(this.context instanceof AudioContext)) return loaded;
     this.grandPatience ??= new Promise<void>((resolve) => window.setTimeout(resolve, GRAND_PATIENCE));
     return Promise.race([loaded, this.grandPatience]);
   }
@@ -1789,7 +1793,7 @@ export class SynthEngine {
     await Promise.all([
       ...[...new Set(sounds.flatMap(({ patch }) => patchSamplePayloads(patch)))].map((data) => this.loadSample(data)),
       ...[...new Set(sounds.flatMap(({ patch }) => patch.wtTable ?? []))].map(loadWavetable),
-      ...this.usesGrand(sounds) ? [this.prepareGrand()] : [],
+      this.preparePianos(this.playedPianos(sounds)),
     ]);
   }
   /** The priority voice of a paraphonic track modulates the shared filter:
@@ -2148,7 +2152,7 @@ export class SynthEngine {
       !v.stolen && !v.released && v.retunable && (v.sequenced || v.releaseAt === Infinity) &&
       (!v.endless || !incoming || v.endless.source !== incoming.source || v.endless.at < incoming.at - 1e-9)).at(-1);
     // Every key of the grand strikes its own string; only a slide bends one.
-    if (!voice || !(patch.legato && !isGrand(patch)) && voice.slideOut !== "step") return undefined;
+    if (!voice || !(patch.legato && !recordedPiano(patch)) && voice.slideOut !== "step") return undefined;
     const keys = patchDifferences(voice.basePatch, patch);
     if (sameVoiceGraph(voice.basePatch, patch, keys)) return { voice, keys };
     return undefined;
@@ -2223,14 +2227,14 @@ export class SynthEngine {
     const effectId = ++this.voiceSerial;
     // Granular voices always keep a planner: the grain scheduler samples it for
     // every new grain, including routes added while the note is held.
-    const strikes = reachesGrand(patch), struckRoutes = strikes ? GRAND_STRUCK.filter((key) => !MOD_TARGETS[key].trigger && patch.mods.some((r) => r.target === key && r.amount)) : [];
+    const strikes = reachedPianos(patch).length > 0, struckRoutes = strikes ? GRAND_STRUCK.filter((key) => !MOD_TARGETS[key].trigger && patch.mods.some((r) => r.target === key && r.amount)) : [];
     let control=patch.engine==='granular'||patch.engine==='voice'&&Math.round(patch.voiceSource)===2||struckRoutes.length>0||patch.mods.some(r=>MOD_TARGETS[r.target].trigger)
       ?new ControlPlanner(c,patch,start,note,velocity,attackSeed,this.lfoClocks.get(track)?.control,track+1,false,false,accent):undefined;
     for(const [key,value]of Object.entries({tempo:this.tempo,wheel:this.modwheel,pressure:this.pressures[track],bend:this.bends[track]/200}))control?.expression(key,value,start);
     const p=this.voiceSampler(triggerPatch(patch,start,note,velocity,this.modwheel,this.tempo,this.combAvailable,{accent,pressure:this.pressures[track],pitchbend:this.bends[track]/200,seed:attackSeed,control:control?.snapshot.bind(control)}),track,note),frequency=midiHz(note+p.tune);
-    const recorded = strikes && isGrand(p), recordings = recorded ? grandBank() : undefined;
-    // Without its recordings the grand is silent. They may just be loading.
-    if (recorded && !recordings) void loadGrand(c.sampleRate);
+    const recorded = strikes ? recordedPiano(p) : undefined, recordings = recorded && grandBank(recorded);
+    // Without its recordings the piano is silent. They may just be loading.
+    if (recorded && !recordings) void loadGrand(recorded, c.sampleRate);
     const struck = recorded ? Object.fromEntries(GRAND_STRUCK.map((key) => [key, struckRoutes.includes(key)
       ? modulatedNumber(patch, key, start, start, note, velocity, this.modwheel, this.tempo, Infinity,
         { accent, pressure: this.pressures[track], pitchbend: this.bends[track] / 200, seed: attackSeed, control: control?.snapshot.bind(control) })
@@ -4908,7 +4912,7 @@ function effectTail(patch: Patch,tempo:number) {
   const plugins=Object.entries(patch.fxPlugins??{}).reduce((sum,[slot,choice])=>patch.fxEnabled[slot as keyof Patch["fxEnabled"]]||routed(`fx.${slot}.bypass`)?sum+(loadedPlugin(choice!.id)?.manifest.tail??0)+.05:sum,0);
   // The modulation delay itself also retains a short signal tail.
   // Room and open strings of the grand come before them.
-  return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0)+(reachesGrand(patch)?grandTail(patch):0);
+  return delay+reverb+plugins+(patch.fxEnabled.modulationMode?.12:0)+(reachedPianos(patch).length?grandTail(patch):0);
 }
 /** Longest WAV export. Its float render buffer and the 16-bit file take
  * about 12 bytes per stereo frame: 30 minutes are close to 1 GB. */
@@ -5050,7 +5054,7 @@ export async function renderProject(
   // if the new patch rings longer. `tail`: the effect tail of the bus patch.
   const releaseTime=(p:Patch)=>{
     const release=p.mods.some(m=>m.target==="release"&&m.amount!==0)?PARAMS.release[1]:p.release;
-    return reachesGrand(p)?release>=KEYS_VOICE.release?grandRelease(p):Math.max(2,Math.min(release,grandRelease(p))):release;
+    return reachedPianos(p).length?release>=KEYS_VOICE.release?grandRelease(p):Math.max(2,Math.min(release,grandRelease(p))):release;
   };
   const ringing=new Map<number,{voices:{gateEnd:number;release:number}[];ring:number;tail:number}>();
   try {
@@ -5155,7 +5159,7 @@ export async function renderProject(
     engine.update(project);
     await engine.prepare(project);
     if (missing) for (const id of exportPlugins(project)) if (!loadedPlugin(id) || engine.failedPlugins.has(id)) missing.push(loadedPlugin(id)?.manifest.name ?? id);
-    if (missing && engine.lacksGrand(project)) missing.push("Salamander grand");
+    if (missing) for (const model of engine.missingPianos(project)) missing.push(KEYS_MODELS[model]);
     engine.openMaster(project,EXPORT_LEAD/2);
     engine.resetLfoClocks(EXPORT_LEAD);
     // Voice limits and shared paraphonic articulation depend on note order.

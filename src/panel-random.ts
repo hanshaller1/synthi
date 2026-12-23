@@ -1,7 +1,7 @@
 import { isSourceColumnSection, modulationTargetCategories } from "./machine-modulation-targets";
 import { ENGINE_DISCRETE, playsTables, sampleSliceSelection } from "./engine-config";
 import { FILTER_DISCRETE } from "./filter-config";
-import { isGrand } from "./keys";
+import { recordedPiano } from "./keys";
 import { decodeTwinChoice, encodeTwinChoice, isTwinLoop } from "./elektron-syntakt";
 import { TARGET_CHOICES } from "./modulation";
 import { PARAMETER_REGISTRY, getParameter, setParameters } from "./parameters";
@@ -71,7 +71,7 @@ const RANGES: Record<string, (p: Patch) => number> = {
   ampReleaseCurve: () => between(-40, 30),
   panSpread: () => sometimes(.4, () => between(.2, .8)),
   // The grand is mostly in tune, a neglected one now and then.
-  kyDetune: (p) => isGrand(p) ? Math.random() < .15 ? between(5, 20) : between(0, 2.5) : between(0, 40),
+  kyDetune: (p) => recordedPiano(p) ? Math.random() < .15 ? between(5, 20) : between(0, 2.5) : between(0, 40),
   // Plaits Wavetable: an own wavetable stays the bank that plays.
   plHarmonics: (p) => p.wtTable && playsTables(p) ? between(.43, .57) : between(0, 1),
 };

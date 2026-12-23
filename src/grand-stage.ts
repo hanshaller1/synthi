@@ -4,7 +4,7 @@ import { clamp } from "./model";
 import type { Patch } from "./model";
 import type { KeysParam } from "./keys";
 
-/* What the Salamander grand's keys share, once per track: the strings that
+/* What the keys of a recorded piano share, once per track: the strings that
    ring along while the pedal lifts all dampers, the lid, the distance of the
    microphones with the room, the width, a saturated amplifier and the level.
    The controls act on parameters in proportion (gains, decibels), so routes
@@ -60,7 +60,8 @@ export class GrandStage {
   private readonly into: BiquadFilterNode;
   private readonly shaper: WaveShaperNode;
   private readonly noise: GainNode;
-  private readonly spaces = new Map<GainNode, ConvolverNode>();
+  /** Per send the way into the convolution of each instrument played here. */
+  private readonly spaces = new Map<GainNode, Map<GrandBank["spaces"], GainNode>>();
   private drives = false;
   private target?: AudioNode;
   private pedal?: number;
@@ -68,7 +69,7 @@ export class GrandStage {
    * strings ring along as with the Pedal control. */
   private foot = 0;
   private patch: Patch;
-  constructor(private readonly context: Context, private readonly bank: Pick<GrandBank, "spaces" | "pedal">, patch: Patch, at: number, ...sources: [clock: ConstructorParameters<typeof GrandFilter>[2], expressions: ConstructorParameters<typeof GrandFilter>[3]]) {
+  constructor(private readonly context: Context, private bank: Pick<GrandBank, "spaces" | "pedal">, patch: Patch, at: number, ...sources: [clock: ConstructorParameters<typeof GrandFilter>[2], expressions: ConstructorParameters<typeof GrandFilter>[3]]) {
     const c = context, gain = (value = 0) => { const node = c.createGain(); node.gain.value = value; this.nodes.push(node); return node; };
     const filter = (type: BiquadFilterType, hz: number) => {
       const node = c.createBiquadFilter();
@@ -145,25 +146,43 @@ export class GrandStage {
     this.output.connect(target);
   }
   /** A convolution runs only from its first use on; it rests in silence. */
-  private space(send: GainNode, space: GrandSpace | undefined, from: AudioNode, to: AudioNode, back?: GainNode) {
-    if (!space || this.spaces.has(send)) return;
-    const convolver = this.context.createConvolver(), level = this.context.createGain();
+  private space(at: number, send: GainNode, space: GrandSpace | undefined, from: AudioNode, to: AudioNode, back?: GainNode) {
+    const ways = this.spaces.get(send) ?? new Map<GrandBank["spaces"], GainNode>();
+    if (!space || ways.has(this.bank.spaces)) return;
+    const way = this.context.createGain(), convolver = this.context.createConvolver(), level = this.context.createGain();
+    // That of a second instrument opens with its first note.
+    if (ways.size) { way.gain.value = 0; way.gain.setValueAtTime(1, at); }
     convolver.normalize = false;
     convolver.buffer = space.buffer;
     level.gain.value = space.gain;
-    from.connect(send).connect(convolver).connect(level);
+    from.connect(send).connect(way).connect(convolver).connect(level);
     if (back) level.connect(back).connect(to); else level.connect(to);
-    this.spaces.set(send, convolver);
-    this.nodes.push(convolver, level);
+    this.spaces.set(send, ways.set(this.bank.spaces, way));
+    this.nodes.push(way, convolver, level);
+  }
+  /** The track plays another recorded piano from `at` on: its room, strings
+   * and pedal. What rang in those of the one before rings out. */
+  use(bank: Pick<GrandBank, "spaces" | "pedal">, at: number) {
+    if (bank.spaces === this.bank.spaces) return;
+    this.bank = bank;
+    for (const ways of this.spaces.values()) for (const [spaces, way] of ways) {
+      way.gain.cancelScheduledValues(at);
+      way.gain.setTargetAtTime(spaces === bank.spaces ? 1 : 0, at, .005);
+      way.gain.setValueAtTime(spaces === bank.spaces ? 1 : 0, at + .06);
+    }
+    this.open(this.patch, at);
+  }
+  private open(p: Patch, at: number) {
+    const routed = (id: KeysParam) => p.mods.some((route) => route.target === id && route.amount), spaces = this.bank.spaces.get(this.context.sampleRate);
+    if (p.kyDistance > .001 || routed("kyDistance")) this.space(at, this.room, spaces?.room, this.far, this.post);
+    if (p.kyResonance > .01 && Math.max(p.kyPedal, this.foot) > .01) this.space(at, this.strings, spaces?.strings, this.input, this.body, this.ringing);
   }
   /** Takes the controls of `p` from `at` on: a live edit replaces what steps
    * have planned, a step (lock, slide) follows quickly. With `before`, the
    * sound before the edit, only what the edit changed is written: the locks
    * of a playing pattern stay. */
   update(p: Patch, at: number, how: "start" | "edit" | "step", before?: Patch) {
-    const routed = (id: KeysParam) => p.mods.some((route) => route.target === id && route.amount);
-    if (p.kyDistance > .001 || routed("kyDistance")) this.space(this.room, this.bank.spaces.get(this.context.sampleRate)?.room, this.far, this.post);
-    if (p.kyResonance > .01 && Math.max(p.kyPedal, this.foot) > .01) this.space(this.strings, this.bank.spaces.get(this.context.sampleRate)?.strings, this.input, this.body, this.ringing);
+    this.open(p, at);
     if (!this.drives && this.driving(p) > 0) { this.drives = true; this.post.connect(this.into); }
     if (Math.round(p.kyDriveType) !== Math.round(this.patch.kyDriveType)) this.shaper.curve = driveCurve(p.kyDriveType) as Float32Array<ArrayBuffer>;
     for (const { param, value, glide = 0 } of this.controls) {

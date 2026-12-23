@@ -16,12 +16,13 @@ import type { WavetableMenu } from "./sample-actions";
 import { AcousticDisplay, KeysDisplay, RiserDisplay, acousticCaption, keysCaption, riserCaption } from "./machine-displays";
 import { RISER_DESIGNS, RISER_VOICE, matchingRiserDesign, riserDesignValues } from "./riser";
 import { ACOUSTIC_DESIGNS, ACOUSTIC_VOICE, acousticDesignValues, matchingAcousticDesign } from "./acoustic";
-import { KEYS_DESIGNS, KEYS_VOICE, isGrand, keysDesignValues, matchingKeysDesign } from "./keys";
-import { GRAND_FILE, importGrand, loadGrand, useGrand } from "./grand-bank";
+import { KEYS_DESIGNS, KEYS_VOICE, keysDesignValues, matchingKeysDesign, recordedPiano } from "./keys";
+import type { RecordedModel } from "./keys";
+import { PIANOS, importGrand, loadGrand, useGrand } from "./grand-bank";
 import { TechKickCharacter, TechKickSource } from "./TechKickEditor";
 import type { TechKickProps } from "./TechKickEditor";
 import type { TwinSlot } from "./elektron-config";
-import type { Param } from "./model";
+import type { Param, Patch } from "./model";
 
 type Props = TechKickProps & { wavetables: WavetableMenu };
 export type MachineEngine = "kicks" | "snare" | "hats" | "tonal" | "utility" | "dnSwarmer" | "dnWavetone" | "dnDrum" | "dnTone" | "techKick" | "riser" | "acoustic" | "keys" | "plaits" | "braids" | "rings";
@@ -66,7 +67,7 @@ function slots(props: Props): Slot[] {
     case "acoustic": return [{ label: "Druckverlauf des Spielers und Vibrato über einen gehaltenen Ton", caption: acousticCaption(p),
       display: <AcousticDisplay patch={p} tempo={props.tempo} />, selector: machine("acModel", "Modell", <AcousticDesignSelect props={props} />) }];
     case "keys": return [{ label: Math.round(p.kyModel) >= 3 && Math.round(p.kyModel) <= 6 ? "Zugriegel bzw. Register des Instruments" : "Ausklang des mittleren C, Taste nach 2 s losgelassen", caption: keysCaption(p),
-      display: <KeysDisplay patch={p} />, selector: machine("kyModel", "Modell", <><KeysDesignSelect props={props} />{isGrand(p) && <GrandFile />}</>) }];
+      display: <KeysDisplay patch={p} />, selector: machine("kyModel", "Modell", <><KeysDesignSelect props={props} /><PianoFile patch={p} /></>) }];
     case "dnTone": return [{ label: "FM-Algorithmus", caption: `ALGO ${Math.round(p.dtAlgorithm) + 1} · X = C`, display: <ToneAlgorithmDisplay patch={p} />, selector: machine("dtAlgorithm", "FM-Algorithmus") }];
     default: return [];
   }
@@ -123,29 +124,34 @@ function AcousticDesignSelect({ props }: { props: Props }) {
   </DesignStepper>;
 }
 
-/** The recordings of the grand: loaded as soon as it is chosen; where PHASE
- * cannot reach them, the file is imported once. */
-function GrandFile() {
-  const { phase, error } = useGrand(), [busy, setBusy] = useState(false), [failure, setFailure] = useState<string>();
+/** The recordings of the grand or the upright piano: loaded as soon as it is
+ * chosen; where PHASE cannot reach them, the file is imported once. */
+function PianoFile({ patch }: { patch: Patch }) {
+  const model = recordedPiano(patch);
+  return model ? <PianoRecordings key={model} model={model} /> : null;
+}
+function PianoRecordings({ model }: { model: RecordedModel }) {
+  const { phase, error } = useGrand(model), { file: name, name: piano, size } = PIANOS[model];
+  const [busy, setBusy] = useState(false), [failure, setFailure] = useState<string>();
   const [slow, setSlow] = useState(false);
-  useEffect(() => { void loadGrand(undefined, true); }, []);
+  useEffect(() => { void loadGrand(model, undefined, true); }, [model]);
   useEffect(() => {
     if (phase !== "loading") return;
     const timer = window.setTimeout(() => setSlow(true), 700);
     return () => { window.clearTimeout(timer); setSlow(false); };
   }, [phase]);
-  if (phase === "loading" && slow) return <p className="engine-hint" role="status">Die Aufnahmen des Flügels werden geladen (22 MB). Solange bleibt er stumm.</p>;
+  if (phase === "loading" && slow) return <p className="engine-hint" role="status">{piano}: Die Aufnahmen werden geladen ({size} MB). Solange bleibt das Instrument stumm.</p>;
   if (phase !== "missing") return null;
   return <>
-    <p className="engine-hint" role="status">{failure ?? error ?? `Die Aufnahmen des Flügels fehlen hier: die Datei ${GRAND_FILE} einmal importieren, sie bleibt in diesem Browser.`}</p>
-    <label className="small-button upload" title={`${GRAND_FILE} aus dem Ordner „instruments“ neben PHASE auswählen`}>
-      <Upload size={12} /> {busy ? "Importiere …" : "Flügel importieren"}
+    <p className="engine-hint" role="status">{failure ?? error ?? `${piano}: Die Aufnahmen fehlen hier: die Datei ${name} einmal importieren, sie bleibt in diesem Browser.`}</p>
+    <label className="small-button upload" title={`${name} aus dem Ordner „instruments“ neben PHASE auswählen`}>
+      <Upload size={12} /> {busy ? "Importiere …" : `${piano} importieren`}
       <input type="file" accept=".phasepiano" disabled={busy} onChange={(e) => {
         const file = e.currentTarget.files?.[0];
         e.currentTarget.value = "";
         if (!file) return;
         setBusy(true); setFailure(undefined);
-        void importGrand(file).catch((x) => setFailure(x instanceof Error ? x.message : String(x))).finally(() => setBusy(false));
+        void importGrand(model, file).catch((x) => setFailure(x instanceof Error ? x.message : String(x))).finally(() => setBusy(false));
       }} />
     </label>
   </>;

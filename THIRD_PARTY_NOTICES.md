@@ -82,3 +82,12 @@ THE SOFTWARE.
 - Quelle: <https://github.com/sfzinstruments/SalamanderGrandPiano>
 - Lizenz: Creative Commons Attribution 3.0 Unported (CC BY 3.0), <https://creativecommons.org/licenses/by/3.0/>
 - Änderungen (Dezember 2026): sechs der sechzehn Anschlagstärken ausgewählt, Einsätze beschnitten, auf gleiche Spitzenpegel gebracht, lange Töne nach dem ersten Ausklang gekürzt und mit einer Schleife versehen, als Ogg Opus in eine Datei gepackt. Der Raum und die mitschwingenden Saiten in derselben Datei sind berechnet und stammen nicht aus den Aufnahmen.
+
+## Meta Piano und VCSL Upright Piano, Knight (Keys, Modell „Upright piano“)
+
+`public/instruments/meta-upright.phasepiano` (gleich `instruments/meta-upright.phasepiano`) enthält Aufnahmen aus zwei gemeinfreien Sammlungen. Eine Namensnennung ist nicht verlangt; die Herkunft steht hier trotzdem.
+
+- Töne: „Meta Piano“ 1.0.1 aus Meta Open Sound, <https://github.com/facebookincubator/Meta-open-sound>
+- Geräusche der Dämpfer und des Pedals: „Upright Piano, Knight“ aus der Versilian Community Sample Library, <https://github.com/sgossner/VCSL>
+- Lizenz beider: Creative Commons Zero 1.0 Universal (CC0 1.0), <https://creativecommons.org/publicdomain/zero/1.0/>
+- Änderungen (Dezember 2026): 30 der 88 Tasten ausgewählt, Einsätze beschnitten, auf gleiche Spitzenpegel gebracht, lange Töne gekürzt und mit einer Schleife versehen, als Ogg Opus in eine Datei gepackt. Das Echo der Saiten beim Loslassen ist aus den ausklingenden Tönen gewonnen; der Raum und die mitschwingenden Saiten sind berechnet.
